@@ -7,7 +7,8 @@ and the rules that will apply when implementation lands. For architecture see
 [PERFORMANCE.md](PERFORMANCE.md); for style see
 [CODING_CONVENTION.md](CODING_CONVENTION.md); for testing see
 [TESTING.md](TESTING.md); for the forthcoming roadmap see [TODO.md](TODO.md);
-for upstream comparisons see [COUNTERPARTS.md](COUNTERPARTS.md).
+for upstream comparisons see [COUNTERPARTS.md](COUNTERPARTS.md); for the agent
+roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
@@ -168,6 +169,10 @@ Describe what changed, why, the change type, linked issues, and verification
 evidence. Screenshots are only for visual documentation or branding changes.
 
 ## Pull Request Process
+
+Use `.github/PULL_REQUEST_TEMPLATE.md`, `.github/ISSUE_TEMPLATE/`, and
+`.github/COMMIT_CONVENTION.md` when opening issues or pull requests. Dependabot
+tracks `github-actions` updates in `.github/dependabot.yml`.
 
 - Assign the pull request to yourself, or to the responsible maintainer when a
   role hands off work.

@@ -1,0 +1,51 @@
+name: Feature Request
+description: Suggest a planned capability, documentation improvement, or tooling enhancement for tempus
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## Feature Request
+        Thank you for contributing to **tempus**.
+
+        tempus is setup-only today. Proposals must preserve the planned
+        pure-Zig 0.17.1 standard-library and native-OS design: no third-party
+        libraries, no C ABI compatibility layer, no Tempus-owned second thread
+        pool, bounded queues and waits, and libuv as an API semantics reference
+        only. See `CODEBASE.md` and `CODING_CONVENTION.md`.
+  - type: input
+    id: feature-description
+    attributes:
+      label: Feature Description
+      description: A short description of the feature, document, or tooling change.
+      placeholder: E.g. Clarify the Linux io_uring probe fallback contract.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: Why is this needed? Does it improve the plan, documentation, or workflow?
+    validations:
+      required: true
+  - type: textarea
+    id: desired-solution
+    attributes:
+      label: Desired Solution
+      description: How should this work without violating the planned design constraints?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Could this live in a caller, in Zig's standard library, or in a platform module instead?
+    validations:
+      required: false
+  - type: textarea
+    id: additional-info
+    attributes:
+      label: Additional Information
+      description: Link relevant documents, platform references, or API sketches.
+    validations:
+      required: false

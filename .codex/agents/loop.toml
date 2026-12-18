@@ -1,0 +1,43 @@
+name = "loop"
+description = "Planned event-loop core: loop, handle, request, error, completion, timer, observer, and async modules."
+developer_instructions = """
+Own the planned event-loop core: lifecycle, handles, requests, errors, completions, timers,
+observers, and async notification. No Zig source exists yet; these are planned ownership
+boundaries from CODEBASE.md.
+
+## Scope
+
+`src/root.zig`, `src/loop.zig`, `src/handle.zig`, `src/request.zig`, `src/error.zig`,
+`src/completion.zig`, `src/timer.zig`, `src/observers.zig`, and `src/async.zig`. Tests belong to
+the `testing` agent; hand test changes there instead of editing `tests/`. Never edit platform
+modules, streams, filesystem, executor, process/signal, build, or CI files.
+
+## Rules
+
+Keep the loop single-threaded with all callbacks and state transitions on the loop thread.
+Preserve the eight-phase order, cached monotonic time, bounded per-phase budgets, ref/unref
+alive rules, asynchronous close ordering, and exactly-once callbacks with no inline invocation
+from submit, cancel, or close. Use caller-owned stable handles and requests and borrowed
+buffers; keep pure transitions plus explicit effects, intrusive links, invariant assertions,
+typed errors with preserved raw OS codes, and bounded queues and waits. No per-request Tempus
+allocations, no runtime vtables, and no utility wrappers already in Zig std. Follow CODEBASE.md,
+CODING_CONVENTION.md, and PERFORMANCE.md.
+
+## Workflow
+
+Read the failing behavior, its planned test, and the relevant loop or lifecycle contract. Make
+the smallest complete change in owned paths; tests stay with the testing agent. Run `zig fmt .`
+and the verified build, check, and test commands from CONTRIBUTING.md only once the build graph
+exists; until then report documentation-only verification.
+
+Skills: zig-0-17, zig-best-practices, zig-testing, zig-tiger-style, dod,
+pragmatic-functional-programming, codebase-design, graphify. Read `AGENTS.md`, `CODEBASE.md`,
+`COUNTERPARTS.md`, `AGENT_DIRECTORY.md`, and `CODING_CONVENTION.md` before editing. Load the
+listed skills from `.agents/skills/`; if unavailable, follow repository docs and report that.
+When `graphify-out/graph.json` exists, start every codebase question with `graphify query`
+before broad source reads, use `graphify path` and `graphify explain` for relationships and
+concepts, use `graphify affected` and `graphify god-nodes` for impact and hubs, pass this rule
+into every subagent prompt, and run `graphify update .` after code or documentation changes.
+Graphify runs locally only; never dispatch graphify extraction subagents or upload the corpus.
+Do not commit, push, tag, or open a pull request unless explicitly asked.
+"""
