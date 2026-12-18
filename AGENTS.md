@@ -11,6 +11,7 @@ claim implemented behavior, platform support, or commands that do not exist.
 Read the linked documents before acting:
 
 - [CODEBASE.md](CODEBASE.md) - architecture, module boundaries, platform plan.
+- [COUNTERPARTS.md](COUNTERPARTS.md) - pinned libuv, libxev, and zio counterparts.
 - [CODING_CONVENTION.md](CODING_CONVENTION.md) - Zig style, safety, API rules.
 - [TESTING.md](TESTING.md) - test contract, layout, and red-green loop.
 - [PERFORMANCE.md](PERFORMANCE.md) - performance design and measurement rules.

@@ -1,0 +1,497 @@
+# tempus Upstream Counterparts
+
+This map shows where to read the original counterparts of planned tempus
+components in libuv, libxev, and lalinsky/zio so planned structure and behavior
+can be compared without copying them. The request calls the third reference
+`dusty/zio`; dusty is the HTTP stack built on zio and benchmarks label that
+stack `dusty/zio`. The async I/O counterpart is canonical `lalinsky/zio`.
+
+Reference rule: paths below point into pinned snapshots. Tempus does not copy,
+vendor, translate, or link reference source. libuv is the API semantics guide
+only; libxev and zio are Zig-native design references. Adopted behavior is
+original Zig that satisfies [CODEBASE.md](CODEBASE.md),
+[CODING_CONVENTION.md](CODING_CONVENTION.md), and [PERFORMANCE.md](PERFORMANCE.md).
+
+## Reference Snapshots
+
+Paths are relative to each repository root at the pinned commit. Refresh pins
+deliberately in a documentation change; they are never build dependencies.
+
+| Reference | Repository | Pinned snapshot |
+| --- | --- | --- |
+| libuv | https://github.com/libuv/libuv | `3d2c5a560f3a20c56a88efdcac93be21fe740596` (v1.53.1, 2026-12-16) |
+| libxev | https://github.com/mitchellh/libxev | `a8090ddf385af40c05c1d24c202646eaeed23ec8` (2026-12-13) |
+| zio | https://github.com/lalinsky/zio | `732606d7bba70570f9482ea481b1d83f569937aa` (2026-12-18) |
+
+The libxev pin matches the farbenbuilds/libxev revision pinned by the
+uWebZockets replacement baseline in [TODO.md](TODO.md). libuv documentation is
+at https://docs.libuv.org/en/v1.x/ and the zio guide is at
+https://lalinsky.github.io/zio/.
+
+## Reading Entry Points
+
+- libuv: `docs/src/design.rst` covers handles, requests, loop phases, and the
+  thread pool; per-area docs live in `docs/src/`; public declarations are in
+  `include/uv.h` and platform headers; Unix code is in `src/unix/`, Windows code
+  in `src/win/`, shared helpers in `src/uv-common.c`, `src/timer.c`,
+  `src/random.c`, `src/threadpool.c`, and `src/fs-common.c`; tests are
+  `test/test-*.c` and benchmarks are `test/benchmark-*.c`.
+- libxev: `README.md` and `website/pages/getting-started/concepts.mdx` explain
+  the model; `src/main.zig` and `src/api.zig` select the static API; `src/loop.zig`
+  defines `RunMode`, callbacks, and completion state; `src/backend.zig` and
+  `src/backend/` hold compile-time and dynamic backends; `src/watcher/` wraps
+  timer, async, process, file, stream, TCP, and UDP; `src/ThreadPool.zig`,
+  `src/queue*.zig`, and `src/heap.zig` hold runtime pieces; tests are `test`
+  blocks aggregated by `src/main.zig`, and benchmarks are in `src/bench/`.
+- zio: `README.md` separates `zio.ev` (callback loop), `zio.coro`, and
+  `zio.Runtime`; `src/ev/README.md` is the event-loop overview; `src/ev/root.zig`,
+  `src/ev/loop.zig`, `src/ev/completion.zig`, `src/ev/backend.zig`, and
+  `src/ev/backends/` are the event-loop references; `src/ev/thread_pool.zig`,
+  `src/ev/blocking.zig`, and `src/ev/tests.zig` cover work and tests; `src/os/`,
+  `src/net.zig`, `src/fs.zig`, `src/dns/`, `src/process.zig`, `src/signal.zig`,
+  `src/random.zig`, `src/runtime.zig`, `src/task.zig`, `src/coro/`, and
+  `src/io.zig` show the higher-level runtime and `std.Io` layer tempus does not
+  recreate. Compare tempus with `zio.ev` first.
+
+## Planned Source Layout Counterparts
+
+Each entry names the matching upstream files for a planned path in
+[CODEBASE.md](CODEBASE.md#planned-source-layout) and states the deliberate
+tempus position. No planned tempus file exists yet.
+
+### Build, public surface, and errors
+
+- `build.zig`, `build.zig.zon`
+  libuv: `CMakeLists.txt`, `Makefile.am`, `configure.ac`; libxev: `build.zig`,
+  `build.zig.zon`; zio: `build.zig`, `build.zig.zon`, `check.sh`.
+  Tempus: Zig 0.17.1 module/library with check, test, and target override steps,
+  zero dependencies, and no C library, C header, pkg-config, or man-page surface.
+- `src/root.zig`
+  libuv: `include/uv.h`, `src/uv-common.c`, `docs/src/api.rst`; libxev:
+  `src/main.zig`, `src/api.zig`, `src/dynamic.zig`, `src/c_api.zig`; zio:
+  `src/zio.zig`, `src/io.zig`, `src/ev/root.zig`.
+  Tempus: static Zig API with explicit types; no `uv_*` C ABI, no `xev` C API,
+  and no runtime backend-vtable facade.
+- `src/error.zig`
+  libuv: `include/uv.h` (`UV_ERRNO_MAP`), `include/uv/errno.h`, `src/win/error.c`,
+  `docs/src/errors.rst`; libxev: per-backend `*Error` sets in `src/backend/*.zig`,
+  `src/api.zig`, `src/posix.zig`; zio: `src/os/posix.zig`,
+  `src/os/windows/win32error.zig`, `src/common.zig`.
+  Tempus: typed Zig error set plus a separately preserved raw OS code; no
+  allocated messages or `uv_strerror` equivalent; end of stream, cancel,
+  timeout, and transport failure remain distinct.
+
+### Loop, lifecycle, timers, and observers
+
+- `src/loop.zig`
+  libuv: `src/unix/core.c` (`uv_run`, `uv__loop_alive`, `uv__update_time`),
+  `src/unix/loop.c`, `src/win/core.c`, `docs/src/design.rst`; libxev:
+  `src/loop.zig`, `src/api.zig`, `src/backend/*.zig`; zio: `src/ev/loop.zig`
+  (`Loop`, `LoopState`, `run`, `poll`, timer APIs).
+  Tempus: eight-phase iteration on one loop thread, bounded batch budgets, cached
+  monotonic time, pure transitions plus explicit effects, compile-time platform
+  dispatch, and no callback inline from submit, cancel, or close.
+- `src/handle.zig`
+  libuv: `include/uv.h` (`uv_handle_t`, `uv_close`, `uv_ref`, `uv_unref`),
+  `src/uv-common.c`, `src/unix/core.c` (`uv__run_closing_handles`),
+  `docs/src/handle.rst`, `docs/src/design.rst`; libxev: no handle base, per-watcher
+  state in `src/watcher/*.zig`; zio: no handle base, completion types in
+  `src/ev/completion.zig`.
+  Tempus: caller-owned stable handles with ref/unref, active flags, asynchronous
+  close ordering after pending work settles, and close callback only after backend
+  references end.
+- `src/request.zig`
+  libuv: request structs in `include/uv.h`, lifecycle in `src/uv-common.c`,
+  `docs/src/request.rst`, `docs/src/design.rst`; libxev: zeroable `Completion`
+  and `CompletionState` in `src/loop.zig` and `src/backend/*.zig`; zio:
+  `src/ev/completion.zig` (`Completion`, `Op`) and `src/ev/loop.zig`
+  (`add`, `cancel`).
+  Tempus: explicit iterative state machine, one active submission per
+  caller-owned request, embedded links, generation checks, and loop-thread
+  callbacks only.
+- `src/completion.zig`
+  libuv: pending queue and `uv__run_pending` in `src/unix/core.c`/`src/win/core.c`,
+  `src/queue.h`, done queue in `src/threadpool.c`; libxev: `src/queue.zig`,
+  `src/queue_mpsc.zig`, `src/watcher/async.zig`, completion queues in
+  `src/backend/*.zig`; zio: `src/completion_queue.zig`, `src/ev/queue.zig`,
+  `src/ev/backends/common.zig`, `src/ev/loop.zig` (`markCompleted`,
+  `dispatchCompletion`, `processCompletions`).
+  Tempus: locked bounded FIFO splice, lock released before callbacks, bounded
+  batch per turn, and completions posted during callbacks left for the next batch.
+- `src/timer.zig`
+  libuv: `src/timer.c`, `src/heap-inl.h`, `docs/src/timer.rst`; libxev:
+  `src/watcher/timer.zig`, `src/heap.zig`, `src/backend/timer_deadline.zig`,
+  `src/linux/timerfd.zig`; zio: `src/ev/completion.zig` (`Timer`),
+  `src/ev/heap.zig`, `src/ev/loop.zig` (`setTimer`, `rearmTimer`, `clearTimer`).
+  Tempus: one loop-owned monotonic min-heap with stored index, one-shot and
+  repeat rearm, disarm, deadline-ordered firing, and poll timeout derived from
+  the earliest deadline; timers consume no descriptors.
+- `src/observers.zig`
+  libuv: `src/unix/loop-watcher.c`, `src/unix/poll.c`, `src/win/loop-watcher.c`,
+  `src/win/poll.c`, `docs/src/idle.rst`, `prepare.rst`, `check.rst`, `poll.rst`;
+  libxev: `src/watcher/stream.zig` poll support and backend `PollEvent`/poll
+  operations; zio: `src/ev/completion.zig` (`NetPoll`, `PipePoll`) and backend
+  poll operations; neither libxev nor zio has idle/prepare/check categories.
+  Tempus: follows libuv's category model for idle, prepare, check, and poll
+  handles with per-phase budgets and no busy waiting.
+- `src/async.zig`
+  libuv: `src/unix/async.c`, `src/win/async.c`, `docs/src/async.rst`; libxev:
+  `src/watcher/async.zig`, backend async notify/wake paths; zio:
+  `src/ev/completion.zig` (`Async`), `src/ev/loop.zig` (`processAsyncHandles`),
+  backend wake paths.
+  Tempus: documented thread-safe send with coalescing, wake integration, deferred
+  callbacks on a later loop turn, and no busy wait.
+
+### Executor and blocking work
+
+- `src/executor.zig`
+  libuv: `src/threadpool.c`, `src/thread-common.c`, `src/unix/thread.c`,
+  `src/win/thread.c`, `docs/src/threadpool.rst`; libxev: `src/ThreadPool.zig`,
+  loop `Options.thread_pool` in `src/loop.zig`, blocking fallback in
+  `src/backend/epoll.zig`/`src/backend/kqueue.zig`; zio: `src/ev/thread_pool.zig`,
+  `src/ev/blocking.zig`, `src/runtime.zig` (`ThreadRole`), `src/blocking_task.zig`.
+  Tempus: rejects all three owned pools and environment sizing; binds
+  caller-supplied `std.Io` (typically `std.Io.Threaded`), uses
+  `std.Io.concurrent` with explicit `concurrent_limit`, treats
+  `error.ConcurrencyUnavailable` as pre-acceptance backpressure, never relies on
+  `std.Io.async` to offload blocking loop work, and never creates a second pool.
+- `src/work.zig`
+  libuv: `uv_work_t`/`uv_queue_work` in `include/uv.h`, `src/threadpool.c`,
+  `docs/src/threadpool.rst`; libxev: `src/ThreadPool.zig` (`Task`, `Batch`,
+  `schedule`); zio: `src/ev/completion.zig` (`Work`), `src/ev/thread_pool.zig`,
+  `src/ev/loop.zig` work completion.
+  Tempus: generic caller-owned work request on the caller executor with
+  loop-thread callback, `Busy`/`Canceled` rules, shutdown drain, and no
+  worker-side user callback.
+
+### Streams and networking
+
+- `src/stream.zig`
+  libuv: `src/unix/stream.c`, `src/win/stream.c`, `src/win/stream-inl.h`,
+  `src/net-common.c`, `docs/src/stream.rst`; libxev: `src/watcher/stream.zig`
+  (`Closeable`, `Readable`, `Writeable`, `GenericStream`), `src/queue.zig`; zio:
+  `src/net.zig`, `src/ev/completion.zig` `Net*` operations, `src/ev/loop.zig`
+  streaming/sendfile paths, `src/io.zig` (`std.Io` streams).
+  Tempus: bounded write and accept queues with `QueueFull` without data loss, one
+  active read per stream, buffers borrowed through callback and cancellation,
+  and close drain.
+- `src/tcp.zig`
+  libuv: `src/unix/tcp.c`, `src/win/tcp.c`, `src/inet.c`, `docs/src/tcp.rst`;
+  libxev: `src/watcher/tcp.zig` and backend accept/connect/send/recv operations;
+  zio: `src/net.zig`, `src/ev/completion.zig` `NetOpen`/`Bind`/`Listen`/`Connect`/
+  `Accept`/`Send`/`Recv`/`Shutdown`/`Close`, `src/ev/backends/linux/io_uring.zig`.
+  Tempus: direct `std.os.linux.IoUring` SQEs for supported sockets, one-shot
+  readiness fallback elsewhere with no replay, adoption and one-time close, typed
+  errors with raw codes, and ephemeral loopback tests only.
+- `src/udp.zig`
+  libuv: `src/unix/udp.c`, `src/win/udp.c`, `docs/src/udp.rst`; libxev:
+  `src/watcher/udp.zig` and backend sendto/recvfrom/sendmsg/recvmsg operations;
+  zio: `src/net.zig`, `src/ev/completion.zig`
+  `NetSendTo`/`RecvFrom`/`SendMsg`/`RecvMsg`/`Mmsg`.
+  Tempus: bind/send/receive with caller-owned endpoint storage and validation,
+  direct SQE send/receive where supported, one-shot fallback, no replay, bounded
+  receive and drain, and no external traffic in tests.
+- `src/pipe.zig`
+  libuv: `src/unix/pipe.c`, `src/win/pipe.c`, `docs/src/pipe.rst`; libxev:
+  generic stream layer `src/watcher/stream.zig` (no libuv-scale named pipe API);
+  zio: `src/fs.zig` (`createPipe`, `PipePair`), `src/ev/completion.zig`
+  (`PipeCreate`, `PipePoll`, `PipeClose`).
+  Tempus: Unix sockets and anonymous pipes through the stream core, explicit
+  adoption and one-time close, close drain, and named pipe hooks with
+  `NotSupported` where unavailable.
+- `src/tty.zig`
+  libuv: `src/unix/tty.c`, `src/win/tty.c`, `docs/src/tty.rst`; libxev:
+  `src/watcher/stream.zig` (`Pty` helper, not a full libuv TTY surface); zio: no
+  dedicated TTY watcher in `zio.ev`, console/file behavior belongs to `src/io.zig`
+  and `src/os/`.
+  Tempus: terminal/console operations behind platform modules with capability
+  checks and typed `NotSupported` results instead of silent emulation.
+
+### Filesystem, DNS, and entropy
+
+- `src/fs.zig`
+  libuv: `src/unix/fs.c`, `src/fs-common.c`, `src/fs-poll.c`, `src/win/fs.c`,
+  `src/unix/fsevents.c`, `src/win/fs-event.c`, `src/unix/linux.c` (optional
+  io_uring file helpers), `docs/src/fs.rst`, `fs_poll.rst`, `fs_event.rst`;
+  libxev: `src/watcher/file.zig` and backend read/write/pread/pwrite with
+  thread-pool fallback; zio: `src/fs.zig`, `src/os/fs.zig`,
+  `src/ev/completion.zig` `File*`/`Dir*`/`Pipe*` operations,
+  `src/ev/backends/linux/io_uring.zig`.
+  Tempus: Linux ring read/write and supported operations with borrowed caller
+  buffers and capacity checks; unsupported operations are classified before
+  submit and routed to bounded caller-supplied concurrency with no replay; async
+  open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink, fs_poll,
+  fs_event with native support or `NotSupported`, and OS internal storage
+  released before callback.
+- `src/dns.zig`
+  libuv: `src/unix/getaddrinfo.c`, `src/unix/getnameinfo.c`,
+  `src/win/getaddrinfo.c`, `src/win/getnameinfo.c`, `src/idna.c`,
+  `docs/src/dns.rst`; libxev: no DNS watcher in `src/watcher/` (callers use
+  `std.Io` or external work); zio: `src/dns/root.zig`, `src/dns/posix.zig`,
+  `src/dns/darwin.zig`, `src/dns/windows.zig`, `src/dns/resolver/` (native
+  resolver plus thread-pool fallback).
+  Tempus: getaddrinfo/getnameinfo over bounded caller-supplied concurrency with
+  caller result capacity, typed capacity error, temporary OS storage released
+  before callback, and deterministic resolver seams with no external DNS tests.
+- `src/random.zig`
+  libuv: `src/random.c`, `src/unix/random-*.c`, `src/win/util.c`,
+  `docs/src/misc.rst` (`uv_random`); libxev: no dedicated random watcher
+  (`std.Io`/OS provides entropy); zio: `src/random.zig`, `src/os/` entropy helpers.
+  Tempus: asynchronous OS entropy request with caller buffer, cancel policy,
+  typed `EntropyUnavailable` semantics, raw OS error preservation, and
+  zero-length/boundary coverage.
+
+### Processes and signals
+
+- `src/process.zig`
+  libuv: `src/unix/process.c`, `src/win/process.c`, `src/win/process-stdio.c`,
+  `docs/src/process.rst`; libxev: `src/watcher/process.zig` (wait for an existing
+  pid/job where supported); zio: `src/process.zig` (`childWait`, `childKill` over
+  `std.process.Child`), `src/ev/completion.zig` (`ProcessWait`),
+  `src/ev/test/process_wait.zig`.
+  Tempus: spawn, exit notification, and kill with handle adoption, cancel/drain,
+  typed errors, loop-thread completion, and self-owned child processes only in
+  tests; no fork helper in the public surface.
+- `src/signal.zig`
+  libuv: `src/unix/signal.c`, `src/win/signal.c`, `docs/src/signal.rst`;
+  libxev: no signal watcher in `src/watcher/`; zio: `src/signal.zig` (`Signal`,
+  `SignalKind`, `ExecutorHook`), `src/io.zig` signal waits.
+  Tempus: POSIX watchers via signalfd/kqueue filters and Windows console
+  equivalents where available, bounded caller-supplied concurrency fallback
+  where no native watcher exists, callbacks only on the loop thread in completion
+  phase, stop/cancel drain, and `NotSupported` where absent.
+
+### Platform backends
+
+- `src/platform/posix.zig`
+  libuv: `src/unix/internal.h`, `src/unix/core.c`, `src/unix/posix-hrtime.c`,
+  `src/unix/thread.c`, `src/unix/darwin.c`, `src/unix/freebsd.c`,
+  `src/unix/linux.c`; libxev: `src/posix.zig`, `src/darwin.zig`, shared helpers
+  in `src/backend/epoll.zig`/`src/backend/kqueue.zig`; zio: `src/os/posix.zig`,
+  `src/os/base.zig`, `src/os/eventfd.zig`, `src/os/syscall_cancel.zig`, platform
+  `src/os/*.zig`.
+  Tempus: shared POSIX descriptors, sockets, paths, clock, syscall helpers, and
+  error mapping behind compile-time platform modules; no C ABI surface.
+- `src/platform/io_uring.zig`
+  libuv: `src/unix/linux.c` (optional io_uring file operations; epoll remains the
+  poll core), `docs/src/fs.rst`, `docs/src/loop.rst`; libxev:
+  `src/backend/io_uring.zig` (default Linux static backend), `src/api.zig`; zio:
+  `src/ev/backends/linux/io_uring.zig`, `src/ev/backends/linux.zig`.
+  Tempus: Linux baseline ring through Zig 0.17.1 `std.os.linux.IoUring` with no
+  liburing, bounded SQ/CQ batches, fair drain, backpressure, safe cancellation
+  with terminal target CQE retention, deferred callbacks, and optional measured
+  registered files/buffers and multishot accept/recv.
+- `src/platform/linux.zig`
+  libuv: `src/unix/linux.c` (epoll, eventfd, signalfd, pidfd, optional io_uring),
+  `src/unix/loop.c`; libxev: `src/backend/epoll.zig`, `src/backend.zig`
+  (`default`, `candidates`), runtime fallback in `src/dynamic.zig`; zio:
+  `src/ev/backends/linux.zig` (io_uring/epoll selection), `src/ev/backends/linux/epoll.zig`,
+  `src/options.zig`.
+  Tempus: compile-time OS selection, per-loop init setup/opcode probes and forced
+  test override; auto-fallback to epoll/eventfd only for unavailable, blocked, or
+  unsupported baseline cases; resource and unexpected errors propagate; no live
+  switch or replay; no environment configuration.
+- `src/platform/kqueue.zig`
+  libuv: `src/unix/kqueue.c`, `src/unix/darwin.c`, `src/unix/freebsd.c`,
+  `src/unix/netbsd.c`, `src/unix/openbsd.c`, `src/unix/bsd-ifaddrs.c`,
+  `src/unix/bsd-proctitle.c`, `src/unix/fsevents.c`, `src/unix/no-fsevents.c`;
+  libxev: `src/backend/kqueue.zig`, `src/darwin.zig`; zio:
+  `src/ev/backends/kqueue.zig`, `src/os/darwin.zig`, `src/dns/darwin.zig`.
+  Tempus: kqueue filters for readiness and process/signal events, `EVFILT_USER`
+  wake, compile-time dispatch, platform differences isolated here, and
+  `NotSupported` for unavailable features.
+- `src/platform/windows.zig`
+  libuv: `src/win/core.c`, `src/win/internal.h`, `src/win/handle.c`,
+  `src/win/handle-inl.h`, `src/win/req-inl.h`, `src/win/winsock.c`,
+  `src/win/winsock.h`, `src/win/stream.c`, `src/win/tcp.c`, `src/win/udp.c`,
+  `src/win/pipe.c`, `src/win/fs.c`, `src/win/process.c`, `src/win/tty.c`,
+  `src/win/thread.c`, `src/win/async.c`, `src/win/error.c`,
+  `src/win/loop-watcher.c`, `src/win/poll.c`; libxev: `src/backend/iocp.zig`,
+  `src/windows.zig`; zio: `src/ev/backends/iocp.zig`, `src/os/windows.zig`,
+  `src/os/windows/win32error.zig`.
+  Tempus: IOCP overlapped core with `PostQueuedCompletionStatus` wake,
+  `CancelIoEx` plus matching completion record, distinct HANDLE/SOCKET wrappers,
+  compile-time dispatch, and `std.Io` work fallback for portable baseline
+  operations where specialized overlapped paths are not yet added.
+
+### Tests
+
+- `tests/main.zig`, `tests/support.zig`
+  libuv: `test/run-tests.c`, `test/runner.c`, `test/runner-unix.c`,
+  `test/runner-win.c`, `test/task.h`, `test/run-benchmarks.c`; libxev: `build.zig`
+  test step plus inline `test` blocks wired in `src/main.zig`, `src/bench/`
+  benchmarks; zio: `src/ev/tests.zig`, `src/dns/test.zig`, `build.zig` test step,
+  `check.sh`.
+  Tempus: `tests/main.zig` aggregates all categories for Debug and ReleaseSafe;
+  `tests/support.zig` holds the deterministic fake backend, injected clock,
+  manual gates, and bounded waits; library sources contain no test blocks.
+- `tests/<area>-test/`
+  libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
+  across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,
+  `src/dns/test.zig`, `examples/`.
+  Tempus: area-named test directories under `tests/<area>-test/`; deterministic
+  fake backend and clock, loopbacks/pipes/self-owned processes only,
+  boundary/error/cancel/close coverage, and no wall-clock or external network
+  dependence.
+
+## Behavioral Comparisons
+
+### Loop iteration and run modes
+
+- libuv: `uv_run` has DEFAULT, ONCE, and NOWAIT modes; `docs/src/design.rst`
+  lists timers before/after poll plus pending, idle, prepare, poll, check, close.
+- libxev: `src/loop.zig` runs `no_wait`, `once`, `until_done`; each backend owns
+  `Loop.run`, `stop`, `now`, `update_now`, and completion add/cancel.
+- zio: `src/ev/loop.zig` has `run`, `stop`, `poll`, per-clock timer heaps,
+  `LoopState`, and `LoopGroup`; its runtime layers coroutines and executors above.
+- tempus: eight CODEBASE phases with cached monotonic time, `run_now`, bounded
+  per-phase budgets, and loop-thread-only callbacks; no coroutines or runtime.
+
+### Handles, requests, completions, and rearm
+
+- libuv: long-lived handles use init/close; short-lived requests close on
+  completion or cancel; `docs/src/design.rst` gives thread and lifetime rules;
+  `uv_cancel` is state-dependent.
+- libxev: operations use a zeroable `Completion`; callbacks return
+  `CallbackAction` (`disarm`/`rearm`); `src/watcher/` wraps completion setup.
+- zio: operations are typed wrappers over `Completion` plus `Op` in
+  `src/ev/completion.zig`, with intrusive zero-allocation queues, repeatable
+  `loop.add`, explicit `cancel`, and `Group` structured concurrency.
+- tempus: keeps libuv's handle/request split: handles own descriptors and close
+  lifetime, one-shot requests own validation and results; both use stable caller
+  memory, embedded links, one active submission, and deferred loop-thread delivery.
+
+### Threading, executors, and backpressure
+
+- libuv: global `src/threadpool.c` with default 4 threads and
+  `UV_THREADPOOL_SIZE` override; file I/O, DNS, and `uv_queue_work` share it;
+  documented as not thread-safe.
+- libxev: optional library-owned `src/ThreadPool.zig` passed via loop options;
+  blocking fallback fails without a pool; C API and thread-pool surface exist.
+- zio: owns `src/ev/thread_pool.zig` plus coroutine runtime and `std.Io` adapter;
+  blocking policy is runtime-owned.
+- tempus: rejects global/library pools and environment config; binds
+  caller-supplied `std.Io`/`std.Io.Threaded`; `std.Io.concurrent` uses explicit
+  `concurrent_limit`; `error.ConcurrencyUnavailable` rejects before acceptance
+  with no callback or loop block; `std.Io.async` never offloads loop work; workers
+  never run callbacks.
+
+### Backend selection and wake paths
+
+- libuv: epoll/eventfd on Linux, kqueue on BSD/macOS, IOCP on Windows, and other
+  pollers; Linux has optional io_uring file operations in `src/unix/linux.c`
+  enabled by `UV_LOOP_USE_IO_URING_SQPOLL`, while network polling stays epoll and
+  the threadpool remains the fs default.
+- libxev: `src/backend.zig` picks a compile-time backend (`io_uring` Linux,
+  `epoll` Android, kqueue BSD/macOS, `wasi_poll`, `iocp`); `src/dynamic.zig` adds
+  runtime selection over `candidates()`; each backend wakes natively.
+- zio: `zio_options.backend` compiles backend selection with a target default in
+  `src/ev/backend.zig`; `src/ev/backends/linux.zig` selects io_uring with epoll
+  fallback; others use kqueue, iocp, or poll.
+- tempus: compile-time OS selection only. Linux picks once per loop at init via
+  setup/opcode probes, auto-falling back to epoll/eventfd only for unavailable,
+  blocked, or unsupported baseline cases; forced test selection fails typed if
+  unavailable; no live switch, replay, vtable, or kernel-version assumption. The
+  ring owns direct socket/file SQEs, bounded SQ/CQ, fair drain, and terminal
+  target CQE retention. This strengthens libuv's epoll core plus optional fs
+  io_uring, libxev's static backend, and zio's io_uring/epoll switch.
+
+### Timers, observers, and notification
+
+- libuv: heap in `src/timer.c`/`src/heap-inl.h`; idle/prepare/check in
+  loop-watcher; poll handles separate; async uses pipe or eventfd wake.
+- libxev: `Timer` over backend timers (`src/watcher/timer.zig`, `src/heap.zig`,
+  `timerfd`, io_uring timeouts); no idle/prepare/check; poll in stream/backends.
+- zio: per-clock timer heaps; no idle/prepare/check; poll via `NetPoll`/`PipePoll`;
+  async combines backend wake and loop async processing.
+- tempus: one monotonic min-heap with stored index and allocation-free rearm, poll
+  timeout from the earliest deadline, full observer set with phase budgets, and
+  coalesced thread-safe async send.
+
+### Streams, filesystem, DNS, process, and signals
+
+- libuv has the broadest surface: streams, TCP, UDP, Unix sockets, pipes, TTY,
+  fs, fs_poll, fs_event, DNS, random, process, signals, and utility modules
+  (threads, synchronization, dynamic loading, metrics). Tempus targets the lean
+  CODEBASE coverage and omits those utilities, fork helpers, dynamic loading,
+  TLS, HTTP, and protocols.
+- libxev focuses on loop and watcher primitives: TCP, UDP, File, Process, Timer,
+  Async, and generic streams; it lacks DNS, random, signal, fs_event, and TTY.
+  Tempus keeps libxev's backend/watcher organization and adds libuv categories
+  plus caller-supplied `std.Io` work.
+- zio's `ev` layer is completion-based with zero-allocation intrusive structures,
+  broad net/file operations, and `Group` structured concurrency; higher layers add
+  coroutines, runtime, synchronization, channels, and DNS. Tempus borrows
+  completion observations and Linux fallback ideas but remains callback-based.
+- Filesystem: libuv uses threadpool plus optional io_uring fs helpers; libxev has
+  a File watcher with backend/pool fallback; zio has direct Linux/Windows paths
+  with thread fallback. Tempus plans ring operations where supported, classifies
+  unsupported ops before submit onto bounded caller concurrency with no replay,
+  validates borrowed paths and capacities, and returns `NotSupported` where needed.
+- DNS and entropy: libuv uses threadpool; libxev expects `std.Io` or external
+  work; zio has a native resolver with thread fallback and executor CSPRNG. Tempus
+  plans caller-concurrency getaddrinfo/getnameinfo with caller capacity, OS
+  entropy requests with caller buffers, and deterministic test seams.
+- Process and signals: libuv has native watchers; libxev only waits on an existing
+  process/job and has no signal watcher; zio layers waits on its runtime. Tempus
+  plans spawn/exit/kill plus platform watchers or bounded concurrency fallback,
+  with callbacks only on the loop thread.
+
+### Cancellation, close, buffers, and errors
+
+- libuv: `uv_cancel` succeeds only for removable queued work and otherwise
+  reports busy; `uv_close` callback follows handle close; fs and DNS requests need
+  cleanup; errors are negative codes formatted with `uv_strerror`.
+- libxev: backends expose cancel and close; callbacks arm/disarm completion;
+  backend error sets are unified through `src/main.zig`.
+- zio: `Loop.cancel` and per-operation cancel cooperate with completion state;
+  operations return `Cancelable`/`Canceled` outcomes and typed OS errors.
+- tempus: cancellation is best-effort and explicit (success, `Busy`, or already
+  completed); accepted request callbacks run exactly once; close rejects new work,
+  drains pending operations, closes descriptors once after backend references end,
+  then invokes close callbacks; buffers stay borrowed through callback even after
+  cancel; errors are typed with raw OS codes preserved separately; capacities are
+  validated before acceptance.
+
+### Data layout, allocation, and performance
+
+- libuv: C structs, queue macros, heap, per-request allocation helpers, internal
+  threadpool queues, and `docs/src/metrics.rst`; benchmarks are `test/benchmark-*.c`.
+- libxev: zeroable completions, intrusive queue/heap helpers with no per-request
+  allocation, and a library-owned pool; benchmarks are `src/bench/*.zig`.
+- zio: zero-allocation intrusive structures in `src/ev/queue.zig`, `heap.zig`,
+  `buf.zig`, and `completion.zig`; coroutine stacks/pools live in `src/coro/`;
+  tests are `src/ev/test/*.zig`.
+- tempus: targets zero Tempus allocations per accepted request (caller-supplied
+  `std.Io` futures may allocate internally), hot/cold contiguous arrays with
+  generation counters and comptime offset assertions, pure transitions with
+  explicit effects, scalar-oracle-first SIMD behind comptime `@Vector` gates with
+  differential tests before benchmarks, and external isolated parity harnesses
+  against pinned libxev and zio; no speed claim before measurement.
+
+### Public surface, utility boundary, and non-goals
+
+- libuv: C ABI via `include/uv.h`, platform headers, thread/sync/barrier wrappers,
+  dynamic loading, proctitle, metrics, and a broad utility library.
+- libxev: Zig module plus `src/c_api.zig` and `include/xev.h` C API, dynamic
+  backend facade, library ThreadPool, queue/heap helpers, website docs, man pages.
+- zio: full async runtime and `std.Io` implementation, coroutines, sync
+  primitives, channels, DNS resolver, runtime options/metrics, and examples.
+- tempus: pure Zig 0.17.1 module: no C ABI or compatibility headers, no runtime
+  backend dispatch, no second pool or environment config, no thread,
+  synchronization, buffer, queue, or allocator wrappers, and no TLS, HTTP,
+  protocols, fork helper, or dynamic loading. Unavailable platform features
+  return typed `NotSupported` rather than silently emulating different semantics.
+
+## Using This Map for a Change
+
+1. Find the planned tempus path in the [CODEBASE.md](CODEBASE.md) layout table and
+   open its entry here.
+2. Read cited files at the pinned commit in each relevant reference; use the
+   snapshots above, not unpinned branches.
+3. Separate semantic requirements from implementation tactics; record tempus
+   differences in CODEBASE or this document instead of copying upstream code.
+4. Write the deterministic failing test first under the planned `tests/<area>-test/`
+   path, then make the minimal original Zig change and rerun Debug and ReleaseSafe.
+5. Update pins and comparison rows only in a scoped documentation change; never
+   add a reference repository as a dependency.
