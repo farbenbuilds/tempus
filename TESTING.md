@@ -28,6 +28,40 @@ and rerun. Steps:
    suite. Keep Debug and ReleaseSafe green.
 4. No implementation, feature, or bug fix lands before its failing test.
 
+## Linux io_uring scenarios
+
+- Use Zig 0.17.1 `std.os.linux.IoUring` only, no liburing. OS selection is
+  comptime and backend selection is per loop at init. Deterministic tests cover
+  the denied auto-selection path (setup or opcode probe unavailable/blocked)
+  falling back to epoll/eventfd, the available ring path, propagation of
+  resource/unexpected errors, and forced ring or epoll overrides. An explicitly
+  forced ring is a typed failure when unavailable, never a fallback. No live
+  backend switch or request replay is expected.
+- For every cancel-vs-target race, test both orders: cancel observed before the
+  target CQE, and target CQE observed before cancel. In each order assert
+  exactly one terminal callback, caller storage stable until the terminal target
+  CQE, and no early release.
+- Multishot tests: deliver an `IORING_CQE_F_MORE` completion followed by a
+  terminal CQE (success or error) and assert `F_MORE` means "more completions
+  may follow", not terminal. `F_MORE` does not defer individual user results to
+  the terminal subscription CQE: drive an internal subscription feeding separate
+  one-shot requests, assert each accepted request gets exactly one deferred
+  callback on the loop, and deliver earlier results while the subscription stays
+  armed. Track the subscription until its terminal CQE and drop stale
+  generations deterministically without affecting the live operation.
+- Buffer reuse tests: cancel or complete a read/write and assert the caller
+  buffer stays borrowed until the terminal CQE; only after the callback may the
+  caller mutate or reuse it, including across a multishot `F_MORE` sequence
+  ending in error. Kernel-written read destinations may change before the
+  callback; only caller mutation or reuse is forbidden until then. Re-provide
+  provided buffers only after both kernel and consumer release them. Add a CQ
+  pressure case with multiple CQEs per SQE and reserved room for cancel
+  completions.
+- Cover bounded SQ/CQ batching, fair drain, and backpressure with manual gates.
+  Keep optional registered files/buffers and multishot behind measured switches;
+  no test assumes a kernel version. Performance comparisons belong in
+  [PERFORMANCE.md](PERFORMANCE.md).
+
 ## Determinism
 
 - Prefer caller-supplied `std.Io` and `std.Io.Threaded` to a second pool; do not

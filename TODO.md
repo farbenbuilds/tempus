@@ -9,8 +9,9 @@ tempus and replacing libxev inside farbenbuilds/uWebZockets.
 - Pure Zig 0.17.1 using only the Zig standard library and native OS interfaces. No third-party
   libraries in the library, tests, examples, benchmarks, or fuzzers. No vendored or linked reference
   source from libuv, libxev, lalinsky/zio, or any other project. Development tools stay separate.
-- The baseline Linux backend is epoll; io_uring is not a dependency. No C ABI, C callbacks, C headers,
-  environment configuration, or Tempus-owned second thread pool.
+- Linux prefers io_uring through the Zig standard library, with epoll and eventfd as the fallback.
+  Backend OS selection is compile-time; setup and opcode probes run once per loop at init. No C ABI,
+  C callbacks, C headers, liburing, environment configuration, or Tempus-owned second thread pool.
 - Follow CODEBASE.md for module boundaries and planned paths, CODING_CONVENTION.md for style and
   safety, TESTING.md for tests, PERFORMANCE.md for layout and SIMD, and CONTRIBUTING.md for process.
 - Tests first for every implementation, feature, bug fix, or optimization: write the smallest
@@ -89,23 +90,39 @@ external libxev/zio parity measured in M13.
 - [ ] tests/loop-test/timer_order_test.zig - prove deadline order, rearm, stop, boundary clock values.
 - [ ] tests/request-test/lifecycle_test.zig - prove state progression, links, reuse, generation checks.
 
-## M2: Shared POSIX Layer and Linux epoll Backend
+## M2: Shared POSIX Layer and Linux io_uring Backend
 
-**Test first (red):** `tests/platform-test/epoll_test.zig` fails to register, wake, poll, and cancel
-descriptors through the comptime-selected Linux backend.
-**Failure evidence:** fake-backend contract passes while the real epoll backend lacks registration,
-wake, timeout, or cancellation translation.
+**Test first (red):** `tests/platform-test/io_uring_test.zig` fails to submit, poll, cancel, and reap
+through the compile-time Linux backend; `tests/platform-test/epoll_test.zig` fails registration, wake,
+poll, timeout, and cancellation translation when the ring is unavailable or forced off.
+**Failure evidence:** fake-backend contract passes while io_uring lacks setup/opcode probes, SQ/CQ
+submission, fallback, or terminal CQE safety, and epoll lacks registration, wake, timeout, or
+cancellation translation.
 **Depends on:** M1.
-**Acceptance:** epoll readiness for sockets, pipes, and pollable descriptors; eventfd wake; nonblocking
-syscalls for ready operations; portable timer timeout; close only after backend references end;
-descriptor adoption/duplication rules; raw OS error mapping preserved; no callback inline during cancel
-or close; loops/pipes/ephemeral loopback only in tests.
-**Gate:** at most one blocking poll per iteration, no busy wait, bounded ready-event processing;
-cross-reference parity via M13.
+**Acceptance:** Linux prefers io_uring via Zig 0.17.1 `std.os.linux.IoUring` without liburing: OS
+selected at compile time and setup and opcode probes run once per loop at init; automatic fallback to
+epoll and eventfd when the ring is unavailable, blocked, or lacks a required baseline opcode, while
+resource and unexpected errors propagate; test-only override forces ring or epoll, with no live backend
+switch or request replay. Ring path: bounded SQ/CQ batches, fair drain, backpressure, safe cancellation,
+and stable request/fd/buffer storage until the terminal target CQE; optional registered files/buffers
+and multishot accept/recv only when measured, with no kernel-version assumptions. Epoll fallback:
+readiness for sockets, pipes, and pollable descriptors; eventfd wake; nonblocking syscalls for ready
+operations; portable timer timeout; close only after backend references end; descriptor
+adoption/duplication rules; raw OS error mapping preserved; no callback inline during cancel or close;
+loops/pipes/ephemeral loopback only in tests.
+**Gate:** correctness only: at most one blocking poll per iteration, no busy wait, bounded ready-event
+processing, exactly-once safe cancellation and close, no inline callback, and selection/fallback proven
+by tests. Benchmarks, including forced-epoll comparison, are deferred to M13; uWebZockets parity is
+deferred to M15.
 
 - [ ] src/platform/posix.zig - shared POSIX descriptors, sockets, paths, clock, errors, syscall ops.
-- [ ] src/platform/linux.zig - epoll register/update, eventfd wake, readiness, cancel withdrawal, close.
+- [ ] src/platform/linux.zig - fallback epoll register/update, eventfd wake, readiness, cancel, close.
+- [ ] src/platform/linux.zig - compile-time OS, per-loop init setup/opcode probes, forced override, fallback.
+- [ ] src/platform/io_uring.zig - ring submit/poll, bounded SQ/CQ batching, fair drain, backpressure.
+- [ ] src/platform/io_uring.zig - safe cancellation, terminal target CQE retention, error propagation.
+- [ ] src/platform/io_uring.zig - measured optional registered files/buffers, multishot accept/recv.
 - [ ] tests/platform-test/epoll_test.zig - prove readiness, wake, timeout, rearm, cancel, stale fd.
+- [ ] tests/platform-test/io_uring_test.zig - prove denied/available selection, fallback, CQE races.
 - [ ] tests/contract-test/close_drain_test.zig - prove close rejects, drains, callback once, no free.
 
 ## M3: kqueue and IOCP Backends Behind One Internal Contract
@@ -182,13 +199,16 @@ callback precedes settlement.
 connect, read, write, and shutdown; one active read per stream; caller-configured bounded write and
 accept queues returning QueueFull without loss; partial progress explicit; buffers borrowed through
 callback and cancellation; cancellation outcomes Canceled/Busy/state-consistent; end-of-stream distinct
-from error; adoption and one-time descriptor close; ephemeral loopback sockets only; tests cover
-success, typed error, cancel, and close paths.
-**Gate:** bounded queues and batches, no per-request allocation, nonblocking ready syscalls, callback
-on loop thread once; TCP parity via M13.
+from error; adoption and one-time descriptor close; ephemeral loopback sockets only; direct SQEs for
+accept, connect, send, and receive on sockets the ring supports, with one-shot readiness fallback
+elsewhere and no replay; tests cover success, typed error, cancel, and close paths.
+**Gate:** bounded queues and batches, no per-request allocation, direct SQE network operations on
+supported sockets with one-shot fallback and no replay, callback on loop thread once; TCP parity via M13.
 
 - [ ] src/stream.zig - stream state, one read, bounded queues, shutdown, drain, cancellation.
 - [ ] src/tcp.zig - listen/accept/connect/read/write/shutdown, adoption, typed errors, raw code.
+- [ ] src/tcp.zig - direct SQE accept/connect/send/receive on supported sockets, stable storage.
+- [ ] src/tcp.zig - one-shot readiness fallback where direct SQE or socket support is absent.
 - [ ] tests/stream-test/stream_test.zig - prove QueueFull, one read, shutdown, buffer lifetime.
 - [ ] tests/tcp-test/tcp_test.zig - prove loopback ops, EOF, cancel, close drain, reentrant calls.
 
@@ -199,13 +219,16 @@ on loop thread once; TCP parity via M13.
 and close race with buffer use.
 **Depends on:** M1 request/handle; M2/M3 readiness; M6 stream error conventions.
 **Acceptance:** UDP bind, send, receive, and address/endpoint handling; one active receive per socket
-state; caller-owned buffers and address storage validated before acceptance; cancellation and close
-drain; typed errors with raw OS code; NotSupported where a platform option is unavailable; ephemeral
-loopback only, no external traffic.
-**Gate:** bounded receives and drain budgets, zero per-request allocation, no over-read of caller
-buffer; UDP parity via M13.
+state; caller-owned buffers and address storage validated before acceptance; direct SQE send/receive on
+supported sockets with one-shot readiness fallback and no replay; cancellation and close drain; typed
+errors with raw OS code; NotSupported where a platform option is unavailable; ephemeral loopback only,
+no external traffic.
+**Gate:** bounded receives and drain budgets, zero per-request allocation, direct SQE send/receive on
+supported sockets with one-shot fallback, no replay, no over-read of caller buffer; UDP parity via M13.
 
 - [ ] src/udp.zig - bind/send/receive, address conversion, state, cancel/close, platform options.
+- [ ] src/udp.zig - direct SQE send/receive on supported sockets, caller endpoint storage.
+- [ ] src/udp.zig - one-shot readiness fallback where direct SQE is unsupported, no replay.
 - [ ] tests/udp-test/udp_test.zig - loopback exchange, boundary datagrams, cancel, close, errors.
 
 ## M8: Pipes and TTY
@@ -233,16 +256,21 @@ M13.
 filesystem requests and fs_poll are absent.
 **Failure evidence:** blocking FS call runs on loop thread, temporary OS storage outlives callback,
 or insufficient caller result capacity silently truncates.
-**Depends on:** M4 caller-supplied executor and bounded work requests; M2/M3 descriptor/path helpers.
-**Acceptance:** asynchronous open, close, read, write, stat, access, chmod, chown, utime, link, mkdir,
-rename, and unlink through bounded caller-supplied concurrency with callbacks on the loop thread;
-fs_poll readiness on pollable files/descriptors; paths, buffers, and result storage borrowed until
-callback and validated before submission; OS internal allocations released before callback; typed
-capacity errors; raw OS errors preserved; cancellation Busy/Canceled rules; shutdown drains work.
-**Gate:** zero per-request allocation in Tempus, bounded concurrency and queue depth, no blocking
-syscall on loop thread, no temp allocation leak; FS parity via M13/M15.
+**Depends on:** M2 ring backend and descriptor/path helpers; M4 caller-supplied executor and work requests.
+**Acceptance:** supported file read and write via io_uring when the ring backend is selected, with borrowed
+caller buffers and capacity checks; operations the ring cannot serve are classified before submit and
+planned onto bounded caller-supplied std.Io concurrency, with no replay and no post-submit backend switch;
+asynchronous open, close, stat, access, chmod, chown, utime, link, mkdir, rename, and unlink with callbacks
+on the loop thread; fs_poll readiness on pollable files/descriptors; paths, buffers, and result storage
+borrowed until callback and validated before submission; OS internal allocations released before callback;
+typed capacity errors; raw OS errors preserved; cancellation Busy/Canceled rules; shutdown drains work.
+**Gate:** zero per-request allocation in Tempus, bounded concurrency and queue depth, no blocking syscall
+on loop thread, one backend plan per request before submit, no replay, no temp allocation leak; FS parity
+via M13/M15.
 
-- [ ] src/fs.zig - baseline FS requests over bounded std.Io, borrowed buffers, capacity, fs_poll.
+- [ ] src/fs.zig - supported file read/write via ring, borrowed buffers, capacity, terminal CQE.
+- [ ] src/fs.zig - unsupported FS operations planned before submit on bounded std.Io executor, no replay.
+- [ ] src/fs.zig - baseline open/close/stat/metadata requests, fs_poll, paths, typed errors.
 - [ ] tests/fs-test/fs_test.zig - prove all baseline ops, errors, capacity, cancel, close, raw code.
 - [ ] tests/fs-test/fs_poll_test.zig - prove readiness, update, cancel, close, no inline callback.
 
@@ -253,14 +281,15 @@ because extended filesystem operations and event watchers are absent.
 **Failure evidence:** realpath/copy buffers are insufficient, copy progress is hidden, or unsupported
 fs_event silently emulates different semantics.
 **Depends on:** M9 filesystem baseline and M4 concurrency; M2/M3 native event support.
-**Acceptance:** readlink, realpath, copyfile, sendfile, and native fs_event where supported; walk and
+**Acceptance:** readlink, realpath, copyfile, and sendfile via ring where supported, otherwise planned
+before submit onto bounded std.Io concurrency with no replay; native fs_event where supported; walk and
 sendfile progress explicit; bounded buffers and capacities; unsupported targets return NotSupported;
 fs_event callbacks delivered on the loop thread in completion phase, never from a worker; close drain
 cancels watchers; no external data or host-specific locale assumptions in tests.
-**Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls;
-FS extended parity via M13/M15.
+**Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls,
+one backend plan per request before submit, no replay; FS extended parity via M13/M15.
 
-- [ ] src/fs.zig - readlink, realpath, copyfile, sendfile, fs_event with capability checks.
+- [ ] src/fs.zig - readlink, realpath, copyfile, sendfile, fs_event with capability checks and no replay.
 - [ ] tests/fs-test/fs_tree_test.zig - prove readlink, realpath, copy progress, capacities, cancel.
 - [ ] tests/fs-test/fs_event_test.zig - prove delivery, rearm, cancel, drain, NotSupported path.
 
@@ -311,21 +340,24 @@ vector implementations diverge or are missing; `tests/perf-test/perf_gate_test.z
 allocation, batch, or queue counters are absent.
 **Failure evidence:** vector path differs from scalar on empty, tail, unaligned, or boundary lengths;
 a differential failure must identify the exact length, alignment, and offset.
-**Depends on:** M6-M12 behavior and M1/M4/M5 layout instrumentation; all correctness suites green.
+**Depends on:** M2 and M6-M12 behavior and M1/M4/M5 layout instrumentation; all correctness suites green.
 **Acceptance:** scalar oracle is the correctness definition; comptime ISA checks select `@Vector`
 paths with portable scalar fallback on x86_64, aarch64, 32-bit arm where supported, and riscv64;
 explicit tails and alignment; never read past caller buffer length; no architecture-specific assembly;
 fixed-seed differential tests cover empty, partial vectors, unaligned boundaries, and tails before any
 benchmark; data-oriented hot/cold layout changes only with measurement; external isolated harnesses
-measure libxev, lalinsky/zio, and tempus under the Global Measurable Performance Parity Gate; no speed
-claim is made before recorded results.
-**Gate:** the global thresholds above plus zero Tempus allocations per accepted request and measured
-layout offsets; any regression rejects the change and keeps the scalar path.
+measure libxev, lalinsky/zio, and tempus under the Global Measurable Performance Parity Gate; forced
+epoll is benchmarked against io_uring on identical fixed-seed workloads, recording throughput, p50/p99
+latency, CPU time, syscall counts, and memory; no speed claim is made before recorded results.
+**Gate:** the global thresholds above plus zero Tempus allocations per accepted request, measured
+layout offsets, and recorded forced-epoll versus ring results; any regression rejects the change and
+keeps the scalar path.
 
 - [ ] src/stream.zig - scalar oracle and gated vector scan, framing, validation, copy with tails.
 - [ ] src/udp.zig - scalar-oracle address/endpoint compare behind comptime ISA checks.
 - [ ] tests/simd-test/differential_test.zig - fixed seeds, boundaries, alignments, no-overread.
 - [ ] tests/perf-test/perf_gate_test.zig - zero per-request alloc, batch/queue/syscall invariants.
+- [ ] tests/perf-test/linux_backend_test.zig - forced epoll vs ring, fixed seeds, recorded parity.
 
 ## M14: Cross-Platform Matrix, Stress, Packaging, CI, and Release Readiness
 
@@ -380,9 +412,10 @@ ThreadPool Task/Batch consumers compile and run; all build targets import tempus
 no libxev, caches/sources/manifests have zero libxev imports or linked symbols; full native and cross
 compile/test suites, sanitizer checks where configured, and external parity measurements pass; no
 speed claim before measurement.
-**Gate:** Global Measurable Performance Parity Gate on the same uWebZockets workloads against the
-pinned libxev baseline and lalinsky/zio, plus full suite and zero-libxev verification; failure blocks
-merge and triggers rollback.
+**Gate:** uWebZockets parity is owned here: Global Measurable Performance Parity Gate on the same
+uWebZockets workloads against the pinned libxev baseline and lalinsky/zio, plus full suite and
+zero-libxev verification; M2 gates Linux backend correctness only. Failure blocks merge and triggers
+rollback.
 
 - [ ] uWebZockets/src/core/xev.zig - expose facade types, buffers, RunMode, errors, cancel_callback.
 - [ ] uWebZockets/src/core/xev.zig - map typed errors/raw code, rearm, target/cancel callback order.

@@ -16,7 +16,8 @@ Once a private channel is established, include:
 
 - a description of the issue and its potential impact,
 - the affected commit or release, if any,
-- platform, architecture, and backend (Linux epoll, kqueue, or Windows IOCP),
+- platform, architecture, and backend (Linux io_uring, Linux epoll, kqueue, or
+  Windows IOCP),
 - reproduction steps or a minimal program,
 - actual or potential impact,
 - any suggested mitigation.
@@ -40,12 +41,20 @@ Security-relevant areas when implementation lands include:
   double close.
 - Cancellation: queued removal races, in-flight cancellation on POSIX and
   Windows, waiting for backend records before callbacks, and buffer lifetime
-  through cancellation.
+  through cancellation. For io_uring, cancellation CQEs,
+  `IORING_CQE_F_MORE` continuations (more completions may follow), and user
+  callbacks must stay distinct, and storage must remain stable until the
+  terminal target CQE.
 - Loop and queue bounds: integer overflow in lengths and timeouts, unbounded
   queues, starved timers or checks, panic from untrusted input, and busy waiting.
-- Platform boundaries: epoll, kqueue, and IOCP error mapping, Win32 handle and
-  Winsock socket ownership, descriptor inheritance, signal and process event
-  handling, and path or address conversion.
+- Platform boundaries: io_uring setup/opcode probing, SQ/CQ memory, registered
+  files and buffers, multishot accept/recv, epoll, kqueue, and IOCP error
+  mapping, Win32 handle and Winsock socket ownership, descriptor inheritance,
+  signal and process event handling, and path or address conversion. Selection
+  is once per loop at init with no live switch or replay; auto selection falls
+  back only on unavailable, blocked, or unsupported baseline probes, resource
+  and unexpected errors propagate, and an explicitly forced ring fails typed
+  when unavailable.
 - Filesystem, DNS, random, and work requests: path handling, address result
   capacity, temporary OS allocation release, and entropy source correctness.
 - Concurrency policy: callbacks executing off the loop thread or while internal
@@ -79,6 +88,8 @@ reporters who request it.
 - Do not log buffer contents, addresses, secrets, or payload bytes.
 - Keep queues and drain budgets bounded and use checked arithmetic at OS
   boundaries.
+- Do not treat io_uring opcodes, registered resources, or multishot as
+  guaranteed; probe per loop at init and never assume a kernel version.
 - Do not disable runtime safety or weaken assertions and bounds.
 - For every security fix, specify first a deterministic failing test for the
   intended reason, then make the minimal change, then refactor and rerun; see

@@ -151,9 +151,11 @@ call. The loop never holds the completion lock while invoking user code. A
 callback may submit new requests, cancel other requests, or close handles
 without deadlock.
 
-The executor is used for operations without a safe readiness path on the target:
-filesystem requests, DNS lookup, and generic user work. Stream readiness and
-descriptor notification stay on the poll backend.
+On Linux with the ring backend, supported socket accept/connect/send/recv and
+file read/write operations use io_uring SQEs directly. Other descriptors use
+poll readiness, unsupported file operations route to bounded `std.Io`
+concurrency before submission, and DNS lookup and generic user work use the
+executor on every target.
 
 ### Timers and notifications
 
@@ -267,13 +269,14 @@ implementation.
 | `src/stream.zig` | Generic stream state, read and write request ordering, shutdown and close drain |
 | `src/tcp.zig`, `src/udp.zig` | TCP listeners and connections; UDP bind, send, receive, and address handling |
 | `src/pipe.zig`, `src/tty.zig` | Unix sockets and anonymous pipes; terminal and console streams |
-| `src/fs.zig` | Filesystem requests, fs_poll, and native fs_event where supported |
+| `src/fs.zig` | Filesystem requests: io_uring when selected, executor otherwise; fs_poll and fs_event |
 | `src/dns.zig` | getaddrinfo and getnameinfo requests over caller-supplied `std.Io` concurrency |
 | `src/random.zig` | OS random request using platform entropy sources |
 | `src/work.zig` | Generic user work request with loop-thread completion |
 | `src/process.zig`, `src/signal.zig` | Child process lifecycle and signal watchers |
 | `src/platform/posix.zig` | Shared POSIX descriptors, sockets, paths, errors, and clock helpers |
-| `src/platform/linux.zig` | epoll, eventfd, signalfd or pidfd integration |
+| `src/platform/io_uring.zig` | Linux io_uring backend via `std.os.linux.IoUring`, no liburing |
+| `src/platform/linux.zig` | Backend selection probes, epoll and eventfd fallback, signalfd or pidfd integration |
 | `src/platform/kqueue.zig` | kqueue filters, EVFILT_USER wake, BSD and macOS integration |
 | `src/platform/windows.zig` | IOCP, overlapped operations, Win32 handle and socket handling |
 | `tests/main.zig`, `tests/support.zig` | Test aggregator and shared deterministic fixtures |
@@ -306,7 +309,7 @@ Intentional non-goals for the baseline:
   Tempus-owned second thread pool,
 - no TLS, HTTP, or protocol implementations above raw streams,
 - no fork helper or dynamic library loading,
-- no io_uring dependency in the initial Linux backend.
+- no liburing, libuv, or third-party io_uring wrapper; use only Zig std directly.
 
 Platform features that do not exist on a target return `NotSupported` rather
 than silently emulating different semantics. fs_event, TTY details, process
@@ -322,12 +325,54 @@ is satisfied by compile-time dispatch to a platform module.
 
 ### Linux
 
-epoll supplies readiness for sockets, pipes, and pollable descriptors. eventfd
-provides the wake source. Nonblocking syscalls execute ready operations directly.
-Timers use the portable heap and poll timeout. Signals use signalfd and child
-exit uses pidfd where available, with a documented fallback where the kernel API
-is absent. Unsupported kernel features return `NotSupported` or use bounded
-concurrency on the supplied `std.Io` executor without changing the API contract.
+Linux compiles one platform module; the runtime backend is selected once per
+loop at init between io_uring via `std.os.linux.IoUring` (no liburing) and the
+epoll/eventfd fallback. Init probes ring setup and the required baseline
+opcodes. Unavailable, blocked, or insufficient rings fall back; resource
+exhaustion and unexpected setup errors propagate as typed errors. Tests may
+force either backend; there is no live switch, replay, or mid-loop migration.
+
+The baseline is a polled wake via POLL_ADD on an eventfd, which delivers a poll
+CQE distinct from registering an eventfd as the ring completion notifier, plus
+timeout handling, cancellation, and direct socket accept/connect/send/recv plus
+file reads and writes through supported SQEs. Opcode probes establish operation
+support, not flag support; flags are checked separately. Descriptors outside the
+ring's set use poll readiness. Unsupported file operations route to bounded
+`std.Io` concurrency before submission, preserving acceptance and callback
+contracts.
+
+The ring submits bounded SQ batches in submission order and drains bounded CQ
+batches fairly so completions cannot starve timers or checks. Backpressure
+applies when SQ space or tracked one-shot requests reach a bound. An in-flight
+SQE count alone cannot bound CQ use for multishot operations; reserve CQ
+headroom for control completions, drain under CQ pressure, and use one-shot
+mode when multishot completions cannot be bounded or overflow handled safely.
+Accepted requests keep stable storage until their terminal target CQE is
+reaped. Teardown drains pending targets, releases kernel resources, and only
+then frees loop state. Never invoke a callback directly on the target CQE;
+queue exactly one deferred user completion per accepted one-shot even if
+cancellation races the target. Cancellation CQEs are internal and distinct
+from request completions; a cancellation CQE never frees or completes the
+target, and the target completion still arrives and delivers the deferred user
+completion.
+
+Optional multishot accept/recv are measured enhancements behind the same
+contract. `IORING_CQE_F_MORE` means further completions may follow, not partial
+bytes. Multishot keeps an internal subscription separate from any one-shot
+request; request IDs are reserved with generations so target and cancellation
+completions cannot alias, and provided buffers are not recycled until both the
+kernel and the consumer release them. Registered files and buffers are optional
+and measured. Capabilities are probed, not inferred from kernel release numbers;
+unsupported features return `NotSupported` or use the documented fallback.
+
+When epoll is selected, it supplies readiness for descriptors, with eventfd as
+the wake source. Nonblocking syscalls execute ready operations directly, and
+filesystem requests use bounded concurrency on the supplied `std.Io` executor.
+Timers use the portable heap and poll timeout.
+Signals use signalfd and child exit uses pidfd where available, with a
+documented fallback where the kernel API is absent. Unsupported kernel features
+return `NotSupported` or use bounded concurrency without changing the API
+contract.
 
 ### BSD and macOS
 
@@ -416,8 +461,8 @@ intended reason, make the minimal change, then refactor and rerun.
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
    completion queue.
-2. Linux epoll and wake backend, then kqueue and IOCP backends behind the same
-   internal contract.
+2. Linux io_uring backend with init probes and epoll/eventfd fallback, then
+   kqueue and IOCP backends behind the same internal contract.
 3. Caller-supplied `std.Io` integration, bounded concurrency and
    `ConcurrencyUnavailable` backpressure, generic work requests, cancellation,
    and loop-thread completion handoff.

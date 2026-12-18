@@ -95,6 +95,21 @@ address or endpoint comparison. Do not add SIMD where I/O latency dominates.
    regressive, or complexity-increasing changes. Keep the scalar path as the
    correctness reference.
 
+## Linux io_uring Comparison
+
+- Backend selection rules live in [CODING_CONVENTION.md](CODING_CONVENTION.md)
+  and correctness scenarios in [TESTING.md](TESTING.md): OS selection is
+  comptime, backend probing is per loop at init, an explicitly forced ring
+  fails typed when unavailable, and there is no live switch or replay.
+- Keep SQ/CQ submission and completion batches bounded, drain fairly, apply
+  backpressure, and keep request, fd, and buffer storage stable until the
+  terminal target CQE, including cancellation and multishot `F_MORE` sequences.
+- Consider registered files/buffers and multishot accept/recv only when measured
+  on the host, with no kernel-version assumptions. Before any claim, benchmark
+  with fixed seeds against forced epoll: uWebZockets parity, throughput, p99
+  latency, CPU time, syscall counts, and memory footprint under identical
+  workloads. No speed claim is made before recorded results.
+
 ## Verification
 
 Documentation-only checks are `git diff --check`,

@@ -72,7 +72,12 @@ red-green process see [TESTING.md](TESTING.md); for setup and current checks see
 - Use explicit casts and explicit integer widths at OS boundaries. Do not rely
   on implicit truncation or host word size.
 - No silent fallback. If a platform feature is unavailable, return a typed error
-  such as `NotSupported`; do not emulate different semantics quietly.
+  such as `NotSupported`; do not emulate different semantics quietly. The one
+  documented init-time exception is Linux auto backend selection: when no
+  backend is forced, io_uring may fall back to epoll/eventfd only for
+  unavailable, blocked, or unsupported baseline probing; resource and unexpected
+  errors propagate. An explicitly forced ring fails with a typed error when
+  unavailable and does not fall back.
 - No `catch unreachable` unless a written proof shows the branch cannot occur.
 - Do not let an assertion or panic be the only handling for recoverable OS or
   input failure.
@@ -118,6 +123,7 @@ red-green process see [TESTING.md](TESTING.md); for setup and current checks see
 
 - Caller-owned handles and requests must stay at a stable address from
   registration until their callback returns. Do not copy them while registered.
+  On io_uring, storage stays stable until the terminal target CQE is reaped.
 - Buffers passed to asynchronous operations are borrowed. They remain valid and
   unmodified until the callback, including after cancellation is requested.
 - Do not retain pointers to caller buffers beyond the operation contract.
@@ -182,7 +188,9 @@ red-green process see [TESTING.md](TESTING.md); for setup and current checks see
 - Public functions use explicit types at module boundaries. Avoid `anytype`
   except for genuinely polymorphic helpers with a documented contract.
 - Do not use a runtime vtable or function-pointer table for platform dispatch.
-  Use comptime selection over the supported OS and architecture.
+  Select the OS and architecture at comptime. Within Linux, runtime per-loop
+  probes at init choose io_uring or epoll/eventfd; a forced ring selection fails
+  with a typed error if unavailable.
 - Keep platform differences behind `src/platform/` modules. Core code must not
   accumulate per-OS conditionals beyond documented contract mapping.
 - An API that cannot be supported on a target returns a typed error instead of
@@ -198,7 +206,21 @@ red-green process see [TESTING.md](TESTING.md); for setup and current checks see
   socket compatibility across platforms.
 - Use compile-time assertions for layout relationships in shared structs.
 - Keep wake paths and completion records identical in ownership semantics across
-  epoll, kqueue, and IOCP.
+  io_uring, epoll, kqueue, and IOCP.
+- On Linux, use `std.os.linux.IoUring` directly; do not link liburing or
+  third-party wrappers. OS selection is comptime; backend selection is once per
+  loop at init via setup and opcode probes, with auto-fallback to epoll/eventfd
+  for unavailable, blocked, or unsupported baseline cases. Test-only forced
+  ring or epoll selections fail typed if unavailable and never fall back. Never
+  switch backends live or replay operations, and never assume a kernel version.
+- Bound SQ and CQ batches and drain fairly. Apply backpressure before accepting
+  work when SQ space or tracked in-flight requests are exhausted. Keep request
+  and buffer storage stable until the terminal target CQE; distinguish
+  cancellation CQEs, `IORING_CQE_F_MORE` (more completions for the same
+  operation may follow, including multishot), and user callbacks, and never run
+  user callbacks directly from CQE handling.
+- Registered files and buffers and multishot accept or recv are optional,
+  measured enhancements, never baseline assumptions.
 - Preserve raw OS codes without leaking platform-specific numeric constants into
   shared state machines.
 
@@ -227,6 +249,9 @@ scenarios.
 - Use only loops, pipes, and ephemeral loopback sockets in integration tests.
   Do not send external network traffic or depend on host locale.
 - Cover success, error, cancellation, and close-drain paths for changed code.
+- For Linux backend changes, cover the io_uring completion, cancellation,
+  multishot, buffer-reuse, probe, and forced-ring scenarios in
+  [TESTING.md](TESTING.md).
 - Cover exactly-once callback delivery, loop-thread completion, buffer borrowing
   through cancellation, queue bounds, timer order, and handle close ordering.
 - Cover boundary lengths and overflow cases at OS-facing arithmetic.
