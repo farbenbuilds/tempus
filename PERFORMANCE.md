@@ -1,0 +1,106 @@
+# tempus Performance Design Guide
+
+This is a targeted design guide for performance work in tempus. tempus is
+setup-only today: there is no build graph, source, tests, or benchmark suite, and
+nothing here is a measured guarantee. libuv is an API semantics guide only; it is
+not an implementation template, and design choices are optimized for Zig
+rather than C or ABI parity. No source is copied, vendored, or linked. All
+library code is pure Zig 0.17.1 using only the Zig standard library and native OS
+interfaces. No third-party libraries are allowed, including in tests and
+examples. Development tools stay separate from the library.
+
+## Workflow and Evidence
+
+Every implementation, feature, or performance change starts with a deterministic
+failing test for the intended reason. Make the minimal change that fixes it,
+refactor with the suite green, and rerun the focused test plus the full suite in
+Debug and ReleaseSafe. No optimization lands before its test. No benchmark claim
+is made until the benchmark exists and runs in this tree.
+
+## Execution Model Constraints
+
+Prefer a caller-supplied `std.Io`, typically `std.Io.Threaded`, over creating a
+second pool. `std.Io.async` may execute immediately on the caller under
+saturation, including on the loop thread, so never rely on it to offload blocking
+loop work. Required concurrency uses `std.Io.concurrent` with
+`error.ConcurrencyUnavailable` treated as backpressure before acceptance.
+`concurrent_limit` belongs to `std.Io.Threaded.InitOptions`, not to
+`std.Io.concurrent`; for another caller-supplied executor, Tempus enforces its
+own admission bound. Keep loop-thread completion, cancellation, and lifetime
+semantics unchanged: user callbacks run only on the loop thread on a later turn,
+once per accepted request, and buffers stay borrowed until the callback even
+after cancellation.
+
+## Data-Oriented Design
+
+- Separate hot per-iteration paths from cold setup: keep registration, error
+  mapping, close draining, and diagnostics off the poll-to-callback path.
+- Prefer contiguous batches over pointer chasing. Process completions, ready
+  events, and timers from arrays of records, and use SoA layout where measured
+  hot loops benefit. Do not apply layout changes without measurement.
+- Keep caller-owned handles and requests at stable addresses; reference them from
+  dense indexes into loop-owned arrays rather than scattering cold metadata
+  across them.
+- Use generation counters beside dense slots so stale or reused indexes fail
+  deterministically instead of aliasing a new object.
+- Give hot loop-owned fields and per-thread state explicit alignment, and keep
+  independently written completion or control fields off the same cache line to
+  avoid false sharing. Prove offsets with comptime assertions.
+- No per-request allocation is a Tempus goal; caller-supplied `std.Io` futures
+  may allocate internally. Never grow a queue without a bound and never busy-wait.
+  Prefer embedded intrusive links and bounded queue capacity with typed rejection
+  errors.
+
+## Functional State Transitions
+
+Write loop, request, and handle transitions as pure functions from current state
+to next state plus an explicit list of loop-side effects: poll registration,
+close, post to the loop, or callback delivery. Separate deciding a transition
+from executing its effects. This makes cancellation, close ordering, and overload
+deterministic and testable with a fake backend and injected clock, and keeps
+state machines iterative with bounded loops. Loop-side effects run only on the
+loop thread. Executor tasks execute blocking work without holding internal locks
+and may post a completion and wake the poller across threads; that worker posting
+and wake is not a loop effect, and callbacks still run on a later loop turn.
+
+## SIMD for Asynchronous I/O
+
+Vectorization targets measured hotspot candidates only: byte scanning and framing
+in stream paths, checksum or length validation, copying and scatter/gather, and
+address or endpoint comparison. Do not add SIMD where I/O latency dominates.
+
+- Start with a portable scalar oracle as the correctness definition. Express the
+  SIMD path as a checked alternative with identical results, including empty
+  input, partial vectors, and unaligned boundaries.
+- Handle vector tails explicitly and verify alignment before vector loads. Never
+  read past caller buffer length.
+- Gate vector code by comptime ISA checks with a portable scalar fallback. Cover
+  x86_64, aarch64 (with 32-bit ARM where supported), and riscv64. No
+  architecture-specific assembly in the baseline; use Zig `@Vector` types and
+  builtins available in Zig 0.17.1.
+- Keep behavior identical across targets: a missing instruction must select the
+  scalar path, not change semantics.
+
+## Tests Before Benchmarks
+
+1. Add deterministic differential tests first, comparing the scalar oracle and
+   vector path over fixed seeds, boundary lengths, alignments, and tails. A
+   failing differential test must fail for the intended reason.
+2. Only after behavior is proven, benchmark in this tree. Measure throughput,
+   tail and average latency, allocation count, and memory footprint under the
+   real input shapes. Report methodology, inputs, and targets alongside numbers.
+   For fair comparison against references, benchmark `zio.ev` through its
+   callback layer and `libxev` in separate harnesses.
+3. Adopt a change only when measured results justify it. Reject unmeasured,
+   regressive, or complexity-increasing changes. Keep the scalar path as the
+   correctness reference.
+
+## Verification
+
+Documentation-only checks are `git diff --check`,
+`pre-commit run --all-files`, the 500-line and 120-column limits for
+Tempus-authored files, relative link resolution, and no emoji. Faithfully
+imported tachyon `.agents/skills/` content stays unchanged; only the three named
+upstream `SKILL.md` files are exempt from the `max-file-lines` hook in
+`.pre-commit-config.yaml`. Once implementation exists, follow the gates in
+`CONTRIBUTING.md` and `TESTING.md`.
