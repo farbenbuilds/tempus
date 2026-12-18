@@ -30,13 +30,12 @@ commands that are valid in the current tree.
 
 - Minimal: one loop model, one request lifecycle, and one completion path.
   Every asynchronous one-shot operation uses caller-owned request storage.
-- Fast: callbacks and state transitions stay on the loop thread; readiness
-  operations use the native poll backend directly; blocking gaps use bounded
-  concurrency on the caller-supplied `std.Io` executor and post completions to
-  the loop. No per-request allocation is a Tempus goal; std.Io futures may
-  allocate internally.
+- Fast: callbacks and state transitions stay on the loop thread; operations use
+  the native poll backend directly, with bounded concurrency on the
+  caller-supplied `std.Io` executor for blocking gaps. No per-request allocation
+  is a Tempus goal; std.Io futures may allocate internally.
 - Portable: Linux, BSD, macOS, and Windows share one contract while using
-  epoll, kqueue, and IOCP respectively.
+  io_uring or epoll, kqueue, and IOCP respectively.
 - Safe by construction: ownership, close ordering, cancellation, and buffer
   lifetimes are part of the API contract rather than caller folklore.
 - Bounded: queues, drain budgets, and peer- or caller-controlled lengths have
@@ -91,20 +90,25 @@ The loop thread is the thread that calls `run` or `run_now`. It owns polling,
 timer ordering, handle state, and all user callbacks. All callbacks run on that
 thread, including completions produced by the supplied executor.
 
-Readiness operations register only while a request is pending. Ready stream
-operations perform nonblocking syscalls directly. Blocking gaps such as
-filesystem calls, DNS lookup, and user work use bounded concurrency on the
-caller-supplied `std.Io` executor (prefer `std.Io.Threaded`); Tempus does not
-create a second pool. `std.Io.async` may execute immediately on the caller under
-saturation, so it is never used to offload blocking loop work. Operations that
-require concurrency use `std.Io.concurrent`; the limit is not a parameter of
-`std.Io.concurrent` but a `concurrent_limit` field in
+Operations register only while a request is pending and use the fixed backend
+selected once at loop init. On Linux, init probes io_uring setup and baseline
+opcodes and falls back to epoll/eventfd when unavailable, blocked, or
+insufficient; resource and unexpected errors propagate, and tests may force
+either backend with no live switch or replay. Supported socket
+accept/connect/send/recv and file reads/writes submit directly via io_uring;
+other descriptors use poll readiness, and unsupported file operations route to
+bounded `std.Io` before submission. DNS lookup and generic user work use bounded
+concurrency on the caller-supplied `std.Io` executor (prefer
+`std.Io.Threaded`); Tempus does not create a second pool. `std.Io.async` may
+execute immediately on the caller under saturation, so it is never used to
+offload blocking loop work. Operations that require concurrency use
+`std.Io.concurrent`; the limit is a `concurrent_limit` field in
 `std.Io.Threaded.InitOptions`. For another caller-supplied executor, Tempus
 enforces its own admission bound before submission and handles
-`error.ConcurrencyUnavailable` as backpressure before acceptance.
-The executor posts the completed request to the loop's completion queue and
-wakes the poller. The loop drains a bounded batch and invokes callbacks without
-holding internal locks.
+`error.ConcurrencyUnavailable` as backpressure before acceptance. The executor
+posts the completed request to the loop's completion queue and wakes the poller.
+The loop drains a bounded batch and invokes callbacks without holding internal
+locks.
 
 Ownership is caller-side and explicit:
 
@@ -128,7 +132,7 @@ normally. The callback always runs on the loop thread.
 
 | Platform | Backend | Wake mechanism |
 | --- | --- | --- |
-| Linux | epoll and nonblocking descriptors | eventfd |
+| Linux | io_uring preferred; epoll fallback | ring-polled eventfd; eventfd for epoll |
 | BSD and macOS | kqueue | EVFILT_USER |
 | Windows | IOCP for overlapped operations | PostQueuedCompletionStatus |
 
@@ -153,10 +157,6 @@ lalinsky/zio informs completion-oriented I/O observations. Neither is a
 dependency, and no source is vendored, copied, or linked from them or from
 libuv. Only the Zig standard library and native OS interfaces are used,
 including in tests and examples.
-
-The baseline Linux backend is epoll rather than io_uring. A future completion
-backend may be added behind the platform boundary without changing handle,
-request, ownership, or callback contracts.
 
 ## Setup and Checks
 
