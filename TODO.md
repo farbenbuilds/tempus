@@ -371,13 +371,15 @@ cancel target or cancel callback double/missing, close before settlement, epoll/
 mismatch, IOCP cancel record lost, or any libxev import/symbol remaining.
 **Depends on:** M1-M14 passing, especially loop/backend close and cancellation contracts, M4
 caller-supplied std.Io integration, M13 measured parity gates, and M14 cross-platform matrix.
-**Acceptance:** all facade types, error aliases, buffer types, RunMode, CallbackAction rearm/disarm,
-cancel_callback, target/cancel callback ordering, epoll abandonment predicate semantics, kqueue
-submit-before-cancel, IOCP overlapped/cancel behavior, and io_uring-denied fallback behave as the
-contrast tests require; TCP/UDP/File/Timer/Async and ThreadPool Task/Batch consumers compile and run;
-all build targets import tempus, build.zig.zon has no libxev, caches/sources/manifests have zero
-libxev imports or linked symbols; full native and cross compile/test suites, sanitizer checks where
-configured, and external parity measurements pass; no speed claim before measurement.
+**Acceptance:** facade coverage includes Loop, Completion, CallbackAction, ReadBuffer, WriteBuffer,
+ThreadPool, RunMode, Async, File, Timer, TCP, UDP, SocketFd, all error aliases, and cancel_callback.
+All error aliases, buffer types, CallbackAction rearm/disarm, target/cancel callback ordering, epoll
+abandonment predicate semantics, kqueue submit-before-cancel, IOCP overlapped/cancel behavior, and
+io_uring-denied fallback behave as the contrast tests require; TCP/UDP/File/Timer/Async and
+ThreadPool Task/Batch consumers compile and run; all build targets import tempus, build.zig.zon has
+no libxev, caches/sources/manifests have zero libxev imports or linked symbols; full native and cross
+compile/test suites, sanitizer checks where configured, and external parity measurements pass; no
+speed claim before measurement.
 **Gate:** Global Measurable Performance Parity Gate on the same uWebZockets workloads against the
 pinned libxev baseline and lalinsky/zio, plus full suite and zero-libxev verification; failure blocks
 merge and triggers rollback.
