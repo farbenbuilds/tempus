@@ -1,0 +1,37 @@
+# nix/direnv
+.direnv/
+.envrc.cache
+.envrc.local
+
+# local agent tooling
+.commandcode/
+
+# zig
+.zig-cache/
+zig-out/
+zig-cache/
+zig-pkg/
+
+# python
+__pycache__/
+*.pyc
+
+# build artifacts
+*.o
+*.a
+*.so
+*.lib
+result
+result-*
+
+# generated knowledge graph (graphify)
+graphify-out/
+
+# local caches
+.cache/
+
+# os / editors
+.DS_Store
+.vscode/
+*.swp
+compile_flags.txt

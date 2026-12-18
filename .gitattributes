@@ -1,0 +1,6 @@
+# Generated knowledge-graph output is not source.
+graphify-out/** linguist-generated
+
+# Documentation and Zig package metadata.
+*.md linguist-documentation
+*.zon linguist-language=Zig
