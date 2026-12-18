@@ -1,0 +1,433 @@
+# tempus Implementation and libxev Replacement Roadmap
+
+Status: planned work only. tempus is setup-only today: no Zig sources, build graph, tests, examples,
+CI, or released API exist. Every item below is a target, not a claim. This roadmap tracks both building
+tempus and replacing libxev inside farbenbuilds/uWebZockets.
+
+## Non-Negotiable Rules for Every Milestone
+
+- Pure Zig 0.17.1 using only the Zig standard library and native OS interfaces. No third-party
+  libraries in the library, tests, examples, benchmarks, or fuzzers. No vendored or linked reference
+  source from libuv, libxev, lalinsky/zio, or any other project. Development tools stay separate.
+- The baseline Linux backend is epoll; io_uring is not a dependency. No C ABI, C callbacks, C headers,
+  environment configuration, or Tempus-owned second thread pool.
+- Follow CODEBASE.md for module boundaries and planned paths, CODING_CONVENTION.md for style and
+  safety, TESTING.md for tests, PERFORMANCE.md for layout and SIMD, and CONTRIBUTING.md for process.
+- Tests first for every implementation, feature, bug fix, or optimization: write the smallest
+  deterministic failing test for the intended reason, confirm the red failure reason, make the minimal
+  change, refactor with the suite green, then rerun focused and full Debug and ReleaseSafe.
+- Prefer the caller-supplied `std.Io` executor, typically `std.Io.Threaded`, over a new pool. In the
+  pinned standard library, `std.Io.async` may execute immediately on the caller under saturation,
+  including on the loop thread; never rely on it to offload blocking loop work. Required concurrency
+  uses `std.Io.concurrent` with an explicit `concurrent_limit` and handles
+  `error.ConcurrencyUnavailable` as backpressure before acceptance with no callback and no loop block.
+- Preserve loop-thread completion and lifetime semantics: callbacks run only on the loop thread, never
+  inline from submit, cancel, or close, once per accepted request; handles and requests are stable
+  caller-owned addresses; buffers stay borrowed until the callback, including after cancellation.
+- Bound every queue, drain batch, retry, and wait. Use typed errors with raw OS code preserved
+  separately. End of stream, cancellation, timeout, and transport failure remain distinct.
+- Hot/cold data-oriented layout in loop-owned contiguous arrays with generation counters and comptime
+  offset assertions. Pure state transitions from current state to next state plus explicit effects.
+  Scalar oracle first for vectorized hotspots, then comptime-gated `@Vector` paths with differential
+  tests before benchmarks. No architecture-specific assembly in the baseline.
+- Syntax rule: every milestone task checkbox uses the required form `- [ ] path/file.zig - feature`.
+  Planned source paths come only from CODEBASE.md; new test files live under planned `tests/<area>-test/`.
+- Competitor benchmarks for libxev and lalinsky/zio live in isolated external harnesses outside tempus
+  and are never linked, vendored, or depended on by tempus or its test suite.
+
+## Global Measurable Performance Parity Gate (Evaluated After Correctness)
+
+No speed claim is made until measurements exist in this tree. Benchmark only after deterministic tests
+pass, using identical workloads in separate external harnesses: pinned libxev
+`a8090ddf385af40c05c1d24c202646eaeed23ec8`, pinned lalinsky/zio, and tempus ReleaseSafe. Workloads:
+timer churn, async wake round-trip, loopback TCP echo/read/write, UDP datagram exchange, cancellation,
+and close-drain under matched handle counts and fixed seeds. Record host CPU, OS, Zig version, flags,
+run counts, allocation counts, syscalls, throughput, p50/p99 latency, and peak RSS. Passing thresholds:
+throughput at least 95% of each reference; p50 and p99 latency at most 1.10x each reference; peak RSS
+at most 1.05x at matched handles; Tempus allocations per accepted request equal zero; syscalls per
+completed readiness operation no greater than each reference; per-iteration work bounded by the
+configured batch budget, ready-event count, and O(log n) timer operations. Any failed gate blocks the
+milestone and the uWebZockets replacement rollout. Each milestone below also states its local gate.
+
+## M0: Build Graph, Public Wiring, and Deterministic Test Support
+
+**Test first (red):** `tests/check-test/root_surface_test.zig` imports the `tempus` module and checks
+the planned public declarations; it fails because the module and build graph do not exist.
+**Failure evidence:** unresolved module/declaration error, not a setup or compiler-version mismatch.
+**Depends on:** nothing; first code change.
+**Acceptance:** Debug and ReleaseSafe test steps, check step, and target override scaffolding build; no
+third-party dependency appears in the manifest; library sources contain no test blocks.
+**Gate:** module compiles with zero dependencies; formatting and check steps pass; parity deferred to M13.
+
+- [ ] build.zig - define Zig 0.17.1 module/library, check/test/override steps; zon has no dependencies.
+- [ ] src/root.zig - expose public entry point and planned re-exports with explicit types.
+- [ ] src/error.zig - define error taxonomy, raw OS code result storage, nonallocating map hooks.
+- [ ] tests/main.zig - aggregate every category test file Tachyon-style for Debug and ReleaseSafe.
+- [ ] tests/support.zig - deterministic fake backend, injected clock, manual gates, bounded waits.
+- [ ] tests/check-test/root_surface_test.zig - prove module surface, no deps, no library test blocks.
+
+## M1: Core Loop, Handles, Requests, Timers, Completions, and Data Layout
+
+**Test first (red):** `tests/loop-test/phase_order_test.zig` and `tests/loop-test/timer_order_test.zig`
+fail because loop phases, pure transitions, and timer heap behavior are absent.
+**Failure evidence:** missing loop/handle/request behavior on the deterministic fake backend, identical
+failure with wall-clock removed.
+**Depends on:** M0.
+**Acceptance:** eight-phase iteration order, bounded batch budgets, cached monotonic time, ref/unref
+alive rules, async close ordering, timer rearm/stop, handle walk, run/run_now/stop/update_time/now;
+pure transitions return explicit effect lists; hot arrays have generation counters and comptime layout
+assertions; callbacks never run inline.
+**Gate:** O(log n) timer operations, zero Tempus per-request allocation, bounded batches and queues;
+external libxev/zio parity measured in M13.
+
+- [ ] src/loop.zig - implement lifecycle, phase order, time cache, effects, alive and ref/unref rules.
+- [ ] src/handle.zig - implement base state, ref/active flags, adoption, close drain and ordering.
+- [ ] src/request.zig - iterative state machine, embedded links, one active submission, cancel state.
+- [ ] src/completion.zig - locked bounded FIFO splice, lock release before callbacks, next batch.
+- [ ] src/timer.zig - loop min-heap with stored index, one-shot/repeat rearm, disarm, timeout derive.
+- [ ] tests/loop-test/phase_order_test.zig - prove phase order, budgets, alive, stop, deferral.
+- [ ] tests/loop-test/timer_order_test.zig - prove deadline order, rearm, stop, boundary clock values.
+- [ ] tests/request-test/lifecycle_test.zig - prove state progression, links, reuse, generation checks.
+
+## M2: Shared POSIX Layer and Linux epoll Backend
+
+**Test first (red):** `tests/platform-test/epoll_test.zig` fails to register, wake, poll, and cancel
+descriptors through the comptime-selected Linux backend.
+**Failure evidence:** fake-backend contract passes while the real epoll backend lacks registration,
+wake, timeout, or cancellation translation.
+**Depends on:** M1.
+**Acceptance:** epoll readiness for sockets, pipes, and pollable descriptors; eventfd wake; nonblocking
+syscalls for ready operations; portable timer timeout; close only after backend references end;
+descriptor adoption/duplication rules; raw OS error mapping preserved; no callback inline during cancel
+or close; loops/pipes/ephemeral loopback only in tests.
+**Gate:** at most one blocking poll per iteration, no busy wait, bounded ready-event processing;
+cross-reference parity via M13.
+
+- [ ] src/platform/posix.zig - shared POSIX descriptors, sockets, paths, clock, errors, syscall ops.
+- [ ] src/platform/linux.zig - epoll register/update, eventfd wake, readiness, cancel withdrawal, close.
+- [ ] tests/platform-test/epoll_test.zig - prove readiness, wake, timeout, rearm, cancel, stale fd.
+- [ ] tests/contract-test/close_drain_test.zig - prove close rejects, drains, callback once, no free.
+
+## M3: kqueue and IOCP Backends Behind One Internal Contract
+
+**Test first (red):** `tests/platform-test/kqueue_test.zig` and `tests/platform-test/iocp_test.zig`
+fail the shared register/update/arm-wake/poll/translate/cancel contract.
+**Failure evidence:** contract scenarios fail on the selected backend; cross-target compile-only
+checks report missing backend symbols before implementation.
+**Depends on:** M2; backend contract and fake backend.
+**Acceptance:** compile-time dispatch only, no runtime vtables; BSD/macOS kqueue filters and
+EVFILT_USER wake; queued target submitted before cancellation so target and cancel callbacks deliver
+once before close; Windows IOCP with PostQueuedCompletionStatus wake, CancelIoEx plus matching
+completion record, distinct HANDLE/SOCKET wrappers, overlapped binding; unavailable features return
+NotSupported; raw OS codes preserved; runtime gates only where runners exist.
+**Gate:** one poll per iteration, no busy wait, no leaked OS handle, callback-once invariants;
+cross-reference parity via M13.
+
+- [ ] src/platform/kqueue.zig - readiness, EVFILT_USER wake, filters, flush before cancel, close.
+- [ ] src/platform/windows.zig - IOCP overlapped core, queue wake, CancelIoEx record wait, wrappers.
+- [ ] tests/platform-test/kqueue_test.zig - prove wake, readiness, submit-before-cancel ordering.
+- [ ] tests/platform-test/iocp_test.zig - prove wake, cancel record, close drain, handle separation.
+
+## M4: Caller-Supplied std.Io Executor, Work Requests, and Bounded Concurrency
+
+**Test first (red):** `tests/concurrency-test/inline_test.zig`, `overload_test.zig`, and
+`cancellation_race_test.zig` fail because work requests, bounded concurrency, and completion handoff
+are absent.
+**Failure evidence:** inline `std.Io.async` task completion is conflated with user callback, overload
+queues or blocks instead of rejecting before acceptance, or cancellation double-completes.
+**Depends on:** M1 completion path; M2/M3 wake.
+**Acceptance:** caller owns `std.Io`/`std.Io.Threaded` and outlives outstanding work; no second pool or
+per-request Tempus allocation; `std.Io.async` never offloads blocking loop work; `std.Io.concurrent`
+uses explicit `concurrent_limit`; `error.ConcurrencyUnavailable` rejects before acceptance with no
+callback, no loop block, and caller retry; worker runs blocking call without internal locks, stores
+result, posts completion, wakes poller; loop never invokes user code under lock; cancellation race
+linearizes to one terminal outcome; shutdown drains queued work and never touches freed state;
+deterministic gate/seed replay yields identical ordering in Debug and ReleaseSafe.
+**Gate:** zero Tempus per-request allocations, bounded concurrent slots and queue depth, exactly-once
+callback and no loop-thread blocking; external executor parity via M13.
+
+- [ ] src/executor.zig - caller std.Io binding, explicit limit, backpressure, posting, cross wake.
+- [ ] src/work.zig - generic work request, caller result storage, Busy/Canceled, loop callback.
+- [ ] tests/executor-test/executor_test.zig - prove inline task deferral, slots, posting, shutdown.
+- [ ] tests/concurrency-test/inline_test.zig - pinned async smoke test asserts deferred user callback.
+- [ ] tests/concurrency-test/overload_test.zig - limited(1) gate asserts backpressure and retry.
+- [ ] tests/concurrency-test/cancellation_race_test.zig - both orderings give one terminal outcome.
+
+## M5: Observers, Async Handle, and Timer Integration
+
+**Test first (red):** `tests/observers-test/observers_test.zig` and `tests/async-test/async_test.zig`
+fail because idle/prepare/check/poll handles and thread-safe async send/coalescing are absent.
+**Failure evidence:** callbacks run in the wrong phase or inline from send, wake is lost, or rearm
+double-fires.
+**Depends on:** M1 loop phases and timer; M2/M3 wake.
+**Acceptance:** idle, prepare, check, and file poll handles obey phase order and bounded budgets; async
+send is the documented thread-safe entry point with coalescing and wake integration; multiple sends
+deliver once per coalesced wake on a later loop turn; repeating timers rearm in deadline order;
+callbacks may submit/cancel/close without deadlock; descriptors registered only while work is pending.
+**Gate:** bounded callbacks per phase, no busy wait, no lost or duplicate wake; parity via M13.
+
+- [ ] src/observers.zig - idle/prepare/check/poll state, phase budgets, readiness and close order.
+- [ ] src/async.zig - async init, thread-safe send coalescing, wake integration, rearm, close.
+- [ ] tests/observers-test/observers_test.zig - prove phase order, budgets, rearm, poll readiness.
+- [ ] tests/async-test/async_test.zig - prove coalescing, deferral, lost wake safety, reentrant send.
+
+## M6: Stream Core and TCP
+
+**Test first (red):** `tests/stream-test/stream_test.zig` and `tests/tcp-test/tcp_test.zig` fail
+because generic stream ordering and TCP operations are absent.
+**Failure evidence:** full queue grows unbounded or drops data, second read is accepted, or close
+callback precedes settlement.
+**Depends on:** M1 request/handle; M2/M3 readiness; M4 cancellation semantics.
+**Acceptance:** generic stream read, write queue, shutdown, and close drain; TCP listen, accept,
+connect, read, write, and shutdown; one active read per stream; caller-configured bounded write and
+accept queues returning QueueFull without loss; partial progress explicit; buffers borrowed through
+callback and cancellation; cancellation outcomes Canceled/Busy/state-consistent; end-of-stream distinct
+from error; adoption and one-time descriptor close; ephemeral loopback sockets only; tests cover
+success, typed error, cancel, and close paths.
+**Gate:** bounded queues and batches, no per-request allocation, nonblocking ready syscalls, callback
+on loop thread once; TCP parity via M13.
+
+- [ ] src/stream.zig - stream state, one read, bounded queues, shutdown, drain, cancellation.
+- [ ] src/tcp.zig - listen/accept/connect/read/write/shutdown, adoption, typed errors, raw code.
+- [ ] tests/stream-test/stream_test.zig - prove QueueFull, one read, shutdown, buffer lifetime.
+- [ ] tests/tcp-test/tcp_test.zig - prove loopback ops, EOF, cancel, close drain, reentrant calls.
+
+## M7: UDP
+
+**Test first (red):** `tests/udp-test/udp_test.zig` fails bind/send/receive and lifecycle scenarios.
+**Failure evidence:** address handling is wrong, receive buffer truncation/error is silent, or cancel
+and close race with buffer use.
+**Depends on:** M1 request/handle; M2/M3 readiness; M6 stream error conventions.
+**Acceptance:** UDP bind, send, receive, and address/endpoint handling; one active receive per socket
+state; caller-owned buffers and address storage validated before acceptance; cancellation and close
+drain; typed errors with raw OS code; NotSupported where a platform option is unavailable; ephemeral
+loopback only, no external traffic.
+**Gate:** bounded receives and drain budgets, zero per-request allocation, no over-read of caller
+buffer; UDP parity via M13.
+
+- [ ] src/udp.zig - bind/send/receive, address conversion, state, cancel/close, platform options.
+- [ ] tests/udp-test/udp_test.zig - loopback exchange, boundary datagrams, cancel, close, errors.
+
+## M8: Pipes and TTY
+
+**Test first (red):** `tests/pipe-test/pipe_test.zig` and `tests/tty-test/tty_test.zig` fail because
+Unix sockets, anonymous pipes, and terminal/console stream behavior are absent.
+**Failure evidence:** pipe close or EOF semantics differ, TTY attempt silently emulates unsupported
+behavior, or cancellation invalidates memory.
+**Depends on:** M6 generic stream; M2/M3 descriptor backends.
+**Acceptance:** Unix sockets and anonymous pipes with stream read/write/close drain; terminal and
+console streams with platform-specific control behind platform modules; unavailable operations return
+NotSupported; EOF, cancellation, and errors distinct; adoption closes once; bounded queues; tests use
+pipes, loopback sockets, and in-memory/console substitutes without host state dependence.
+**Gate:** bounded operations, no leaked descriptors, callback once on loop thread; pipe/TTY parity via
+M13.
+
+- [ ] src/pipe.zig - Unix/anonymous pipe adoption, read/write, shutdown, drain, named pipe hooks.
+- [ ] src/tty.zig - terminal/console operations with capability checks and NotSupported results.
+- [ ] tests/pipe-test/pipe_test.zig - prove EOF, QueueFull, cancel, close, descriptor adoption.
+- [ ] tests/tty-test/tty_test.zig - prove available TTY behavior and NotSupported without emulation.
+
+## M9: Filesystem Baseline, fs_poll, and Bounded Blocking Work
+
+**Test first (red):** `tests/fs-test/fs_test.zig` and `tests/fs-test/fs_poll_test.zig` fail because
+filesystem requests and fs_poll are absent.
+**Failure evidence:** blocking FS call runs on loop thread, temporary OS storage outlives callback,
+or insufficient caller result capacity silently truncates.
+**Depends on:** M4 caller-supplied executor and bounded work requests; M2/M3 descriptor/path helpers.
+**Acceptance:** asynchronous open, close, read, write, stat, access, chmod, chown, utime, link, mkdir,
+rename, and unlink through bounded caller-supplied concurrency with callbacks on the loop thread;
+fs_poll readiness on pollable files/descriptors; paths, buffers, and result storage borrowed until
+callback and validated before submission; OS internal allocations released before callback; typed
+capacity errors; raw OS errors preserved; cancellation Busy/Canceled rules; shutdown drains work.
+**Gate:** zero per-request allocation in Tempus, bounded concurrency and queue depth, no blocking
+syscall on loop thread, no temp allocation leak; FS parity via M13/M15.
+
+- [ ] src/fs.zig - baseline FS requests over bounded std.Io, borrowed buffers, capacity, fs_poll.
+- [ ] tests/fs-test/fs_test.zig - prove all baseline ops, errors, capacity, cancel, close, raw code.
+- [ ] tests/fs-test/fs_poll_test.zig - prove readiness, update, cancel, close, no inline callback.
+
+## M10: Filesystem Tree, Links, Copy, sendfile, and fs_event
+
+**Test first (red):** `tests/fs-test/fs_tree_test.zig`, `copy_test.zig`, and `fs_event_test.zig` fail
+because extended filesystem operations and event watchers are absent.
+**Failure evidence:** realpath/copy buffers are insufficient, copy progress is hidden, or unsupported
+fs_event silently emulates different semantics.
+**Depends on:** M9 filesystem baseline and M4 concurrency; M2/M3 native event support.
+**Acceptance:** readlink, realpath, copyfile, sendfile, and native fs_event where supported; walk and
+sendfile progress explicit; bounded buffers and capacities; unsupported targets return NotSupported;
+fs_event callbacks delivered on the loop thread in completion phase, never from a worker; close drain
+cancels watchers; no external data or host-specific locale assumptions in tests.
+**Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls;
+FS extended parity via M13/M15.
+
+- [ ] src/fs.zig - readlink, realpath, copyfile, sendfile, fs_event with capability checks.
+- [ ] tests/fs-test/fs_tree_test.zig - prove readlink, realpath, copy progress, capacities, cancel.
+- [ ] tests/fs-test/fs_event_test.zig - prove delivery, rearm, cancel, drain, NotSupported path.
+
+## M11: DNS and OS Random
+
+**Test first (red):** `tests/dns-test/dns_test.zig` and `tests/random-test/random_test.zig` fail
+because resolution requests and entropy requests are absent.
+**Failure evidence:** DNS resolution allocates beyond caller capacity, uses executor inline behavior,
+runs blocking lookup on the loop thread, or keeps OS storage until callback.
+**Depends on:** M4 bounded caller-supplied concurrency and work requests; M1 request lifecycle.
+**Acceptance:** getaddrinfo and getnameinfo over bounded concurrency with caller-provided result
+capacity; temporary OS storage released before callback; insufficient capacity is typed; OS random via
+native entropy sources; callbacks on loop thread once; cancellation and close semantics; tests use
+numeric/loopback lookups and a deterministic resolver seam, no external DNS traffic or locale
+dependence.
+**Gate:** zero Tempus per-request allocation, bounded concurrent DNS slots, no loop blocking, no OS
+allocation retained at callback; DNS/random parity via M13/M15 where applicable.
+
+- [ ] src/dns.zig - getaddrinfo/getnameinfo, bounded slots, capacity checks, early storage release.
+- [ ] src/random.zig - native entropy requests, caller buffers, cancel policy, raw OS errors.
+- [ ] tests/dns-test/dns_test.zig - numeric/loopback seams, capacity, cancel, close, no loop block.
+- [ ] tests/random-test/random_test.zig - entropy fill, boundary/zero lengths, errors, buffer life.
+
+## M12: Process and Signal Watchers
+
+**Test first (red):** `tests/process-test/process_test.zig` and `tests/signal-test/signal_test.zig`
+fail because process lifecycle and signal watchers are absent.
+**Failure evidence:** signal callback executes from signal handler or worker, child exit notification
+is lost, or unsupported platform behavior is silently emulated.
+**Depends on:** M4 concurrency fallback; M5 async/observers; M2/M3 platform event mechanisms.
+**Acceptance:** process spawn, exit notification, and kill; signal watchers via signalfd/kqueue
+filters/Windows console equivalents and bounded caller-supplied concurrency where no native watcher
+exists; callbacks only on loop thread in completion phase; close/stop drains watchers; tests spawn
+only self-owned child processes and signal self-owned watchers; no external or destructive operations;
+NotSupported where absent.
+**Gate:** bounded child/watcher structures, zero per-request Tempus allocation, no callback from
+handler/worker, no loop blocking; process/signal parity via M13/M15 where applicable.
+
+- [ ] src/process.zig - spawn, exit notice, kill, handle adoption, cancel, drain, typed errors.
+- [ ] src/signal.zig - POSIX watchers, console equivalents, fallback, stop/cancel drain, delivery.
+- [ ] tests/process-test/process_test.zig - self-owned spawn, exit, kill, cancel, close, mapping.
+- [ ] tests/signal-test/signal_test.zig - arm/rearm/stop/order/cancel/drain, no external signals.
+
+## M13: SIMD Differential Tests, Layout Proof, and Measured Parity Gates
+
+**Test first (red):** `tests/simd-test/differential_test.zig` fails because scalar oracle and gated
+vector implementations diverge or are missing; `tests/perf-test/perf_gate_test.zig` fails because
+allocation, batch, or queue counters are absent.
+**Failure evidence:** vector path differs from scalar on empty, tail, unaligned, or boundary lengths;
+a differential failure must identify the exact length, alignment, and offset.
+**Depends on:** M6-M12 behavior and M1/M4/M5 layout instrumentation; all correctness suites green.
+**Acceptance:** scalar oracle is the correctness definition; comptime ISA checks select `@Vector`
+paths with portable scalar fallback on x86_64, aarch64, 32-bit arm where supported, and riscv64;
+explicit tails and alignment; never read past caller buffer length; no architecture-specific assembly;
+fixed-seed differential tests cover empty, partial vectors, unaligned boundaries, and tails before any
+benchmark; data-oriented hot/cold layout changes only with measurement; external isolated harnesses
+measure libxev, lalinsky/zio, and tempus under the Global Measurable Performance Parity Gate; no speed
+claim is made before recorded results.
+**Gate:** the global thresholds above plus zero Tempus allocations per accepted request and measured
+layout offsets; any regression rejects the change and keeps the scalar path.
+
+- [ ] src/stream.zig - scalar oracle and gated vector scan, framing, validation, copy with tails.
+- [ ] src/udp.zig - scalar-oracle address/endpoint compare behind comptime ISA checks.
+- [ ] tests/simd-test/differential_test.zig - fixed seeds, boundaries, alignments, no-overread.
+- [ ] tests/perf-test/perf_gate_test.zig - zero per-request alloc, batch/queue/syscall invariants.
+
+## M14: Cross-Platform Matrix, Stress, Packaging, CI, and Release Readiness
+
+**Test first (red):** `tests/stress-test/cancellation_close_stress_test.zig` fails under repeated
+fixed-seed cancellation/close races and `tests/contract-test/platform_parity_test.zig` fails missing
+cross-backend contract parity on available runners.
+**Failure evidence:** double callback, callback after free, termination timeout/gate hang, stale
+generation use, or a target fails to compile before runtime claims.
+**Depends on:** M1-M13; M3 platform backends; M9/M10 filesystem; M12 process/signal.
+**Acceptance:** full `tests/main.zig` suite passes Debug and ReleaseSafe; runtime gates on Linux
+x86_64/aarch64, macOS aarch64, and Windows x86_64 where runners exist; compile matrix covers Linux
+x86_64/aarch64/riscv64, BSD x86_64/aarch64/riscv64, macOS x86_64/aarch64, Windows x86_64/aarch64, and
+32-bit arm where toolchain and libc support are stable; RISC-V compile-first until runners exist;
+stress tests cover cancellation, close ordering, buffer borrowing, exactly-once callbacks, queue
+bounds, timer order, and boundary arithmetic; CI runs format, check, Debug/ReleaseSafe tests, target
+compile matrix, pre-commit, and artifact/package verification using only verified commands; package
+manifest has no third-party dependencies; release process is semantic-versioned with aligned manifest,
+tag, documentation, and changelog; development tooling remains outside the library.
+**Gate:** all suite, cross-target, stress, and M13 parity gates pass; no platform support claim beyond
+actual runtime evidence; no unverified command documented.
+
+- [ ] build.zig - cross-target check/test overrides, runtime gates, package/release build steps.
+- [ ] tests/main.zig - wire all categories, stress, contract, SIMD, platform without filters.
+- [ ] tests/stress-test/cancellation_close_stress_test.zig - seeded cancel/close race invariants.
+- [ ] tests/contract-test/platform_parity_test.zig - cross-backend close/cancel/buffer/error parity.
+
+## M15: Replace libxev in farbenbuilds/uWebZockets
+
+Baseline: local uWebZockets commit `9abc1db545adff494124b9435d9a17204cfe79bd` pins farbenbuilds/libxev
+`a8090ddf385af40c05c1d24c202646eaeed23ec8` in `build.zig.zon`. This milestone is the ultimate gate.
+Work happens in uWebZockets only after tempus milestones pass; do not modify uWebZockets while writing
+this roadmap. Stage slices behind the `src/core/xev.zig` facade so the transport layer stays
+backend-neutral until every consumer is migrated. Rollout: branch from the baseline commit, pass each
+slice through native and cross build/test gates, then remove libxev completely. Rollback: revert the
+migration slices to the baseline commit with the pinned libxev dependency intact; after squash merge,
+revert the merge commit to restore the pin. No remote mutation without explicit user request.
+
+**Test first (red):** updated `uWebZockets/src/core/xev.zig` facade and
+`uWebZockets/tests/core-test/xev_tests.zig` contract tests import a tempus-backed module and fail on
+the unchanged libxev shim; migration tests must fail for missing adapter behavior, not compile setup.
+**Failure evidence:** facade names/types/errors/buffers/run modes missing, callback rearm wrong,
+cancel target or cancel callback double/missing, close before settlement, epoll/kqueue ordering
+mismatch, IOCP cancel record lost, or any libxev import/symbol remaining.
+**Depends on:** M1-M14 passing, especially loop/backend close and cancellation contracts, M4
+caller-supplied std.Io integration, M13 measured parity gates, and M14 cross-platform matrix.
+**Acceptance:** all facade types, error aliases, buffer types, RunMode, CallbackAction rearm/disarm,
+cancel_callback, target/cancel callback ordering, epoll abandonment predicate semantics, kqueue
+submit-before-cancel, IOCP overlapped/cancel behavior, and io_uring-denied fallback behave as the
+contrast tests require; TCP/UDP/File/Timer/Async and ThreadPool Task/Batch consumers compile and run;
+all build targets import tempus, build.zig.zon has no libxev, caches/sources/manifests have zero
+libxev imports or linked symbols; full native and cross compile/test suites, sanitizer checks where
+configured, and external parity measurements pass; no speed claim before measurement.
+**Gate:** Global Measurable Performance Parity Gate on the same uWebZockets workloads against the
+pinned libxev baseline and lalinsky/zio, plus full suite and zero-libxev verification; failure blocks
+merge and triggers rollback.
+
+- [ ] uWebZockets/src/core/xev.zig - expose facade types, buffers, RunMode, errors, cancel_callback.
+- [ ] uWebZockets/src/core/xev.zig - map typed errors/raw code, rearm, target/cancel callback order.
+- [ ] uWebZockets/src/core/xev.zig - backend detect/prefer/submit/cancel, fd and abandon predicates.
+- [ ] uWebZockets/src/core/xev.zig - denied io_uring to epoll, BackendChanged, conditional ring retry.
+- [ ] uWebZockets/src/core/loop.zig - tempus loop, RunMode once/until_done, ThreadPool to Threaded.
+- [ ] uWebZockets/src/core/tcp.zig - TCP ops, buffers, errors, epoll cleanup, submit-before-cancel.
+- [ ] uWebZockets/src/core/udp.zig - UDP state/read/close/cancel, ThreadPoolRequired, flush order.
+- [ ] uWebZockets/src/core/timer.zig - Timer run/repeat/rearm/cancel, close order, callback actions.
+- [ ] uWebZockets/src/core/signal.zig - File poll and Async wait/notify, deferred callbacks, drain.
+- [ ] uWebZockets/src/core/tcp_file.zig - descriptor access and zero-copy window ownership via tempus.
+- [ ] uWebZockets/src/observability/file_watch.zig - Timer/File poll watchers, rearm, stop, cancel.
+- [ ] uWebZockets/src/client/client.zig - client loop/timer lifecycle, run modes, close ordering.
+- [ ] uWebZockets/src/client/connection.zig - connection timer and socket/fd lifecycle semantics.
+- [ ] uWebZockets/src/router/app.zig - service Timer, cluster Async, TCP accept and close paths.
+- [ ] uWebZockets/src/router/cluster_runtime.zig - worker `.until_done` mapped to tempus run cycle.
+- [ ] uWebZockets/src/sql/connection.zig - TCP connect/read/write/close, cancel and submit ordering.
+- [ ] uWebZockets/src/test_support.zig - tempus loop fixture and Task/Batch gates, no second pool.
+- [ ] uWebZockets/tests/core-test/xev_tests.zig - detection, same backend, BackendChanged, fallback.
+- [ ] uWebZockets/tests/core-test/core_tests.zig - RunMode, timer, wake, read/write, cancel, close.
+- [ ] uWebZockets/tests/core-test/iocp_tests.zig - IOCP completion, CancelIoEx, wake, close, errors.
+- [ ] uWebZockets/tests/core-test/signal_tests.zig - File poll and Async signal/wake via facade.
+- [ ] uWebZockets/tests/quic-test/udp_wake_tests.zig - Threaded gates replace Task/Batch, wake order.
+- [ ] uWebZockets/tests/quic-test/udp_close_tests.zig - RawLoop/ThreadPool fixture, cancel/close.
+- [ ] uWebZockets/tests/app-test/router_tests.zig - service timer, accept, cancel, close, once mode.
+- [ ] uWebZockets/tests/app-test/module_service_tests.zig - Async wake, timer, service loop paths.
+- [ ] uWebZockets/tests/transport-test/client_tests.zig - loopback lifecycle, cancel, run modes.
+- [ ] uWebZockets/tests/http-test/http_tests.zig - HTTP loopback suite timers, wake, read/write.
+- [ ] uWebZockets/tests/http-test/file_stream_tests.zig - file streaming cancel/close via facade.
+- [ ] uWebZockets/tests/http-test/static_files_tests.zig - static file ops and capacities via tempus.
+- [ ] uWebZockets/tests/http2-test/http2_server_tests.zig - HTTP/2 loopback suite, close/cancel.
+- [ ] uWebZockets/tests/http2-test/file_stream_http2_tests.zig - HTTP/2 file streaming close drain.
+- [ ] uWebZockets/tests/quic-test/udp_tests.zig - UDP/QUIC loopback, receive/wake, cancellation.
+- [ ] uWebZockets/tests/sql-test/sql_iocp_tests.zig - SQL IOCP/close/request and error paths.
+- [ ] uWebZockets/tests/sql-test/sql_receive_tests.zig - SQL socket receive/cancel/close ordering.
+- [ ] uWebZockets/builds/targets/native.zig - tempus module, xev shim adapter, all target rewiring.
+- [ ] uWebZockets/builds/testing.zig - wire tempus-backed xev into support/test modules, drop libxev.
+- [ ] uWebZockets/builds/sql_bench.zig - wire tempus-backed xev into SQL benchmarks, drop libxev.
+- [ ] uWebZockets/builds/fuzzing.zig - wire tempus-backed xev into fuzz support, drop libxev.
+- [ ] uWebZockets/build.zig - remove libxev dependency, imports, caches, docs; zero leftovers.
+
+## Pull Request and Delivery Process for Each Slice
+
+- Keep one scoped concern per pull request; use conventional commits with lowercase imperative subject.
+- Assign each pull request to yourself or the responsible maintainer; apply accurate type and area labels
+  and omit unrelated labels.
+- Include changed files, tests-first failure evidence, commands actually run, and measured gate results.
+- Prefer squash merge; verify the merge landed on `main`, then delete the merged topic branch locally
+  with `git branch -d <branch>` and on origin with `git push origin --delete <branch>`. Do not delete
+  unmerged branches. Do not commit, push, tag, or open pull requests unless explicitly requested.
