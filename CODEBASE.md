@@ -1,0 +1,427 @@
+# tempus Codebase Map
+
+tempus is a planned asynchronous I/O library for Zig 0.17.1. It combines a
+single loop thread, native readiness backends, and bounded concurrency on a
+caller-supplied `std.Io` executor for blocking operations. This document is the
+architecture baseline for that work.
+
+## Current State
+
+The repository is setup-only apart from documentation, Nix development shells
+pinned to Zig 0.17.1, and `.pre-commit-config.yaml`. There are no Zig source
+files, `build.zig`, `build.zig.zon`, test suite, examples, or CI workflow in this
+tree. The module names, APIs, and runtime flows below are planned and are not
+implemented. No compatibility or platform support claim is made yet.
+
+## Reference Model
+
+tempus implements its own Zig library using only the Zig standard library and
+native OS interfaces. It links no event-loop or third-party library, including
+in tests or examples.
+
+| Reference | Role |
+| --- | --- |
+| [libuv](https://docs.libuv.org/en/v1.x/design.html) | API semantics guide only for lifecycle and loop |
+| [libxev](https://github.com/mitchellh/libxev) | Comptime backend and Zig-native organization reference |
+| [lalinsky/zio](https://github.com/lalinsky/zio) | Completion-oriented design reference |
+
+No source is copied, vendored, or linked. libuv is a semantics guide only, not
+an implementation template; tempus is optimized for Zig rather than C or ABI
+parity. The public surface is leaner than libuv: it is Zig-native, caller-owned,
+and free of C ABI compatibility shims.
+
+## Non-Negotiable Architecture
+
+- The loop is single-threaded. All user callbacks and handle or request state
+  transitions run on the loop thread.
+- Executor tasks on the caller-supplied `std.Io` execute blocking operations and
+  post results. They never invoke callbacks and never own handle state.
+- Every asynchronous operation that completes once uses a caller-owned request.
+  Requests and handles have stable addresses for their entire registered life.
+- Buffers passed to asynchronous operations are borrowed until the completion
+  callback. Cancellation does not shorten buffer lifetime.
+- Close is asynchronous at the handle boundary and ordered after pending
+  operations settle. The close callback releases handle memory to the caller.
+- No callback runs inline from submit, cancel, or close. Completion is always
+  delivered by a later loop turn.
+- Every accepted request callback runs exactly once. Immediate validation
+  failures return before acceptance and schedule no callback.
+- No per-request allocation is a Tempus goal, scoped to Tempus; caller-supplied
+  `std.Io` futures may allocate internally. Internal loop state may use the loop
+  allocator, documented at initialization.
+- Tempus uses only the Zig standard library and native OS interfaces, with no
+  third-party libraries in the library, tests, or examples.
+- No unbounded queues, no busy waiting, and no unbounded polling of one queue at
+  the expense of timers or checks.
+- Platform code is selected at compile time. Core modules do not use runtime
+  vtables or function-pointer dispatch tables.
+- Errors are typed. The raw OS error is retained separately for diagnostics, and
+  cancellation and end-of-stream are distinct outcomes.
+- Data-oriented hot/cold layout: hot per-iteration paths process contiguous
+  arrays of records with explicit alignment and generation counters; cold setup,
+  registration, error mapping, close draining, and diagnostics stay off the
+  poll-to-callback path. Layout changes require measurement.
+- Functional core with explicit effects: loop, handle, and request transitions
+  are pure functions from current state to next state plus an explicit effect
+  list. Loop-side effects run only on the loop thread; executor tasks may post
+  completions and wake the poller across threads.
+- SIMD with scalar fallback: vectorized hotspots use Zig `@Vector` types gated
+  by comptime ISA checks behind a portable scalar oracle. Test-first differential
+  tests compare both paths before any benchmark; no architecture-specific
+  assembly in the baseline.
+
+These performance priorities are detailed in [PERFORMANCE.md](PERFORMANCE.md).
+
+## Loop Model
+
+### Ownership and entry points
+
+A `Loop` is initialized from caller memory with an allocator, a caller-supplied
+`std.Io` executor (prefer `std.Io.Threaded`), and a platform backend selected at
+comptime. The loop owns its platform registration, timer storage, completion
+queue, and internal locks. It does not own the executor and does not create a
+second thread pool. Handles and requests remain caller-owned.
+
+The thread that calls `run` or `run_now` is the loop thread. The loop is not
+bound to an internal dedicated thread. `run` blocks in the poller when work is
+pending, `run_now` performs one nonblocking iteration, and `stop` ends the
+current run cycle without discarding handles or requests.
+
+Only documented thread-safe operations may be called from other threads:
+cross-thread wake or async send and request cancellation. All other loop,
+handle, and request access is loop-thread-only.
+
+### Iteration phases
+
+One loop iteration is ordered to match libuv's observable category model:
+
+1. Update the cached monotonic time used by timers and time queries.
+2. Fire due timers in deadline order. Repeating timers are rearmed for a new
+   deadline.
+3. Run idle handles.
+4. Run prepare handles.
+5. Poll the platform backend with a timeout derived from the next timer
+   deadline and pending state. `run_now` uses a zero timeout.
+6. Drain a bounded batch of executor completions and posted callbacks in FIFO
+   order.
+7. Run check handles.
+8. Run close callbacks for handles whose pending work has settled.
+
+Completions posted by executor tasks wake the poller, so a ready completion
+does not wait for a timer or an unrelated descriptor. The completion queue is
+spliced to a local list under its lock; callbacks execute with the lock released.
+Completions posted during callbacks remain queued for the next batch.
+
+Each category runs with a bounded budget per iteration so a busy callback stream
+cannot starve timers, check handles, or polling. The loop remains alive while at
+least one referenced active handle or accepted request is pending. Closing
+handles stay alive until their close callback runs. Unreferenced handles do not
+keep the loop alive.
+
+### Executor and completion handoff
+
+Tempus uses a caller-supplied `std.Io` executor, typically `std.Io.Threaded`,
+and does not create a second thread pool. The caller owns the executor and keeps
+it alive until the loop has no outstanding work. There is no environment-variable
+control and no process-global pool owned by Tempus.
+
+`std.Io.async` may execute immediately on the caller under saturation, including
+on the loop thread, so Tempus never relies on it to offload blocking loop work.
+Operations that require concurrency use `std.Io.concurrent`. The limit is not a
+parameter of `std.Io.concurrent`: `concurrent_limit` belongs to
+`std.Io.Threaded.InitOptions`. When the caller supplies another executor,
+Tempus enforces its own admission bound before submission. When the bound is
+reached, submission returns `error.ConcurrencyUnavailable` before acceptance as
+backpressure: no callback runs and the loop does not block; the caller may retry
+after a slot completes.
+
+```text
+loop thread: submit request -> bounded work on caller-supplied std.Io
+executor:    run blocking call -> store result -> post completion -> wake loop
+loop thread: poll returns -> splice completion batch -> invoke callbacks
+```
+
+The request carries its completion link; posting a finished request needs no
+Tempus per-request allocation. The supplied executor and `std.Io` futures may
+allocate internally; no per-request allocation is a Tempus goal, not a claim
+about executor internals.
+
+Executor tasks never hold an internal Tempus lock while executing the blocking
+call. The loop never holds the completion lock while invoking user code. A
+callback may submit new requests, cancel other requests, or close handles
+without deadlock.
+
+The executor is used for operations without a safe readiness path on the target:
+filesystem requests, DNS lookup, and generic user work. Stream readiness and
+descriptor notification stay on the poll backend.
+
+### Timers and notifications
+
+Timers live in one loop-owned min-heap keyed by monotonic deadline. A timer
+handle stores its heap index so arming, rearming, and disarming are logarithmic
+without per-timer allocation. The poll timeout is derived from the earliest
+deadline; timers do not consume descriptors.
+
+Signals and process notifications are delivered through pollable OS mechanisms
+where the platform provides them and through bounded concurrency on the supplied
+`std.Io` executor where it does not. A watcher reports events to its handle
+callback on the loop thread, in the completion phase, never directly from a
+signal handler or executor task.
+
+## Ownership and Lifetime
+
+| Object | Owner | Lifetime rule |
+| --- | --- | --- |
+| Loop | Caller | Deinitialize after handles close and requests complete; leaves supplied executor alone |
+| std.Io executor | Caller | Outlives the loop while work is outstanding; Tempus neither owns nor deinitializes it |
+| Handle | Caller | Stable address from init until its close callback returns; do not reuse memory earlier |
+| Request | Caller | Stable address from submission until its callback returns; one active submission per request |
+| Read or write buffer | Caller | Borrowed until callback, including after cancellation; do not mutate or free earlier |
+| Paths, addresses, result storage | Caller | Borrowed until callback; enough storage is validated before submission |
+| Descriptor | Handle after adoption | Closed once pending work settles; duplicate first to keep a reference |
+
+A handle that is closing rejects new operations with a closing error. Pending
+requests either complete normally, complete with `Canceled` when the backend can
+withdraw them, or drain to a safe stopping point. Descriptor close happens only
+after the platform no longer references it. The close callback then runs on the
+loop thread, and only after it returns may the caller release handle memory.
+
+Requests use an explicit state progression:
+
+```text
+idle -> submitted -> queued | active -> completing -> callback -> idle
+```
+
+`submitted` validates arguments and captures ownership. `queued` covers work in
+bounded concurrency or waiting for ordered execution such as a stream write
+queue. `active` means the backend or an executor task owns the operation.
+`completing` means the result is posted and waiting for the loop thread.
+`callback` is the only transition that may run user code. A request is reusable
+only after its callback returns.
+
+## Cancellation
+
+Cancellation is explicit and best-effort, matching platform reality without
+hiding it:
+
+- If the request is still queued and removable, cancel returns success. The
+  request is moved to completion with `Canceled`, and its callback still runs on
+  the loop thread.
+- If an active readiness or overlapped operation can be withdrawn safely, the
+  backend requests withdrawal and waits for its completion record. The callback
+  reports `Canceled` only after the backend or executor task can no longer touch
+  the request or its buffers.
+- If blocking work is already executing and cannot be interrupted safely, cancel
+  returns `Busy`. The operation completes normally with its real result.
+- Cancel after completion has begun returns `Busy` or an already-completed
+  outcome. No path schedules a second callback.
+- Cancellation is allowed from any thread and is synchronized through request
+  state and the loop completion path. Callback execution remains loop-thread
+  only.
+
+Cancellation never frees a request or buffer and never invokes a callback
+inline. Callers must keep borrowed memory valid until the callback even when a
+cancel call succeeds.
+
+## Errors, Results, and Buffers
+
+Public APIs return explicit Zig error sets. A completed request carries a result
+value or an error; success carries progress such as bytes transferred. End of
+stream and cancellation are distinct from I/O failures. The raw OS error code is
+preserved in the result so callers can diagnose platform-specific causes without
+the library formatting messages or allocating strings.
+
+Synchronous validation failures (invalid arguments, closing handle, full
+bounded queue) return immediately and do not invoke a callback. Once a request
+is accepted, exactly one callback is guaranteed unless the loop is abandoned
+with live work, which is a programming error.
+
+Operations copy only where the contract requires it. Read and write paths use
+caller buffers directly. OS APIs that allocate internally, such as address
+resolution, release their temporary storage before the callback and copy results
+into caller-provided capacity; insufficient capacity is a typed error, not a
+silent truncation.
+
+Stream write queues and accept queues are bounded by caller-configured capacity.
+A full queue returns `QueueFull` and never drops queued data. Reads keep at most
+one active read per stream unless a documented API states otherwise.
+
+## Planned Source Layout
+
+No files below exist yet. They define ownership and dependency direction for the
+implementation.
+
+| Planned path | Responsibility |
+| --- | --- |
+| `build.zig`, `build.zig.zon` | Zig 0.17.1 module, library, checks, and tests; no third-party dependencies |
+| `src/root.zig` | Public module entry point and re-exports |
+| `src/loop.zig` | Loop lifecycle, iteration phases, time cache, alive rules, handle registry |
+| `src/handle.zig` | Handle base state, ref and unref, active state, async close ordering |
+| `src/request.zig` | Request state machine, embedded queue and completion links, cancellation state |
+| `src/error.zig` | Public error set, raw OS error storage, platform error mapping |
+| `src/completion.zig` | Completion and posted-callback queue, bounded batch splice |
+| `src/executor.zig` | Caller-supplied `std.Io` integration, bounded concurrency, backpressure, completion posting |
+| `src/timer.zig` | Monotonic timer heap, one-shot and repeat scheduling |
+| `src/observers.zig` | Idle, prepare, check, and poll handles |
+| `src/async.zig` | Async handle, thread-safe send coalescing, wake integration |
+| `src/stream.zig` | Generic stream state, read and write request ordering, shutdown and close drain |
+| `src/tcp.zig`, `src/udp.zig` | TCP listeners and connections; UDP bind, send, receive, and address handling |
+| `src/pipe.zig`, `src/tty.zig` | Unix sockets and anonymous pipes; terminal and console streams |
+| `src/fs.zig` | Filesystem requests, fs_poll, and native fs_event where supported |
+| `src/dns.zig` | getaddrinfo and getnameinfo requests over caller-supplied `std.Io` concurrency |
+| `src/random.zig` | OS random request using platform entropy sources |
+| `src/work.zig` | Generic user work request with loop-thread completion |
+| `src/process.zig`, `src/signal.zig` | Child process lifecycle and signal watchers |
+| `src/platform/posix.zig` | Shared POSIX descriptors, sockets, paths, errors, and clock helpers |
+| `src/platform/linux.zig` | epoll, eventfd, signalfd or pidfd integration |
+| `src/platform/kqueue.zig` | kqueue filters, EVFILT_USER wake, BSD and macOS integration |
+| `src/platform/windows.zig` | IOCP, overlapped operations, Win32 handle and socket handling |
+| `tests/main.zig`, `tests/support.zig` | Test aggregator and shared deterministic fixtures |
+| `tests/<area>-test/` | Unit, contract, cancellation, and loopback integration coverage |
+
+Platform modules are imported only by the shared layer through comptime
+selection. Core modules do not branch on individual operating systems unless
+mapping a documented platform difference.
+
+## Planned API Coverage
+
+| Category | Planned operations |
+| --- | --- |
+| Loop and wake | init, close, run, run_now, stop, update_time, now, alive, handle walk, ref, unref, async send |
+| Timers and loop observers | timer start and stop, idle, prepare, check, poll |
+| Streams | TCP listen/accept/connect/read/write/shutdown; UDP bind/send/receive; pipe and TTY; bounded queues |
+| Filesystem I/O | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
+| Filesystem tree and links | readlink, realpath, copyfile, sendfile; fs_poll and fs_event |
+| Name resolution and entropy | getaddrinfo, getnameinfo, OS random |
+| Process and signals | spawn, exit notification, kill; signal watchers on POSIX and Windows console equivalents |
+| Work requests | generic blocking work request over supplied `std.Io`; bounded, cancellable, completed |
+| Lifecycle | request cancel, handle close callback, per-operation result with raw OS code |
+
+Intentional non-goals for the baseline:
+
+- no libuv C ABI, `uv_*` names, C callbacks, or ABI revisioning,
+- no thread, mutex, condition, barrier, or semaphore wrappers; use Zig std,
+- no buffer, queue, or allocator utility library,
+- no environment-variable configuration, no process-global pool, and no
+  Tempus-owned second thread pool,
+- no TLS, HTTP, or protocol implementations above raw streams,
+- no fork helper or dynamic library loading,
+- no io_uring dependency in the initial Linux backend.
+
+Platform features that do not exist on a target return `NotSupported` rather
+than silently emulating different semantics. fs_event, TTY details, process
+signals, copyfile, and sendfile are planned extended coverage after the core
+loop, streams, caller-supplied `std.Io` integration, and filesystem baseline.
+
+## Platform Backends
+
+All backends implement one internal contract: register and update interest,
+arm the wake source, poll with a timeout, translate ready events into request
+or handle notifications, and cancel without touching freed memory. The contract
+is satisfied by compile-time dispatch to a platform module.
+
+### Linux
+
+epoll supplies readiness for sockets, pipes, and pollable descriptors. eventfd
+provides the wake source. Nonblocking syscalls execute ready operations directly.
+Timers use the portable heap and poll timeout. Signals use signalfd and child
+exit uses pidfd where available, with a documented fallback where the kernel API
+is absent. Unsupported kernel features return `NotSupported` or use bounded
+concurrency on the supplied `std.Io` executor without changing the API contract.
+
+### BSD and macOS
+
+kqueue supplies readiness, wake, signal, and process event filters. EVFILT_USER
+provides a persistent wake path without an extra pipe. kqueue is reached through
+the system libc bindings available in Zig's standard library. Platform
+differences such as descriptor limits, socket option behavior, and process
+notification semantics are isolated in this backend.
+
+### Windows
+
+IOCP is the completion core. Overlapped socket, pipe, and optional file
+operations bind to the loop's completion port. PostQueuedCompletionStatus
+provides the wake path. Cancellation uses CancelIoEx and waits for the matching
+completion record before invoking the callback. Win32 handles and Winsock
+sockets are distinct types and are wrapped explicitly; neither relies on POSIX
+cast assumptions. Filesystem baseline operations may run through caller-supplied
+`std.Io` concurrent work for one portable path before specialized overlapped
+paths are added.
+
+## Target Matrix and Architecture Goals
+
+The planned support matrix covers:
+
+- Operating systems: Linux, FreeBSD, NetBSD, OpenBSD, macOS, Windows.
+- Architectures: x86_64, aarch64, 32-bit arm as a compile target, and riscv64.
+- Runtime gates first: Linux x86_64 and Linux aarch64, then macOS aarch64 and
+  Windows x86_64.
+- Compile matrix: Linux x86_64/aarch64/riscv64, BSD x86_64/aarch64/riscv64,
+  macOS x86_64/aarch64, Windows x86_64/aarch64, and 32-bit arm where the Zig
+  target and libc support are stable.
+- RISC-V is compile-first and gains runtime gates when CI runners are available.
+
+No CI, build targets, or test results exist in this tree, so none of these
+targets is claimed as working. Architecture-specific assembly is out of scope
+for the baseline: portable atomics, explicit integer widths, alignment checks,
+and compile-time layout assertions cover the target set. Public header-like
+types avoid assumptions about word size or endianness.
+
+## Compatibility Notes
+
+| libuv behavior | tempus plan |
+| --- | --- |
+| C API, `uv_` prefixes, callback structs | Zig `snake_case` functions, `PascalCase` types; no C ABI |
+| Process-global thread pool | Caller-supplied `std.Io`; explicit bound, backpressure, no second pool |
+| Caller-provided requests | Caller-owned; no Tempus per-request allocation; `std.Io` futures may allocate |
+| Error code return plus `uv_strerror` | Zig error set with preserved raw OS code; callers format diagnostics |
+| `uv_cancel` varies by request state | Explicit success, `Busy`, or already-completed result; callback once |
+| Unbounded write queues on streams | Caller-configured bounded queue; `QueueFull` without data loss |
+| Handles and descriptors managed by callbacks | Caller-owned handles and buffers; explicit adoption and close |
+| Platform features vary directly by OS | Same contract; unavailable platform features return `NotSupported` |
+
+## Verification Plan
+
+When implementation lands, every implementation, feature, or bug fix starts with
+a deterministic failing test for the intended reason, then a minimal change, then
+a refactor and rerun; see [TESTING.md](TESTING.md). Verification is split into
+layers:
+
+- Core logic tests use a deterministic clock seam and a fake backend to prove
+  phase ordering, timer deadlines, alive rules, and drain budgets without
+  wall-clock dependence.
+- Executor and completion tests exercise caller-supplied `std.Io`, bounded
+  concurrency, `ConcurrencyUnavailable` backpressure, cross-thread posting,
+  cancellation races, close draining, and exactly-once callback delivery under
+  Debug and ReleaseSafe.
+- Backend tests use loops, pipes, and ephemeral loopback sockets only. They send
+  no external network traffic and do not depend on host locale.
+- Contract tests compare handle close, request cancellation, buffer borrowing,
+  and error mapping across Linux, BSD, macOS, and Windows backends where runners
+  exist.
+- Cross-target compile checks cover the target matrix before runtime claims are
+  made for a platform.
+- Tests live under `tests/<area>-test/`, are aggregated by `tests/main.zig`, and
+  share fixtures through `tests/support.zig`. Library sources contain no test
+  blocks.
+
+Required commands will be recorded in [CONTRIBUTING.md](CONTRIBUTING.md) only
+after the build graph exists and the commands have been verified.
+
+## Planned Implementation Order
+
+Nothing below is implemented today. Each step follows the test-first red-green
+loop in [TESTING.md](TESTING.md): specify a deterministic failing test for the
+intended reason, make the minimal change, then refactor and rerun.
+
+1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
+   completion queue.
+2. Linux epoll and wake backend, then kqueue and IOCP backends behind the same
+   internal contract.
+3. Caller-supplied `std.Io` integration, bounded concurrency and
+   `ConcurrencyUnavailable` backpressure, generic work requests, cancellation,
+   and loop-thread completion handoff.
+4. Streams, filesystem and DNS requests, async and observers, then process,
+   signal, fs_event, and platform-specific extended operations.
+5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
+   close ordering, and documentation updates tied to verified behavior.

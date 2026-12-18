@@ -1,0 +1,86 @@
+# Security Policy
+
+## Reporting a Vulnerability
+
+GitHub private vulnerability reporting is disabled for this repository. Do not
+open a public issue containing vulnerability details, exploit steps, crash
+dumps, buffers, paths, credentials, or reproduction data.
+
+Contact the maintainer, [@farbenbuilds](https://github.com/farbenbuilds),
+through GitHub first to establish a private channel. If a public issue is the
+only available contact path, state only that you need a private security contact
+and wait for a reply. Do not send vulnerability details in the initial public
+message.
+
+Once a private channel is established, include:
+
+- a description of the issue and its potential impact,
+- the affected commit or release, if any,
+- platform, architecture, and backend (Linux epoll, kqueue, or Windows IOCP),
+- reproduction steps or a minimal program,
+- actual or potential impact,
+- any suggested mitigation.
+
+## Current State
+
+The repository is setup-only and contains documentation, the license, and Nix
+development shells only. There are no Zig source files, build graph, tests,
+implementation, package, or release to audit or fix. This policy applies to the
+library and tooling as they are added.
+
+## Scope
+
+Security-relevant areas when implementation lands include:
+
+- Memory safety and data races: handle and request lifetimes, caller-owned
+  storage, borrowed buffers, completion queue handoff, atomics and memory
+  ordering, and caller-supplied `std.Io` executor lifetime and task shutdown.
+- Ownership and lifecycle: use-after-free across cancel or close, double
+  completion, callbacks after handle memory release, and descriptor or socket
+  double close.
+- Cancellation: queued removal races, in-flight cancellation on POSIX and
+  Windows, waiting for backend records before callbacks, and buffer lifetime
+  through cancellation.
+- Loop and queue bounds: integer overflow in lengths and timeouts, unbounded
+  queues, starved timers or checks, panic from untrusted input, and busy waiting.
+- Platform boundaries: epoll, kqueue, and IOCP error mapping, Win32 handle and
+  Winsock socket ownership, descriptor inheritance, signal and process event
+  handling, and path or address conversion.
+- Filesystem, DNS, random, and work requests: path handling, address result
+  capacity, temporary OS allocation release, and entropy source correctness.
+- Concurrency policy: callbacks executing off the loop thread or while internal
+  locks are held; misuse of `std.Io.async` to offload blocking loop work;
+  unbounded `std.Io.concurrent` submissions or missing
+  `error.ConcurrencyUnavailable` backpressure.
+
+## Supported Versions
+
+No release exists yet. Once tagged releases exist, security fixes target the
+latest tagged release. `main` and pre-release branches are development branches
+and receive fixes at the maintainer's discretion.
+
+## Disclosure Policy
+
+The maintainer will acknowledge a report through the agreed private channel,
+confirm the affected range, prepare a fix, and coordinate disclosure. Please
+allow reasonable time for a fix before public disclosure. Credit is given to
+reporters who request it.
+
+## Security Expectations for Contributors
+
+- Treat caller lengths, paths, addresses, and all OS results as untrusted input.
+- Keep callbacks on the loop thread and never hold internal locks during user
+  code.
+- Prefer caller-supplied `std.Io` and `std.Io.Threaded`; never rely on
+  `std.Io.async` to offload blocking loop work. Bound `concurrent_limit` and
+  treat `error.ConcurrencyUnavailable` as backpressure.
+- Guarantee exactly-once completion for accepted requests and wait for executor
+  task or backend quiescence before cancel or close callbacks.
+- Do not log buffer contents, addresses, secrets, or payload bytes.
+- Keep queues and drain budgets bounded and use checked arithmetic at OS
+  boundaries.
+- Do not disable runtime safety or weaken assertions and bounds.
+- For every security fix, specify first a deterministic failing test for the
+  intended reason, then make the minimal change, then refactor and rerun; see
+  [TESTING.md](TESTING.md).
+- Do not publish vulnerability details before coordinated disclosure.

@@ -1,0 +1,243 @@
+# tempus - Contributing Guide
+
+Start with [README.md](README.md) for the design summary and status. This guide
+records setup that is accurate for the current tree, the checks that work today,
+and the rules that will apply when implementation lands. For architecture see
+[CODEBASE.md](CODEBASE.md); for performance see
+[PERFORMANCE.md](PERFORMANCE.md); for style see
+[CODING_CONVENTION.md](CODING_CONVENTION.md); for testing see
+[TESTING.md](TESTING.md); for the forthcoming roadmap see [TODO.md](TODO.md).
+
+## Repository Scope
+
+The current repository is setup-only. It contains the license, architecture and
+policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
+repository attributes and ignores, `.pre-commit-config.yaml`, and
+`.github/FUNDING.yml`. It contains no Zig source files, build graph, tests,
+examples, or CI workflows.
+
+The planned repository will contain `build.zig`, `build.zig.zon`, `src/`,
+`tests/`, and platform modules. Exact commands will be added here only after
+those files exist and their commands have been verified.
+
+## Local Setup
+
+Zig 0.17.1 is required. The Nix flake provides reproducible default and, on
+Linux, musl shells containing Zig 0.17.1, zls, pre-commit, and ripgrep. Nix with
+flakes is required for the Nix path; direnv is optional but recommended. `.envrc`
+selects `.#musl` on musl Linux and `.#default` elsewhere.
+
+```sh
+git clone https://github.com/farbenbuilds/tempus.git
+cd tempus
+nix develop          # default shell on any supported host
+nix develop .#musl   # Linux musl shell
+direnv allow         # optional: selects .#musl on musl Linux, .#default elsewhere
+zig version          # must print 0.17.1
+```
+
+Choose one shell command, then verify `zig version`. Install the git hooks with
+`direnv exec . pre-commit install`; see
+[Pre-commit Hooks](#pre-commit-hooks).
+
+If not using Nix, install Zig 0.17.1 from the official Zig distribution or your
+package manager. Do not install a different Zig version for repository work.
+
+There are no project build or test commands in this setup-only tree. Do not
+document or rely on `zig build`, `zig build test`, or similar commands until the
+build graph exists. When scaffolding is added, update this guide in the same
+change with only commands that were actually run.
+
+## Current Checks
+
+Documentation-only changes can be checked with the tools present in a normal
+checkout:
+
+```sh
+git diff --check
+pre-commit run --all-files
+git status --short
+```
+
+Also review the change for:
+
+- relative documentation links that resolve inside the repository,
+- Tempus-authored files kept at 500 lines or fewer and lines kept within 120
+  columns, with no emojis in source, docs, branches, commits, or reviews,
+- faithfully imported tachyon content under `.agents/skills/` kept unchanged,
+- no claims of implemented behavior, platform support, CI, or commands that do
+  not exist in the tree,
+- no fabricated setup steps or hooks not present in `.pre-commit-config.yaml`.
+
+## Planned Build and Check Interface
+
+The following commands are planned for when `build.zig` lands. They are not
+available today. This section fixes the expected gate shape so scaffolding and
+CI use the same names.
+
+```sh
+zig build          # module and static library build
+zig build test     # Debug and ReleaseSafe suites over tests/main.zig
+zig build check    # type-check library and tests
+zig fmt --check .  # formatting gate
+zig fmt .          # apply formatting
+```
+
+Planned build rules:
+
+- `build.zig` builds the `tempus` module and library with Zig 0.17.1.
+- `tests/main.zig` aggregates category tests under `tests/<area>-test/`.
+- Library sources contain no test blocks; tests and fixtures live under
+  `tests/`.
+- Every implementation, feature, or bug fix specifies a deterministic failing
+  test for the intended reason before the minimal implementation; see
+  [TESTING.md](TESTING.md).
+- Sources, tests, and examples use only Zig 0.17.1 standard library and native
+  OS interfaces, with no third-party dependencies.
+- `build.zig.zon` has no third-party Zig dependencies; do not add `zon2nix` or
+  other dependency-lock tooling for them.
+- Cross-target compile checks use the same `check` step with target overrides
+  once the build supports them.
+- No project uses a different Zig version globally for repository work.
+
+## Pre-commit Hooks
+
+The repository uses `.pre-commit-config.yaml`, which sets
+`minimum_pre_commit_version: "4.7.0"`. Install the hooks into the local clone
+and run them:
+
+```sh
+direnv exec . pre-commit install   # install hooks from .pre-commit-config.yaml
+pre-commit run --all-files         # run every hook on the tree
+```
+
+The configured local hooks are:
+
+- `staged-whitespace`: `git diff --cached --check`, always run.
+- `max-file-lines`: rejects any Tempus-authored text file over 500 lines. Its
+  exclude list names only the three faithfully imported upstream skill files:
+  `.agents/skills/graphify/SKILL.md`,
+  `.agents/skills/pragmatic-functional-programming/SKILL.md`, and
+  `.agents/skills/zig-0-17/SKILL.md`, which exceed the limit and stay
+  unchanged.
+- `zig-fmt`: `nix develop -c zig fmt --check` on `.zig` files.
+- `nix-flake-check`: `nix flake check --no-build` when `flake.nix` or
+  `flake.lock` changes.
+
+The `zig-fmt` hook invokes `nix develop`, so Nix is required for it. Installed
+hooks run automatically on commit; `pre-commit run --all-files` checks the whole
+tree.
+
+## Branch and Commit Convention
+
+Use conventional commits:
+
+```text
+<type>(<scope>): <imperative subject>
+```
+
+Types: `feat`, `fix`, `perf`, `build`, `ci`, `docs`, `style`, `refactor`, `test`.
+Use an imperative, lowercase subject with no trailing period. Keep one scoped
+concern per pull request. Example: `docs(repo): define loop and ownership model`.
+
+## Pull Request Checklist
+
+For the current documentation tree:
+
+- [ ] `git diff --check`
+- [ ] `pre-commit run --all-files` passes
+- [ ] relative links resolve and code fences are balanced
+- [ ] documentation describes only behavior and commands present today, or
+      clearly labels planned behavior as planned
+- [ ] Tempus-authored line and file limits satisfied (500 lines, 120 columns),
+      imported tachyon skills unchanged, no emoji
+- [ ] no unrelated files changed and no generated output or secrets added
+
+After the build graph lands, code and documentation pull requests must also:
+
+- [ ] satisfy `zig fmt --check .`
+- [ ] pass `zig build check` and `zig build test` (Debug and ReleaseSafe)
+- [ ] pass `pre-commit run --all-files`
+- [ ] include deterministic failing tests specified first for the intended
+      reason, including failure and cancellation paths where applicable
+- [ ] update user-visible documentation for API or contract changes
+- [ ] record verification commands and results in the pull request
+
+Describe what changed, why, the change type, linked issues, and verification
+evidence. Screenshots are only for visual documentation or branding changes.
+
+## Pull Request Process
+
+- Assign the pull request to yourself, or to the responsible maintainer when a
+  role hands off work.
+- Apply the correct labels for the change type and affected area; leave
+  unrelated labels off.
+- Prefer squash merge so `main` keeps one conventional commit per change.
+- Squash merge creates a new commit and does not preserve branch ancestry, so
+  `git branch -d` or `--merged` cannot prove the topic branch landed. Before
+  deleting anything, compare the pull request head SHA to the local branch tip
+  (`git rev-parse <branch>`) and the remote tip
+  (`git ls-remote origin refs/heads/<branch>`). Then independently verify the
+  GitHub squash merge commit SHA (not the original head) is on `main` (for
+  example with `git merge-base --is-ancestor <merge-sha> main`). Delete only the
+  merged topic branch locally with `git branch -d <branch>` and on origin with
+  `git push origin --delete <branch>`. Do not delete an unmerged branch.
+
+## Testing Rules
+
+See [TESTING.md](TESTING.md) for the full test contract and deterministic
+scenarios. These rules apply once tests and implementation are added:
+
+- For every implementation, feature, or bug fix, specify first a deterministic
+  failing test for the intended reason, then make the minimal change, then
+  refactor and rerun.
+- Put tests under `tests/<area>-test/`, named `<Area>: <behavior>`.
+- Share fixtures and deterministic test doubles through `tests/support.zig`.
+- Do not depend on wall-clock timing, external network access, or host locale.
+  Use an injected clock seam for timers and ephemeral loopback sockets for
+  stream tests.
+- Prefer caller-supplied `std.Io` and `std.Io.Threaded`; do not create a second
+  pool. Never rely on `std.Io.async` to offload blocking loop work.
+- For required concurrency, set `concurrent_limit` on
+  `std.Io.Threaded.InitOptions`, or enforce Tempus's own admission bound for
+  another caller-supplied executor, and handle `error.ConcurrencyUnavailable`
+  as backpressure before acceptance.
+- Preserve loop-thread completion and cancellation/lifetime semantics: a handle
+  stays valid until its terminal state is observed.
+- Exercise success, typed error, cancellation, close-drain, and callback
+  exactly-once paths for changed code.
+- Run both Debug and ReleaseSafe suites before review.
+- Never weaken an assertion, bound, or test to make a change pass.
+
+## Dependency Policy
+
+- tempus is pure Zig 0.17.1 using only the Zig standard library and native OS
+  interfaces. Absolutely no third-party libraries are allowed, including in
+  tests and examples. There are no third-party Zig dependencies, so do not add
+  `zon2nix` or dependency-lock tooling for them.
+- [libuv](https://docs.libuv.org/en/v1.x/design.html),
+  [libxev](https://github.com/mitchellh/libxev), and
+  [lalinsky/zio](https://github.com/lalinsky/zio) are design references only.
+  Do not vendor, link, or copy their source.
+- Development tools stay separate from the library.
+- Do not add C sources, C headers, or a C ABI in the baseline.
+- Do not duplicate Zig std threading, synchronization, buffer, queue, or
+  allocator utilities inside tempus.
+- If the standard library and native OS interfaces appear insufficient, report
+  the gap instead of adding a dependency.
+- Never edit a package cache or toolchain directory directly.
+
+## Release Process
+
+No release process exists yet and no package is published from this tree. Do not
+create tags or releases as part of a documentation change.
+
+When releases begin, they use semantic versioning. A release change must align
+the package manifest version, release tag, documentation, and changelog entry,
+and must pass the verified build and test gates before publication. Update this
+section with the exact process when release tooling exists.
+
+## License
+
+tempus is MIT licensed. Contributions are accepted under the same license. See
+[LICENSE](LICENSE).

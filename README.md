@@ -1,2 +1,210 @@
 # tempus
-A fast, light-weight, cross-platform asynchronous I/O written in Zig
+
+tempus is a fast, light-weight, cross-platform asynchronous I/O library for Zig
+0.17.1. The architecture is built around one loop thread, a caller-supplied
+`std.Io` executor (typically `std.Io.Threaded`) with explicit bounded
+concurrency for operations the operating system cannot complete
+asynchronously, explicit ownership, typed errors, and best-effort cancellation.
+
+libuv's [handle and request lifecycle](https://docs.libuv.org/en/v1.x/design.html)
+is the primary API semantics guide only; tempus is optimized for Zig, not C or
+ABI parity. [libxev](https://github.com/mitchellh/libxev) and
+[lalinsky/zio](https://github.com/lalinsky/zio) are secondary Zig-native
+references for backend organization and completion-oriented design.
+
+## Status
+
+This repository is setup-only: it contains the architecture and policy
+documents, the MIT license, Nix development shells pinned to Zig 0.17.1, and a
+`.pre-commit-config.yaml`. It does not contain:
+
+- `build.zig` or `build.zig.zon`,
+- any Zig source files, tests, examples, or CI workflows,
+- a released API or platform support claim.
+
+Everything described below is planned behavior. Nothing in this document is
+available to import or run yet. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
+commands that are valid in the current tree.
+
+## Design Goals
+
+- Minimal: one loop model, one request lifecycle, and one completion path.
+  Every asynchronous one-shot operation uses caller-owned request storage.
+- Fast: callbacks and state transitions stay on the loop thread; readiness
+  operations use the native poll backend directly; blocking gaps use bounded
+  concurrency on the caller-supplied `std.Io` executor and post completions to
+  the loop. No per-request allocation is a Tempus goal; std.Io futures may
+  allocate internally.
+- Portable: Linux, BSD, macOS, and Windows share one contract while using
+  epoll, kqueue, and IOCP respectively.
+- Safe by construction: ownership, close ordering, cancellation, and buffer
+  lifetimes are part of the API contract rather than caller folklore.
+- Bounded: queues, drain budgets, and peer- or caller-controlled lengths have
+  explicit limits. No unbounded buffering and no busy waiting.
+
+## Performance Priorities
+
+These are central design priorities, detailed in
+[PERFORMANCE.md](PERFORMANCE.md):
+
+- Data-oriented hot/cold layout: hot per-iteration paths process contiguous
+  arrays of records with explicit alignment and generation counters; cold setup,
+  registration, error mapping, close draining, and diagnostics stay off the
+  poll-to-callback path. Layout changes require measurement.
+- Functional core with explicit effects: loop, handle, and request transitions
+  are pure functions from current state to next state plus an explicit effect
+  list. Loop-side effects run only on the loop thread; executor tasks may post
+  completions and wake the poller across threads.
+- SIMD with scalar fallback: vectorized hotspots use Zig `@Vector` types gated
+  by comptime ISA checks behind a portable scalar oracle. Test-first differential
+  tests compare both paths before any benchmark; no architecture-specific
+  assembly in the baseline.
+
+## Planned API Surface
+
+tempus targets broad, lean libuv coverage: the common asynchronous I/O
+categories are present, while C compatibility helpers and redundant utilities
+are omitted.
+
+| Area | Planned surface |
+| --- | --- |
+| Loop | init and close, run, run_now, stop, cached monotonic time, loop alive state, handle walk, ref and unref |
+| Handles | timer, idle, prepare, check, poll, async, signal, process, fs_event, fs_poll |
+| Streams | TCP, UDP, pipe (Unix and anonymous), TTY; listen, accept, connect, read, write, shutdown |
+| Filesystem | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
+| Paths and copy | readlink, realpath, copyfile, sendfile, fs_poll, fs_event |
+| DNS and work | getaddrinfo, getnameinfo, random, generic work requests |
+| Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
+
+Lean means no C ABI, no C callbacks, no libuv thread or synchronization
+wrappers, no buffer or queue containers, and no allocator helpers. Those
+utility layers belong to Zig's standard library. tempus uses only Zig 0.17.1's
+standard library and native OS interfaces; no third-party library is allowed,
+including in tests or examples, and no `zon2nix` or dependency lock tooling is
+needed because there are no third-party Zig dependencies. Configuration is
+explicit at loop and handle initialization; the library does not read
+environment variables.
+
+## Execution Model
+
+The loop thread is the thread that calls `run` or `run_now`. It owns polling,
+timer ordering, handle state, and all user callbacks. All callbacks run on that
+thread, including completions produced by the supplied executor.
+
+Readiness operations register only while a request is pending. Ready stream
+operations perform nonblocking syscalls directly. Blocking gaps such as
+filesystem calls, DNS lookup, and user work use bounded concurrency on the
+caller-supplied `std.Io` executor (prefer `std.Io.Threaded`); Tempus does not
+create a second pool. `std.Io.async` may execute immediately on the caller under
+saturation, so it is never used to offload blocking loop work. Operations that
+require concurrency use `std.Io.concurrent`; the limit is not a parameter of
+`std.Io.concurrent` but a `concurrent_limit` field in
+`std.Io.Threaded.InitOptions`. For another caller-supplied executor, Tempus
+enforces its own admission bound before submission and handles
+`error.ConcurrencyUnavailable` as backpressure before acceptance.
+The executor posts the completed request to the loop's completion queue and
+wakes the poller. The loop drains a bounded batch and invokes callbacks without
+holding internal locks.
+
+Ownership is caller-side and explicit:
+
+- Handles, requests, result storage, and ordinary buffers are caller-owned and
+  must remain at a stable address while registered.
+- A read or write buffer is borrowed until its completion callback, even when
+  cancellation was requested.
+- A handle owns its descriptor or socket once adopted and closes it after
+  pending operations settle. Its close callback is the last event for that
+  handle.
+- A request callback runs exactly once for every accepted submission and is the
+  last event for that request. Memory must not be reused before it runs.
+
+Cancellation is best-effort. Work that is still queued and removable completes
+with `Canceled`. An event-loop operation completes with `Canceled` when the
+backend can withdraw it without invalidating memory. In-flight blocking work
+that cannot be stopped safely returns `Busy` from the cancel call and completes
+normally. The callback always runs on the loop thread.
+
+## Planned Platform Targets
+
+| Platform | Backend | Wake mechanism |
+| --- | --- | --- |
+| Linux | epoll and nonblocking descriptors | eventfd |
+| BSD and macOS | kqueue | EVFILT_USER |
+| Windows | IOCP for overlapped operations | PostQueuedCompletionStatus |
+
+Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
+and RISC-V (riscv64). Linux, BSD, macOS, and Windows are planned; no platform
+is implemented or runtime-tested in this setup-only tree.
+
+## Compatibility and Limits
+
+libuv is a semantics guide only for handle and request lifecycle, loop iteration,
+close callbacks, and broad platform coverage. tempus is not a drop-in
+replacement and is optimized for Zig rather than C parity: it has a Zig API, no
+`uv_*` C ABI, caller-owned request storage, typed errors with a preserved raw OS
+code, a caller-supplied `std.Io` executor with explicit bounded concurrency and
+`ConcurrencyUnavailable` backpressure, and explicit cancellation outcomes. No
+per-request allocation is a Tempus goal; std.Io futures may allocate internally.
+Deliberate differences are recorded in
+[CODEBASE.md](CODEBASE.md#compatibility-notes).
+
+libxev informs the static backend boundary and Zig-native ergonomics.
+lalinsky/zio informs completion-oriented I/O observations. Neither is a
+dependency, and no source is vendored, copied, or linked from them or from
+libuv. Only the Zig standard library and native OS interfaces are used,
+including in tests and examples.
+
+The baseline Linux backend is epoll rather than io_uring. A future completion
+backend may be added behind the platform boundary without changing handle,
+request, ownership, or callback contracts.
+
+## Setup and Checks
+
+There are no project build or test commands yet. The Nix flake provides a
+default development shell and, on Linux, a musl shell, both pinned to Zig
+0.17.1. `.envrc` selects `.#musl` on musl Linux and `.#default` elsewhere.
+Choose one shell command, then verify the toolchain and diff:
+
+```sh
+nix develop          # default shell
+nix develop .#musl   # Linux musl shell
+direnv allow         # optional: selects .#musl on musl Linux, .#default elsewhere
+zig version          # must print 0.17.1
+git diff --check
+direnv exec . pre-commit install   # install hooks from .pre-commit-config.yaml
+pre-commit run --all-files         # run every hook on the tree
+```
+
+The hooks check staged whitespace and conflict markers, the 500-line limit for
+Tempus-authored files, `zig fmt --check` for `.zig` files, and
+`nix flake check --no-build` when `flake.nix` or `flake.lock` changes. Every
+Tempus-authored file stays at 500 lines or fewer and 120 columns or fewer, with
+no emoji. Faithfully imported tachyon content under `.agents/skills/` is kept
+unchanged; the `max-file-lines` hook exempts only the three named upstream
+`SKILL.md` files in `.pre-commit-config.yaml`. The configuration requires
+pre-commit 4.7.0 or newer.
+
+If not using Nix, install Zig 0.17.1 directly. Do not rely on `zig build` or
+test commands until scaffolding is added and documented in
+[CONTRIBUTING.md](CONTRIBUTING.md). Test-first rules are in
+[TESTING.md](TESTING.md).
+
+## Documentation
+
+- [CODEBASE.md](CODEBASE.md): architecture, ownership, loop and executor flow,
+  planned source layout, platform backends, and compatibility notes.
+- [CODING_CONVENTION.md](CODING_CONVENTION.md): Linux kernel and TigerBeetle
+  style rules adapted to Zig 0.17.1 and loop-thread concurrency.
+- [PERFORMANCE.md](PERFORMANCE.md): data-oriented hot/cold layout, functional
+  core with explicit effects, SIMD with scalar fallback, and differential tests.
+- [CONTRIBUTING.md](CONTRIBUTING.md): current setup, pre-commit hooks, planned
+  checks, pull request process, dependency policy, and release policy.
+- [TESTING.md](TESTING.md): pure-Zig test constraints, test-first red-green
+  loop, deterministic scenarios, and future test commands.
+- [SECURITY.md](SECURITY.md): reporting channel, scope, and contributor rules.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): community standards and enforcement.
+- [TODO.md](TODO.md): forthcoming roadmap for implementation work.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
