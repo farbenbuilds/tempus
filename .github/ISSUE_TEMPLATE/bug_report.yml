@@ -1,0 +1,71 @@
+name: Bug Report
+description: Submit an API, build, documentation, or tooling bug for tempus
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## Bug Report
+        Thank you for reporting an issue in **tempus**.
+
+        tempus is setup-only today: there is no Zig source, build graph, test
+        suite, or runtime yet. This form also covers defects in the planned
+        documentation, repository tooling, and development environment.
+
+        If this may be a security issue, do not open a public issue. Follow the
+        private reporting instructions in `SECURITY.md`.
+  - type: input
+    id: bug-description
+    attributes:
+      label: Bug Description
+      description: A concise description of the bug.
+      placeholder: E.g. CONTRIBUTING.md documents a command that is not available.
+    validations:
+      required: true
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to Reproduce
+      description: Provide exact commands, file paths, or a minimal reproduction.
+      placeholder: |
+        1. Enter the shell with `nix develop`
+        2. Run `git diff --check` and `pre-commit run --all-files`
+        3. Observe the result
+    validations:
+      required: true
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected Behavior
+      description: What should happen according to the documented plan?
+    validations:
+      required: true
+  - type: textarea
+    id: actual-behavior
+    attributes:
+      label: Actual Behavior
+      description: What happened instead?
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment and Toolchain
+      description: Zig version, OS, architecture, Nix shell, and affected files.
+      placeholder: E.g. Zig 0.17.1, NixOS x86_64, default Nix shell.
+    validations:
+      required: true
+  - type: textarea
+    id: logs-and-output
+    attributes:
+      label: Logs or Command Output
+      description: Paste build errors or command traces inside code blocks.
+    validations:
+      required: false
+  - type: textarea
+    id: additional-info
+    attributes:
+      label: Additional Information
+      description: Any other context, linked documents, or constraints.
+    validations:
+      required: false

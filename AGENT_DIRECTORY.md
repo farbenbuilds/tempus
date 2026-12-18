@@ -1,0 +1,197 @@
+# tempus - Agent Directory
+
+Ownership map and review workflow for coding agents. `AGENTS.md` is the
+canonical rule set; this document assigns scopes and describes handoffs.
+tempus is setup-only today: there is no Zig source, build graph, test suite, or
+CI. Role scopes below refer to planned paths from [CODEBASE.md](CODEBASE.md).
+
+## Client Definitions
+
+Every role has a matching definition in all four coding-agent clients:
+
+| Path | Purpose |
+| --- | --- |
+| `.agents/agents/<name>.md` | Agy agent definitions. |
+| `.claude/agents/<name>.md` | Claude Code project subagents. |
+| `.codex/agents/<name>.toml` | Codex project agents. |
+| `.codex/config.toml` | Codex multi-agent configuration. |
+| `.codex/TEAM_WORKFLOW.md` | Codex team procedure and handoff contract. |
+| `.opencode/agents/<name>.md` | OpenCode specialist definitions. |
+| `.opencode/agents/team/<name>.md` | OpenCode workflow roles. |
+| `.agents/skills/<name>/SKILL.md` | Canonical shared skill tree. |
+| `.claude/skills`, `.codex/skills`, `.opencode/skills` | Symlinks to the canonical skill tree. |
+| `.agents/rules/project.md` | Agy always-on project rule. |
+| `.agents/rules/graphify.md`, `.agents/workflows/graphify.md` | Agy graphify guidance. |
+| `.claude/CLAUDE.md`, `CLAUDE.md` | Claude Code project entry points. |
+| `AGENTS.md`, `AGENT_DIRECTORY.md` | Canonical rules and this ownership map. |
+
+Tempus keeps client configuration hook-free and plugin-free: no executable
+hooks, settings hooks, or JS plugins are configured. Skills are never duplicated
+into client directories. The shared canonical tree under `.agents/skills/` is
+the only skill source.
+
+The role names are the same in every client: `architect`, `developer`,
+`reviewer`, `integrator`, `loop`, `executor`, `stream`, `filesystem`,
+`process`, `platform`, `testing`, `review`, `release`, and `docs`. They never
+carry a project prefix.
+
+Claude Code reads `.claude/agents/<name>.md` automatically. The `architect`,
+`review`, and `reviewer` definitions restrict `tools` to `Read`, `Grep`, `Glob`,
+and `Bash`; every definition uses `model: inherit` and preloads the project
+`graphify` skill through the `.claude/skills` symlink. Codex puts `architect`,
+`review`, and `reviewer` in read-only sandbox mode. OpenCode denies edits for
+the same read-only roles. Agy gives the read-only roles view, search, and command
+tools only.
+
+## Roster
+
+| Agent | Area | Owned paths |
+| --- | --- | --- |
+| `loop` | Loop core and lifecycle | `src/{root,loop,handle,request,error,completion,timer,observers,async}.zig` |
+| `executor` | Caller `std.Io`, work requests, concurrency | `src/{executor,work}.zig` |
+| `stream` | Stream core, TCP, UDP, pipes, TTY | `src/{stream,tcp,udp,pipe,tty}.zig` |
+| `filesystem` | Filesystem, DNS, OS entropy | `src/{fs,dns,random}.zig` |
+| `process` | Process lifecycle and signal watchers | `src/{process,signal}.zig` |
+| `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform/{posix,io_uring,linux,kqueue,windows}.zig` |
+| `testing` | Deterministic tests and fixtures | `tests/main.zig`, `tests/support.zig`, `tests/<area>-test/` |
+| `review` | Read-only review of any change | any changed file |
+| `release` | Build, Nix, checks, CI, Dependabot | see ownership detail below |
+| `docs` | Docs, GitHub templates, roster and client config | see ownership detail below |
+| `architect` | Read-only planning and routing | affected paths |
+| `developer` | Implementation coordination | specialist-owned paths |
+| `reviewer` | Read-only quality gate | any changed file |
+| `integrator` | Findings, final diff, verification | affected paths through owners |
+
+`release` owns `build.zig`, `build.zig.zon`, `flake.nix`, `flake.lock`,
+`.envrc`, `.pre-commit-config.yaml`, `.gitattributes`, `.github/workflows/`, and
+`.github/dependabot.yml`.
+
+`docs` owns root `*.md` files, `.github/*.md`, `.github/ISSUE_TEMPLATE/`,
+`AGENT_DIRECTORY.md`, `.codex/TEAM_WORKFLOW.md`, `.agents/agents/`,
+`.agents/rules/`, `.agents/workflows/`, `.claude/CLAUDE.md`, `.claude/agents/`,
+`.codex/agents/`, `.codex/config.toml`, `.opencode/opencode.json`, and
+`.opencode/agents/`. Do not edit `.agents/skills/` contents under a normal
+documentation change; imported upstream skills stay byte-for-byte identical.
+
+## Specialization Notes
+
+- `loop` owns the public root surface, loop lifecycle, handles, requests,
+  errors, completion delivery, timers, observers, and async notification. It
+  enforces the single loop thread, eight-phase order, pure transitions plus
+  explicit effects, caller-owned stable storage, borrowed buffers, async close
+  ordering, and no inline callbacks.
+- `executor` owns the caller-supplied `std.Io` binding and generic work
+  requests. It rejects a Tempus-owned second pool, uses explicit bounded
+  concurrency, treats `error.ConcurrencyUnavailable` as backpressure before
+  acceptance, and never relies on `std.Io.async` to offload loop work.
+- `stream` owns stream ordering, TCP, UDP, pipes, and TTY. It keeps write and
+  accept queues bounded with `QueueFull`, one active read, explicit adoption,
+  direct Linux SQEs where supported, one-shot readiness fallback without replay,
+  and `NotSupported` where platform behavior cannot be emulated.
+- `filesystem` owns filesystem requests, fs_poll, fs_event, DNS, and random
+  entropy. Unsupported file operations are classified before submit onto
+  bounded caller concurrency with no replay; OS internal storage is released
+  before callbacks; paths, buffers, results, and capacities are caller-owned.
+- `process` owns process lifecycle and signal watchers. Callbacks run only on
+  the loop thread in the completion phase, never from a signal handler or
+  worker, and tests use only self-owned children and signals.
+- `platform` owns the shared POSIX layer and Linux, kqueue, and Windows
+  backends. It uses compile-time dispatch, per-loop Linux ring setup and opcode
+  probes with typed forced selection and documented epoll fallback, bounded
+  SQ/CQ batches, stable target storage until the terminal target CQE, and
+  distinct cancellation CQEs and callbacks.
+- `testing` owns `tests/`, including the deterministic fake backend, injected
+  clock, manual gates, bounded waits, loopback and self-owned process fixtures,
+  and cancellation, close-drain, callback-once, and boundary coverage. Tests are
+  written first and never weakened.
+- `review` is an independent read-only gate over async I/O contracts, setup-only
+  accuracy, security, tests, formatting, documentation, and ownership.
+- `release` owns build, Nix, checks, CI workflows, and Dependabot. The tree has
+  no build graph or workflows yet; keep commands verified and never document
+  unverified commands.
+- `docs` owns human and agent documentation, GitHub templates, the roster, and
+  client agent configuration. It keeps planned behavior labeled as planned and
+  never edits skill contents, production sources, workflows, or Dependabot.
+- `architect`, `developer`, `reviewer`, and `integrator` are the workflow
+  roles. `architect`, `reviewer`, and `review` never edit files.
+
+All role definitions mark paths as planned until the corresponding files land.
+
+## Delivery Rules
+
+1. Follow architect -> developer -> reviewer -> integrator for multi-part work.
+2. Keep one owner per pull request scope and one writer per file.
+3. The architect is read-only and produces scope, owners, acceptance criteria,
+   risks, and checks.
+4. The developer reports changed files, behavior covered, commands actually run,
+   and unresolved risks. Never claim an unrun check passed.
+5. The reviewer is read-only and reports severity-ranked findings with file and
+   line references.
+6. The integrator routes findings to owners, re-reviews changed areas, and
+   verifies the final combined diff.
+7. Cross-scope changes are handed to the owning agent instead of edited in the
+   same pass.
+8. No agent commits, pushes, tags, or opens a pull request unless the user
+   explicitly asked.
+9. Pull requests explain what changed and why, identify the change type, link
+   issues when applicable, list verification commands and results, and carry an
+   assignee and accurate labels.
+
+## Required Checks
+
+The tree is setup-only today. Documentation and agent tooling changes use:
+
+```sh
+git diff --check
+pre-commit run --all-files
+git status --short
+```
+
+Also review relative links, balanced code fences, the 120-column and 500-line
+limits (except verbatim upstream skills), no emoji, JSON and TOML syntax,
+symlink and skill parity, absent hooks and plugins, clean scope, and no generated
+output or secrets. Run `graphify update .` after documentation changes and verify
+the local graphify query path.
+
+After M0 lands the build graph, use only the verified Zig commands recorded in
+[CONTRIBUTING.md](CONTRIBUTING.md). Until then, `zig fmt --check .`,
+`zig build check`, and `zig build test` are planned gates, not available
+commands.
+
+## Skill Coverage
+
+| Skill | Loaded by |
+| --- | --- |
+| `zig-0-17` | loop, executor, stream, filesystem, process, platform, testing, release |
+| `zig-best-practices` | loop, executor, stream, filesystem, process, platform, testing, review |
+| `zig-testing` | loop, executor, stream, filesystem, process, platform, testing |
+| `zig-tiger-style` | all roles except release and docs |
+| `dod` | loop, executor, stream, filesystem, process, platform, testing |
+| `pragmatic-functional-programming` | architect, reviewer, review, and domain specialists except testing |
+| `codebase-design` | all roles except release, docs, and testing |
+| `improve-codebase-architecture` | architect |
+| `untangle-codebase` | architect, developer, reviewer, integrator, review |
+| `grilling`, `grill-me` | architect |
+| `github-git` | developer, reviewer, integrator, review, release, docs |
+| `thermo-nuclear-code-quality-review` | reviewer, review |
+| `ponytail` | architect, developer, reviewer, integrator, review, release, docs |
+| `caveman` | docs |
+| `context7` | docs |
+| `domain-modeling` | docs |
+| `nix-hermetic` | release |
+| `nix-best-practices` | release |
+| `graphify` | all roles |
+
+## graphify
+
+When `graphify-out/graph.json` exists, start every codebase question with
+`graphify query "<question>"` before broad grep or source reads. Use
+`graphify path` and `graphify explain` for relationships and concepts, and
+`graphify affected` and `graphify god-nodes` for impact and hubs. Every
+architect, developer, reviewer, and integrator handoff carries that rule.
+
+Graphify runs locally only. Never dispatch graphify extraction subagents or
+upload the corpus. Refresh with `graphify update .` after code or documentation
+changes; `graphify-out/` is generated and gitignored. The graphify skill lives
+only in the canonical `.agents/skills/graphify/` tree and is reached through the
+client skill symlinks.

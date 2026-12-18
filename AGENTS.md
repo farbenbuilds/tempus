@@ -12,6 +12,7 @@ Read the linked documents before acting:
 
 - [CODEBASE.md](CODEBASE.md) - architecture, module boundaries, platform plan.
 - [COUNTERPARTS.md](COUNTERPARTS.md) - pinned libuv, libxev, and zio counterparts.
+- [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md) - agent roster, ownership, and workflow.
 - [CODING_CONVENTION.md](CODING_CONVENTION.md) - Zig style, safety, API rules.
 - [TESTING.md](TESTING.md) - test contract, layout, and red-green loop.
 - [PERFORMANCE.md](PERFORMANCE.md) - performance design and measurement rules.
@@ -86,33 +87,41 @@ silently choosing one.
 into client directories. All four clients receive the same instructions through
 their native surfaces, with root `AGENTS.md` canonical and never shadowed.
 
-- OpenCode: root `AGENTS.md` via `.opencode/opencode.json`; `.opencode/skills`
-  symlinks to the canonical tree. No JS plugins.
-- Codex: root `AGENTS.md`; `.codex/skills` symlinks to the canonical tree. No
-  hooks and no project multi-agent config.
-- Claude Code: root `CLAUDE.md` imports `AGENTS.md`; `.claude/CLAUDE.md`
-  registers the graphify skill; `.claude/skills` symlinks to the canonical tree.
-  No settings hooks.
-- Antigravity: `.agents/rules/project.md` always-on rule,
-  `.agents/rules/graphify.md`, `.agents/workflows/graphify.md`, and the canonical
-  `.agents/skills/` tree.
+- Agy: `.agents/agents/<name>.md` role definitions, `.agents/rules/project.md`
+  always-on rule, `.agents/rules/graphify.md`, `.agents/workflows/graphify.md`,
+  and the canonical `.agents/skills/` tree.
+- Claude Code: root `CLAUDE.md` imports `AGENTS.md`; `.claude/agents/<name>.md`
+  project subagents; `.claude/CLAUDE.md` registers the graphify skill;
+  `.claude/skills` symlinks to the canonical tree. No settings hooks.
+- Codex: root `AGENTS.md`; `.codex/agents/<name>.toml` project agents;
+  `.codex/config.toml` enables project multi-agent configuration;
+  `.codex/TEAM_WORKFLOW.md` is the team handoff contract; `.codex/skills`
+  symlinks to the canonical tree. No hooks.
+- OpenCode: root `AGENTS.md` via `.opencode/opencode.json`; `.opencode/agents/`
+  specialist definitions and `.opencode/agents/team/` workflow roles;
+  `.opencode/skills` symlinks to the canonical tree. No JS plugins.
 
-No executable hooks. Skills are plain local files; do not add automatic agent
-definitions. Load the relevant `SKILL.md` from `.agents/skills/` before domain
-work. If a skill is unavailable, follow the repository documents and say so.
-Agent guidance and client configuration live in `AGENTS.md`, `CLAUDE.md`,
-`.agents/rules/`, `.agents/workflows/`, `.opencode/`, `.claude/`, and `.codex/`;
+No executable hooks or plugins are configured. Agent definitions are opt-in
+project configuration; do not launch automatic agents, subagents, or external
+uploads outside the user's explicit request. Load the relevant `SKILL.md` from
+`.agents/skills/` before domain work. If a skill is unavailable, follow the
+repository documents and say so. Agent guidance and client configuration live in
+`AGENTS.md`, `CLAUDE.md`, `AGENT_DIRECTORY.md`, `.agents/rules/`,
+`.agents/workflows/`, `.agents/agents/`, `.opencode/`, `.claude/`, and `.codex/`;
 changes there follow the same scope and coordination rules as other paths.
 
-## Orca, command-code, and Role Roster
+## Sub-Agent Directory and Workflow
 
-- Orca: orchestrates the shared tree and agent panes when the user requests it.
-  Routes scoped work through the roles below, coordinates one writer per file,
-  and surfaces approvals to the user. Does not launch automatic agents.
-- command-code: coding CLI agent running in a pane. Reads this guide and linked
-  documents, performs the requested work directly under the user's
-  authorization, and reports changed files plus commands actually run. Does not
-  spawn subagents or upload repository data.
+The shared ownership map and review workflow live in
+[AGENT_DIRECTORY.md](AGENT_DIRECTORY.md). Matching definitions exist for every
+role under `.agents/agents/` (Agy), `.claude/agents/` (Claude Code),
+`.codex/agents/` (Codex), and `.opencode/agents/` (OpenCode), with OpenCode
+workflow roles under `.opencode/agents/team/`. Codex also reads
+`.codex/TEAM_WORKFLOW.md`. Role names stay identical across clients and never
+carry a project prefix: `architect`, `developer`, `reviewer`, `integrator`,
+`loop`, `executor`, `stream`, `filesystem`, `process`, `platform`, `testing`,
+`review`, `release`, and `docs`.
+
 - architect: read-only planning. Reads the request, inspects the tree and
   references, states assumptions, names affected paths and owners, defines
   acceptance criteria and risks, and lists verification commands. Does not edit
@@ -120,7 +129,7 @@ changes there follow the same scope and coordination rules as other paths.
 - developer: implements only the approved slice in the assigned paths, follows
   project rules and relevant skills, makes the smallest complete change, and
   reports changed files, coverage, commands actually run, and unresolved risks.
-  Coordinates cross-scope changes through Orca.
+  Coordinates cross-scope changes through owners.
 - reviewer: read-only quality gate. Reads the full diff and relevant source,
   checks scope, correctness, architecture, style, security, tests,
   documentation, formatting, and evidence, then reports severity-ranked findings
@@ -129,11 +138,22 @@ changes there follow the same scope and coordination rules as other paths.
   areas, verifies the final combined diff and scope, checks native guidance and
   skill parity, confirms required checks, and prepares the concise delivery
   summary. Does not override project gates or discard findings silently.
+- Specialist roles (`loop`, `executor`, `stream`, `filesystem`, `process`,
+  `platform`, `testing`, `review`, `release`, `docs`) own the paths listed in
+  `AGENT_DIRECTORY.md`. Cross-scope changes go to the owning specialist.
 
 Use architect -> developer -> reviewer -> integrator for multi-part work. Small
 documentation-only changes may combine architect and developer work but still
 need integrator verification. Keep one scoped concern per change and never let
-two agents edit the same file concurrently.
+two agents edit the same file concurrently. Do not commit, push, tag, or open a
+pull request unless the user explicitly asks.
+
+Orca is optional orchestration only when the user explicitly requests it; when
+requested it coordinates panes and enforces the same ownership and one-writer
+rules. `command-code` reads this guide and linked documents, performs the
+requested work directly under the user's authorization, and reports changed
+files plus commands actually run; it does not launch automatic agents or upload
+repository data.
 
 ## Graphify and Context7
 

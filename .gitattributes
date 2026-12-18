@@ -1,3 +1,9 @@
+# Project agent configuration is tooling, not library source.
+.agents/** linguist-vendored
+.claude/** linguist-vendored
+.codex/** linguist-vendored
+.opencode/** linguist-vendored
+
 # Generated knowledge-graph output is not source.
 graphify-out/** linguist-generated
 
