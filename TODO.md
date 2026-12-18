@@ -36,11 +36,37 @@ tempus and replacing libxev inside farbenbuilds/uWebZockets.
 - Competitor benchmarks for libxev and lalinsky/zio live in isolated external harnesses outside tempus
   and are never linked, vendored, or depended on by tempus or its test suite.
 
+## Upstream Counterparts by Milestone
+
+[COUNTERPARTS.md](COUNTERPARTS.md) maps every planned path to pinned libuv,
+libxev, and lalinsky/zio files and states tempus differences. The focus
+columns abbreviate paths; read full paths and contrasts there.
+
+| Milestone | libuv focus | libxev focus | zio focus |
+| --- | --- | --- | --- |
+| M0 | CMakeLists.txt, include/uv.h | build.zig, src/main.zig, src/api.zig | build.zig, src/zio.zig, src/ev/tests.zig |
+| M1 | docs/design.rst, unix/core.c, timer.c | loop.zig, backend/, heap.zig | ev/loop.zig, completion.zig, heap.zig |
+| M2 | unix/linux.c, unix/core.c | backend/io_uring.zig, backend/epoll.zig | ev/backends/linux.zig, linux/*.zig |
+| M3 | unix/kqueue.c, win/core.c | backend/kqueue.zig, backend/iocp.zig | ev/backends/kqueue.zig, iocp.zig |
+| M4 | threadpool.c, docs/threadpool.rst | ThreadPool.zig, loop.zig | ev/thread_pool.zig, blocking.zig, runtime.zig |
+| M5 | unix/loop-watcher.c, poll.c, async.c, timer.c | watcher/{timer,async,stream}.zig | ev/loop.zig, completion.zig |
+| M6 | unix/stream.c, tcp.c, net-common.c | watcher/stream.zig, tcp.zig | net.zig, ev/completion.zig |
+| M7 | unix/udp.c | watcher/udp.zig | net.zig, ev/completion.zig |
+| M8 | unix/pipe.c, tty.c | watcher/stream.zig | fs.zig, ev/completion.zig |
+| M9 | unix/fs.c, fs-common.c, fs-poll.c, linux.c | watcher/file.zig | fs.zig, ev/completion.zig, linux/io_uring.zig |
+| M10 | unix/fs.c, fs-common.c, fsevents.c | watcher/file.zig, stream.zig | fs.zig, ev/loop.zig |
+| M11 | unix/getaddrinfo.c, getnameinfo.c, random.c | none | dns/, random.zig |
+| M12 | unix/process.c, signal.c, win/process.c, win/signal.c | watcher/process.zig | process.zig, signal.zig |
+| M13 | test/benchmark-*.c, docs/metrics.rst | bench/*.zig, queue.zig, heap.zig | ev/queue.zig, ev/heap.zig, ev/test/ |
+| M14 | test/runner.c, .github/, SUPPORTED_PLATFORMS.md | build.zig, .github/ | build.zig, check.sh, .github/ |
+| M15 | docs/design.rst | src/main.zig, watcher/, backend/ | ev/root.zig, ev/loop.zig, ev/completion.zig |
+
 ## Global Measurable Performance Parity Gate (Evaluated After Correctness)
 
 No speed claim is made until measurements exist in this tree. Benchmark only after deterministic tests
 pass, using identical workloads in separate external harnesses: pinned libxev
-`a8090ddf385af40c05c1d24c202646eaeed23ec8`, pinned lalinsky/zio, and tempus ReleaseSafe. Workloads:
+`a8090ddf385af40c05c1d24c202646eaeed23ec8`, pinned lalinsky/zio
+`732606d7bba70570f9482ea481b1d83f569937aa`, and tempus ReleaseSafe. Workloads:
 timer churn, async wake round-trip, loopback TCP echo/read/write, UDP datagram exchange, cancellation,
 and close-drain under matched handle counts and fixed seeds. Record host CPU, OS, Zig version, flags,
 run counts, allocation counts, syscalls, throughput, p50/p99 latency, and peak RSS. Passing thresholds:

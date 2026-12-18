@@ -6,7 +6,8 @@ and the rules that will apply when implementation lands. For architecture see
 [CODEBASE.md](CODEBASE.md); for performance see
 [PERFORMANCE.md](PERFORMANCE.md); for style see
 [CODING_CONVENTION.md](CODING_CONVENTION.md); for testing see
-[TESTING.md](TESTING.md); for the forthcoming roadmap see [TODO.md](TODO.md).
+[TESTING.md](TESTING.md); for the forthcoming roadmap see [TODO.md](TODO.md);
+for upstream comparisons see [COUNTERPARTS.md](COUNTERPARTS.md).
 
 ## Repository Scope
 
@@ -218,7 +219,8 @@ scenarios. These rules apply once tests and implementation are added:
 - [libuv](https://docs.libuv.org/en/v1.x/design.html),
   [libxev](https://github.com/mitchellh/libxev), and
   [lalinsky/zio](https://github.com/lalinsky/zio) are design references only.
-  Do not vendor, link, or copy their source.
+  Do not vendor, link, or copy their source. Pinned snapshots and file-level
+  comparisons live in [COUNTERPARTS.md](COUNTERPARTS.md).
 - Development tools stay separate from the library.
 - Do not add C sources, C headers, or a C ABI in the baseline.
 - Do not duplicate Zig std threading, synchronization, buffer, queue, or

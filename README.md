@@ -193,6 +193,8 @@ test commands until scaffolding is added and documented in
 
 - [CODEBASE.md](CODEBASE.md): architecture, ownership, loop and executor flow,
   planned source layout, platform backends, and compatibility notes.
+- [COUNTERPARTS.md](COUNTERPARTS.md): pinned libuv, libxev, and lalinsky/zio
+  snapshots, planned source counterparts, and behavioral differences.
 - [CODING_CONVENTION.md](CODING_CONVENTION.md): Linux kernel and TigerBeetle
   style rules adapted to Zig 0.17.1 and loop-thread concurrency.
 - [PERFORMANCE.md](PERFORMANCE.md): data-oriented hot/cold layout, functional
