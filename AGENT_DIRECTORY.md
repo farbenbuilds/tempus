@@ -1,9 +1,11 @@
 # tempus - Agent Directory
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
-canonical rule set; this document assigns scopes and describes handoffs.
-tempus is setup-only today: there is no Zig source, build graph, test suite, or
-CI. Role scopes below refer to planned paths from [CODEBASE.md](CODEBASE.md).
+canonical rule set; this document assigns scopes and describes handoffs. M0
+build scaffolding exists (`build.zig`, `build.zig.zon`, `src/root.zig`,
+`src/error.zig`, and `tests/`). Loop, handle, request, backend runtime, examples,
+and CI are still planned; role scopes below refer to paths from
+[CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
 
@@ -104,18 +106,18 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   clock, manual gates, bounded waits, loopback and self-owned process fixtures,
   and cancellation, close-drain, callback-once, and boundary coverage. Tests are
   written first and never weakened.
-- `review` is an independent read-only gate over async I/O contracts, setup-only
+- `review` is an independent read-only gate over async I/O contracts, status
   accuracy, security, tests, formatting, documentation, and ownership.
 - `release` owns build, Nix, checks, CI workflows, and Dependabot. The tree has
-  no build graph or workflows yet; keep commands verified and never document
-  unverified commands.
+  build scaffolding and tests but no CI workflows yet; keep commands verified and
+  never document unverified commands.
 - `docs` owns human and agent documentation, GitHub templates, the roster, and
   client agent configuration. It keeps planned behavior labeled as planned and
   never edits skill contents, production sources, workflows, or Dependabot.
 - `architect`, `developer`, `reviewer`, and `integrator` are the workflow
   roles. `architect`, `reviewer`, and `review` never edit files.
 
-All role definitions mark paths as planned until the corresponding files land.
+Role definitions mark unimplemented paths as planned until the corresponding files land.
 
 ## Delivery Rules
 
@@ -139,7 +141,11 @@ All role definitions mark paths as planned until the corresponding files land.
 
 ## Required Checks
 
-The tree is setup-only today. Documentation and agent tooling changes use:
+The M0 build graph exists. Code changes use the verified Zig commands recorded
+in [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
+`zig build check -Dtarget=<target>`.
+
+Documentation and agent tooling changes use:
 
 ```sh
 git diff --check
@@ -152,11 +158,6 @@ limits (except verbatim upstream skills), no emoji, JSON and TOML syntax,
 symlink and skill parity, absent hooks and plugins, clean scope, and no generated
 output or secrets. Run `graphify update .` after documentation changes and verify
 the local graphify query path.
-
-After M0 lands the build graph, use only the verified Zig commands recorded in
-[CONTRIBUTING.md](CONTRIBUTING.md). Until then, `zig fmt --check .`,
-`zig build check`, and `zig build test` are planned gates, not available
-commands.
 
 ## Skill Coverage
 

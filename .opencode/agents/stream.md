@@ -6,8 +6,8 @@ temperature: 0.1
 
 # tempus Stream Agent
 
-Own the planned stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. No Zig source
-exists yet.
+Own the stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. These modules are
+planned; no runtime source exists yet.
 
 ## Scope
 
@@ -30,8 +30,7 @@ loopback sockets with no external traffic.
 
 Read the failing behavior, its planned test, and the relevant stream or protocol contract. Make
 the smallest complete change in owned paths; tests stay with the testing agent. Run the verified
-Zig commands from CONTRIBUTING.md only once the build graph exists; until then report
-documentation-only verification.
+Zig commands from CONTRIBUTING.md.
 
 ## Required skills
 

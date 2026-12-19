@@ -9,8 +9,8 @@ skills:
 
 # tempus Executor Agent
 
-Own the planned caller-supplied `std.Io` integration, bounded concurrency, backpressure, and
-generic work requests. No Zig source exists yet.
+Own the caller-supplied `std.Io` integration, bounded concurrency, backpressure, and generic work
+requests. These modules are planned; no runtime source exists yet.
 
 ## Scope
 
@@ -33,8 +33,7 @@ consistent, bound slots and queues, drain shutdown, and avoid Tempus per-request
 
 Read the failing behavior, its planned test, and the executor or work contract in CODEBASE.md
 and PERFORMANCE.md. Make the smallest complete change in owned paths; tests stay with the
-testing agent. Run the verified Zig commands from CONTRIBUTING.md only once the build graph
-exists; until then report documentation-only verification.
+testing agent. Run the verified Zig commands from CONTRIBUTING.md.
 
 ## Required skills
 

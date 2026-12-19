@@ -260,29 +260,29 @@ scenarios.
 
 ## 11. Verification
 
-This setup-only tree has no build graph, so only documentation and repository
-checks apply today. The repository includes `.pre-commit-config.yaml` with
-hooks for staged whitespace and conflict markers, the 500-line limit for
-Tempus-authored files (only the three named upstream `SKILL.md` exemptions in
-`.pre-commit-config.yaml` are excluded; imported tachyon `.agents/skills/`
-content stays unchanged), `zig fmt --check` on `.zig` files, and
-`nix flake check --no-build` on flake changes. Install them with
+The M0 build graph provides the verified Zig gate. The repository includes
+`.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
+the 500-line limit for Tempus-authored files (only the three named upstream
+`SKILL.md` exemptions in `.pre-commit-config.yaml` are excluded; imported
+tachyon `.agents/skills/` content stays unchanged), `zig fmt --check` on `.zig`
+files, and `nix flake check --no-build` on flake changes. Install them with
 `direnv exec . pre-commit install` and run all hooks with
 `pre-commit run --all-files`. Also review links, the 120-column limit for
 Tempus-authored content, and clean scope. See [TESTING.md](TESTING.md) for
 test-first rules.
 
-Once build scaffolding lands, the planned code gate is:
+The verified code gate is:
 
 ```sh
 zig fmt --check .
+zig build
 zig build check
-zig build test
+zig build test --summary all
 ```
 
 Reviewers verify that a change does not weaken these gates, remove coverage, or
-hide a failure. Update [CONTRIBUTING.md](CONTRIBUTING.md) with exact commands
-when the build files are added; do not document unverified commands.
+hide a failure. Keep [CONTRIBUTING.md](CONTRIBUTING.md) in sync with the
+verified commands; do not document unverified commands.
 
 ## 12. Performance Priorities
 

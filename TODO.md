@@ -1,8 +1,9 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-Status: planned work only. tempus is setup-only today: no Zig sources, build graph, tests, examples,
-CI, or released API exist. Every item below is a target, not a claim. This roadmap tracks both building
-tempus and replacing libxev inside farbenbuilds/uWebZockets.
+Status: M0 complete. The build graph, public error surface, and deterministic test support exist;
+M1 and later runtime layers are planned work only. No examples, CI, or released API exist. Every item
+below is a target, not a claim. This roadmap tracks both building tempus and replacing libxev inside
+farbenbuilds/uWebZockets.
 
 ## Non-Negotiable Rules for Every Milestone
 
@@ -12,7 +13,7 @@ tempus and replacing libxev inside farbenbuilds/uWebZockets.
 - Linux prefers io_uring through the Zig standard library, with epoll and eventfd as the fallback.
   Backend OS selection is compile-time; setup and opcode probes run once per loop at init. No C ABI,
   C callbacks, C headers, liburing, environment configuration, or Tempus-owned second thread pool.
-- Follow CODEBASE.md for module boundaries and planned paths, CODING_CONVENTION.md for style and
+- Follow CODEBASE.md for module boundaries and source paths, CODING_CONVENTION.md for style and
   safety, TESTING.md for tests, PERFORMANCE.md for layout and SIMD, and CONTRIBUTING.md for process.
 - Tests first for every implementation, feature, bug fix, or optimization: write the smallest
   deterministic failing test for the intended reason, confirm the red failure reason, make the minimal
@@ -79,19 +80,19 @@ milestone and the uWebZockets replacement rollout. Each milestone below also sta
 ## M0: Build Graph, Public Wiring, and Deterministic Test Support
 
 **Test first (red):** `tests/check-test/root_surface_test.zig` imports the `tempus` module and checks
-the planned public declarations; it fails because the module and build graph do not exist.
+the public declarations; it first failed because the module and build graph did not exist.
 **Failure evidence:** unresolved module/declaration error, not a setup or compiler-version mismatch.
 **Depends on:** nothing; first code change.
 **Acceptance:** Debug and ReleaseSafe test steps, check step, and target override scaffolding build; no
 third-party dependency appears in the manifest; library sources contain no test blocks.
 **Gate:** module compiles with zero dependencies; formatting and check steps pass; parity deferred to M13.
 
-- [ ] build.zig - define Zig 0.17.1 module/library, check/test/override steps; zon has no dependencies.
-- [ ] src/root.zig - expose public entry point and planned re-exports with explicit types.
-- [ ] src/error.zig - define error taxonomy, raw OS code result storage, nonallocating map hooks.
-- [ ] tests/main.zig - aggregate every category test file Tachyon-style for Debug and ReleaseSafe.
-- [ ] tests/support.zig - deterministic fake backend, injected clock, manual gates, bounded waits.
-- [ ] tests/check-test/root_surface_test.zig - prove module surface, no deps, no library test blocks.
+- [x] build.zig - define Zig 0.17.1 module/library, check/test/override steps; zon has no dependencies.
+- [x] src/root.zig - expose public entry point and planned re-exports with explicit types.
+- [x] src/error.zig - define error taxonomy, raw OS code result storage, nonallocating map hooks.
+- [x] tests/main.zig - aggregate every category test file Tachyon-style for Debug and ReleaseSafe.
+- [x] tests/support.zig - deterministic fake backend, injected clock, manual gates, bounded waits.
+- [x] tests/check-test/root_surface_test.zig - prove module surface, no deps, no library test blocks.
 
 ## M1: Core Loop, Handles, Requests, Timers, Completions, and Data Layout
 

@@ -3,9 +3,9 @@
 Codex custom agents in `.codex/agents/` mirror the specialists in
 `.opencode/agents/`, `.claude/agents/`, and `.agents/agents/` and add the four
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
-map remains in `AGENT_DIRECTORY.md`. tempus is setup-only today: treat role
-scopes as planned ownership from `CODEBASE.md` and never claim unverified build
-commands or implemented behavior.
+map remains in `AGENT_DIRECTORY.md`. tempus has M0 build scaffolding only: treat role
+scopes as ownership from `CODEBASE.md`, mark unimplemented work as planned, and never claim
+unverified build commands or implemented behavior.
 
 ## Procedure
 
@@ -57,7 +57,6 @@ report.
 
 ## Current Checks
 
-Documentation and agent changes use `git diff --check`,
-`pre-commit run --all-files`, and `git status --short`. Zig build and test
-commands apply only after the build graph lands and only as verified in
-`CONTRIBUTING.md`.
+Code changes use the verified Zig commands in
+`CONTRIBUTING.md`. Documentation and agent changes use `git diff --check`,
+`pre-commit run --all-files`, and `git status --short`.

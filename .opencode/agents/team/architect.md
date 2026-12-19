@@ -19,9 +19,10 @@ docs agent.
 ## Workflow
 
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
-exact paths and ownership boundaries, and wait for prerequisites. Do not invent ownership. The
-tree is setup-only today; keep planned work clearly labeled and never claim unverified build
-commands or implemented behavior. Documentation and agent updates do not require version bumps.
+exact paths and ownership boundaries, and wait for prerequisites. Do not invent ownership.
+The tree has M0 build scaffolding; keep unimplemented work clearly labeled and never claim
+unverified build commands or implemented behavior. Documentation and agent updates do not
+require version bumps.
 
 ## Required skills
 

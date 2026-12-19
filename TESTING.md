@@ -121,15 +121,15 @@ Each failing test below must be deterministic and prove one contract.
 ## Commands
 
 `nix develop` (default shell), `nix develop .#musl` (Linux musl shell), and
-`direnv allow` (optional `.envrc` selection) are available now for the pinned Zig
-0.17.1 shell. These Zig checks are future commands and apply once the build
-exists:
+`direnv allow` (optional `.envrc` selection) are available for the pinned Zig
+0.17.1 shell. The verified Zig checks are:
 
 ```sh
 zig fmt --check .
+zig build
 zig build check
-zig build test       # full suite over tests/main.zig
+zig build test --summary all  # Debug and ReleaseSafe over tests/main.zig
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks that work in the current
-setup-only tree.
+Cross-target type checks use `zig build check -Dtarget=<target>`. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full check list.

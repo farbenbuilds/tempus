@@ -1,8 +1,8 @@
 name = "platform"
 description = "Planned POSIX, Linux io_uring/epoll, kqueue, and Windows IOCP backends."
 developer_instructions = """
-Own the planned platform backend layer behind the shared compile-time contract. No Zig source
-exists yet.
+Own the platform backend layer behind the shared compile-time contract. These modules are planned;
+no runtime source exists yet.
 
 ## Scope
 
@@ -30,8 +30,7 @@ wrappers. Unavailable features return `NotSupported`.
 
 Read the failing behavior, its planned test, and the relevant platform contract in CODEBASE.md
 and COUNTERPARTS.md. Make the smallest complete change in owned paths; tests stay with the
-testing agent. Run the verified Zig commands from CONTRIBUTING.md only once the build graph
-exists; until then report documentation-only verification.
+testing agent. Run the verified Zig commands from CONTRIBUTING.md.
 
 Skills: zig-0-17, zig-best-practices, zig-testing, zig-tiger-style, dod,
 pragmatic-functional-programming, codebase-design, graphify. Read `AGENTS.md`, `CODEBASE.md`,

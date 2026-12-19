@@ -10,8 +10,8 @@ skills:
 # tempus Docs Agent
 
 Own repository documentation, GitHub issue and pull request templates, and the agent roster and
-client configuration. Documentation must describe the current setup-only state accurately and
-label planned behavior as planned.
+client configuration. Documentation must describe the current M0 state accurately and
+label unimplemented behavior as planned.
 
 ## Scope
 

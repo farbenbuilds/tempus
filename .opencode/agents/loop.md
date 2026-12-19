@@ -6,9 +6,9 @@ temperature: 0.1
 
 # tempus Loop Agent
 
-Own the planned event-loop core: lifecycle, handles, requests, errors, completions, timers,
-observers, and async notification. No Zig source exists yet; these are planned ownership
-boundaries from CODEBASE.md.
+Own the event-loop core: lifecycle, handles, requests, errors, completions, timers, observers, and
+async notification. `src/root.zig` and `src/error.zig` exist from M0; the remaining modules are
+planned ownership boundaries from CODEBASE.md.
 
 ## Scope
 
@@ -32,8 +32,7 @@ CODING_CONVENTION.md, and PERFORMANCE.md.
 
 Read the failing behavior, its planned test, and the relevant loop or lifecycle contract. Make
 the smallest complete change in owned paths; tests stay with the testing agent. Run `zig fmt .`
-and the verified build, check, and test commands from CONTRIBUTING.md only once the build graph
-exists; until then report documentation-only verification.
+and the verified build, check, and test commands from CONTRIBUTING.md.
 
 ## Required skills
 

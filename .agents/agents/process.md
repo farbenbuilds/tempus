@@ -18,7 +18,8 @@ skills:
 
 # tempus Process Agent
 
-Own the planned child process lifecycle and signal watchers. No Zig source exists yet.
+Own the child process lifecycle and signal watchers. These modules are planned; no runtime source
+exists yet.
 
 ## Scope
 
@@ -40,8 +41,7 @@ signal self-owned watchers with no external or destructive operations.
 
 Read the failing behavior, its planned test, and the process or signal contract in CODEBASE.md
 and COUNTERPARTS.md. Make the smallest complete change in owned paths; tests stay with the
-testing agent. Run the verified Zig commands from CONTRIBUTING.md only once the build graph
-exists; until then report documentation-only verification.
+testing agent. Run the verified Zig commands from CONTRIBUTING.md.
 
 ## Shared Rules
 

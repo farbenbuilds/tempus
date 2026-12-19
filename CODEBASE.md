@@ -7,11 +7,15 @@ architecture baseline for that work.
 
 ## Current State
 
-The repository is setup-only apart from documentation, Nix development shells
-pinned to Zig 0.17.1, and `.pre-commit-config.yaml`. There are no Zig source
-files, `build.zig`, `build.zig.zon`, test suite, examples, or CI workflow in this
-tree. The module names, APIs, and runtime flows below are planned and are not
-implemented. No compatibility or platform support claim is made yet.
+M0 build scaffolding exists: `build.zig`, `build.zig.zon` with no dependencies,
+the `tempus` module and static library, `src/root.zig` re-exporting
+`src/error.zig`, and deterministic test support under `tests/` (`tests/main.zig`,
+`tests/support.zig`, `tests/check-test/`, and `tests/error-test/`). The error
+taxonomy, raw OS code storage, and result outcome types are implemented. Loop,
+handle, request, timer, executor, stream, filesystem, process, and platform
+runtime modules, examples, and CI workflows are not implemented yet. Module
+names, APIs, and runtime flows below are planned unless noted as implemented.
+No compatibility or platform runtime support claim is made yet.
 
 ## Reference Model
 
@@ -250,15 +254,17 @@ Stream write queues and accept queues are bounded by caller-configured capacity.
 A full queue returns `QueueFull` and never drops queued data. Reads keep at most
 one active read per stream unless a documented API states otherwise.
 
-## Planned Source Layout
+## Source Layout
 
-No files below exist yet. They define ownership and dependency direction for the
-implementation. The last column cites primary upstream files as read-only
-comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths,
-behavioral contrasts, and deliberate differences for every row. Short aliases:
+`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`, `tests/main.zig`,
+and `tests/support.zig` exist from M0. The remaining files below are planned and
+define ownership and dependency direction for the implementation. The last
+column cites primary upstream files as read-only comparison points;
+[COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths, behavioral contrasts, and
+deliberate differences for every row. Short aliases:
 `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-| Planned path | Responsibility | Counterparts (read-only) |
+| Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
 | `build.zig`, `build.zig.zon` | Module, checks, tests; no deps | uv CMakeLists.txt; xev/zio build.zig |
 | `src/root.zig` | Public entry and re-exports | uv include/uv.h; xev main.zig; zio ev/root.zig |
@@ -412,8 +418,8 @@ The planned support matrix covers:
   target and libc support are stable.
 - RISC-V is compile-first and gains runtime gates when CI runners are available.
 
-No CI, build targets, or test results exist in this tree, so none of these
-targets is claimed as working. Architecture-specific assembly is out of scope
+No CI or runtime test results exist in this tree. Cross-target type checks are
+verified, but none of these targets is claimed as runtime working. Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
 types avoid assumptions about word size or endianness.
@@ -433,9 +439,9 @@ types avoid assumptions about word size or endianness.
 
 ## Verification Plan
 
-When implementation lands, every implementation, feature, or bug fix starts with
-a deterministic failing test for the intended reason, then a minimal change, then
-a refactor and rerun; see [TESTING.md](TESTING.md). Verification is split into
+Every implementation, feature, or bug fix starts with a deterministic failing
+test for the intended reason, then a minimal change, then a refactor and rerun;
+see [TESTING.md](TESTING.md). Verification is split into
 layers:
 
 - Core logic tests use a deterministic clock seam and a fake backend to prove
@@ -456,14 +462,14 @@ layers:
   share fixtures through `tests/support.zig`. Library sources contain no test
   blocks.
 
-Required commands will be recorded in [CONTRIBUTING.md](CONTRIBUTING.md) only
-after the build graph exists and the commands have been verified.
+Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Planned Implementation Order
 
-Nothing below is implemented today. Each step follows the test-first red-green
-loop in [TESTING.md](TESTING.md): specify a deterministic failing test for the
-intended reason, make the minimal change, then refactor and rerun.
+The M0 build scaffolding is complete; nothing in the runtime order below is
+implemented yet. Each step follows the test-first red-green loop in
+[TESTING.md](TESTING.md): specify a deterministic failing test for the intended
+reason, make the minimal change, then refactor and rerun.
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
    completion queue.

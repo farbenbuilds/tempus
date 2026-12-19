@@ -16,8 +16,9 @@ skills:
 
 # tempus Testing Agent
 
-Own the planned test suite and deterministic fixtures. No test suite exists yet; these are
-planned paths from CODEBASE.md and TESTING.md.
+Own the test suite and deterministic fixtures. M0 scaffolding exists in `tests/main.zig`,
+`tests/support.zig`, and `tests/check-test/`; further test paths are planned from CODEBASE.md and
+TESTING.md.
 
 ## Scope
 
@@ -35,15 +36,14 @@ Use only loops, pipes, ephemeral loopback sockets, self-owned child processes, a
 signal watchers. Cover success, typed error, cancellation, close drain, exactly-once callback
 delivery, buffer borrowing through cancellation, queue bounds, timer order, and boundary
 arithmetic. Library sources contain no test blocks. Never weaken or delete assertions. Run Debug
-and ReleaseSafe once the build graph exists.
+and ReleaseSafe via `zig build test`.
 
 ## Workflow
 
 Read the production behavior and list cases, add focused tests one behavior per block in the
-matching planned `tests/<area>-test/*.zig` file, import any new file from `tests/main.zig`,
+matching `tests/<area>-test/*.zig` file, import any new file from `tests/main.zig`,
 confirm the new test fails for the intended reason before a fix and passes after, then run the
-verified commands in CONTRIBUTING.md once the build graph exists. Until then report
-documentation-only verification.
+verified commands in CONTRIBUTING.md.
 
 ## Shared Rules
 
