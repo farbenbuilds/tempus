@@ -1,3 +1,22 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/farbenbuilds/tempus/main/misc/tempus-banner.png" alt="tempus banner">
+</p>
+
+<p align="center">
+  <a href="https://github.com/farbenbuilds/tempus/actions/workflows/lint.yml"><img
+    src="https://github.com/farbenbuilds/tempus/actions/workflows/lint.yml/badge.svg"
+    alt="Lint"></a>
+  <a href="https://github.com/farbenbuilds/tempus/actions/workflows/test.yml"><img
+    src="https://github.com/farbenbuilds/tempus/actions/workflows/test.yml/badge.svg"
+    alt="Test"></a>
+  <a href="LICENSE"><img
+    src="https://img.shields.io/badge/license-MIT-blue.svg"
+    alt="License: MIT"></a>
+  <a href="https://ziglang.org/download/"><img
+    src="https://img.shields.io/badge/zig-0.17.1-orange.svg"
+    alt="Zig 0.17.1"></a>
+</p>
+
 # tempus
 
 tempus is a fast, light-weight, cross-platform asynchronous I/O library for Zig
