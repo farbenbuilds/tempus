@@ -1,8 +1,8 @@
 name = "stream"
 description = "Planned stream core, TCP, UDP, pipes, and TTY behavior."
 developer_instructions = """
-Own the planned stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. No Zig source
-exists yet.
+Own the stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. These modules are
+planned; no runtime source exists yet.
 
 ## Scope
 
@@ -25,8 +25,7 @@ loopback sockets with no external traffic.
 
 Read the failing behavior, its planned test, and the relevant stream or protocol contract. Make
 the smallest complete change in owned paths; tests stay with the testing agent. Run the verified
-Zig commands from CONTRIBUTING.md only once the build graph exists; until then report
-documentation-only verification.
+Zig commands from CONTRIBUTING.md.
 
 Skills: zig-0-17, zig-best-practices, zig-testing, zig-tiger-style, dod,
 pragmatic-functional-programming, codebase-design, graphify. Read `AGENTS.md`, `CODEBASE.md`,

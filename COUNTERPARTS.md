@@ -55,9 +55,10 @@ https://lalinsky.github.io/zio/.
 
 ## Planned Source Layout Counterparts
 
-Each entry names the matching upstream files for a planned path in
-[CODEBASE.md](CODEBASE.md#planned-source-layout) and states the deliberate
-tempus position. No planned tempus file exists yet.
+Each entry names the matching upstream files for a path in
+[CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
+position. M0 paths (`build.zig`, `build.zig.zon`, `src/root.zig`,
+`src/error.zig`, and test support) exist; other paths are planned.
 
 ### Build, public surface, and errors
 

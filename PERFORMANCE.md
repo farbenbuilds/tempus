@@ -1,8 +1,9 @@
 # tempus Performance Design Guide
 
-This is a targeted design guide for performance work in tempus. tempus is
-setup-only today: there is no build graph, source, tests, or benchmark suite, and
-nothing here is a measured guarantee. libuv is an API semantics guide only; it is
+This is a targeted design guide for performance work in tempus. tempus has M0
+build scaffolding and deterministic tests only: no runtime implementation or
+benchmark suite exists yet, and nothing here is a measured guarantee. libuv is an
+API semantics guide only; it is
 not an implementation template, and design choices are optimized for Zig
 rather than C or ABI parity. No source is copied, vendored, or linked. All
 library code is pure Zig 0.17.1 using only the Zig standard library and native OS

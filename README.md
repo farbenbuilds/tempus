@@ -14,17 +14,21 @@ references for backend organization and completion-oriented design.
 
 ## Status
 
-This repository is setup-only: it contains the architecture and policy
-documents, the MIT license, Nix development shells pinned to Zig 0.17.1, and a
-`.pre-commit-config.yaml`. It does not contain:
+M0 is complete. The repository contains the architecture and policy documents,
+the MIT license, Nix development shells pinned to Zig 0.17.1, and
+`.pre-commit-config.yaml`, plus the initial build scaffolding:
 
-- `build.zig` or `build.zig.zon`,
-- any Zig source files, tests, examples, or CI workflows,
-- a released API or platform support claim.
+- `build.zig` and `build.zig.zon` with no third-party dependencies,
+- the `tempus` module and static library,
+- `src/root.zig` and `src/error.zig` with the error taxonomy, raw OS code
+  storage, and result outcome types,
+- deterministic test support under `tests/`.
 
-Everything described below is planned behavior. Nothing in this document is
-available to import or run yet. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
-commands that are valid in the current tree.
+The event loop, handles, requests, timers, executor integration, streams,
+filesystem, process, and platform backends are still planned; there are no
+examples, CI workflows, or released API yet. Everything described below other
+than the M0 error surface is planned behavior. No platform runtime support is
+claimed. See [CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
 
 ## Design Goals
 
@@ -138,7 +142,7 @@ normally. The callback always runs on the loop thread.
 
 Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
 and RISC-V (riscv64). Linux, BSD, macOS, and Windows are planned; no platform
-is implemented or runtime-tested in this setup-only tree.
+is implemented or runtime-tested yet.
 
 ## Compatibility and Limits
 
@@ -160,20 +164,27 @@ including in tests and examples.
 
 ## Setup and Checks
 
-There are no project build or test commands yet. The Nix flake provides a
-default development shell and, on Linux, a musl shell, both pinned to Zig
-0.17.1. `.envrc` selects `.#musl` on musl Linux and `.#default` elsewhere.
-Choose one shell command, then verify the toolchain and diff:
+The Nix flake provides a default development shell and, on Linux, a musl shell,
+both pinned to Zig 0.17.1. `.envrc` selects `.#musl` on musl Linux and `.#default`
+elsewhere. Choose one shell command, then verify the toolchain and run the
+checks:
 
 ```sh
 nix develop          # default shell
 nix develop .#musl   # Linux musl shell
 direnv allow         # optional: selects .#musl on musl Linux, .#default elsewhere
 zig version          # must print 0.17.1
+zig fmt --check .    # formatting gate
+zig build            # module and static library build
+zig build check      # type-check library and tests
+zig build test --summary all  # Debug and ReleaseSafe suites
 git diff --check
 direnv exec . pre-commit install   # install hooks from .pre-commit-config.yaml
 pre-commit run --all-files         # run every hook on the tree
 ```
+
+Cross-target checks use `zig build check -Dtarget=<target>`; runtime platform
+support is not implemented yet.
 
 The hooks check staged whitespace and conflict markers, the 500-line limit for
 Tempus-authored files, `zig fmt --check` for `.zig` files, and
@@ -184,15 +195,14 @@ unchanged; the `max-file-lines` hook exempts only the three named upstream
 `SKILL.md` files in `.pre-commit-config.yaml`. The configuration requires
 pre-commit 4.7.0 or newer.
 
-If not using Nix, install Zig 0.17.1 directly. Do not rely on `zig build` or
-test commands until scaffolding is added and documented in
-[CONTRIBUTING.md](CONTRIBUTING.md). Test-first rules are in
-[TESTING.md](TESTING.md).
+If not using Nix, install Zig 0.17.1 directly. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the verified commands. Test-first rules
+are in [TESTING.md](TESTING.md).
 
 ## Documentation
 
 - [CODEBASE.md](CODEBASE.md): architecture, ownership, loop and executor flow,
-  planned source layout, platform backends, and compatibility notes.
+  source layout, platform backends, and compatibility notes.
 - [COUNTERPARTS.md](COUNTERPARTS.md): pinned libuv, libxev, and lalinsky/zio
   snapshots, planned source counterparts, and behavioral differences.
 - [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md): agent roster, ownership map,

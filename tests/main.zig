@@ -1,0 +1,11 @@
+//! Aggregates every tempus test category for the Debug and ReleaseSafe steps.
+//!
+//! Each import pulls the category's test declarations into this root module, so
+//! `zig build test` runs the whole suite twice without compiling tests into the
+//! library.
+
+test {
+    _ = @import("check-test/root_surface_test.zig");
+    _ = @import("check-test/support_test.zig");
+    _ = @import("error-test/error_test.zig");
+}

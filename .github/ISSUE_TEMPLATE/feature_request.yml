@@ -8,7 +8,8 @@ body:
         ## Feature Request
         Thank you for contributing to **tempus**.
 
-        tempus is setup-only today. Proposals must preserve the planned
+        tempus has M0 build scaffolding, the error surface, and deterministic
+        tests; runtime layers are still planned. Proposals must preserve the
         pure-Zig 0.17.1 standard-library and native-OS design: no third-party
         libraries, no C ABI compatibility layer, no Tempus-owned second thread
         pool, bounded queues and waits, and libuv as an API semantics reference

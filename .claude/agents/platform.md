@@ -9,8 +9,8 @@ skills:
 
 # tempus Platform Agent
 
-Own the planned platform backend layer behind the shared compile-time contract. No Zig source
-exists yet.
+Own the platform backend layer behind the shared compile-time contract. These modules are planned;
+no runtime source exists yet.
 
 ## Scope
 
@@ -38,8 +38,7 @@ wrappers. Unavailable features return `NotSupported`.
 
 Read the failing behavior, its planned test, and the relevant platform contract in CODEBASE.md
 and COUNTERPARTS.md. Make the smallest complete change in owned paths; tests stay with the
-testing agent. Run the verified Zig commands from CONTRIBUTING.md only once the build graph
-exists; until then report documentation-only verification.
+testing agent. Run the verified Zig commands from CONTRIBUTING.md.
 
 ## Required skills
 

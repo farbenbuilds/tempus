@@ -24,10 +24,10 @@ Once a private channel is established, include:
 
 ## Current State
 
-The repository is setup-only and contains documentation, the license, and Nix
-development shells only. There are no Zig source files, build graph, tests,
-implementation, package, or release to audit or fix. This policy applies to the
-library and tooling as they are added.
+The repository contains documentation, the license, Nix development shells, the
+M0 build graph, `src/root.zig` and `src/error.zig`, and deterministic tests. No
+loop, handle, request, or platform runtime implementation, package, or release
+exists yet. This policy applies to the library and tooling as they are added.
 
 ## Scope
 

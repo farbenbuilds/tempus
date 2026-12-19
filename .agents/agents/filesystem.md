@@ -18,7 +18,8 @@ skills:
 
 # tempus Filesystem Agent
 
-Own the planned filesystem, DNS, and OS entropy operations. No Zig source exists yet.
+Own the filesystem, DNS, and OS entropy operations. These modules are planned; no runtime source
+exists yet.
 
 ## Scope
 
@@ -42,8 +43,7 @@ per-request allocation.
 
 Read the failing behavior, its planned test, and the filesystem, DNS, or entropy contract in
 CODEBASE.md and COUNTERPARTS.md. Make the smallest complete change in owned paths; tests stay
-with the testing agent. Run the verified Zig commands from CONTRIBUTING.md only once the build
-graph exists; until then report documentation-only verification.
+with the testing agent. Run the verified Zig commands from CONTRIBUTING.md.
 
 ## Shared Rules
 

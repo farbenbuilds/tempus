@@ -1,0 +1,17 @@
+.{
+    .name = .tempus,
+    .version = "0.0.0",
+    .fingerprint = 0x765afcf2d6c49ec6, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tests",
+        "LICENSE",
+        "README.md",
+        "flake.nix",
+        "flake.lock",
+    },
+}

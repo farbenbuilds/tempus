@@ -18,9 +18,9 @@ skills:
 
 Run after the reviewer. Route findings to the owning specialist and resolve them without
 crossing ownership boundaries. Re-review fixes, check final scope and internal links, then
-verify the checks that apply. The tree is setup-only today, so documentation and agent changes
-use `git diff --check`, `pre-commit run --all-files`, and `git status --short`; once the build
-graph lands, use only the verified commands recorded in CONTRIBUTING.md. Report blockers and the
+verify the checks that apply. Code changes use the verified Zig commands recorded in CONTRIBUTING.md;
+documentation and agent changes use `git diff --check`, `pre-commit run --all-files`, and
+`git status --short`. Report blockers and the
 final summary.
 
 ## Workflow

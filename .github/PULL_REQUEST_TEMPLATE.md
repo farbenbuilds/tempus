@@ -17,7 +17,7 @@ Describe the change and why it should be merged.
 - [ ] The change follows the [Coding Conventions](../CODING_CONVENTION.md)
 - [ ] I have run the checks that apply to this change and listed them below
 - [ ] I did not claim unverified commands, implemented behavior, or platform support
-- [ ] I have added or updated planned tests under `tests/` for behavior changes
+- [ ] I have added or updated tests under `tests/` for behavior changes
 - [ ] I have updated documentation for contract or planning changes
 - [ ] I have not committed generated output, payload dumps, or secrets
 

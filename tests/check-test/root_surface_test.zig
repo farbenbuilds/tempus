@@ -1,0 +1,207 @@
+const std = @import("std");
+const tempus = @import("tempus");
+
+const max_scan_depth = 16;
+const max_source_bytes = 1 << 20;
+
+fn is_in_error_set(name: []const u8) bool {
+    const names = @typeInfo(tempus.Error).error_set.error_names.?;
+    for (names) |entry| {
+        if (std.mem.eql(u8, entry, name)) return true;
+    }
+    return false;
+}
+
+fn has_test_token(source: [:0]const u8) bool {
+    var tokenizer = std.zig.Tokenizer.init(source);
+    while (true) {
+        const token = tokenizer.next();
+        if (token.tag == .eof) return false;
+        if (token.tag == .keyword_test) return true;
+    }
+}
+
+fn file_has_test_block(io: std.Io, dir: std.Io.Dir, name: []const u8) !bool {
+    if (!std.mem.endsWith(u8, name, ".zig")) return false;
+    const source = try dir.readFileAllocOptions(
+        io,
+        name,
+        std.testing.allocator,
+        .limited(max_source_bytes),
+        .of(u8),
+        0,
+    );
+    defer std.testing.allocator.free(source);
+    return has_test_token(source);
+}
+
+fn scan_source_tree(
+    io: std.Io,
+    dir: std.Io.Dir,
+    prefix: []const u8,
+    depth: usize,
+    offender: *?[]u8,
+) !void {
+    if (depth > max_scan_depth) return error.SourceTreeTooDeep;
+    var iterator = dir.iterate();
+    while (try iterator.next(io)) |entry| {
+        const path = try std.fs.path.join(std.testing.allocator, &.{ prefix, entry.name });
+        defer std.testing.allocator.free(path);
+        if (entry.kind == .file) {
+            if (try file_has_test_block(io, dir, entry.name)) {
+                offender.* = try std.testing.allocator.dupe(u8, path);
+                return;
+            }
+            continue;
+        }
+        if (entry.kind != .directory) continue;
+        var sub = try dir.openDir(io, entry.name, .{ .iterate = true });
+        defer sub.close(io);
+        try scan_source_tree(io, sub, path, depth + 1, offender);
+        if (offender.* != null) return;
+    }
+}
+
+fn validate_manifest(manifest: [:0]const u8) !void {
+    const Manifest = struct {
+        name: enum { tempus },
+        version: []const u8,
+        fingerprint: u64,
+        minimum_zig_version: []const u8,
+        dependencies: struct {},
+        paths: []const []const u8,
+    };
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    var diagnostics: std.zon.parse.Diagnostics = undefined;
+    const parsed = try std.zon.parse.fromSlice(Manifest, .{
+        .gpa = std.testing.allocator,
+        .arena = arena_state.allocator(),
+        .source = manifest,
+        .diagnostics = &diagnostics,
+    });
+    if (!std.mem.eql(u8, parsed.minimum_zig_version, "0.17.1")) {
+        return error.WrongMinimumZigVersion;
+    }
+}
+
+test "Root surface: re-exports the M0 error surface with explicit types" {
+    try std.testing.expect(@hasDecl(tempus, "errors"));
+    try std.testing.expect(@hasDecl(tempus, "Error"));
+    try std.testing.expect(@hasDecl(tempus, "Failure"));
+    try std.testing.expect(@hasDecl(tempus, "MapHook"));
+    try std.testing.expect(@hasDecl(tempus, "OsDomain"));
+    try std.testing.expect(@hasDecl(tempus, "Progress"));
+    try std.testing.expect(@hasDecl(tempus, "RawOsCode"));
+    try std.testing.expect(@hasDecl(tempus, "Result"));
+    try std.testing.expect(@hasDecl(tempus, "map_os"));
+
+    try std.testing.expect(tempus.Error == tempus.errors.Error);
+    try std.testing.expect(tempus.Failure == tempus.errors.Failure);
+    try std.testing.expect(tempus.MapHook == tempus.errors.MapHook);
+    try std.testing.expect(tempus.OsDomain == tempus.errors.OsDomain);
+    try std.testing.expect(tempus.Progress == tempus.errors.Progress);
+    try std.testing.expect(tempus.RawOsCode == tempus.errors.RawOsCode);
+    try std.testing.expect(tempus.Result == tempus.errors.Result);
+}
+
+test "Root surface: error taxonomy includes distinct planned outcomes" {
+    const required = [_][]const u8{
+        "Canceled",
+        "EndOfStream",
+        "Timeout",
+        "Busy",
+        "QueueFull",
+        "NotSupported",
+        "InvalidArgument",
+        "Closing",
+        "ConcurrencyUnavailable",
+        "Os",
+    };
+    for (required) |name| {
+        try std.testing.expect(is_in_error_set(name));
+    }
+    try std.testing.expect(@as(anyerror, error.Canceled) != @as(anyerror, error.EndOfStream));
+    try std.testing.expect(@as(anyerror, error.Timeout) != @as(anyerror, error.EndOfStream));
+}
+
+test "Manifest: build.zig.zon declares no third-party dependencies" {
+    const io = std.testing.io;
+    const manifest = try std.Io.Dir.cwd().readFileAllocOptions(
+        io,
+        "build.zig.zon",
+        std.testing.allocator,
+        .limited(max_source_bytes),
+        .of(u8),
+        0,
+    );
+    defer std.testing.allocator.free(manifest);
+    try validate_manifest(manifest);
+}
+
+test "Manifest: validation ignores comments and spacing and rejects path dependencies" {
+    try validate_manifest(
+        \\.{
+        \\    // .url = "https://example.invalid/unused"
+        \\    .name = .tempus,
+        \\    .version = "0.0.0",
+        \\    .fingerprint = 0,
+        \\    .minimum_zig_version = "0.17.1",
+        \\    .dependencies=.{ },
+        \\    .paths = .{ "build.zig", "src" },
+        \\}
+    );
+    try std.testing.expectError(error.ParseZon, validate_manifest(
+        \\.{
+        \\    .name = .tempus,
+        \\    .version = "0.0.0",
+        \\    .fingerprint = 0,
+        \\    .minimum_zig_version = "0.17.1",
+        \\    .dependencies = .{ .local = .{ .path = "deps/local" } },
+        \\    .paths = .{ "build.zig", "src" },
+        \\}
+    ));
+    try std.testing.expectError(error.ParseZon, validate_manifest(
+        \\.{
+        \\    .name = .tempus,
+        \\    .version = "0.0.0",
+        \\    .fingerprint = 0,
+        \\    .minimum_zig_version = "0.17.1",
+        \\    .dependencies = .{
+        \\        .remote = .{
+        \\            .url = "https://example.invalid/dep.tar.gz",
+        \\            .hash = "x",
+        \\        },
+        \\    },
+        \\    .paths = .{ "build.zig", "src" },
+        \\}
+    ));
+}
+
+test "Manifest: validation requires minimum_zig_version 0.17.1" {
+    try std.testing.expectError(error.WrongMinimumZigVersion, validate_manifest(
+        \\.{
+        \\    .name = .tempus,
+        \\    .version = "0.0.0",
+        \\    .fingerprint = 0,
+        \\    .minimum_zig_version = "0.17.0",
+        \\    .dependencies = .{},
+        \\    .paths = .{ "build.zig", "src" },
+        \\}
+    ));
+}
+
+test "Library sources: contain no test blocks" {
+    const io = std.testing.io;
+    var src_dir = try std.Io.Dir.cwd().openDir(io, "src", .{ .iterate = true });
+    defer src_dir.close(io);
+
+    var offender: ?[]u8 = null;
+    defer if (offender) |path| std.testing.allocator.free(path);
+    try scan_source_tree(io, src_dir, "src", 0, &offender);
+
+    if (offender) |path| {
+        std.debug.print("library source contains a test block: {s}\n", .{path});
+        return error.LibraryTestBlock;
+    }
+}

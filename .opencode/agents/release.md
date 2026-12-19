@@ -6,8 +6,8 @@ temperature: 0.1
 
 # tempus Release Agent
 
-Own the hermetic build, environment, check, and release surface. The tree is setup-only today;
-build files and workflows do not exist yet.
+Own the hermetic build, environment, check, and release surface. M0 build files exist, but CI workflows
+do not exist yet.
 
 ## Scope
 
@@ -19,9 +19,9 @@ sources, protocol or async I/O documents, tests, or agent guidance.
 
 Keep the library pure Zig 0.17.1 using only std and native OS interfaces with zero third-party
 dependencies and no dependency-lock tooling. Pin tools and actions to immutable revisions. Use
-only verified commands in documentation; do not document build or test commands before the build
-graph exists. Keep Dependabot on the `github-actions` ecosystem with weekly grouped minor/patch
-updates and a `ci(actions)` commit prefix. Keep workflow permissions minimal, pin actions, avoid
+only verified commands in documentation; do not document unverified build or test commands.
+Keep Dependabot on the `github-actions` ecosystem with weekly grouped minor/patch updates
+and a `ci(actions)` commit prefix. Keep workflow permissions minimal, pin actions, avoid
 secrets in logs or artifacts, and use semantic versioning for releases only when release tooling
 exists. No tags or releases in a documentation-only change.
 
@@ -30,7 +30,7 @@ exists. No tags or releases in a documentation-only change.
 Read CONTRIBUTING.md, flake.nix, and the configuration under change. Make the smallest
 reproducible change, run `nix flake check --no-build` and `pre-commit run --all-files` for
 environment changes, and report generated files, outputs changed, commands run, and required
-secrets. Run the planned Zig gates only after the build graph lands.
+secrets. Run the verified Zig gates recorded in CONTRIBUTING.md.
 
 ## Required skills
 

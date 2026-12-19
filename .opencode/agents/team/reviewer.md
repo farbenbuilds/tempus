@@ -9,7 +9,7 @@ temperature: 0.1
 # tempus Reviewer Agent
 
 Inspect the full diff and relevant source; never edit. Check scope, correctness, repository
-rules, ownership, security, async I/O contracts, tests, docs, formatting, and setup-only
+rules, ownership, security, async I/O contracts, tests, docs, formatting, and status
 accuracy. Report severity-ranked findings with `file:line` and evidence. Send findings to the
 integrator; if clean, say ready for integration.
 

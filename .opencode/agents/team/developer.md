@@ -14,8 +14,8 @@ complete change, and report paths and checks.
 ## Workflow
 
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
-exact paths and ownership boundaries, and wait for prerequisites. The tree is setup-only today;
-do not present planned behavior or unverified commands as shipped. Documentation and agent
+exact paths and ownership boundaries, and wait for prerequisites. The tree has M0 build scaffolding;
+do not present unimplemented behavior or unverified commands as shipped. Documentation and agent
 updates do not require version bumps.
 
 ## Required skills

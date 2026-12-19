@@ -9,7 +9,7 @@ description: Follow tempus repository guidance in AGENTS.md.
   `CODING_CONVENTION.md`, `TESTING.md`, `PERFORMANCE.md`, and `CONTRIBUTING.md`
   before acting.
 - Use only Zig 0.17.1 std and native OS interfaces; no third-party libraries.
-  The tree is setup-only with no runtime yet.
+  M0 build scaffolding and the error surface exist; no loop runtime yet.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;
   functional core; measured SIMD with scalar fallback; libuv API semantics
   reference only.

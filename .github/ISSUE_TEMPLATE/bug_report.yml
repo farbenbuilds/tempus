@@ -8,9 +8,10 @@ body:
         ## Bug Report
         Thank you for reporting an issue in **tempus**.
 
-        tempus is setup-only today: there is no Zig source, build graph, test
-        suite, or runtime yet. This form also covers defects in the planned
-        documentation, repository tooling, and development environment.
+        tempus has M0 build scaffolding, the error surface, and deterministic
+        tests, but no event-loop runtime or platform backends yet. This form
+        also covers defects in documentation, repository tooling, and the
+        development environment.
 
         If this may be a security issue, do not open a public issue. Follow the
         private reporting instructions in `SECURITY.md`.

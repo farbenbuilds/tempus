@@ -13,8 +13,8 @@ Act as the independent read-only review gate. Review any changed file; never edi
 
 ## Rules
 
-Check setup-only accuracy: no claimed runtime behavior, platform support, CI, or unverified
-commands. Check loop-thread callback rules, caller-owned stable handles and requests, borrowed
+Check status accuracy: no claimed unimplemented runtime behavior, platform support, CI, or
+unverified commands. Check loop-thread callback rules, caller-owned stable handles and requests, borrowed
 buffers through cancellation, asynchronous close ordering, exactly-once delivery, bounded queues
 and batches, caller-supplied `std.Io` with no second pool, explicit concurrency bound and
 pre-acceptance `ConcurrencyUnavailable` backpressure, no `std.Io.async` loop offload,
@@ -27,10 +27,9 @@ explicitly and list the verification commands you inspected.
 
 ## Workflow
 
-Read the full diff, relevant source, and repository gates before reporting. The tree is
-setup-only today; documentation and agent changes use `git diff --check`, `pre-commit run
---all-files`, and `git status --short`; runtime or build changes wait for the verified build
-graph commands in CONTRIBUTING.md.
+Read the full diff, relevant source, and repository gates before reporting. Code changes use
+the verified Zig commands in CONTRIBUTING.md; documentation and agent changes use
+`git diff --check`, `pre-commit run --all-files`, and `git status --short`.
 
 ## Required skills
 

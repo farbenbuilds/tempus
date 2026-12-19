@@ -1,26 +1,24 @@
 # tempus - Contributing Guide
 
 Start with [README.md](README.md) for the design summary and status. This guide
-records setup that is accurate for the current tree, the checks that work today,
-and the rules that will apply when implementation lands. For architecture see
+records setup that is accurate for the current tree, the verified checks, and
+the rules for ongoing implementation. For architecture see
 [CODEBASE.md](CODEBASE.md); for performance see
 [PERFORMANCE.md](PERFORMANCE.md); for style see
 [CODING_CONVENTION.md](CODING_CONVENTION.md); for testing see
-[TESTING.md](TESTING.md); for the forthcoming roadmap see [TODO.md](TODO.md);
+[TESTING.md](TESTING.md); for the roadmap see [TODO.md](TODO.md);
 for upstream comparisons see [COUNTERPARTS.md](COUNTERPARTS.md); for the agent
 roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
-The current repository is setup-only. It contains the license, architecture and
-policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
-repository attributes and ignores, `.pre-commit-config.yaml`, and
-`.github/FUNDING.yml`. It contains no Zig source files, build graph, tests,
-examples, or CI workflows.
-
-The planned repository will contain `build.zig`, `build.zig.zon`, `src/`,
-`tests/`, and platform modules. Exact commands will be added here only after
-those files exist and their commands have been verified.
+The repository has M0 build scaffolding. It contains the license, architecture
+and policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
+repository attributes and ignores, `.pre-commit-config.yaml`,
+`.github/FUNDING.yml`, `build.zig`, `build.zig.zon`, `src/root.zig`,
+`src/error.zig`, and tests under `tests/` with `tests/main.zig` and
+`tests/support.zig`. Loop, handle, request, and platform runtime modules,
+examples, and CI workflows do not exist yet.
 
 ## Local Setup
 
@@ -45,10 +43,8 @@ Choose one shell command, then verify `zig version`. Install the git hooks with
 If not using Nix, install Zig 0.17.1 from the official Zig distribution or your
 package manager. Do not install a different Zig version for repository work.
 
-There are no project build or test commands in this setup-only tree. Do not
-document or rely on `zig build`, `zig build test`, or similar commands until the
-build graph exists. When scaffolding is added, update this guide in the same
-change with only commands that were actually run.
+Use the verified commands in [Build and Check Interface](#build-and-check-interface).
+Update this guide in the same change when a verified command changes.
 
 ## Current Checks
 
@@ -71,11 +67,9 @@ Also review the change for:
   not exist in the tree,
 - no fabricated setup steps or hooks not present in `.pre-commit-config.yaml`.
 
-## Planned Build and Check Interface
+## Build and Check Interface
 
-The following commands are planned for when `build.zig` lands. They are not
-available today. This section fixes the expected gate shape so scaffolding and
-CI use the same names.
+The following commands are verified for the current M0 build graph:
 
 ```sh
 zig build          # module and static library build
@@ -85,7 +79,7 @@ zig fmt --check .  # formatting gate
 zig fmt .          # apply formatting
 ```
 
-Planned build rules:
+Build rules:
 
 - `build.zig` builds the `tempus` module and library with Zig 0.17.1.
 - `tests/main.zig` aggregates category tests under `tests/<area>-test/`.
@@ -98,8 +92,8 @@ Planned build rules:
   OS interfaces, with no third-party dependencies.
 - `build.zig.zon` has no third-party Zig dependencies; do not add `zon2nix` or
   other dependency-lock tooling for them.
-- Cross-target compile checks use the same `check` step with target overrides
-  once the build supports them.
+- Cross-target compile checks use the same `check` step with target overrides,
+  for example `zig build check -Dtarget=x86_64-windows`.
 - No project uses a different Zig version globally for repository work.
 
 ## Pre-commit Hooks
@@ -155,7 +149,7 @@ For the current documentation tree:
       imported tachyon skills unchanged, no emoji
 - [ ] no unrelated files changed and no generated output or secrets added
 
-After the build graph lands, code and documentation pull requests must also:
+Code pull requests must also:
 
 - [ ] satisfy `zig fmt --check .`
 - [ ] pass `zig build check` and `zig build test` (Debug and ReleaseSafe)
@@ -192,7 +186,7 @@ tracks `github-actions` updates in `.github/dependabot.yml`.
 ## Testing Rules
 
 See [TESTING.md](TESTING.md) for the full test contract and deterministic
-scenarios. These rules apply once tests and implementation are added:
+scenarios. These rules apply as tests and implementation are added:
 
 - For every implementation, feature, or bug fix, specify first a deterministic
   failing test for the intended reason, then make the minimal change, then

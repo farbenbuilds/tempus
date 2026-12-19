@@ -2,11 +2,13 @@
 
 ## Project
 
-tempus is a planned fast, lightweight, cross-platform asynchronous I/O library
-written in Zig 0.17.1. The tree is setup-only today: documentation, Nix
-development shells pinned to Zig 0.17.1, and `.pre-commit-config.yaml`. There is
-no Zig source, build graph, test suite, CI workflow, or runtime yet. Do not
-claim implemented behavior, platform support, or commands that do not exist.
+tempus is a planned lightweight, cross-platform asynchronous I/O library written
+in Zig 0.17.1. M0 build scaffolding exists: `build.zig`, `build.zig.zon`, the
+`tempus` module and static library, the public error surface in `src/root.zig`
+and `src/error.zig`, and deterministic test support under `tests/`. Loop,
+handle, request, backend runtime, examples, CI, and platform support are not
+implemented yet. Do not claim unimplemented behavior, platform support, or
+commands that do not exist.
 
 Read the linked documents before acting:
 
@@ -190,9 +192,17 @@ direnv allow
 zig version
 ```
 
-The setup-only tree has no build graph, so no Zig build or test command exists
-yet. Do not document or rely on unverified build commands. Current checks for
-documentation and agent tooling changes:
+Code changes use the verified Zig gate:
+
+```sh
+zig fmt --check .               # formatting
+zig build                       # module and static library
+zig build check                 # type-check library and tests
+zig build test --summary all    # Debug and ReleaseSafe suites
+```
+
+Cross-target checks use `zig build check -Dtarget=<target>`. Documentation and
+agent tooling changes use:
 
 ```sh
 git diff --check
@@ -202,10 +212,9 @@ git status --short
 
 Review relative links, balanced code fences, the 120-column and 500-line limits
 (except verbatim upstream skills), no emoji, clean scope, and no generated
-output or secrets. The planned Zig gate (`zig fmt --check .`,
-`zig build check`, `zig build test`) applies only after the build graph lands.
-For agent and skill changes, verify JSON syntax, symlink and skill parity,
-absence of hooks/plugins, and the local graphify update and query path.
+output or secrets. For agent and skill changes, verify JSON syntax, symlink and
+skill parity, absence of hooks/plugins, and the local graphify update and query
+path.
 
 ## Commit and Pull Request Guidelines
 
