@@ -5,10 +5,10 @@
 tempus is a planned lightweight, cross-platform asynchronous I/O library written
 in Zig 0.17.1. M0 build scaffolding exists: `build.zig`, `build.zig.zon`, the
 `tempus` module and static library, the public error surface in `src/root.zig`
-and `src/error.zig`, and deterministic test support under `tests/`. Loop,
-handle, request, backend runtime, examples, CI, and platform support are not
-implemented yet. Do not claim unimplemented behavior, platform support, or
-commands that do not exist.
+and `src/error.zig`, deterministic test support under `tests/`, and lint and
+test workflows under `.github/workflows/`. Loop, handle, request, backend
+runtime, examples, and platform support are not implemented yet. Do not claim
+unimplemented behavior, platform support, or commands that do not exist.
 
 Read the linked documents before acting:
 

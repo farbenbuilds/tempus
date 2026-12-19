@@ -13,8 +13,9 @@ the `tempus` module and static library, `src/root.zig` re-exporting
 `tests/support.zig`, `tests/check-test/`, and `tests/error-test/`). The error
 taxonomy, raw OS code storage, and result outcome types are implemented. Loop,
 handle, request, timer, executor, stream, filesystem, process, and platform
-runtime modules, examples, and CI workflows are not implemented yet. Module
-names, APIs, and runtime flows below are planned unless noted as implemented.
+runtime modules and examples are not implemented yet; lint and test workflows
+live in `.github/workflows/`. Module names, APIs, and runtime flows below are
+planned unless noted as implemented.
 No compatibility or platform runtime support claim is made yet.
 
 ## Reference Model
@@ -418,8 +419,10 @@ The planned support matrix covers:
   target and libc support are stable.
 - RISC-V is compile-first and gains runtime gates when CI runners are available.
 
-No CI or runtime test results exist in this tree. Cross-target type checks are
-verified, but none of these targets is claimed as runtime working. Architecture-specific assembly is out of scope
+CI workflows in `.github/workflows/` run formatting, tests, and cross-target
+type checks. No runtime test results are recorded in this tree. Cross-target
+type checks are verified, but none of these targets is claimed as runtime
+working. Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
 types avoid assumptions about word size or endianness.

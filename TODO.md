@@ -1,8 +1,8 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-Status: M0 complete. The build graph, public error surface, and deterministic test support exist;
-M1 and later runtime layers are planned work only. No examples, CI, or released API exist. Every item
-below is a target, not a claim. This roadmap tracks both building tempus and replacing libxev inside
+Status: M0 complete. The build graph, public error surface, deterministic test support, and lint/test
+CI workflows exist; M1 and later runtime layers are planned work only. No examples or released API exist.
+Every item below is a target, not a claim. This roadmap tracks both building tempus and replacing libxev inside
 farbenbuilds/uWebZockets.
 
 ## Non-Negotiable Rules for Every Milestone

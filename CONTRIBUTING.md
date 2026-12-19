@@ -15,10 +15,10 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 The repository has M0 build scaffolding. It contains the license, architecture
 and policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
 repository attributes and ignores, `.pre-commit-config.yaml`,
-`.github/FUNDING.yml`, `build.zig`, `build.zig.zon`, `src/root.zig`,
-`src/error.zig`, and tests under `tests/` with `tests/main.zig` and
-`tests/support.zig`. Loop, handle, request, and platform runtime modules,
-examples, and CI workflows do not exist yet.
+`.github/FUNDING.yml`, `.github/workflows/lint.yml`, `.github/workflows/test.yml`,
+`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`, and tests under
+`tests/` with `tests/main.zig` and `tests/support.zig`. Loop, handle, request,
+and platform runtime modules, and examples do not exist yet.
 
 ## Local Setup
 
