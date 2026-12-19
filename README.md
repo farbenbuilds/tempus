@@ -26,9 +26,10 @@ the MIT license, Nix development shells pinned to Zig 0.17.1, and
 
 The event loop, handles, requests, timers, executor integration, streams,
 filesystem, process, and platform backends are still planned; there are no
-examples, CI workflows, or released API yet. Everything described below other
-than the M0 error surface is planned behavior. No platform runtime support is
-claimed. See [CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
+examples or released API yet. GitHub Actions workflows in `.github/workflows/`
+run formatting, tests, and cross-target type checks. Everything described below
+other than the M0 error surface is planned behavior. No platform runtime support
+is claimed. See [CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
 
 ## Design Goals
 

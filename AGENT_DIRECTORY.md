@@ -3,9 +3,9 @@
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0
 build scaffolding exists (`build.zig`, `build.zig.zon`, `src/root.zig`,
-`src/error.zig`, and `tests/`). Loop, handle, request, backend runtime, examples,
-and CI are still planned; role scopes below refer to paths from
-[CODEBASE.md](CODEBASE.md).
+`src/error.zig`, `tests/`, and lint/test workflows in `.github/workflows/`).
+Loop, handle, request, backend runtime, examples, and platform support are still
+planned; role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
 
@@ -109,8 +109,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
 - `review` is an independent read-only gate over async I/O contracts, status
   accuracy, security, tests, formatting, documentation, and ownership.
 - `release` owns build, Nix, checks, CI workflows, and Dependabot. The tree has
-  build scaffolding and tests but no CI workflows yet; keep commands verified and
-  never document unverified commands.
+  build scaffolding, tests, and lint/test workflows in `.github/workflows/`;
+  keep commands verified and never document unverified commands.
 - `docs` owns human and agent documentation, GitHub templates, the roster, and
   client agent configuration. It keeps planned behavior labeled as planned and
   never edits skill contents, production sources, workflows, or Dependabot.
