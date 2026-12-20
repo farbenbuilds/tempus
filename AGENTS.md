@@ -2,13 +2,16 @@
 
 ## Project
 
-tempus is a planned lightweight, cross-platform asynchronous I/O library written
-in Zig 0.17.1. M0 build scaffolding exists: `build.zig`, `build.zig.zon`, the
-`tempus` module and static library, the public error surface in `src/root.zig`
-and `src/error.zig`, deterministic test support under `tests/`, and lint and
-test workflows under `.github/workflows/`. Loop, handle, request, backend
-runtime, examples, and platform support are not implemented yet. Do not claim
-unimplemented behavior, platform support, or commands that do not exist.
+tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
+0.17.1. M0 and M1 are implemented: `build.zig`, `build.zig.zon`, the `tempus`
+module and static library, the public error surface in `src/root.zig` and
+`src/error.zig`, the core loop, handle, request, completion, and timer modules
+in `src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`,
+and `src/loop.zig`, deterministic tests under `tests/`, and lint and test
+workflows under `.github/workflows/`. Platform backends, executor, observers,
+async, streams, filesystem, process, signal, and examples remain planned. Do
+not claim unimplemented behavior, platform support, or commands that do not
+exist.
 
 Read the linked documents before acting:
 

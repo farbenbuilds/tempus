@@ -1,11 +1,13 @@
 # tempus - Agent Directory
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
-canonical rule set; this document assigns scopes and describes handoffs. M0
-build scaffolding exists (`build.zig`, `build.zig.zon`, `src/root.zig`,
-`src/error.zig`, `tests/`, and lint/test workflows in `.github/workflows/`).
-Loop, handle, request, backend runtime, examples, and platform support are still
-planned; role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
+canonical rule set; this document assigns scopes and describes handoffs. M0 and
+M1 exist (`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`,
+`src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`,
+`src/loop.zig`, `tests/`, and lint/test workflows in `.github/workflows/`).
+Platform backends, executor, observers, async, streams, filesystem, process,
+signal, and examples remain planned; role scopes below refer to paths from
+[CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
 

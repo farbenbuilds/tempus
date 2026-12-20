@@ -33,22 +33,28 @@ references for backend organization and completion-oriented design.
 
 ## Status
 
-M0 is complete. The repository contains the architecture and policy documents,
-the MIT license, Nix development shells pinned to Zig 0.17.1, and
-`.pre-commit-config.yaml`, plus the initial build scaffolding:
+M0 and M1 are complete. The repository contains the architecture and policy
+documents, the MIT license, Nix development shells pinned to Zig 0.17.1, and
+`.pre-commit-config.yaml`, plus the build scaffolding and core runtime:
 
 - `build.zig` and `build.zig.zon` with no third-party dependencies,
 - the `tempus` module and static library,
 - `src/root.zig` and `src/error.zig` with the error taxonomy, raw OS code
   storage, and result outcome types,
-- deterministic test support under `tests/`.
+- M1 core modules: `src/handle.zig`, `src/request.zig`, `src/completion.zig`,
+  `src/timer.zig`, and `src/loop.zig`,
+- deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
+  `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
+  `tests/timer-test/`, and `tests/loop-test/`) with `tests/main.zig` and
+  `tests/support.zig`.
 
-The event loop, handles, requests, timers, executor integration, streams,
-filesystem, process, and platform backends are still planned; there are no
-examples or released API yet. GitHub Actions workflows in `.github/workflows/`
-run formatting, tests, and cross-target type checks. Everything described below
-other than the M0 error surface is planned behavior. No platform runtime support
-is claimed. See [CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
+Platform backends, the caller `std.Io` executor, observers, async, streams,
+filesystem, DNS, random, process, signal, and examples are still planned; there
+are no examples or released API yet. GitHub Actions workflows in
+`.github/workflows/` run formatting, tests, and cross-target type checks.
+Everything described below other than the M0 error surface and M1 core modules
+is planned behavior. No platform runtime support is claimed. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
 
 ## Design Goals
 
