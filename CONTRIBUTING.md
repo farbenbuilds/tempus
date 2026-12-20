@@ -12,13 +12,17 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
-The repository has M0 build scaffolding. It contains the license, architecture
-and policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
-repository attributes and ignores, `.pre-commit-config.yaml`,
-`.github/FUNDING.yml`, `.github/workflows/lint.yml`, `.github/workflows/test.yml`,
-`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`, and tests under
-`tests/` with `tests/main.zig` and `tests/support.zig`. Loop, handle, request,
-and platform runtime modules, and examples do not exist yet.
+The repository has M0 and M1. It contains the license, architecture and policy
+documents, Nix development shells pinned to Zig 0.17.1, `.envrc`, repository
+attributes and ignores, `.pre-commit-config.yaml`, `.github/FUNDING.yml`,
+`.github/workflows/lint.yml`, `.github/workflows/test.yml`, `build.zig`,
+`build.zig.zon`, `src/root.zig`, `src/error.zig`, the M1 modules
+`src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`, and
+`src/loop.zig`, and tests under `tests/` (`tests/check-test/`,
+`tests/error-test/`, `tests/handle-test/`, `tests/request-test/`,
+`tests/completion-test/`, `tests/timer-test/`, and `tests/loop-test/`) with
+`tests/main.zig` and `tests/support.zig`. Platform backends, executor, streams,
+filesystem, process, signal, and examples remain planned.
 
 ## Local Setup
 

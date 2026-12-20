@@ -1,9 +1,9 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-Status: M0 complete. The build graph, public error surface, deterministic test support, and lint/test
-CI workflows exist; M1 and later runtime layers are planned work only. No examples or released API exist.
-Every item below is a target, not a claim. This roadmap tracks both building tempus and replacing libxev inside
-farbenbuilds/uWebZockets.
+Status: M0 and M1 complete. The build graph, public error surface, core loop, handles, requests,
+completion queue, timer min-heap, and deterministic tests exist; M2 and later platform and runtime layers
+are planned work only. No examples or released API exist. Every item below is a target, not a claim.
+This roadmap tracks both building tempus and replacing libxev inside farbenbuilds/uWebZockets.
 
 ## Non-Negotiable Rules for Every Milestone
 
@@ -108,14 +108,14 @@ assertions; callbacks never run inline.
 **Gate:** O(log n) timer operations, zero Tempus per-request allocation, bounded batches and queues;
 external libxev/zio parity measured in M13.
 
-- [ ] src/loop.zig - implement lifecycle, phase order, time cache, effects, alive and ref/unref rules.
-- [ ] src/handle.zig - implement base state, ref/active flags, adoption, close drain and ordering.
-- [ ] src/request.zig - iterative state machine, embedded links, one active submission, cancel state.
-- [ ] src/completion.zig - locked bounded FIFO splice, lock release before callbacks, next batch.
-- [ ] src/timer.zig - loop min-heap with stored index, one-shot/repeat rearm, disarm, timeout derive.
-- [ ] tests/loop-test/phase_order_test.zig - prove phase order, budgets, alive, stop, deferral.
-- [ ] tests/loop-test/timer_order_test.zig - prove deadline order, rearm, stop, boundary clock values.
-- [ ] tests/request-test/lifecycle_test.zig - prove state progression, links, reuse, generation checks.
+- [x] src/loop.zig - implement lifecycle, phase order, time cache, effects, alive and ref/unref rules.
+- [x] src/handle.zig - implement base state, ref/active flags, adoption, close drain and ordering.
+- [x] src/request.zig - iterative state machine, embedded links, one active submission, cancel state.
+- [x] src/completion.zig - locked bounded FIFO splice, lock release before callbacks, next batch.
+- [x] src/timer.zig - loop min-heap with stored index, one-shot/repeat rearm, disarm, timeout derive.
+- [x] tests/loop-test/phase_order_test.zig - prove phase order, budgets, alive, stop, deferral.
+- [x] tests/loop-test/timer_order_test.zig - prove deadline order, rearm, stop, boundary clock values.
+- [x] tests/request-test/lifecycle_test.zig - prove state progression, links, reuse, generation checks.
 
 ## M2: Shared POSIX Layer and Linux io_uring Backend
 

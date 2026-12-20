@@ -7,16 +7,19 @@ architecture baseline for that work.
 
 ## Current State
 
-M0 build scaffolding exists: `build.zig`, `build.zig.zon` with no dependencies,
-the `tempus` module and static library, `src/root.zig` re-exporting
-`src/error.zig`, and deterministic test support under `tests/` (`tests/main.zig`,
-`tests/support.zig`, `tests/check-test/`, and `tests/error-test/`). The error
-taxonomy, raw OS code storage, and result outcome types are implemented. Loop,
-handle, request, timer, executor, stream, filesystem, process, and platform
-runtime modules and examples are not implemented yet; lint and test workflows
-live in `.github/workflows/`. Module names, APIs, and runtime flows below are
-planned unless noted as implemented.
-No compatibility or platform runtime support claim is made yet.
+M0 and M1 are implemented: `build.zig`, `build.zig.zon` with no dependencies,
+the `tempus` module and static library, `src/root.zig`, `src/error.zig`,
+`src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`, and
+`src/loop.zig`, plus deterministic tests under `tests/check-test/`,
+`tests/error-test/`, `tests/handle-test/`, `tests/request-test/`,
+`tests/completion-test/`, `tests/timer-test/`, and `tests/loop-test/` with
+`tests/main.zig` and `tests/support.zig`. Platform backends (M2/M3),
+executor/work (M4), observers/async (M5), streams/TCP/UDP/pipes/TTY (M6-M8),
+filesystem/DNS/random (M9-M11), process/signal (M12), SIMD and benchmarks (M13),
+and examples remain planned; lint and test workflows live in
+`.github/workflows/`. Module names, APIs, and runtime flows below are planned
+unless noted as implemented. No compatibility or platform runtime support claim
+is made yet.
 
 ## Reference Model
 
@@ -257,12 +260,13 @@ one active read per stream unless a documented API states otherwise.
 
 ## Source Layout
 
-`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`, `tests/main.zig`,
-and `tests/support.zig` exist from M0. The remaining files below are planned and
-define ownership and dependency direction for the implementation. The last
-column cites primary upstream files as read-only comparison points;
-[COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths, behavioral contrasts, and
-deliberate differences for every row. Short aliases:
+`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`, `src/handle.zig`,
+`src/request.zig`, `src/completion.zig`, `src/timer.zig`, `src/loop.zig`,
+`tests/main.zig`, and `tests/support.zig` exist from M0 and M1. The remaining
+files below are planned and define ownership and dependency direction for the
+implementation. The last column cites primary upstream files as read-only
+comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths,
+behavioral contrasts, and deliberate differences for every row. Short aliases:
 `uv` = libuv, `xev` = libxev, `zio` = zio.
 
 | Path | Responsibility | Counterparts (read-only) |
@@ -469,10 +473,11 @@ Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Planned Implementation Order
 
-The M0 build scaffolding is complete; nothing in the runtime order below is
-implemented yet. Each step follows the test-first red-green loop in
-[TESTING.md](TESTING.md): specify a deterministic failing test for the intended
-reason, make the minimal change, then refactor and rerun.
+The M0 build scaffolding and M1 core loop, handle, request, completion, and
+timer modules are complete (step 1); steps 2-5 remain planned. Each step follows
+the test-first red-green loop in [TESTING.md](TESTING.md): specify a
+deterministic failing test for the intended reason, make the minimal change,
+then refactor and rerun.
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
    completion queue.
