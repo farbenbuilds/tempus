@@ -1,11 +1,12 @@
 //! tempus public module entry point.
 //!
 //! Exposes the error taxonomy, raw OS code storage, result types, and the
-//! handle lifecycle state machine. Loop, request, and platform modules are not
-//! implemented yet.
+//! handle and request lifecycle state machines. Loop and platform modules are
+//! not implemented yet.
 
 pub const errors = @import("error.zig");
 pub const handle = @import("handle.zig");
+pub const request = @import("request.zig");
 
 pub const Error = errors.Error;
 pub const Failure = errors.Failure;
@@ -26,3 +27,15 @@ pub const HandleEffect = handle.Effect;
 pub const HandleEffectSet = handle.EffectSet;
 pub const HandleTransition = handle.Transition;
 pub const HandleCloseCallback = handle.CloseCallback;
+
+pub const Request = request.Request;
+pub const RequestState = request.State;
+pub const RequestCancelOutcome = request.CancelOutcome;
+pub const RequestFlags = request.Flags;
+pub const RequestControl = request.Control;
+pub const RequestHotRecord = request.HotRecord;
+pub const RequestEffect = request.Effect;
+pub const RequestEffectSet = request.EffectSet;
+pub const RequestTransition = request.Transition;
+pub const RequestCancelTransition = request.CancelTransition;
+pub const RequestCallback = request.Callback;

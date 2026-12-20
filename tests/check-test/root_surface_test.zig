@@ -130,6 +130,33 @@ test "Root surface: re-exports handle lifecycle types with explicit aliases" {
     try std.testing.expect(tempus.HandleCloseCallback == tempus.handle.CloseCallback);
 }
 
+test "Root surface: re-exports request lifecycle types with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "request"));
+    try std.testing.expect(@hasDecl(tempus, "Request"));
+    try std.testing.expect(@hasDecl(tempus, "RequestState"));
+    try std.testing.expect(@hasDecl(tempus, "RequestCancelOutcome"));
+    try std.testing.expect(@hasDecl(tempus, "RequestFlags"));
+    try std.testing.expect(@hasDecl(tempus, "RequestControl"));
+    try std.testing.expect(@hasDecl(tempus, "RequestHotRecord"));
+    try std.testing.expect(@hasDecl(tempus, "RequestEffect"));
+    try std.testing.expect(@hasDecl(tempus, "RequestEffectSet"));
+    try std.testing.expect(@hasDecl(tempus, "RequestTransition"));
+    try std.testing.expect(@hasDecl(tempus, "RequestCancelTransition"));
+    try std.testing.expect(@hasDecl(tempus, "RequestCallback"));
+
+    try std.testing.expect(tempus.Request == tempus.request.Request);
+    try std.testing.expect(tempus.RequestState == tempus.request.State);
+    try std.testing.expect(tempus.RequestCancelOutcome == tempus.request.CancelOutcome);
+    try std.testing.expect(tempus.RequestFlags == tempus.request.Flags);
+    try std.testing.expect(tempus.RequestControl == tempus.request.Control);
+    try std.testing.expect(tempus.RequestHotRecord == tempus.request.HotRecord);
+    try std.testing.expect(tempus.RequestEffect == tempus.request.Effect);
+    try std.testing.expect(tempus.RequestEffectSet == tempus.request.EffectSet);
+    try std.testing.expect(tempus.RequestTransition == tempus.request.Transition);
+    try std.testing.expect(tempus.RequestCancelTransition == tempus.request.CancelTransition);
+    try std.testing.expect(tempus.RequestCallback == tempus.request.Callback);
+}
+
 test "Root surface: error taxonomy includes distinct planned outcomes" {
     const required = [_][]const u8{
         "Canceled",
