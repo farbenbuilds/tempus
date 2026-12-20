@@ -166,6 +166,29 @@ test "Root surface: re-exports completion queue types with explicit aliases" {
     try std.testing.expect(tempus.CompletionQueue == tempus.completion.CompletionQueue);
 }
 
+test "Root surface: re-exports timer scheduler types with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "timer"));
+    try std.testing.expect(@hasDecl(tempus, "Timer"));
+    try std.testing.expect(@hasDecl(tempus, "TimerCallback"));
+    try std.testing.expect(@hasDecl(tempus, "TimerEffect"));
+    try std.testing.expect(@hasDecl(tempus, "TimerEffectSet"));
+    try std.testing.expect(@hasDecl(tempus, "TimerHotEntry"));
+    try std.testing.expect(@hasDecl(tempus, "TimerArmTransition"));
+    try std.testing.expect(@hasDecl(tempus, "TimerFireTransition"));
+    try std.testing.expect(@hasDecl(tempus, "TimerDisarmTransition"));
+    try std.testing.expect(@hasDecl(tempus, "TimerHeap"));
+
+    try std.testing.expect(tempus.Timer == tempus.timer.Timer);
+    try std.testing.expect(tempus.TimerCallback == tempus.timer.Callback);
+    try std.testing.expect(tempus.TimerEffect == tempus.timer.Effect);
+    try std.testing.expect(tempus.TimerEffectSet == tempus.timer.EffectSet);
+    try std.testing.expect(tempus.TimerHotEntry == tempus.timer.HotEntry);
+    try std.testing.expect(tempus.TimerArmTransition == tempus.timer.ArmTransition);
+    try std.testing.expect(tempus.TimerFireTransition == tempus.timer.FireTransition);
+    try std.testing.expect(tempus.TimerDisarmTransition == tempus.timer.DisarmTransition);
+    try std.testing.expect(tempus.TimerHeap == tempus.timer.TimerHeap);
+}
+
 test "Root surface: error taxonomy includes distinct planned outcomes" {
     const required = [_][]const u8{
         "Canceled",

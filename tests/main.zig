@@ -11,4 +11,5 @@ test {
     _ = @import("error-test/error_test.zig");
     _ = @import("handle-test/handle_test.zig");
     _ = @import("request-test/lifecycle_test.zig");
+    _ = @import("timer-test/timer_test.zig");
 }
