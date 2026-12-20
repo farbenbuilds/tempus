@@ -1,0 +1,410 @@
+//! Intrusive min-heap timer scheduler and pure timer transitions.
+//!
+//! The heap owns one fixed contiguous allocation of hot entries and timer
+//! pointers, so arm, rearm, and disarm never allocate per timer. The transition
+//! functions are pure: they map the hot record to its next state plus an
+//! explicit effect set, and never invoke callbacks.
+const std = @import("std");
+const errors = @import("error.zig");
+const handle = @import("handle.zig");
+/// Sentinel heap index for a timer that is not armed.
+pub const no_index: u32 = std.math.maxInt(u32);
+/// Timer expiry callback invoked on the loop thread after a fire effect.
+pub const Callback = *const fn (*Timer) void;
+/// Kind of work the loop thread must perform after a timer transition.
+pub const Effect = enum(u4) {
+    heap_arm = 0,
+    heap_rearm = 1,
+    heap_disarm = 2,
+    deactivate_handle = 3,
+    invoke_timer_callback = 4,
+};
+fn effect_bit(effect: Effect) u16 {
+    return @as(u16, 1) << @backingInt(effect);
+}
+/// Bit set of loop-side effects requested by a timer transition.
+pub const EffectSet = struct {
+    bits: u16 = 0,
+    pub const empty: EffectSet = .{};
+    pub fn add(self: *EffectSet, effect: Effect) void {
+        self.bits |= effect_bit(effect);
+    }
+    pub fn has(self: EffectSet, effect: Effect) bool {
+        return (self.bits & effect_bit(effect)) != 0;
+    }
+    pub fn is_empty(self: EffectSet) bool {
+        return self.bits == 0;
+    }
+};
+/// Hot heap entry kept contiguous so sift steps touch only the front arrays.
+pub const HotEntry = extern struct {
+    deadline_ns: u64,
+    sequence: u64,
+    slot_index: u32,
+    generation: u32,
+};
+/// Caller-owned timer with a stable address while armed or registered.
+pub const Timer = struct {
+    handle: handle.Handle = .{},
+    deadline_ns: u64 = 0,
+    repeat_ns: u64 = 0,
+    sequence: u64 = 0,
+    heap_index: u32 = no_index,
+    callback: ?Callback = null,
+    userdata: ?*anyopaque = null,
+    pub fn init_in_place(
+        self: *Timer,
+        callback: Callback,
+        close_callback: handle.CloseCallback,
+        userdata: ?*anyopaque,
+    ) void {
+        self.handle.init_in_place(.timer, close_callback, userdata);
+        self.deadline_ns = 0;
+        self.repeat_ns = 0;
+        self.sequence = 0;
+        self.heap_index = no_index;
+        self.callback = callback;
+        self.userdata = userdata;
+        std.debug.assert(!self.is_armed());
+    }
+    pub fn is_armed(self: *const Timer) bool {
+        return self.heap_index != no_index;
+    }
+};
+/// Next state for a timer arm request plus the heap write the loop must make.
+pub const ArmTransition = struct {
+    handle_transition: handle.Transition,
+    deadline_ns: u64,
+    repeat_ns: u64,
+    sequence: u64,
+    effects: EffectSet,
+};
+/// Next state for a timer expiry plus the follow-up heap work.
+pub const FireTransition = struct {
+    handle_transition: ?handle.Transition,
+    next_deadline_ns: ?u64,
+    next_sequence: u64,
+    effects: EffectSet,
+};
+/// Next state for a timer disarm request plus the heap removal effect.
+pub const DisarmTransition = struct { handle_transition: ?handle.Transition, effects: EffectSet };
+/// Arms an idle timer or rearms an already active timer.
+///
+/// A new handle needs a fresh heap entry, while an active handle already owns
+/// a slot and only updates its key in place.
+pub fn transition_arm(
+    hot: handle.HotRecord,
+    now_ns: u64,
+    timeout_ns: u64,
+    repeat_ns: u64,
+    sequence: u64,
+) errors.Error!ArmTransition {
+    if (hot.get_kind() != .timer) return error.InvalidArgument;
+    const activated = try handle.transition_activate(hot);
+    const deadline_ns = now_ns +| timeout_ns;
+    var effects = EffectSet.empty;
+    effects.add(if (hot.get_state() == .active) .heap_rearm else .heap_arm);
+    std.debug.assert(activated.hot.get_state() == .active);
+    std.debug.assert(deadline_ns >= now_ns);
+    return .{
+        .handle_transition = activated,
+        .deadline_ns = deadline_ns,
+        .repeat_ns = repeat_ns,
+        .sequence = sequence,
+        .effects = effects,
+    };
+}
+/// Resolves a timer expiry as one-shot or repeating.
+///
+/// Repeating timers rearm from the previous deadline so callback latency cannot
+/// accumulate into drift; one-shot timers deactivate their handle.
+pub fn transition_fire(
+    hot: handle.HotRecord,
+    deadline_ns: u64,
+    repeat_ns: u64,
+    next_sequence: u64,
+) errors.Error!FireTransition {
+    if (hot.get_kind() != .timer) return error.InvalidArgument;
+    switch (hot.get_state()) {
+        .active => {},
+        .closing, .closed => return error.Closing,
+        .unused, .idle => return error.InvalidArgument,
+    }
+    var effects = EffectSet.empty;
+    effects.add(.invoke_timer_callback);
+    if (repeat_ns != 0) {
+        effects.add(.heap_rearm);
+        const next_deadline_ns = deadline_ns +| repeat_ns;
+        std.debug.assert(next_deadline_ns >= deadline_ns);
+        return .{
+            .handle_transition = null,
+            .next_deadline_ns = next_deadline_ns,
+            .next_sequence = next_sequence,
+            .effects = effects,
+        };
+    }
+    const deactivated = try handle.transition_deactivate(hot);
+    effects.add(.deactivate_handle);
+    std.debug.assert(deactivated.hot.get_state() == .idle);
+    return .{
+        .handle_transition = deactivated,
+        .next_deadline_ns = null,
+        .next_sequence = next_sequence,
+        .effects = effects,
+    };
+}
+/// Removes an armed timer and deactivates its active handle.
+///
+/// Disarming an unarmed timer is idempotent and requests no effects.
+pub fn transition_disarm(hot: handle.HotRecord, armed: bool) errors.Error!DisarmTransition {
+    if (hot.get_kind() != .timer) return error.InvalidArgument;
+    switch (hot.get_state()) {
+        .closing, .closed => return error.Closing,
+        .unused => return error.InvalidArgument,
+        .idle, .active => {},
+    }
+    if (!armed) return .{ .handle_transition = null, .effects = EffectSet.empty };
+    var effects = EffectSet.empty;
+    effects.add(.heap_disarm);
+    if (hot.get_state() == .active) {
+        const deactivated = try handle.transition_deactivate(hot);
+        effects.add(.deactivate_handle);
+        std.debug.assert(deactivated.hot.get_state() == .idle);
+        return .{ .handle_transition = deactivated, .effects = effects };
+    }
+    return .{ .handle_transition = null, .effects = effects };
+}
+/// Loop-owned contiguous min-heap allocated once at initialization.
+///
+/// Every armed timer's heap_index mirrors its position in timers and entries.
+pub const TimerHeap = struct {
+    entries: []HotEntry = &.{},
+    timers: []?*Timer = &.{},
+    len: u32 = 0,
+    capacity_max: u32 = 0,
+    sequence_next: u64 = 1,
+    pub fn init_in_place(self: *TimerHeap, gpa: std.mem.Allocator, capacity_max: u32) errors.Error!void {
+        if (capacity_max == 0) return error.InvalidArgument;
+        const cap: usize = @intCast(capacity_max);
+        const entries = gpa.alloc(HotEntry, cap) catch return error.OutOfMemory;
+        errdefer gpa.free(entries);
+        const timers = gpa.alloc(?*Timer, cap) catch return error.OutOfMemory;
+        @memset(timers, null);
+        self.* = .{ .entries = entries, .timers = timers, .capacity_max = capacity_max };
+        std.debug.assert(self.capacity_max == @as(u32, @intCast(self.entries.len)));
+        std.debug.assert(self.capacity_max == @as(u32, @intCast(self.timers.len)));
+    }
+    pub fn deinit(self: *TimerHeap, gpa: std.mem.Allocator) void {
+        std.debug.assert(self.len == 0);
+        if (self.entries.len > 0) gpa.free(self.entries);
+        if (self.timers.len > 0) gpa.free(self.timers);
+        self.* = .{};
+    }
+    pub fn count(self: *const TimerHeap) u32 {
+        return self.len;
+    }
+    pub fn is_empty(self: *const TimerHeap) bool {
+        return self.len == 0;
+    }
+    pub fn capacity(self: *const TimerHeap) u32 {
+        return self.capacity_max;
+    }
+    /// Returns the next FIFO tie-break sequence and advances it with wrapping.
+    pub fn next_sequence(self: *TimerHeap) u64 {
+        const sequence = self.sequence_next;
+        self.sequence_next +%= 1;
+        return sequence;
+    }
+    /// Arms a timer, or updates an armed timer in place without extra capacity.
+    pub fn arm(self: *TimerHeap, timer: *Timer, deadline_ns: u64, repeat_ns: u64) errors.Error!void {
+        std.debug.assert(timer.handle.kind == .timer);
+        std.debug.assert(self.len <= self.capacity_max);
+        if (timer.is_armed()) {
+            self.rearm(timer, deadline_ns, repeat_ns);
+            return;
+        }
+        if (self.len >= self.capacity_max) return error.QueueFull;
+        const index = self.len;
+        const sequence = self.next_sequence();
+        self.entries[index] = .{
+            .deadline_ns = deadline_ns,
+            .sequence = sequence,
+            .slot_index = timer.handle.slot.index,
+            .generation = timer.handle.slot.generation,
+        };
+        self.timers[index] = timer;
+        timer.heap_index = index;
+        timer.deadline_ns = deadline_ns;
+        timer.repeat_ns = repeat_ns;
+        timer.sequence = sequence;
+        self.len += 1;
+        self.sift_up(index);
+        std.debug.assert(timer.is_armed() and timer.heap_index < self.len);
+        std.debug.assert(self.timers[timer.heap_index] == timer);
+        std.debug.assert(self.entries[timer.heap_index].deadline_ns == deadline_ns);
+        std.debug.assert(self.entries[timer.heap_index].sequence == sequence);
+    }
+    /// Updates an armed timer's key and sequence in place with O(log n) sifts.
+    pub fn rearm(self: *TimerHeap, timer: *Timer, new_deadline_ns: u64, new_repeat_ns: u64) void {
+        std.debug.assert(timer.is_armed());
+        const index = timer.heap_index;
+        self.assert_live(index, timer);
+        const sequence = self.next_sequence();
+        timer.deadline_ns = new_deadline_ns;
+        timer.repeat_ns = new_repeat_ns;
+        timer.sequence = sequence;
+        self.entries[index] = .{
+            .deadline_ns = new_deadline_ns,
+            .sequence = sequence,
+            .slot_index = timer.handle.slot.index,
+            .generation = timer.handle.slot.generation,
+        };
+        self.sift_up(index);
+        self.sift_down(timer.heap_index);
+        std.debug.assert(self.timers[timer.heap_index] == timer);
+        std.debug.assert(self.entries[timer.heap_index].deadline_ns == new_deadline_ns);
+        std.debug.assert(self.entries[timer.heap_index].sequence == sequence);
+    }
+    /// Removes an armed timer and reports whether a slot was freed.
+    pub fn disarm(self: *TimerHeap, timer: *Timer) bool {
+        if (!timer.is_armed()) return false;
+        const index = timer.heap_index;
+        self.assert_live(index, timer);
+        const last = self.len - 1;
+        if (index != last) {
+            self.entries[index] = self.entries[last];
+            self.timers[index] = self.timers[last];
+            std.debug.assert(self.timers[index] != null);
+            self.timers[index].?.heap_index = index;
+        }
+        self.timers[last] = null;
+        self.len = last;
+        timer.heap_index = no_index;
+        if (index < self.len) {
+            const moved = self.timers[index].?;
+            self.sift_up(index);
+            self.sift_down(moved.heap_index);
+        }
+        std.debug.assert(!timer.is_armed() and self.timers[self.len] == null);
+        return true;
+    }
+    /// Bounded cold scan used by handle close to avoid a handle -> timer cycle.
+    pub fn disarm_handle(self: *TimerHeap, target: *const handle.Handle) bool {
+        var index: u32 = 0;
+        while (index < self.len) : (index += 1) {
+            std.debug.assert(self.timers[index] != null);
+            const entry_timer = self.timers[index].?;
+            if (&entry_timer.handle == target) return self.disarm(entry_timer);
+        }
+        return false;
+    }
+    pub fn peek_deadline_ns(self: *const TimerHeap) ?u64 {
+        if (self.len == 0) return null;
+        return self.entries[0].deadline_ns;
+    }
+    /// Returns the poll wait until the earliest deadline, saturating at zero.
+    pub fn next_timeout_ns(self: *const TimerHeap, now_ns: u64) ?u64 {
+        if (self.len == 0) return null;
+        return self.entries[0].deadline_ns -| now_ns;
+    }
+    /// Pops the root when it is due at now_ns and restores the heap.
+    pub fn pop_due(self: *TimerHeap, now_ns: u64) ?*Timer {
+        if (self.len == 0) return null;
+        if (self.entries[0].deadline_ns > now_ns) return null;
+        const timer = self.timers[0].?;
+        std.debug.assert(timer.heap_index == 0);
+        self.assert_live(0, timer);
+        const last = self.len - 1;
+        if (last != 0) {
+            self.entries[0] = self.entries[last];
+            self.timers[0] = self.timers[last];
+            std.debug.assert(self.timers[0] != null);
+            self.timers[0].?.heap_index = 0;
+        }
+        self.timers[last] = null;
+        self.len = last;
+        timer.heap_index = no_index;
+        if (self.len > 0) self.sift_down(0);
+        std.debug.assert(!timer.is_armed() and self.timers[self.len] == null);
+        return timer;
+    }
+    fn assert_live(self: *const TimerHeap, index: u32, timer: *const Timer) void {
+        std.debug.assert(index < self.len);
+        std.debug.assert(self.timers[index] == timer);
+        std.debug.assert(self.entries[index].slot_index == timer.handle.slot.index);
+        std.debug.assert(self.entries[index].generation == timer.handle.slot.generation);
+    }
+    fn swap_indices(self: *TimerHeap, a: u32, b: u32) void {
+        std.debug.assert(a < self.len and b < self.len);
+        std.debug.assert(self.timers[a] != null and self.timers[b] != null);
+        const entry_a = self.entries[a];
+        const entry_b = self.entries[b];
+        self.entries[a] = entry_b;
+        self.entries[b] = entry_a;
+        const timer_a = self.timers[a].?;
+        const timer_b = self.timers[b].?;
+        self.timers[a] = timer_b;
+        self.timers[b] = timer_a;
+        timer_a.heap_index = b;
+        timer_b.heap_index = a;
+        std.debug.assert(self.timers[a].?.heap_index == a and self.timers[b].?.heap_index == b);
+    }
+    fn min_child(self: *const TimerHeap, index: u32) ?u32 {
+        const left_u64 = @as(u64, index) * 2 + 1;
+        if (left_u64 >= @as(u64, self.len)) return null;
+        const left: u32 = @intCast(left_u64);
+        const right_u64 = left_u64 + 1;
+        if (right_u64 >= @as(u64, self.len)) return left;
+        const right: u32 = @intCast(right_u64);
+        return if (entry_less(self.entries[right], self.entries[left])) right else left;
+    }
+    /// Iterative sift toward the root with explicit bounded steps.
+    fn sift_up(self: *TimerHeap, start_index: u32) void {
+        std.debug.assert(start_index < self.len);
+        var index = start_index;
+        var step: u32 = 0;
+        while (step < max_sift_steps) : (step += 1) {
+            if (index == 0) break;
+            const parent = (index - 1) / 2;
+            if (!entry_less(self.entries[index], self.entries[parent])) break;
+            self.swap_indices(index, parent);
+            index = parent;
+        }
+        if (index > 0) std.debug.assert(!entry_less(self.entries[index], self.entries[(index - 1) / 2]));
+        std.debug.assert(self.timers[index].?.heap_index == index);
+    }
+    /// Iterative sift away from the root with explicit bounded steps.
+    fn sift_down(self: *TimerHeap, start_index: u32) void {
+        std.debug.assert(start_index < self.len);
+        var index = start_index;
+        var step: u32 = 0;
+        while (step < max_sift_steps) : (step += 1) {
+            const child = self.min_child(index) orelse break;
+            if (!entry_less(self.entries[child], self.entries[index])) break;
+            self.swap_indices(index, child);
+            index = child;
+        }
+        if (self.min_child(index)) |child| {
+            std.debug.assert(!entry_less(self.entries[child], self.entries[index]));
+        }
+        std.debug.assert(self.timers[index].?.heap_index == index);
+    }
+};
+/// Heap capacity is u32, so the tree depth never exceeds 32 parent steps.
+const max_sift_steps: u32 = 32;
+fn entry_less(a: HotEntry, b: HotEntry) bool {
+    if (a.deadline_ns != b.deadline_ns) return a.deadline_ns < b.deadline_ns;
+    // Signed wrap distance keeps older sequences first across maxInt(u64) -> 0.
+    const distance: i64 = @as(i64, @bitCast(a.sequence -% b.sequence));
+    return distance < 0;
+}
+comptime {
+    std.debug.assert(@sizeOf(Effect) == 1);
+    std.debug.assert(@sizeOf(EffectSet) == 2);
+    std.debug.assert(@sizeOf(HotEntry) == 24);
+    std.debug.assert(@alignOf(HotEntry) >= 4);
+    std.debug.assert(@offsetOf(HotEntry, "deadline_ns") == 0);
+    std.debug.assert(@offsetOf(HotEntry, "sequence") == 8);
+    std.debug.assert(@offsetOf(HotEntry, "slot_index") == 16);
+    std.debug.assert(@offsetOf(HotEntry, "generation") == 20);
+}
