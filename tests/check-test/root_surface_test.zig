@@ -105,6 +105,31 @@ test "Root surface: re-exports the M0 error surface with explicit types" {
     try std.testing.expect(tempus.Result == tempus.errors.Result);
 }
 
+test "Root surface: re-exports handle lifecycle types with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "handle"));
+    try std.testing.expect(@hasDecl(tempus, "Handle"));
+    try std.testing.expect(@hasDecl(tempus, "HandleKind"));
+    try std.testing.expect(@hasDecl(tempus, "HandleState"));
+    try std.testing.expect(@hasDecl(tempus, "HandleFlags"));
+    try std.testing.expect(@hasDecl(tempus, "HandleSlotId"));
+    try std.testing.expect(@hasDecl(tempus, "HandleHotRecord"));
+    try std.testing.expect(@hasDecl(tempus, "HandleEffect"));
+    try std.testing.expect(@hasDecl(tempus, "HandleEffectSet"));
+    try std.testing.expect(@hasDecl(tempus, "HandleTransition"));
+    try std.testing.expect(@hasDecl(tempus, "HandleCloseCallback"));
+
+    try std.testing.expect(tempus.Handle == tempus.handle.Handle);
+    try std.testing.expect(tempus.HandleKind == tempus.handle.HandleKind);
+    try std.testing.expect(tempus.HandleState == tempus.handle.State);
+    try std.testing.expect(tempus.HandleFlags == tempus.handle.Flags);
+    try std.testing.expect(tempus.HandleSlotId == tempus.handle.SlotId);
+    try std.testing.expect(tempus.HandleHotRecord == tempus.handle.HotRecord);
+    try std.testing.expect(tempus.HandleEffect == tempus.handle.Effect);
+    try std.testing.expect(tempus.HandleEffectSet == tempus.handle.EffectSet);
+    try std.testing.expect(tempus.HandleTransition == tempus.handle.Transition);
+    try std.testing.expect(tempus.HandleCloseCallback == tempus.handle.CloseCallback);
+}
+
 test "Root surface: error taxonomy includes distinct planned outcomes" {
     const required = [_][]const u8{
         "Canceled",
