@@ -157,6 +157,15 @@ test "Root surface: re-exports request lifecycle types with explicit aliases" {
     try std.testing.expect(tempus.RequestCallback == tempus.request.Callback);
 }
 
+test "Root surface: re-exports completion queue types with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "completion"));
+    try std.testing.expect(@hasDecl(tempus, "CompletionBatch"));
+    try std.testing.expect(@hasDecl(tempus, "CompletionQueue"));
+
+    try std.testing.expect(tempus.CompletionBatch == tempus.completion.Batch);
+    try std.testing.expect(tempus.CompletionQueue == tempus.completion.CompletionQueue);
+}
+
 test "Root surface: error taxonomy includes distinct planned outcomes" {
     const required = [_][]const u8{
         "Canceled",
