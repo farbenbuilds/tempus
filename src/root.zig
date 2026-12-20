@@ -1,14 +1,21 @@
 //! tempus public module entry point.
 //!
-//! Exposes the error taxonomy, raw OS code storage, result types, and the
-//! handle, request, and timer lifecycle state machines plus the completion
-//! queue. Loop and platform modules are not implemented yet.
+//! Exposes the error taxonomy, raw OS code storage, result types, the
+//! handle, request, and timer lifecycle state machines, the completion queue,
+//! and the eight-phase loop core.
 
 pub const completion = @import("completion.zig");
 pub const errors = @import("error.zig");
 pub const handle = @import("handle.zig");
+pub const loop = @import("loop.zig");
 pub const request = @import("request.zig");
 pub const timer = @import("timer.zig");
+
+pub const HandleWalk = loop.HandleWalk;
+pub const LoopConfig = loop.Config;
+pub const LoopPhase = loop.Phase;
+pub const LoopPhaseHook = loop.PhaseHook;
+pub const LoopType = loop.LoopType;
 
 pub const CompletionBatch = completion.Batch;
 pub const CompletionQueue = completion.CompletionQueue;

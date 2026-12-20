@@ -35,9 +35,13 @@ test "Support: manual gate opens, closes, and honors bounded waits" {
     try std.testing.expectEqual(@as(usize, 0), reopen_budget.remaining);
 }
 
-test "Support: fake backend records bounded deterministic events" {
-    var backend: support.FakeBackend = .{};
-    try std.testing.expectEqual(@as(usize, 0), backend.poll().len);
+test "Support: fake backend records bounded deterministic events and timeouts" {
+    var backend = try support.FakeBackend.init(std.testing.allocator);
+    defer backend.deinit();
+    try std.testing.expect(!backend.has_last_timeout);
+    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(null)).len);
+    try std.testing.expect(backend.has_last_timeout);
+    try std.testing.expect(backend.last_timeout_ns == null);
     try std.testing.expectEqual(@as(usize, 1), backend.polls);
 
     var index: usize = 0;
@@ -50,16 +54,35 @@ test "Support: fake backend records bounded deterministic events" {
     }
     try std.testing.expectError(error.QueueFull, backend.push(.{ .token = 999 }));
 
-    const events = backend.poll();
+    const events = try backend.poll(250);
     try std.testing.expectEqual(@as(usize, support.FakeBackend.capacity), events.len);
     for (events, 0..) |event, i| {
         try std.testing.expectEqual(@as(u64, i), event.token);
         try std.testing.expectEqual(i % 2 == 0, event.readable);
         try std.testing.expectEqual(i % 3 == 0, event.writable);
     }
+    try std.testing.expectEqual(@as(?u64, 250), backend.last_timeout_ns);
     try std.testing.expectEqual(@as(usize, 2), backend.polls);
 
     backend.clear();
-    try std.testing.expectEqual(@as(usize, 0), backend.poll().len);
+    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
+    try std.testing.expectEqual(@as(?u64, 0), backend.last_timeout_ns);
     try std.testing.expectEqual(@as(usize, 3), backend.polls);
+    try std.testing.expectEqual(@as(usize, 0), backend.wake_count);
+    backend.wake();
+    backend.wake();
+    try std.testing.expectEqual(@as(usize, 2), backend.wake_count);
+}
+
+test "Support: phase recorder captures a bounded backing-byte sequence" {
+    const TestPhase = enum(u8) { first = 0, second = 1 };
+    const Hook = support.phase_recorder_hook(TestPhase);
+    var recorder: support.PhaseRecorder = .{};
+    Hook.hook(&recorder, .first);
+    Hook.hook(&recorder, .second);
+    try std.testing.expectEqual(@as(usize, 2), recorder.len);
+    try std.testing.expectEqual(@as(u8, 0), recorder.recorded[0]);
+    try std.testing.expectEqual(@as(u8, 1), recorder.recorded[1]);
+    recorder.clear();
+    try std.testing.expectEqual(@as(usize, 0), recorder.len);
 }

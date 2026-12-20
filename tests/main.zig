@@ -10,6 +10,8 @@ test {
     _ = @import("completion-test/completion_test.zig");
     _ = @import("error-test/error_test.zig");
     _ = @import("handle-test/handle_test.zig");
+    _ = @import("loop-test/phase_order_test.zig");
+    _ = @import("loop-test/timer_order_test.zig");
     _ = @import("request-test/lifecycle_test.zig");
     _ = @import("timer-test/timer_test.zig");
 }
