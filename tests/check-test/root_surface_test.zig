@@ -189,6 +189,21 @@ test "Root surface: re-exports timer scheduler types with explicit aliases" {
     try std.testing.expect(tempus.TimerHeap == tempus.timer.TimerHeap);
 }
 
+test "Root surface: re-exports loop types with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "loop"));
+    try std.testing.expect(@hasDecl(tempus, "LoopType"));
+    try std.testing.expect(@hasDecl(tempus, "LoopConfig"));
+    try std.testing.expect(@hasDecl(tempus, "LoopPhase"));
+    try std.testing.expect(@hasDecl(tempus, "LoopPhaseHook"));
+    try std.testing.expect(@hasDecl(tempus, "HandleWalk"));
+
+    try std.testing.expect(tempus.LoopType == tempus.loop.LoopType);
+    try std.testing.expect(tempus.LoopConfig == tempus.loop.Config);
+    try std.testing.expect(tempus.LoopPhase == tempus.loop.Phase);
+    try std.testing.expect(tempus.LoopPhaseHook == tempus.loop.PhaseHook);
+    try std.testing.expect(tempus.HandleWalk == tempus.loop.HandleWalk);
+}
+
 test "Root surface: error taxonomy includes distinct planned outcomes" {
     const required = [_][]const u8{
         "Canceled",

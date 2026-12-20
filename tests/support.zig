@@ -62,11 +62,24 @@ pub const FakeEvent = struct {
 
 /// Deterministic poll backend stub with a fixed event capacity.
 pub const FakeBackend = struct {
+    pub const Event = FakeEvent;
     pub const capacity = 16;
 
     events: [capacity]FakeEvent = undefined,
     len: usize = 0,
     polls: usize = 0,
+    last_timeout_ns: ?u64 = null,
+    has_last_timeout: bool = false,
+    wake_count: usize = 0,
+
+    pub fn init(allocator: std.mem.Allocator) error{OutOfMemory}!FakeBackend {
+        _ = allocator;
+        return .{};
+    }
+
+    pub fn deinit(self: *FakeBackend) void {
+        self.clear();
+    }
 
     pub fn push(self: *FakeBackend, event: FakeEvent) error{QueueFull}!void {
         if (self.len == capacity) return error.QueueFull;
@@ -74,12 +87,50 @@ pub const FakeBackend = struct {
         self.len += 1;
     }
 
-    pub fn poll(self: *FakeBackend) []const FakeEvent {
+    pub fn poll(self: *FakeBackend, timeout_ns: ?u64) error{OutOfMemory}![]const FakeEvent {
+        self.last_timeout_ns = timeout_ns;
+        self.has_last_timeout = true;
         self.polls += 1;
         return self.events[0..self.len];
+    }
+
+    pub fn wake(self: *FakeBackend) void {
+        self.wake_count += 1;
     }
 
     pub fn clear(self: *FakeBackend) void {
         self.len = 0;
     }
 };
+
+/// Bounded phase sequence captured by a test observation hook.
+///
+/// Phases are stored as their backing byte so support stays independent of the
+/// tempus module and loop.Phase.
+pub const PhaseRecorder = struct {
+    pub const capacity = 64;
+
+    recorded: [capacity]u8 = @splat(0),
+    len: usize = 0,
+
+    pub fn record(self: *PhaseRecorder, phase: anytype) void {
+        std.debug.assert(self.len < capacity);
+        self.recorded[self.len] = @backingInt(phase);
+        self.len += 1;
+    }
+
+    pub fn clear(self: *PhaseRecorder) void {
+        self.len = 0;
+    }
+};
+
+/// Builds a loop PhaseHook-compatible function for a concrete phase enum type.
+pub fn phase_recorder_hook(comptime Phase: type) type {
+    return struct {
+        pub fn hook(context: ?*anyopaque, phase: Phase) void {
+            std.debug.assert(context != null);
+            const recorder: *PhaseRecorder = @ptrCast(@alignCast(context.?));
+            recorder.record(phase);
+        }
+    };
+}
