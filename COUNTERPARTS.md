@@ -1,15 +1,18 @@
 # tempus Upstream Counterparts
 
-This map shows where to read the original counterparts of planned tempus
-components in libuv, libxev, and lalinsky/zio so planned structure and behavior
-can be compared without copying them. The request calls the third reference
-`dusty/zio`; dusty is the HTTP stack built on zio and benchmarks label that
-stack `dusty/zio`. The async I/O counterpart is canonical `lalinsky/zio`.
+This map shows where to read the original counterparts of tempus components
+in libuv, libxev, lalinsky/zio, and c-ares/c-ares (DNS) so structure and
+behavior can be compared without copying them. The request calls
+the third reference `dusty/zio`; dusty is the HTTP stack built on zio and
+benchmarks label that stack `dusty/zio`. The async I/O counterpart is canonical
+`lalinsky/zio`. c-ares/c-ares is the DNS design and API reference only, just
+like libuv, libxev, and zio.
 
 Reference rule: paths below point into pinned snapshots. Tempus does not copy,
 vendor, translate, or link reference source. libuv is the API semantics guide
-only; libxev and zio are Zig-native design references. Adopted behavior is
-original Zig that satisfies [CODEBASE.md](CODEBASE.md),
+only; libxev and zio are Zig-native design references; c-ares/c-ares is the DNS
+API and behavior reference only, just like libuv, libxev, and zio. Adopted
+behavior is original Zig that satisfies [CODEBASE.md](CODEBASE.md),
 [CODING_CONVENTION.md](CODING_CONVENTION.md), and [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Reference Snapshots
@@ -22,6 +25,7 @@ deliberately in a documentation change; they are never build dependencies.
 | libuv | https://github.com/libuv/libuv | `3d2c5a560f3a20c56a88efdcac93be21fe740596` (v1.53.1, 2026-12-16) |
 | libxev | https://github.com/mitchellh/libxev | `a8090ddf385af40c05c1d24c202646eaeed23ec8` (2026-12-13) |
 | zio | https://github.com/lalinsky/zio | `732606d7bba70570f9482ea481b1d83f569937aa` (2026-12-18) |
+| c-ares | https://github.com/c-ares/c-ares | `bc91829cce983a35ec01f5dbc05465858a3df469` (v1.34.9, 2026-10-20) |
 
 The libxev pin matches the farbenbuilds/libxev revision pinned by the
 uWebZockets replacement baseline in [TODO.md](TODO.md). libuv documentation is
@@ -52,13 +56,26 @@ https://lalinsky.github.io/zio/.
   `src/random.zig`, `src/runtime.zig`, `src/task.zig`, `src/coro/`, and
   `src/io.zig` show the higher-level runtime and `std.Io` layer tempus does not
   recreate. Compare tempus with `zio.ev` first.
+- c-ares: `include/ares.h`, `include/ares_dns.h`, and `include/ares_dns_record.h`
+  define the resolver API and DNS record types; `src/lib/ares_getaddrinfo.c`,
+  `src/lib/ares_getnameinfo.c`, `src/lib/ares_init.c`, `src/lib/ares_process.c`,
+  `src/lib/ares_query.c`, `src/lib/ares_cancel.c`, `src/lib/ares_timeout.c`, and
+  `src/lib/ares_sortaddrinfo.c` cover lookup, lifecycle, query processing,
+  cancellation, timeouts, and sorting; `src/lib/event/` and `src/lib/record/`
+  hold the event and record helpers.
 
-## Planned Source Layout Counterparts
+## Source Layout Counterparts
 
 Each entry names the matching upstream files for a path in
 [CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
-position. M0 paths (`build.zig`, `build.zig.zon`, `src/root.zig`,
-`src/error.zig`, and test support) exist; other paths are planned.
+position. M0, M1, and M2 paths exist: the build graph and error surface, loop
+helpers (`src/loop.zig`, `src/loop_config.zig`, `src/loop_handles.zig`,
+`src/loop_close.zig`, `src/loop_ops.zig`), core lifecycle modules, and the
+platform layer (`src/platform.zig`, `src/platform/contract.zig`,
+`src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
+`src/platform/io_uring_sys.zig`, `src/platform/io_uring_state.zig`,
+`src/platform/io_uring_types.zig`, `src/platform/io_uring_optional.zig`, and
+`src/platform/linux.zig`); M3+ paths remain planned.
 
 ### Build, public surface, and errors
 
@@ -230,7 +247,14 @@ position. M0 paths (`build.zig`, `build.zig.zon`, `src/root.zig`,
   `docs/src/dns.rst`; libxev: no DNS watcher in `src/watcher/` (callers use
   `std.Io` or external work); zio: `src/dns/root.zig`, `src/dns/posix.zig`,
   `src/dns/darwin.zig`, `src/dns/windows.zig`, `src/dns/resolver/` (native
-  resolver plus thread-pool fallback).
+  resolver plus thread-pool fallback). c-ares/c-ares: `include/ares.h`,
+  `include/ares_dns.h`, `include/ares_dns_record.h`,
+  `src/lib/ares_getaddrinfo.c`, `src/lib/ares_getnameinfo.c`,
+  `src/lib/ares_init.c`, `src/lib/ares_process.c`, `src/lib/ares_query.c`,
+  `src/lib/ares_cancel.c`, `src/lib/ares_timeout.c`,
+  `src/lib/ares_sortaddrinfo.c`, `src/lib/event/`, and `src/lib/record/`.
+  c-ares/c-ares is a DNS reference just like libuv, libxev, and zio; never
+  copied, vendored, or linked.
   Tempus: getaddrinfo/getnameinfo over bounded caller-supplied concurrency with
   caller result capacity, typed capacity error, temporary OS storage released
   before callback, and deterministic resolver seams with no external DNS tests.
@@ -280,8 +304,9 @@ position. M0 paths (`build.zig`, `build.zig.zon`, `src/root.zig`,
   `src/ev/backends/linux/io_uring.zig`, `src/ev/backends/linux.zig`.
   Tempus: Linux baseline ring through Zig 0.17.1 `std.os.linux.IoUring` with no
   liburing, bounded SQ/CQ batches, fair drain, backpressure, safe cancellation
-  with terminal target CQE retention, deferred callbacks, and optional measured
-  registered files/buffers and multishot accept/recv.
+  with terminal target CQE retention, deferred callbacks, and opt-in,
+  capability-gated registered files/buffers and multishot accept/recv disabled
+  by default.
 - `src/platform/linux.zig`
   libuv: `src/unix/linux.c` (epoll, eventfd, signalfd, pidfd, optional io_uring),
   `src/unix/loop.c`; libxev: `src/backend/epoll.zig`, `src/backend.zig`
@@ -430,9 +455,11 @@ position. M0 paths (`build.zig`, `build.zig.zon`, `src/root.zig`,
   unsupported ops before submit onto bounded caller concurrency with no replay,
   validates borrowed paths and capacities, and returns `NotSupported` where needed.
 - DNS and entropy: libuv uses threadpool; libxev expects `std.Io` or external
-  work; zio has a native resolver with thread fallback and executor CSPRNG. Tempus
-  plans caller-concurrency getaddrinfo/getnameinfo with caller capacity, OS
-  entropy requests with caller buffers, and deterministic test seams.
+  work; zio has a native resolver with thread fallback and executor CSPRNG;
+  c-ares/c-ares is the DNS reference just like libuv, libxev, and zio, never
+  copied, vendored, or linked. Tempus plans caller-concurrency
+  getaddrinfo/getnameinfo with caller capacity, OS entropy requests with caller
+  buffers, and deterministic test seams.
 - Process and signals: libuv has native watchers; libxev only waits on an existing
   process/job and has no signal watcher; zio layers waits on its runtime. Tempus
   plans spawn/exit/kill plus platform watchers or bounded concurrency fallback,

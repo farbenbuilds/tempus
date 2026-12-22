@@ -33,28 +33,37 @@ references for backend organization and completion-oriented design.
 
 ## Status
 
-M0 and M1 are complete. The repository contains the architecture and policy
+M0, M1, and M2 are complete. The repository contains the architecture and policy
 documents, the MIT license, Nix development shells pinned to Zig 0.17.1, and
-`.pre-commit-config.yaml`, plus the build scaffolding and core runtime:
+`.pre-commit-config.yaml`, plus the build scaffolding, core runtime, and Linux
+platform layer:
 
 - `build.zig` and `build.zig.zon` with no third-party dependencies,
 - the `tempus` module and static library,
 - `src/root.zig` and `src/error.zig` with the error taxonomy, raw OS code
   storage, and result outcome types,
-- M1 core modules: `src/handle.zig`, `src/request.zig`, `src/completion.zig`,
-  `src/timer.zig`, and `src/loop.zig`,
-- deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
-  `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
-  `tests/timer-test/`, and `tests/loop-test/`) with `tests/main.zig` and
+- M1 core modules: `src/loop.zig`, `src/loop_config.zig`,
+  `src/loop_handles.zig`, `src/loop_close.zig`, `src/loop_ops.zig`,
+  `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`,
+- M2 platform layer: `src/platform.zig`, `src/platform/contract.zig`,
+  `src/platform/posix.zig`, `src/platform/epoll.zig`,
+  `src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
+  `src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
+  `src/platform/io_uring_optional.zig`, and `src/platform/linux.zig`,
+- deterministic and live Linux tests under `tests/` (`tests/check-test/`,
+  `tests/error-test/`, `tests/handle-test/`, `tests/request-test/`,
+  `tests/completion-test/`, `tests/timer-test/`, `tests/loop-test/`,
+  `tests/platform-test/`, and `tests/contract-test/`) with `tests/main.zig` and
   `tests/support.zig`.
 
-Platform backends, the caller `std.Io` executor, observers, async, streams,
-filesystem, DNS, random, process, signal, and examples are still planned; there
-are no examples or released API yet. GitHub Actions workflows in
-`.github/workflows/` run formatting, tests, and cross-target type checks.
-Everything described below other than the M0 error surface and M1 core modules
-is planned behavior. No platform runtime support is claimed. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
+M3+ platform backends (kqueue, IOCP), the caller `std.Io` executor, observers,
+async, streams (TCP, UDP, pipes, TTY), filesystem, DNS, random, process, signal,
+and examples are still planned; there are no examples or released API yet.
+GitHub Actions workflows in `.github/workflows/` run formatting, tests, and
+cross-target type checks. Everything described below other than the M0 error
+surface, M1 core modules, and M2 Linux platform layer is planned behavior. Linux
+runtime coverage exists; no BSD, macOS, or Windows runtime support is claimed.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
 
 ## Design Goals
 
@@ -89,13 +98,13 @@ These are central design priorities, detailed in
   tests compare both paths before any benchmark; no architecture-specific
   assembly in the baseline.
 
-## Planned API Surface
+## API Surface
 
 tempus targets broad, lean libuv coverage: the common asynchronous I/O
-categories are present, while C compatibility helpers and redundant utilities
+categories are covered, while C compatibility helpers and redundant utilities
 are omitted.
 
-| Area | Planned surface |
+| Area | Target surface |
 | --- | --- |
 | Loop | init and close, run, run_now, stop, cached monotonic time, loop alive state, handle walk, ref and unref |
 | Handles | timer, idle, prepare, check, poll, async, signal, process, fs_event, fs_poll |
@@ -158,7 +167,7 @@ backend can withdraw it without invalidating memory. In-flight blocking work
 that cannot be stopped safely returns `Busy` from the cancel call and completes
 normally. The callback always runs on the loop thread.
 
-## Planned Platform Targets
+## Platform Targets
 
 | Platform | Backend | Wake mechanism |
 | --- | --- | --- |
@@ -167,8 +176,9 @@ normally. The callback always runs on the loop thread.
 | Windows | IOCP for overlapped operations | PostQueuedCompletionStatus |
 
 Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
-and RISC-V (riscv64). Linux, BSD, macOS, and Windows are planned; no platform
-is implemented or runtime-tested yet.
+and RISC-V (riscv64). The Linux io_uring and epoll/eventfd backends are
+implemented with deterministic and live Linux tests; BSD, macOS, and Windows
+backends remain planned and no runtime support beyond Linux is claimed.
 
 ## Compatibility and Limits
 
@@ -183,10 +193,12 @@ Deliberate differences are recorded in
 [CODEBASE.md](CODEBASE.md#compatibility-notes).
 
 libxev informs the static backend boundary and Zig-native ergonomics.
-lalinsky/zio informs completion-oriented I/O observations. Neither is a
-dependency, and no source is vendored, copied, or linked from them or from
-libuv. Only the Zig standard library and native OS interfaces are used,
-including in tests and examples.
+lalinsky/zio informs completion-oriented I/O observations. c-ares/c-ares is the
+DNS design and API reference only for M11, just like libuv, libxev, and zio.
+None is a dependency,
+and no source is vendored, copied, or linked from them or from libuv. Only the
+Zig standard library and native OS interfaces are used, including in tests and
+examples.
 
 ## Setup and Checks
 
@@ -209,13 +221,14 @@ direnv exec . pre-commit install   # install hooks from .pre-commit-config.yaml
 pre-commit run --all-files         # run every hook on the tree
 ```
 
-Cross-target checks use `zig build check -Dtarget=<target>`; runtime platform
-support is not implemented yet.
+Cross-target checks use `zig build check -Dtarget=<target>`; Linux io_uring and
+epoll backends are implemented, while BSD, macOS, and Windows runtime support is
+not implemented yet.
 
-The hooks check staged whitespace and conflict markers, the 500-line limit for
+The hooks check staged whitespace and conflict markers, the 600-line limit for
 Tempus-authored files, `zig fmt --check` for `.zig` files, and
 `nix flake check --no-build` when `flake.nix` or `flake.lock` changes. Every
-Tempus-authored file stays at 500 lines or fewer and 120 columns or fewer, with
+Tempus-authored file stays at 600 lines or fewer and 120 columns or fewer, with
 no emoji. Faithfully imported tachyon content under `.agents/skills/` is kept
 unchanged; the `max-file-lines` hook exempts only the three named upstream
 `SKILL.md` files in `.pre-commit-config.yaml`. The configuration requires
@@ -229,21 +242,21 @@ are in [TESTING.md](TESTING.md).
 
 - [CODEBASE.md](CODEBASE.md): architecture, ownership, loop and executor flow,
   source layout, platform backends, and compatibility notes.
-- [COUNTERPARTS.md](COUNTERPARTS.md): pinned libuv, libxev, and lalinsky/zio
-  snapshots, planned source counterparts, and behavioral differences.
+- [COUNTERPARTS.md](COUNTERPARTS.md): pinned libuv, libxev, lalinsky/zio, and
+  c-ares/c-ares snapshots, planned source counterparts, and behavioral differences.
 - [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md): agent roster, ownership map,
   handoff workflow, and per-client subagent definitions.
 - [CODING_CONVENTION.md](CODING_CONVENTION.md): Linux kernel and TigerBeetle
   style rules adapted to Zig 0.17.1 and loop-thread concurrency.
 - [PERFORMANCE.md](PERFORMANCE.md): data-oriented hot/cold layout, functional
   core with explicit effects, SIMD with scalar fallback, and differential tests.
-- [CONTRIBUTING.md](CONTRIBUTING.md): current setup, pre-commit hooks, planned
+- [CONTRIBUTING.md](CONTRIBUTING.md): current setup, pre-commit hooks, verified
   checks, pull request process, dependency policy, and release policy.
 - [TESTING.md](TESTING.md): pure-Zig test constraints, test-first red-green
-  loop, deterministic scenarios, and future test commands.
+  loop, deterministic scenarios, and test commands.
 - [SECURITY.md](SECURITY.md): reporting channel, scope, and contributor rules.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): community standards and enforcement.
-- [TODO.md](TODO.md): forthcoming roadmap for implementation work.
+- [TODO.md](TODO.md): implementation roadmap and milestone status.
 
 ## License
 

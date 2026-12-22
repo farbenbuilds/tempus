@@ -12,17 +12,25 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
-The repository has M0 and M1. It contains the license, architecture and policy
-documents, Nix development shells pinned to Zig 0.17.1, `.envrc`, repository
-attributes and ignores, `.pre-commit-config.yaml`, `.github/FUNDING.yml`,
-`.github/workflows/lint.yml`, `.github/workflows/test.yml`, `build.zig`,
-`build.zig.zon`, `src/root.zig`, `src/error.zig`, the M1 modules
-`src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`, and
-`src/loop.zig`, and tests under `tests/` (`tests/check-test/`,
-`tests/error-test/`, `tests/handle-test/`, `tests/request-test/`,
-`tests/completion-test/`, `tests/timer-test/`, and `tests/loop-test/`) with
-`tests/main.zig` and `tests/support.zig`. Platform backends, executor, streams,
-filesystem, process, signal, and examples remain planned.
+The repository has M0, M1, and M2. It contains the license, architecture and
+policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
+repository attributes and ignores, `.pre-commit-config.yaml`,
+`.github/FUNDING.yml`, `.github/workflows/lint.yml`,
+`.github/workflows/test.yml`, `build.zig`, `build.zig.zon`, `src/root.zig`,
+`src/error.zig`, the M1 modules (`src/loop.zig`, `src/loop_config.zig`,
+`src/loop_handles.zig`, `src/loop_close.zig`, `src/loop_ops.zig`,
+`src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`), the
+M2 platform layer (`src/platform.zig`, `src/platform/contract.zig`,
+`src/platform/posix.zig`, `src/platform/epoll.zig`,
+`src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
+`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
+`src/platform/io_uring_optional.zig`, `src/platform/linux.zig`), and tests under
+`tests/` (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
+`tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
+`tests/loop-test/`, `tests/platform-test/`, `tests/contract-test/`) with
+`tests/main.zig` and `tests/support.zig`. M3+ backends, executor, observers,
+async, streams, filesystem, DNS, random, process, signal, and examples remain
+planned.
 
 ## Local Setup
 
@@ -64,7 +72,7 @@ git status --short
 Also review the change for:
 
 - relative documentation links that resolve inside the repository,
-- Tempus-authored files kept at 500 lines or fewer and lines kept within 120
+- Tempus-authored files kept at 600 lines or fewer and lines kept within 120
   columns, with no emojis in source, docs, branches, commits, or reviews,
 - faithfully imported tachyon content under `.agents/skills/` kept unchanged,
 - no claims of implemented behavior, platform support, CI, or commands that do
@@ -73,7 +81,7 @@ Also review the change for:
 
 ## Build and Check Interface
 
-The following commands are verified for the current M0 build graph:
+The following commands are verified for the current M0, M1, and M2 tree:
 
 ```sh
 zig build          # module and static library build
@@ -114,12 +122,12 @@ pre-commit run --all-files         # run every hook on the tree
 The configured local hooks are:
 
 - `staged-whitespace`: `git diff --cached --check`, always run.
-- `max-file-lines`: rejects any Tempus-authored text file over 500 lines. Its
+- `max-file-lines`: rejects any Tempus-authored text file over 600 lines. Its
   exclude list names only the three faithfully imported upstream skill files:
   `.agents/skills/graphify/SKILL.md`,
   `.agents/skills/pragmatic-functional-programming/SKILL.md`, and
-  `.agents/skills/zig-0-17/SKILL.md`, which exceed the limit and stay
-  unchanged.
+  `.agents/skills/zig-0-17/SKILL.md`; only graphify currently exceeds 600 lines,
+  and all three stay unchanged.
 - `zig-fmt`: `nix develop -c zig fmt --check` on `.zig` files.
 - `nix-flake-check`: `nix flake check --no-build` when `flake.nix` or
   `flake.lock` changes.
@@ -149,7 +157,7 @@ For the current documentation tree:
 - [ ] relative links resolve and code fences are balanced
 - [ ] documentation describes only behavior and commands present today, or
       clearly labels planned behavior as planned
-- [ ] Tempus-authored line and file limits satisfied (500 lines, 120 columns),
+- [ ] Tempus-authored line and file limits satisfied (600 lines, 120 columns),
       imported tachyon skills unchanged, no emoji
 - [ ] no unrelated files changed and no generated output or secrets added
 
@@ -220,10 +228,11 @@ scenarios. These rules apply as tests and implementation are added:
   tests and examples. There are no third-party Zig dependencies, so do not add
   `zon2nix` or dependency-lock tooling for them.
 - [libuv](https://docs.libuv.org/en/v1.x/design.html),
-  [libxev](https://github.com/mitchellh/libxev), and
-  [lalinsky/zio](https://github.com/lalinsky/zio) are design references only.
-  Do not vendor, link, or copy their source. Pinned snapshots and file-level
-  comparisons live in [COUNTERPARTS.md](COUNTERPARTS.md).
+  [libxev](https://github.com/mitchellh/libxev),
+  [lalinsky/zio](https://github.com/lalinsky/zio), and
+  [c-ares/c-ares](https://github.com/c-ares/c-ares) (DNS) are design and API
+  references only. Do not vendor, link, or copy their source. Pinned snapshots
+  and file-level comparisons live in [COUNTERPARTS.md](COUNTERPARTS.md).
 - Development tools stay separate from the library.
 - Do not add C sources, C headers, or a C ABI in the baseline.
 - Do not duplicate Zig std threading, synchronization, buffer, queue, or

@@ -1,32 +1,40 @@
 # tempus Codebase Map
 
-tempus is a planned asynchronous I/O library for Zig 0.17.1. It combines a
+tempus is an asynchronous I/O library for Zig 0.17.1. It combines a
 single loop thread, native readiness backends, and bounded concurrency on a
 caller-supplied `std.Io` executor for blocking operations. This document is the
 architecture baseline for that work.
 
 ## Current State
 
-M0 and M1 are implemented: `build.zig`, `build.zig.zon` with no dependencies,
-the `tempus` module and static library, `src/root.zig`, `src/error.zig`,
-`src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`, and
-`src/loop.zig`, plus deterministic tests under `tests/check-test/`,
-`tests/error-test/`, `tests/handle-test/`, `tests/request-test/`,
-`tests/completion-test/`, `tests/timer-test/`, and `tests/loop-test/` with
-`tests/main.zig` and `tests/support.zig`. Platform backends (M2/M3),
-executor/work (M4), observers/async (M5), streams/TCP/UDP/pipes/TTY (M6-M8),
-filesystem/DNS/random (M9-M11), process/signal (M12), SIMD and benchmarks (M13),
-and examples remain planned; lint and test workflows live in
-`.github/workflows/`. Module names, APIs, and runtime flows below are planned
-unless noted as implemented. No compatibility or platform runtime support claim
-is made yet.
+M0, M1, and M2 are implemented: `build.zig`, `build.zig.zon` with no
+dependencies, the `tempus` module and static library, `src/root.zig`,
+`src/error.zig`, the M1 loop and lifecycle modules in `src/loop.zig`,
+`src/loop_config.zig`, `src/loop_handles.zig`, `src/loop_close.zig`,
+`src/loop_ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
+`src/timer.zig`, and the M2 platform layer in `src/platform.zig`,
+`src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
+`src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
+`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
+`src/platform/io_uring_optional.zig`, and `src/platform/linux.zig`. Deterministic
+and live Linux tests live under `tests/check-test/`, `tests/error-test/`,
+`tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
+`tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and
+`tests/contract-test/` with `tests/main.zig` and `tests/support.zig`. M3+
+backends (kqueue, IOCP), executor/work (M4), observers/async (M5),
+streams/TCP/UDP/pipes/TTY (M6-M8), filesystem/DNS/random (M9-M11),
+process/signal (M12), SIMD and benchmarks (M13), and examples remain planned;
+lint and test workflows live in `.github/workflows/`. Module names, APIs, and
+runtime flows below are planned unless noted as implemented. M2 runtime coverage
+is Linux only; no BSD, macOS, Windows, or cross-platform runtime claim is made
+yet.
 
 ## Reference Model
 
 tempus implements its own Zig library using only the Zig standard library and
 native OS interfaces. It links no event-loop or third-party library, including
 in tests or examples. Pinned upstream snapshots and a file-and-behavior
-counterpart map for every planned module live in
+counterpart map for every module live in
 [COUNTERPARTS.md](COUNTERPARTS.md).
 
 | Reference | Role |
@@ -34,6 +42,7 @@ counterpart map for every planned module live in
 | [libuv](https://docs.libuv.org/en/v1.x/design.html) | API semantics guide only for lifecycle and loop |
 | [libxev](https://github.com/mitchellh/libxev) | Comptime backend and Zig-native organization reference |
 | [lalinsky/zio](https://github.com/lalinsky/zio) | Completion-oriented design reference |
+| [c-ares/c-ares](https://github.com/c-ares/c-ares) | DNS design and API reference only, like libuv, libxev, and zio |
 
 No source is copied, vendored, or linked. libuv is a semantics guide only, not
 an implementation template; tempus is optimized for Zig rather than C or ABI
@@ -260,52 +269,79 @@ one active read per stream unless a documented API states otherwise.
 
 ## Source Layout
 
-`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`, `src/handle.zig`,
-`src/request.zig`, `src/completion.zig`, `src/timer.zig`, `src/loop.zig`,
-`tests/main.zig`, and `tests/support.zig` exist from M0 and M1. The remaining
-files below are planned and define ownership and dependency direction for the
+`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`, the M1 loop
+helpers (`src/loop.zig`, `src/loop_config.zig`, `src/loop_handles.zig`,
+`src/loop_close.zig`, `src/loop_ops.zig`), `src/handle.zig`, `src/request.zig`,
+`src/completion.zig`, `src/timer.zig`, the M2 platform layer (`src/platform.zig`,
+`src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
+`src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
+`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
+`src/platform/io_uring_optional.zig`, `src/platform/linux.zig`), `tests/main.zig`,
+and `tests/support.zig` exist from M0, M1, and M2. Implemented test categories
+are `tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
+`tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
+`tests/loop-test/`, `tests/platform-test/`, and `tests/contract-test/`. The
+planned files below define ownership and dependency direction for M3+ and later
 implementation. The last column cites primary upstream files as read-only
 comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths,
 behavioral contrasts, and deliberate differences for every row. Short aliases:
 `uv` = libuv, `xev` = libxev, `zio` = zio.
 
+### Implemented (M0-M2)
+
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
 | `build.zig`, `build.zig.zon` | Module, checks, tests; no deps | uv CMakeLists.txt; xev/zio build.zig |
 | `src/root.zig` | Public entry and re-exports | uv include/uv.h; xev main.zig; zio ev/root.zig |
+| `src/error.zig` | Errors, raw OS code, mapping | uv uv/errno.h; xev backend; zio os/posix.zig |
 | `src/loop.zig` | Lifecycle, phases, time, alive | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
+| `src/loop_config.zig` | Phases, config, poll timeout | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
+| `src/loop_handles.zig` | Handle walk list | uv uv-common.c; xev watchers |
+| `src/loop_close.zig` | Close queue draining | uv unix/core.c; xev loop.zig |
+| `src/loop_ops.zig` | Generation-tagged op driver | xev backend/*.zig; zio ev/completion.zig |
 | `src/handle.zig` | State, ref/unref, close order | uv uv-common.c; xev watchers; zio completions |
 | `src/request.zig` | State machine, links, cancel | uv include/uv.h; xev backend; zio ev/completion.zig |
-| `src/error.zig` | Errors, raw OS code, mapping | uv uv/errno.h; xev backend; zio os/posix.zig |
 | `src/completion.zig` | FIFO splice, callback batch | uv unix/core.c; xev queue.zig; zio ev/loop.zig |
-| `src/executor.zig` | Caller `std.Io` concurrency | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/timer.zig` | Heap, rearm, poll timeout | uv timer.c; xev watcher/timer.zig; zio ev/loop.zig |
+| `src/platform.zig` | Platform exports and selection | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
+| `src/platform/contract.zig` | Shared events, selection policy | uv uv.h; xev backend.zig; zio ev/backend.zig |
+| `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
+| `src/platform/epoll.zig` | Epoll and eventfd fallback | uv unix/linux.c; xev epoll.zig; zio linux/epoll.zig |
+| `src/platform/io_uring.zig` | Ring SQ/CQ, cancel | uv unix/linux.c; xev io_uring.zig; zio linux/io_uring.zig |
+| `src/platform/io_uring_sys.zig` | Ring syscalls and probes | uv unix/linux.c; xev io_uring.zig; zio linux/ |
+| `src/platform/io_uring_state.zig` | Budget, IDs, CQE classifier | uv unix/linux.c; xev io_uring.zig |
+| `src/platform/io_uring_types.zig` | Shared ring types and layout | uv unix/linux.c; xev io_uring.zig |
+| `src/platform/io_uring_optional.zig` | Opt-in files, buffers, multishot | xev io_uring.zig; zio linux/ |
+| `src/platform/linux.zig` | Probe and epoll fallback | uv unix/linux.c; xev epoll.zig; zio backends/linux.zig |
+| `tests/main.zig`, `tests/support.zig` | Test harness | uv test/run-tests.c; xev inline tests; zio ev/tests.zig |
+| `tests/<area>-test/` | Unit, contract, loopback tests | uv test/test-*.c; xev inline tests; zio ev/test/*.zig |
+
+### Planned (M3+)
+
+| Path | Responsibility | Counterparts (read-only) |
+| --- | --- | --- |
+| `src/executor.zig` | Caller `std.Io` concurrency | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
+| `src/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
 | `src/observers.zig` | Idle, prepare, check, poll | uv unix/loop-watcher.c; xev stream; zio none |
 | `src/async.zig` | Thread-safe send, coalescing | uv unix/async.c; xev watcher/async.zig; zio completion.zig |
 | `src/stream.zig` | One read, bounded queues | uv unix/stream.c; xev watcher/stream.zig; zio net.zig |
 | `src/tcp.zig`, `src/udp.zig` | TCP/UDP and endpoints | uv unix/tcp.c,udp.c; xev watcher/{tcp,udp}.zig; zio net.zig |
 | `src/pipe.zig`, `src/tty.zig` | Pipes, TTY, capabilities | uv unix/pipe.c,tty.c; xev stream Pty; zio fs.zig |
 | `src/fs.zig` | FS ops, fs_poll, fs_event | uv unix/fs.c,fs-poll.c; xev watcher/file.zig; zio fs.zig |
-| `src/dns.zig` | getaddrinfo/getnameinfo | uv unix/getaddrinfo.c; xev none; zio dns/ |
+| `src/dns.zig` | getaddrinfo/getnameinfo | uv unix/getaddrinfo.c; xev none; zio dns/; c-ares |
 | `src/random.zig` | OS entropy to caller buffer | uv random.c; xev none; zio random.zig |
-| `src/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
 | `src/process.zig` | Spawn, exit, kill, adoption | uv unix/process.c; xev watcher/process.zig; zio process.zig |
 | `src/signal.zig` | Signal watchers, drain | uv unix/signal.c; xev none; zio signal.zig |
-| `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
-| `src/platform/io_uring.zig` | Ring SQ/CQ, cancel | uv unix/linux.c; xev backend/io_uring.zig; zio backends/linux/ |
-| `src/platform/linux.zig` | Probe and epoll fallback | uv unix/linux.c; xev backend/epoll.zig; zio backends/linux.zig |
 | `src/platform/kqueue.zig` | kqueue filters, wake | uv unix/kqueue.c; xev backend/kqueue.zig; zio backends/kqueue.zig |
 | `src/platform/windows.zig` | IOCP, cancel, wrappers | uv win/core.c; xev backend/iocp.zig; zio backends/iocp.zig |
-| `tests/main.zig`, `tests/support.zig` | Test harness | uv test/run-tests.c; xev inline tests; zio ev/tests.zig |
-| `tests/<area>-test/` | Unit, contract, loopback tests | uv test/test-*.c; xev inline tests; zio ev/test/*.zig |
 
 Platform modules are imported only by the shared layer through comptime
 selection. Core modules do not branch on individual operating systems unless
 mapping a documented platform difference.
 
-## Planned API Coverage
+## API Coverage
 
-| Category | Planned operations |
+| Category | Target operations |
 | --- | --- |
 | Loop and wake | init, close, run, run_now, stop, update_time, now, alive, handle walk, ref, unref, async send |
 | Timers and loop observers | timer start and stop, idle, prepare, check, poll |
@@ -373,14 +409,16 @@ from request completions; a cancellation CQE never frees or completes the
 target, and the target completion still arrives and delivers the deferred user
 completion.
 
-Optional multishot accept/recv are measured enhancements behind the same
-contract. `IORING_CQE_F_MORE` means further completions may follow, not partial
-bytes. Multishot keeps an internal subscription separate from any one-shot
-request; request IDs are reserved with generations so target and cancellation
-completions cannot alias, and provided buffers are not recycled until both the
-kernel and the consumer release them. Registered files and buffers are optional
-and measured. Capabilities are probed, not inferred from kernel release numbers;
-unsupported features return `NotSupported` or use the documented fallback.
+Optional multishot accept/recv, registered files, and registered buffers are
+implemented in `src/platform/io_uring_optional.zig` as opt-in, capability-gated
+enhancements behind the same contract; they are disabled by default and
+benchmark measurements are deferred to M13. `IORING_CQE_F_MORE` means further
+completions may follow, not partial bytes. Multishot keeps an internal
+subscription separate from any one-shot request; request IDs are reserved with
+generations so target and cancellation completions cannot alias, and provided
+buffers are not recycled until both the kernel and the consumer release them.
+Capabilities are probed, not inferred from kernel release numbers; unsupported
+features return `NotSupported` or use the documented fallback.
 
 When epoll is selected, it supplies readiness for descriptors, with eventfd as
 the wake source. Nonblocking syscalls execute ready operations directly, and
@@ -412,7 +450,7 @@ paths are added.
 
 ## Target Matrix and Architecture Goals
 
-The planned support matrix covers:
+The target support matrix covers:
 
 - Operating systems: Linux, FreeBSD, NetBSD, OpenBSD, macOS, Windows.
 - Architectures: x86_64, aarch64, 32-bit arm as a compile target, and riscv64.
@@ -423,10 +461,10 @@ The planned support matrix covers:
   target and libc support are stable.
 - RISC-V is compile-first and gains runtime gates when CI runners are available.
 
-CI workflows in `.github/workflows/` run formatting, tests, and cross-target
-type checks. No runtime test results are recorded in this tree. Cross-target
-type checks are verified, but none of these targets is claimed as runtime
-working. Architecture-specific assembly is out of scope
+CI workflows in `.github/workflows/` run formatting, live Linux tests, and
+compile-only cross-target type checks. Linux runtime coverage exists for the
+implemented M2 backend; BSD, macOS, and Windows are not claimed as runtime
+working yet. Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
 types avoid assumptions about word size or endianness.
@@ -473,11 +511,12 @@ Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Planned Implementation Order
 
-The M0 build scaffolding and M1 core loop, handle, request, completion, and
-timer modules are complete (step 1); steps 2-5 remain planned. Each step follows
-the test-first red-green loop in [TESTING.md](TESTING.md): specify a
-deterministic failing test for the intended reason, make the minimal change,
-then refactor and rerun.
+M0 build scaffolding, M1 core loop, handle, request, completion, and timer
+modules, and M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and
+backend-selection modules are complete (steps 1-2); steps 3-5 remain planned.
+Each step follows the test-first red-green loop in [TESTING.md](TESTING.md):
+specify a deterministic failing test for the intended reason, make the minimal
+change, then refactor and rerun.
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
    completion queue.

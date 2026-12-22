@@ -1,12 +1,19 @@
 # tempus - Agent Directory
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
-canonical rule set; this document assigns scopes and describes handoffs. M0 and
-M1 exist (`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`,
-`src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`,
-`src/loop.zig`, `tests/`, and lint/test workflows in `.github/workflows/`).
-Platform backends, executor, observers, async, streams, filesystem, process,
-signal, and examples remain planned; role scopes below refer to paths from
+canonical rule set; this document assigns scopes and describes handoffs. M0, M1,
+and M2 exist (`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`,
+the M1 loop modules `src/loop.zig`, `src/loop_config.zig`,
+`src/loop_handles.zig`, `src/loop_close.zig`, `src/loop_ops.zig`,
+`src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`,
+the M2 platform layer `src/platform.zig`, `src/platform/contract.zig`,
+`src/platform/posix.zig`, `src/platform/epoll.zig`,
+`src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
+`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
+`src/platform/io_uring_optional.zig`, and `src/platform/linux.zig`, `tests/`,
+and lint/test workflows in `.github/workflows/`). M3+ backends (kqueue, IOCP),
+executor, observers, async, streams, filesystem, DNS, random, process, signal,
+and examples remain planned; role scopes below refer to paths from
 [CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
@@ -51,12 +58,12 @@ tools only.
 
 | Agent | Area | Owned paths |
 | --- | --- | --- |
-| `loop` | Loop core and lifecycle | `src/{root,loop,handle,request,error,completion,timer,observers,async}.zig` |
+| `loop` | Loop core, lifecycle | `src/{root,loop,loop_*,handle,request,error,completion,timer,observers,async}.zig` |
 | `executor` | Caller `std.Io`, work requests, concurrency | `src/{executor,work}.zig` |
 | `stream` | Stream core, TCP, UDP, pipes, TTY | `src/{stream,tcp,udp,pipe,tty}.zig` |
 | `filesystem` | Filesystem, DNS, OS entropy | `src/{fs,dns,random}.zig` |
 | `process` | Process lifecycle and signal watchers | `src/{process,signal}.zig` |
-| `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform/{posix,io_uring,linux,kqueue,windows}.zig` |
+| `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform.zig`, `src/platform/*.zig` |
 | `testing` | Deterministic tests and fixtures | `tests/main.zig`, `tests/support.zig`, `tests/<area>-test/` |
 | `review` | Read-only review of any change | any changed file |
 | `release` | Build, Nix, checks, CI, Dependabot | see ownership detail below |
@@ -143,7 +150,7 @@ Role definitions mark unimplemented paths as planned until the corresponding fil
 
 ## Required Checks
 
-The M0 build graph exists. Code changes use the verified Zig commands recorded
+The M0, M1, and M2 build graph and runtime exist. Code changes use the verified Zig commands recorded
 in [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`.
 
@@ -155,7 +162,7 @@ pre-commit run --all-files
 git status --short
 ```
 
-Also review relative links, balanced code fences, the 120-column and 500-line
+Also review relative links, balanced code fences, the 120-column and 600-line
 limits (except verbatim upstream skills), no emoji, JSON and TOML syntax,
 symlink and skill parity, absent hooks and plugins, clean scope, and no generated
 output or secrets. Run `graphify update .` after documentation changes and verify

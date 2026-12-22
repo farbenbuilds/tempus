@@ -1,6 +1,6 @@
 ---
 name: loop
-description: "Planned event-loop core: loop, handle, request, error, completion, timer, observer, and async modules."
+description: "Event-loop core: loop, handle, request, error, completion, timer, observer, and async modules."
 mainAgent: true
 subagent: true
 model: inherit
@@ -19,12 +19,15 @@ skills:
 # tempus Loop Agent
 
 Own the event-loop core: lifecycle, handles, requests, errors, completions, timers, observers, and
-async notification. `src/root.zig` and `src/error.zig` exist from M0; the remaining modules are
-planned ownership boundaries from CODEBASE.md.
+async notification. M0, M1, and M2 loop modules exist (`src/root.zig`, `src/error.zig`,
+`src/loop.zig`, `src/loop_config.zig`, `src/loop_handles.zig`, `src/loop_close.zig`,
+`src/loop_ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
+`src/timer.zig`); observers and async remain planned ownership boundaries from CODEBASE.md.
 
 ## Scope
 
-`src/root.zig`, `src/loop.zig`, `src/handle.zig`, `src/request.zig`, `src/error.zig`,
+`src/root.zig`, `src/loop.zig`, `src/loop_config.zig`, `src/loop_handles.zig`,
+`src/loop_close.zig`, `src/loop_ops.zig`, `src/handle.zig`, `src/request.zig`, `src/error.zig`,
 `src/completion.zig`, `src/timer.zig`, `src/observers.zig`, and `src/async.zig`. Tests belong to
 the `testing` agent; hand test changes there instead of editing `tests/`. Never edit platform
 modules, streams, filesystem, executor, process/signal, build, or CI files.

@@ -9,10 +9,17 @@ tooling stays separate from the library.
 
 - Put tests in `tests/<area>-test/*.zig` and import each file from
   `tests/main.zig`, Tachyon-style. Library sources contain no test blocks.
-- Keep every file at or under 500 lines. Use short comments that explain why,
+- Keep every Tempus-authored file at or under 600 lines, except verbatim
+  upstream skills under `.agents/skills/`. Use short comments that explain why,
   not what. Do not use emojis.
 - Test only public behavior through caller-owned state. Share test-only
   fakes through `tests/support.zig`, not the library.
+- Implemented M0-M2 categories are `tests/check-test/`, `tests/error-test/`,
+  `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
+  `tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and
+  `tests/contract-test/`; M3+ categories remain planned.
+- Platform and contract tests include deterministic and live Linux cases;
+  io_uring cases skip only when ring setup or support is unavailable.
 
 ## Red-green loop
 
@@ -58,9 +65,9 @@ and rerun. Steps:
   pressure case with multiple CQEs per SQE and reserved room for cancel
   completions.
 - Cover bounded SQ/CQ batching, fair drain, and backpressure with manual gates.
-  Keep optional registered files/buffers and multishot behind measured switches;
-  no test assumes a kernel version. Performance comparisons belong in
-  [PERFORMANCE.md](PERFORMANCE.md).
+  Keep optional registered files/buffers and multishot behind opt-in,
+  capability-gated switches disabled by default; no test assumes a kernel
+  version. Performance comparisons belong in [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Determinism
 
