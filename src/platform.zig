@@ -12,4 +12,6 @@ pub const is_macos = builtin.target.os.tag == .macos;
 pub const is_windows = builtin.target.os.tag == .windows;
 
 pub const epoll = if (is_linux) @import("platform/epoll.zig") else void;
+pub const io_uring = if (is_linux) @import("platform/io_uring.zig") else void;
+pub const io_uring_optional = if (is_linux) @import("platform/io_uring_optional.zig") else void;
 pub const linux = if (is_linux) @import("platform/linux.zig") else void;

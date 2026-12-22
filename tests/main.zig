@@ -13,7 +13,11 @@ test {
     _ = @import("loop-test/phase_order_test.zig");
     _ = @import("loop-test/timer_order_test.zig");
     _ = @import("platform-test/epoll_test.zig");
+    _ = @import("platform-test/io_uring_optional_test.zig");
+    _ = @import("platform-test/io_uring_ops_test.zig");
+    _ = @import("platform-test/io_uring_state_extra_test.zig");
     _ = @import("platform-test/io_uring_state_test.zig");
+    _ = @import("platform-test/io_uring_test.zig");
     _ = @import("platform-test/posix_test.zig");
     _ = @import("request-test/lifecycle_test.zig");
     _ = @import("timer-test/timer_test.zig");

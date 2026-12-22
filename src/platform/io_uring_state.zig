@@ -27,18 +27,12 @@ pub const CancelRequest = types.CancelRequest;
 pub const MultishotEvent = types.MultishotEvent;
 pub const CqeAction = types.CqeAction;
 
-const first_generation: u32 = 1;
-const cancel_namespace_limit: u32 = types.cancel_namespace_limit;
-
-/// Sentinel staged-order entry for SQEs that are not oneshot operations.
-pub const no_oneshot_slot: u32 = std.math.maxInt(u32);
-
 /// Generation-tagged ring state machine shared by the io_uring backend.
 pub const RingState = struct {
     config: BudgetConfig,
     oneshots: []OneshotSlot,
     multishots: []MultishotSlot,
-    provided_buffers: []ProvidedBufferOwner,
+    provided_buffers: types.ProvidedBuffers,
     staged_order: []u32,
     staged_order_head: u32 = 0,
     staged_order_len: u32 = 0,
@@ -46,21 +40,23 @@ pub const RingState = struct {
     in_flight_oneshot: u32 = 0,
     active_multishot: u32 = 0,
     in_flight_cancels: u32 = 0,
+    in_flight_timeouts: u32 = 0,
     wake_armed: bool = false,
-    wake_generation: u32 = first_generation,
+    wake_generation: u32 = types.first_generation,
+    cleanup_mode: bool = false,
     pub fn init_in_place(self: *RingState, gpa: std.mem.Allocator, config: BudgetConfig) Err!void {
         try config.validate();
         const oneshots = try gpa.alloc(OneshotSlot, @intCast(config.max_oneshot));
         errdefer gpa.free(oneshots);
         const multishots = try gpa.alloc(MultishotSlot, @intCast(config.max_multishot));
         errdefer gpa.free(multishots);
-        const buffers = try gpa.alloc(ProvidedBufferOwner, @intCast(config.max_provided_buffers));
-        errdefer gpa.free(buffers);
+        var buffers: types.ProvidedBuffers = undefined;
+        try buffers.initInPlace(gpa, config.max_provided_buffers);
+        errdefer buffers.deinit(gpa);
         const staged_order = try gpa.alloc(u32, @intCast(config.sq_entries));
         errdefer gpa.free(staged_order);
         for (oneshots) |*slot| slot.* = .{};
         for (multishots) |*slot| slot.* = .{};
-        for (buffers) |*owner| owner.* = .free;
         self.* = .{
             .config = config,
             .oneshots = oneshots,
@@ -73,14 +69,13 @@ pub const RingState = struct {
         std.debug.assert(self.in_flight_oneshot == 0);
         std.debug.assert(self.active_multishot == 0);
         std.debug.assert(self.in_flight_cancels == 0);
+        std.debug.assert(self.in_flight_timeouts == 0);
         std.debug.assert(self.staged_sqes == 0);
         std.debug.assert(self.staged_order_len == 0);
         std.debug.assert(!self.wake_armed);
-        for (self.provided_buffers) |owner| {
-            std.debug.assert(owner == .free);
-        }
+        self.provided_buffers.assertNoActiveGroups();
         gpa.free(self.staged_order);
-        gpa.free(self.provided_buffers);
+        self.provided_buffers.deinit(gpa);
         gpa.free(self.multishots);
         gpa.free(self.oneshots);
     }
@@ -130,7 +125,7 @@ pub const RingState = struct {
     }
     pub fn used_user_cq(self: *const RingState) u32 {
         const used = self.in_flight_oneshot + self.active_multishot;
-        std.debug.assert(used <= cancel_namespace_limit);
+        std.debug.assert(used <= types.cancel_namespace_limit);
         return used;
     }
     pub fn can_accept_user_sqe(self: *const RingState) bool {
@@ -138,27 +133,80 @@ pub const RingState = struct {
             self.used_user_cq() < self.user_cq_limit();
     }
     pub fn can_accept_control_sqe(self: *const RingState) bool {
-        const controls: u32 = self.in_flight_cancels + @intFromBool(self.wake_armed);
-        return self.staged_sqes < self.config.sq_entries and
-            controls < self.config.cq_cancel_reserve;
+        const controls = self.in_flight_cancels + self.in_flight_timeouts;
+        // Normal control SQEs leave one reserved slot for wake; cleanup may use one extra slot.
+        const reserve = if (self.cleanup_mode)
+            self.config.cq_cancel_reserve
+        else
+            self.config.cq_cancel_reserve - 1;
+        return self.staged_sqes < self.config.sq_entries and controls < reserve;
     }
     pub fn arm_wake(self: *RingState) Err!u64 {
         if (self.wake_armed) return error.Busy;
-        if (!self.can_accept_control_sqe()) return error.QueueFull;
+        if (self.staged_sqes >= self.config.sq_entries) return error.QueueFull;
+        std.debug.assert(self.in_flight_cancels + self.in_flight_timeouts < self.config.cq_cancel_reserve);
         std.debug.assert(self.wake_generation != OpId.invalid_generation);
         self.staged_sqes += 1;
         self.wake_armed = true;
-        self.push_staged(no_oneshot_slot);
+        self.push_staged(types.no_oneshot_slot);
         std.debug.assert(self.staged_order_len == self.staged_sqes);
         return contract.UserData.encode(0, self.wake_generation, .wake);
     }
     pub fn rollback_wake(self: *RingState) void {
         std.debug.assert(self.wake_armed);
         std.debug.assert(self.staged_sqes > 0);
-        std.debug.assert(self.pop_staged_tail() == no_oneshot_slot);
+        std.debug.assert(self.pop_staged_tail() == types.no_oneshot_slot);
         self.staged_sqes -= 1;
         self.wake_armed = false;
         std.debug.assert(self.staged_order_len == self.staged_sqes);
+    }
+    pub fn stage_timeout(self: *RingState) Err!u64 {
+        if (!self.can_accept_control_sqe()) return error.QueueFull;
+        self.in_flight_timeouts += 1;
+        self.staged_sqes += 1;
+        self.push_staged(types.no_oneshot_slot);
+        std.debug.assert(self.staged_order_len == self.staged_sqes);
+        return types.timeout_user_data;
+    }
+    pub fn rollback_timeout(self: *RingState) void {
+        std.debug.assert(self.in_flight_timeouts > 0);
+        std.debug.assert(self.staged_sqes > 0);
+        std.debug.assert(self.pop_staged_tail() == types.no_oneshot_slot);
+        self.in_flight_timeouts -= 1;
+        self.staged_sqes -= 1;
+        std.debug.assert(self.staged_order_len == self.staged_sqes);
+    }
+    fn begin_control_cancel(self: *RingState) Err!void {
+        if (!self.can_accept_control_sqe()) return error.QueueFull;
+        self.in_flight_cancels += 1;
+        self.staged_sqes += 1;
+        self.push_staged(types.no_oneshot_slot);
+        std.debug.assert(self.staged_sqes <= self.config.sq_entries);
+        std.debug.assert(self.staged_order_len == self.staged_sqes);
+    }
+    pub fn rollback_cancel_control(self: *RingState) void {
+        std.debug.assert(self.in_flight_cancels > 0);
+        std.debug.assert(self.staged_sqes > 0);
+        std.debug.assert(self.pop_staged_tail() == types.no_oneshot_slot);
+        self.in_flight_cancels -= 1;
+        self.staged_sqes -= 1;
+        std.debug.assert(self.staged_order_len == self.staged_sqes);
+    }
+    pub fn begin_cancel_wake(self: *RingState) Err!CancelRequest {
+        if (!self.wake_armed) return error.InvalidArgument;
+        try self.begin_control_cancel();
+        return .{
+            .target_user_data = contract.UserData.encode(0, self.wake_generation, .wake),
+            .cancel_user_data = types.control_cancel_user_data,
+        };
+    }
+    pub fn begin_cancel_timeouts(self: *RingState) Err!CancelRequest {
+        if (self.in_flight_timeouts == 0) return error.InvalidArgument;
+        try self.begin_control_cancel();
+        return .{
+            .target_user_data = types.timeout_user_data,
+            .cancel_user_data = types.control_cancel_user_data,
+        };
     }
     pub fn stage_oneshot(self: *RingState, fd: i32, op_kind: OpKind, token: u64, pins: bool) Err!StageResult {
         if (op_kind == .accept_multishot or op_kind == .recv_multishot) {
@@ -197,7 +245,7 @@ pub const RingState = struct {
         const slot = &self.oneshots[index];
         std.debug.assert(slot.get_state() == .staged);
         std.debug.assert(slot.generation == id.generation);
-        clear_slot(slot);
+        types.clearSlot(slot);
         self.in_flight_oneshot -= 1;
         self.staged_sqes -= 1;
         std.debug.assert(self.staged_order_len == self.staged_sqes);
@@ -209,7 +257,7 @@ pub const RingState = struct {
         var popped: u32 = 0;
         while (popped < count) : (popped += 1) {
             const entry = self.pop_staged_head();
-            if (entry == no_oneshot_slot) continue;
+            if (entry == types.no_oneshot_slot) continue;
             const slot = &self.oneshots[entry];
             if (slot.state == @backingInt(OneshotState.staged)) {
                 slot.set_state(.submitted);
@@ -242,7 +290,7 @@ pub const RingState = struct {
         slot.set_state(.cancel_requested);
         self.in_flight_cancels += 1;
         self.staged_sqes += 1;
-        self.push_staged(no_oneshot_slot);
+        self.push_staged(types.no_oneshot_slot);
         std.debug.assert(self.staged_sqes <= self.config.sq_entries);
         std.debug.assert(self.staged_order_len == self.staged_sqes);
         const index: u24 = @intCast(id.index);
@@ -257,7 +305,7 @@ pub const RingState = struct {
         std.debug.assert(id.is_valid());
         const index: usize = @intCast(id.index);
         std.debug.assert(index < self.oneshots.len);
-        std.debug.assert(self.pop_staged_tail() == no_oneshot_slot);
+        std.debug.assert(self.pop_staged_tail() == types.no_oneshot_slot);
         const slot = &self.oneshots[index];
         std.debug.assert(slot.get_state() == .cancel_requested);
         std.debug.assert(slot.generation == id.generation);
@@ -294,7 +342,7 @@ pub const RingState = struct {
         };
         self.active_multishot += 1;
         self.staged_sqes += 1;
-        self.push_staged(no_oneshot_slot);
+        self.push_staged(types.no_oneshot_slot);
         std.debug.assert(@as(usize, self.active_multishot) <= self.multishots.len);
         std.debug.assert(self.staged_sqes <= self.config.sq_entries);
         std.debug.assert(self.staged_order_len == self.staged_sqes);
@@ -308,11 +356,11 @@ pub const RingState = struct {
         std.debug.assert(id.is_valid());
         const index: usize = @intCast(id.index);
         std.debug.assert(index < self.multishots.len);
-        std.debug.assert(self.pop_staged_tail() == no_oneshot_slot);
+        std.debug.assert(self.pop_staged_tail() == types.no_oneshot_slot);
         const slot = &self.multishots[index];
         std.debug.assert(slot.get_state() == .active);
         std.debug.assert(slot.generation == id.generation);
-        clear_slot(slot);
+        types.clearSlot(slot);
         self.active_multishot -= 1;
         self.staged_sqes -= 1;
         std.debug.assert(self.staged_order_len == self.staged_sqes);
@@ -324,11 +372,11 @@ pub const RingState = struct {
         slot.set_state(.cancel_requested);
         self.in_flight_cancels += 1;
         self.staged_sqes += 1;
-        self.push_staged(no_oneshot_slot);
+        self.push_staged(types.no_oneshot_slot);
         std.debug.assert(self.staged_sqes <= self.config.sq_entries);
         std.debug.assert(self.staged_order_len == self.staged_sqes);
         const cancel_index = self.config.max_oneshot + id.index;
-        std.debug.assert(cancel_index < cancel_namespace_limit);
+        std.debug.assert(cancel_index < types.cancel_namespace_limit);
         const target_index: u24 = @intCast(id.index);
         const cancel_slot: u24 = @intCast(cancel_index);
         return .{
@@ -341,7 +389,7 @@ pub const RingState = struct {
         std.debug.assert(id.is_valid());
         const index: usize = @intCast(id.index);
         std.debug.assert(index < self.multishots.len);
-        std.debug.assert(self.pop_staged_tail() == no_oneshot_slot);
+        std.debug.assert(self.pop_staged_tail() == types.no_oneshot_slot);
         const slot = &self.multishots[index];
         std.debug.assert(slot.get_state() == .cancel_requested);
         std.debug.assert(slot.generation == id.generation);
@@ -353,12 +401,17 @@ pub const RingState = struct {
     pub fn classify_cqe(self: *RingState, user_data: u64, res: i32, flags: u32, ec: i32) CqeAction {
         const decoded = contract.UserData.decode(user_data) orelse return .ignore;
         return switch (decoded.tag) {
-            .timeout => .ignore,
+            .timeout => self.classify_timeout(),
             .wake => self.classify_wake(decoded),
             .cancel => self.classify_cancel(decoded),
             .oneshot => self.classify_oneshot(decoded, res, ec),
             .multishot => self.classify_multishot(decoded, res, flags, ec),
         };
+    }
+    fn classify_timeout(self: *RingState) CqeAction {
+        if (self.in_flight_timeouts == 0) return .ignore;
+        self.in_flight_timeouts -= 1;
+        return .ignore;
     }
     fn classify_wake(self: *RingState, decoded: Decoded) CqeAction {
         if (!self.wake_armed) return .ignore;
@@ -392,7 +445,7 @@ pub const RingState = struct {
         if (slot.state == @backingInt(OneshotState.unused)) return .ignore;
         if (slot.generation != decoded.generation) return .ignore;
         const token = slot.token;
-        clear_slot(slot);
+        types.clearSlot(slot);
         std.debug.assert(self.in_flight_oneshot > 0);
         self.in_flight_oneshot -= 1;
         var event: Event = .{ .token = token, .result_code = res };
@@ -400,7 +453,7 @@ pub const RingState = struct {
         return .{ .oneshot_complete = event };
     }
     fn release_multishot(self: *RingState, slot: *MultishotSlot) void {
-        clear_slot(slot);
+        types.clearSlot(slot);
         std.debug.assert(self.active_multishot > 0);
         self.active_multishot -= 1;
     }
@@ -416,7 +469,7 @@ pub const RingState = struct {
         if (has_buf) {
             buf_id = @truncate(flags >> cqe_buffer_shift);
             // A kernel-reported buffer id must already be kernel-owned; release terminal slots anyway.
-            self.checkout_buffer(buf_id) catch {
+            self.provided_buffers.checkout(slot.group_id, buf_id) catch {
                 if (!has_more) self.release_multishot(slot);
                 return .ignore;
             };
@@ -433,53 +486,13 @@ pub const RingState = struct {
             .buffer_id = if (has_buf) buf_id else null,
         } };
     }
-    pub fn provide_buffer(self: *RingState, buf_id: u16) Err!void {
-        const index: usize = @intCast(buf_id);
-        if (index >= self.provided_buffers.len) return error.InvalidArgument;
-        const owner = &self.provided_buffers[index];
-        if (owner.* != .free) return error.Busy;
-        owner.* = .kernel;
-        std.debug.assert(owner.* == .kernel);
-    }
-    pub fn checkout_buffer(self: *RingState, buf_id: u16) Err!void {
-        const index: usize = @intCast(buf_id);
-        if (index >= self.provided_buffers.len) return error.InvalidArgument;
-        const owner = &self.provided_buffers[index];
-        if (owner.* != .kernel) return error.InvalidArgument;
-        owner.* = .consumer;
-        std.debug.assert(owner.* == .consumer);
-    }
-    pub fn release_buffer(self: *RingState, buf_id: u16) Err!void {
-        const index: usize = @intCast(buf_id);
-        if (index >= self.provided_buffers.len) return error.InvalidArgument;
-        const owner = &self.provided_buffers[index];
-        switch (owner.*) {
-            .consumer => owner.* = .free,
-            .kernel => return error.Busy,
-            .free => return error.InvalidArgument,
-        }
-        std.debug.assert(owner.* == .free);
-    }
-    pub fn buffer_owner(self: *const RingState, buf_id: u16) ?ProvidedBufferOwner {
-        const index: usize = @intCast(buf_id);
-        if (index >= self.provided_buffers.len) return null;
-        return self.provided_buffers[index];
-    }
     pub fn has_in_flight_work(self: *const RingState) bool {
         return self.in_flight_oneshot > 0 or self.active_multishot > 0 or
-            self.in_flight_cancels > 0 or self.staged_sqes > 0 or self.wake_armed;
+            self.in_flight_cancels > 0 or self.in_flight_timeouts > 0 or
+            self.staged_sqes > 0 or self.wake_armed;
     }
     pub fn has_user_work(self: *const RingState) bool {
         return self.in_flight_oneshot > 0 or self.active_multishot > 0 or
             self.in_flight_cancels > 0;
     }
 };
-
-fn clear_slot(slot: anytype) void {
-    const Slot = @TypeOf(slot.*);
-    const State = if (Slot == OneshotSlot) OneshotState else MultishotState;
-    std.debug.assert(slot.state != @backingInt(State.unused));
-    const generation = OpId.next_generation(slot.generation);
-    slot.* = .{ .generation = generation };
-    std.debug.assert(slot.state == @backingInt(State.unused));
-}

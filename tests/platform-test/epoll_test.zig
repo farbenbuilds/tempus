@@ -355,7 +355,7 @@ fn bounded_capacity_and_batch() !void {
 
 fn backend_selection_and_loop() !void {
     const gpa = std.testing.allocator;
-    var auto_backend = try linux.Backend.init(gpa);
+    var auto_backend = try linux.Backend.init_with_config(gpa, .{ .preference = .force_epoll });
     defer auto_backend.deinit();
     try std.testing.expectEqual(contract.BackendKind.epoll, auto_backend.active_kind());
     try std.testing.expectEqual(@as(u32, 0), auto_backend.active_count());
@@ -367,7 +367,10 @@ fn backend_selection_and_loop() !void {
 
     try std.testing.expectError(
         error.NotSupported,
-        linux.Backend.init_with_config(gpa, .{ .preference = .force_io_uring }),
+        linux.Backend.init_with_config(gpa, .{
+            .preference = .force_io_uring,
+            .probe_override = .{ .status = .unavailable },
+        }),
     );
     try std.testing.expectError(
         error.InvalidArgument,
@@ -383,7 +386,7 @@ fn backend_selection_and_loop() !void {
 
 fn linux_backend_forwarding() !void {
     const gpa = std.testing.allocator;
-    var backend = try linux.Backend.init(gpa);
+    var backend = try linux.Backend.init_with_config(gpa, .{ .preference = .force_epoll });
     defer backend.deinit();
     defer drain_cancels_quiet(&backend);
     const pair = try posix.Runtime.pipe_nonblocking();
