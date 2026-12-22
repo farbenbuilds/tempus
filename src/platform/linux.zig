@@ -9,6 +9,7 @@ const errors = @import("../error.zig");
 const contract = @import("contract.zig");
 const epoll = @import("epoll.zig");
 const io_uring = @import("io_uring.zig");
+const io_uring_state = @import("io_uring_state.zig");
 const posix = @import("posix.zig");
 
 pub const RegistrationId = epoll.RegistrationId;
@@ -20,12 +21,13 @@ pub const ProbeOverride = struct {
 };
 
 /// Per-loop Linux configuration with explicit backend preference.
-pub const Config = struct {
+const BackendConfig = struct {
     preference: contract.LinuxBackendPreference = .auto,
     io_uring: io_uring.Config = .{},
     epoll: epoll.Config = .{},
     probe_override: ?ProbeOverride = null,
 };
+pub const Config = BackendConfig;
 
 /// Tagged backend union; the arm is selected once at init with no live switch.
 pub const Impl = union(enum) {
@@ -36,6 +38,9 @@ pub const Impl = union(enum) {
 /// Linux backend selector and dispatcher satisfying the loop backend contract.
 pub const Backend = struct {
     pub const Event = contract.ReadyEvent;
+    pub const Config = BackendConfig;
+    pub const Fd = posix.Fd;
+    pub const Interest = contract.Interest;
 
     impl: Impl,
 
@@ -45,7 +50,7 @@ pub const Backend = struct {
 
     fn init_selected(
         gpa: std.mem.Allocator,
-        config: Config,
+        config: BackendConfig,
         kind: contract.BackendKind,
     ) errors.Error!Backend {
         switch (kind) {
@@ -61,7 +66,7 @@ pub const Backend = struct {
         }
     }
 
-    pub fn init_with_config(gpa: std.mem.Allocator, config: Config) errors.Error!Backend {
+    pub fn init_with_config(gpa: std.mem.Allocator, config: BackendConfig) errors.Error!Backend {
         if (config.preference == .force_epoll) return init_selected(gpa, config, .epoll);
         try config.epoll.validate();
         if (config.probe_override) |override| {
@@ -186,6 +191,106 @@ pub const Backend = struct {
         return switch (self.impl) {
             .io_uring => |backend| backend.state.in_flight_cancels,
             .epoll => |backend| backend.pending_cancel_count(),
+        };
+    }
+
+    pub fn watch_fd(self: *Backend, fd: Fd, interest: Interest, token: u64) errors.Error!void {
+        switch (self.impl) {
+            .io_uring => |*backend| _ = try backend.submit_poll_add(fd, interest, token),
+            .epoll => |*backend| _ = try backend.register_fd(fd, interest, token),
+        }
+    }
+
+    pub fn submit_read(
+        self: *Backend,
+        fd: Fd,
+        buf: []u8,
+        offset: u64,
+        token: u64,
+    ) errors.Error!void {
+        switch (self.impl) {
+            .io_uring => |*backend| _ = try backend.submit_read(fd, buf, offset, token),
+            .epoll => return error.NotSupported,
+        }
+    }
+
+    pub fn cancel_token(self: *Backend, token: u64) errors.Error!void {
+        switch (self.impl) {
+            .epoll => |*backend| {
+                for (backend.slots, 0..) |slot, index| {
+                    if (slot.fd < 0 or slot.token != token) continue;
+                    const id: epoll.RegistrationId = .{
+                        .index = @intCast(index),
+                        .generation = slot.generation,
+                    };
+                    try backend.cancel(id);
+                    return;
+                }
+            },
+            .io_uring => |*backend| {
+                for (backend.state.oneshots, 0..) |slot, index| {
+                    if (slot.get_state() == .unused or slot.token != token) continue;
+                    if (slot.get_state() == .cancel_requested) return;
+                    const id: io_uring_state.OpId = .{
+                        .index = @intCast(index),
+                        .generation = slot.generation,
+                    };
+                    try backend.cancel_oneshot(id);
+                    return;
+                }
+            },
+        }
+    }
+
+    pub fn finish_token(self: *Backend, token: u64) errors.Error!void {
+        switch (self.impl) {
+            .io_uring => {},
+            .epoll => |*backend| {
+                for (backend.slots, 0..) |slot, index| {
+                    if (slot.fd < 0 or slot.token != token) continue;
+                    const id: epoll.RegistrationId = .{
+                        .index = @intCast(index),
+                        .generation = slot.generation,
+                    };
+                    try backend.unregister_fd(id);
+                    return;
+                }
+            },
+        }
+    }
+
+    pub fn event_result(self: *const Backend, event: Event) errors.Result {
+        _ = self;
+        const canceled_code: u32 = @intCast(@backingInt(std.posix.E.CANCELED));
+        if (event.get_flags().canceled) {
+            return .{ .failure = .{
+                .kind = error.Canceled,
+                .os = .{ .domain = .posix, .value = canceled_code },
+            } };
+        }
+        if (event.result_code >= 0) {
+            return .{ .progress = .{ .amount = @intCast(event.result_code) } };
+        }
+        const magnitude: u32 = @intCast(-@as(i64, event.result_code));
+        if (magnitude == canceled_code) {
+            return .{ .failure = .{
+                .kind = error.Canceled,
+                .os = .{ .domain = .posix, .value = magnitude },
+            } };
+        }
+        const errno = std.enums.fromInt(std.posix.E, magnitude) orelse return .{
+            .failure = .{
+                .kind = error.Os,
+                .os = .{ .domain = .posix, .value = magnitude },
+            },
+        };
+        return .{ .failure = posix.failure_from_errno(errno) };
+    }
+
+    pub fn poll_event_limit(self: *const Backend) u32 {
+        return switch (self.impl) {
+            .io_uring => |backend| backend.config.cq_batch_max,
+            .epoll => |backend| backend.config.event_batch_max,
         };
     }
 };

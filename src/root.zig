@@ -29,6 +29,7 @@ pub const LoopConfig = loop.Config;
 pub const LoopPhase = loop.Phase;
 pub const LoopPhaseHook = loop.PhaseHook;
 pub const LoopType = loop.LoopType;
+pub const LinuxLoop = platform.LinuxLoop;
 
 pub const CompletionBatch = completion.Batch;
 pub const CompletionQueue = completion.CompletionQueue;
@@ -52,6 +53,7 @@ pub const HandleEffect = handle.Effect;
 pub const HandleEffectSet = handle.EffectSet;
 pub const HandleTransition = handle.Transition;
 pub const HandleCloseCallback = handle.CloseCallback;
+pub const HandleReleaseCallback = handle.ReleaseCallback;
 
 pub const Request = request.Request;
 pub const RequestState = request.State;

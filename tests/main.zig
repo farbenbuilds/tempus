@@ -8,6 +8,7 @@ test {
     _ = @import("check-test/root_surface_test.zig");
     _ = @import("check-test/support_test.zig");
     _ = @import("completion-test/completion_test.zig");
+    _ = @import("contract-test/close_drain_test.zig");
     _ = @import("error-test/error_test.zig");
     _ = @import("handle-test/handle_test.zig");
     _ = @import("loop-test/phase_order_test.zig");

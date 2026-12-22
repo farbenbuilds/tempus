@@ -23,6 +23,9 @@ pub const HandleKind = enum(u8) {
 };
 
 /// Lifecycle states. A closing handle stays alive until its callback runs.
+/// A closed HotRecord is a pure-transition sentinel: loop slots are released on
+/// close completion, so loop entry points report InvalidArgument for a closed
+/// handle while pure transitions report Closing.
 pub const State = enum(u8) {
     unused = 0,
     idle = 1,
@@ -149,6 +152,9 @@ pub const Transition = struct {
 /// Close callback invoked by the loop after all close bookkeeping completes.
 pub const CloseCallback = *const fn (*Handle) void;
 
+/// Phase-8 descriptor release hook invoked strictly before the close callback.
+pub const ReleaseCallback = *const fn (*Handle) void;
+
 /// Caller-owned handle with a stable address while registered.
 ///
 /// The loop owns walk_prev, walk_next, and close_next while the handle is
@@ -157,6 +163,7 @@ pub const Handle = struct {
     slot: SlotId = .invalid,
     kind: HandleKind = .none,
     close_callback: ?CloseCallback = null,
+    release_callback: ?ReleaseCallback = null,
     userdata: ?*anyopaque = null,
     walk_prev: ?*Handle = null,
     walk_next: ?*Handle = null,
@@ -173,11 +180,30 @@ pub const Handle = struct {
             .slot = .invalid,
             .kind = kind,
             .close_callback = close_callback,
+            .release_callback = null,
             .userdata = userdata,
             .walk_prev = null,
             .walk_next = null,
             .close_next = null,
         };
+    }
+
+    pub fn init_in_place_with_release(
+        self: *Handle,
+        kind: HandleKind,
+        close_callback: CloseCallback,
+        release_callback: ReleaseCallback,
+        userdata: ?*anyopaque,
+    ) void {
+        self.init_in_place(kind, close_callback, userdata);
+        self.release_callback = release_callback;
+    }
+
+    /// Rejects changing the release hook once the handle is registered, so an
+    /// adopted handle always retains its descriptor release callback.
+    pub fn set_release_callback(self: *Handle, callback: ?ReleaseCallback) errors.Error!void {
+        if (self.slot.is_valid()) return error.Busy;
+        self.release_callback = callback;
     }
 };
 
