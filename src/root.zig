@@ -14,6 +14,7 @@ pub const timer = @import("timer.zig");
 
 pub const Interest = platform.contract.Interest;
 pub const ReadyEvent = platform.contract.ReadyEvent;
+pub const ReadyFlags = platform.contract.ReadyFlags;
 pub const BackendKind = platform.contract.BackendKind;
 pub const LinuxBackendPreference = platform.contract.LinuxBackendPreference;
 pub const RingCapabilities = platform.contract.RingCapabilities;

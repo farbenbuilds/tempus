@@ -23,6 +23,19 @@ comptime {
     std.debug.assert(@backingInt(Interest{}) == 0);
 }
 
+/// Ready-event outcome flags stored in one byte of the fixed ready record.
+pub const ReadyFlags = packed struct(u8) {
+    canceled: bool = false,
+    more: bool = false,
+    buffer_selected: bool = false,
+    reserved: u5 = 0,
+};
+
+comptime {
+    std.debug.assert(@sizeOf(ReadyFlags) == 1);
+    std.debug.assert(@backingInt(ReadyFlags{}) == 0);
+}
+
 /// Ready-event record with a fixed 16-byte ABI-friendly layout.
 pub const ReadyEvent = extern struct {
     token: u64 align(8) = 0,
@@ -37,6 +50,14 @@ pub const ReadyEvent = extern struct {
 
     pub fn set_interest(self: *ReadyEvent, value: Interest) void {
         self.interest = @backingInt(value);
+    }
+
+    pub fn get_flags(self: ReadyEvent) ReadyFlags {
+        return @fromBackingInt(self.flags);
+    }
+
+    pub fn set_flags(self: *ReadyEvent, value: ReadyFlags) void {
+        self.flags = @backingInt(value);
     }
 };
 
