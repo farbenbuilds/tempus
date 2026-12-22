@@ -3,8 +3,11 @@ const tempus = @import("tempus");
 const support = @import("support");
 
 const Handle = tempus.Handle;
+
 const Timer = tempus.Timer;
+
 const Phase = tempus.LoopPhase;
+
 const Loop = tempus.LoopType(support.FakeBackend, *support.Clock);
 
 const TimerLog = struct {
@@ -15,6 +18,7 @@ const TimerLog = struct {
     close_phase: u8 = 255,
     stop_loop: ?*Loop = null,
     stop_phase: u8 = 255,
+
     fn phase_hook(context: ?*anyopaque, phase: Phase) void {
         const log: *TimerLog = @ptrCast(@alignCast(context.?));
         log.current_phase = @backingInt(phase);
@@ -22,6 +26,7 @@ const TimerLog = struct {
             if (log.current_phase == log.stop_phase) loop.stop();
         }
     }
+
     fn record(self: *TimerLog, id: u64) void {
         std.debug.assert(self.len < self.order.len);
         self.order[self.len] = id;
@@ -38,6 +43,7 @@ const TimerEntry = struct {
     stop_target: ?*Timer = null,
     stop_self_after: usize = 0,
     timer_error: ?tempus.Error = null,
+
     fn on_timer(t: *Timer) void {
         const entry: *TimerEntry = @ptrCast(@alignCast(t.userdata.?));
         entry.fired += 1;
@@ -51,6 +57,7 @@ const TimerEntry = struct {
             if (entry.loop.?.timer_stop(t)) |_| {} else |err| entry.timer_error = err;
         }
     }
+
     fn on_close(h: *Handle) void {
         const entry: *TimerEntry = @ptrCast(@alignCast(h.userdata.?));
         entry.log.close_calls += 1;
@@ -100,6 +107,7 @@ test "Timer loop: fires in deadline order with FIFO tie-break" {
         try init_and_register(&loop, t, e, &log, ids[i]);
         try loop.timer_arm(t, timeouts[i], 0);
     }
+
     try clock.set(100);
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 4), log.len);
@@ -126,9 +134,11 @@ test "Timer loop: repeating rearm preserves deadline phase and fires once per it
     try std.testing.expectEqual(@as(usize, 1), log.len);
     try std.testing.expectEqual(@as(u64, 5), timer.deadline_ns);
     try std.testing.expect(timer.is_armed());
+
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 2), entry.fired);
     try std.testing.expectEqual(@as(u64, 10), timer.deadline_ns);
+
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 3), entry.fired);
     try std.testing.expectEqual(@as(usize, 3), log.len);
@@ -161,6 +171,7 @@ test "Timer loop: timer_stop before fire and inside callback cancels due timers"
     try std.testing.expectEqual(@as(usize, 1), log.len);
     try std.testing.expectEqual(@as(u64, 2), log.order[0]);
     try close_and_drain(&loop, &timers);
+
     log.len = 0;
     try init_and_register(&loop, &timers[0], &entries[0], &log, 3);
     try init_and_register(&loop, &timers[1], &entries[1], &log, 4);
@@ -176,6 +187,7 @@ test "Timer loop: timer_stop before fire and inside callback cancels due timers"
     try std.testing.expect(!timers[1].is_armed());
     try std.testing.expect(entries[0].timer_error == null);
     try close_and_drain(&loop, &timers);
+
     log.len = 0;
     try init_and_register(&loop, &timers[0], &entries[0], &log, 5);
     entries[0].loop = &loop;
@@ -229,6 +241,7 @@ test "Timer loop: boundary clocks fire immediately and saturate at maxInt" {
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 1), entry.fired);
     try close_and_drain_one(&loop, &timer);
+
     log.len = 0;
     try clock.set(max - 10);
     loop.update_time();
@@ -242,6 +255,7 @@ test "Timer loop: boundary clocks fire immediately and saturate at maxInt" {
     try std.testing.expectEqual(@as(usize, 0), entry.fired);
     log.stop_loop = null;
     try close_and_drain_one(&loop, &timer);
+
     log.len = 0;
     try clock.set(max);
     loop.update_time();
@@ -276,8 +290,10 @@ test "Timer loop: poll timeout equals remaining time to earliest timer" {
     try init_and_register(&loop, &timers[1], &entries[1], &log, 2);
     try loop.timer_arm(&timers[0], 100, 0);
     try loop.timer_arm(&timers[1], 40, 0);
+
     try loop.run(io);
     try std.testing.expectEqual(@as(?u64, 40), loop.backend.last_timeout_ns);
+
     clock.advance(25);
     try loop.run(io);
     try std.testing.expectEqual(@as(?u64, 15), loop.backend.last_timeout_ns);
@@ -302,6 +318,7 @@ test "Timer loop: timer_arm rejects capacity overflow and closing handles" {
     for (&timers, &entries, 0..) |*t, *e, i| {
         try init_and_register(&loop, t, e, &log, @intCast(i + 1));
     }
+
     try loop.timer_arm(&timers[0], 100, 0);
     try loop.timer_arm(&timers[1], 200, 0);
     try std.testing.expectError(error.QueueFull, loop.timer_arm(&timers[2], 50, 0));
@@ -310,12 +327,14 @@ test "Timer loop: timer_arm rejects capacity overflow and closing handles" {
     try std.testing.expect(!timers[1].is_armed());
     try loop.timer_arm(&timers[2], 50, 0);
     try std.testing.expect(timers[2].is_armed());
+
     try loop.close_handle(&timers[0].handle);
     try std.testing.expectError(error.Closing, loop.timer_arm(&timers[0], 5, 0));
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 1), log.close_calls);
     try std.testing.expect(!timers[0].handle.slot.is_valid());
     try std.testing.expect(loop.alive());
+
     try loop.timer_stop(&timers[2]);
     try std.testing.expect(!loop.alive());
     try close_and_drain(&loop, &timers);
@@ -339,11 +358,13 @@ test "Timer loop: timer_batch_max bounds due timers per iteration" {
         try init_and_register(&loop, t, e, &log, @intCast(i + 1));
         try loop.timer_arm(t, @intCast((i + 1) * 10), 0);
     }
+
     try clock.set(100);
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 2), log.len);
     try std.testing.expect(std.mem.eql(u64, log.order[0..2], &.{ 1, 2 }));
     try std.testing.expectEqual(@as(usize, 0), entries[2].fired);
+
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 4), log.len);
     try std.testing.expect(std.mem.eql(u64, log.order[0..4], &.{ 1, 2, 3, 4 }));

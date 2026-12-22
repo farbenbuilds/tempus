@@ -173,6 +173,7 @@ pub fn Driver(comptime Backend: type) type {
             for (self.table.slots) |slot| {
                 if (slot.state != .unused and slot.request == req) return error.Busy;
             }
+
             const h = req.handle orelse return error.InvalidArgument;
             const hot = try loop.validated_hot(h);
             switch (hot.get_state()) {
@@ -290,6 +291,7 @@ pub fn Driver(comptime Backend: type) type {
                         .generation = req.hot.generation,
                         .sequence = req.hot.sequence,
                     };
+
                     const tr = try request.transition_post_completion(hot);
                     if (!loop.completions.has_capacity(io)) return error.QueueFull;
                     const result: errors.Result = if (event.get_flags().canceled)

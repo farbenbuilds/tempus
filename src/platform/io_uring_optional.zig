@@ -10,8 +10,11 @@ const io_uring_state = @import("io_uring_state.zig");
 const sys = @import("io_uring_sys.zig");
 
 const linux = std.os.linux;
+
 const Err = errors.Error;
+
 const Backend = io_uring.IoUringBackend;
+
 const OpId = io_uring_state.OpId;
 
 fn map_register_errno(errno: linux.E, unregister: bool) Err {
@@ -83,6 +86,7 @@ pub fn update_registered_files(backend: *Backend, offset: u32, fds: []const linu
         resv: u32,
         fds: u64 align(8),
     };
+
     var update: FilesUpdate = .{ .offset = offset, .resv = 0, .fds = @intFromPtr(fds.ptr) };
     const res = linux.io_uring_register(
         backend.ring.fd,
@@ -105,6 +109,7 @@ pub fn register_buffers(backend: *Backend, buffers: []const std.posix.iovec) Err
     for (buffers) |buffer| {
         if (buffer.len == 0) return error.InvalidArgument;
     }
+
     const res = linux.io_uring_register(
         backend.ring.fd,
         .REGISTER_BUFFERS,

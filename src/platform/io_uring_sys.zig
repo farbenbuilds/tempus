@@ -7,11 +7,15 @@ const io_uring_state = @import("io_uring_state.zig");
 const contract = @import("contract.zig");
 
 const linux = std.os.linux;
+
 const Err = errors.Error;
 
 pub const max_sq_entries: u16 = 32768;
+
 const ebadf_neg: i32 = -@as(i32, @intCast(@backingInt(std.posix.E.BADF)));
+
 const wake_retry_max: usize = 8;
+
 const wake_drain_max: usize = 4;
 
 pub const RingInit = union(enum) {
@@ -181,6 +185,7 @@ fn probe_result(ring: *linux.IoUring, user_data: u64) ?i32 {
             if (err == error.SignalInterrupt) continue;
             return null;
         };
+
         const count = ring.copy_cqes(&cqes, 0) catch |err| {
             if (err == error.SignalInterrupt) continue;
             return null;

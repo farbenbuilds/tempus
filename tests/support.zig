@@ -124,6 +124,7 @@ pub const Watchdog = struct {
                 }
                 return;
             }
+
             const remaining_ns: u64 = @intCast(deadline_ns - now_ns);
             const slice_ns: u64 = @min(remaining_ns, 100 * std.time.ns_per_ms);
             io.futexWaitTimeout(u32, &self.stop_word.raw, 0, .{
@@ -157,6 +158,7 @@ pub const FakeEvent = struct {
 /// Deterministic poll backend stub with a fixed event capacity.
 pub const FakeBackend = struct {
     pub const Event = FakeEvent;
+
     pub const capacity = 16;
 
     pub const Config = struct {

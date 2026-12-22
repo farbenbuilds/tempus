@@ -1,6 +1,7 @@
 //! Eight-phase single-threaded event loop core.
 //!
 //! Compiled per backend and clock at comptime with no runtime vtable; callbacks never run inline.
+
 const std = @import("std");
 const errors = @import("error.zig");
 const handle = @import("handle.zig");
@@ -13,9 +14,13 @@ const loop_close = @import("loop/close.zig");
 const loop_ops = @import("loop/ops.zig");
 
 pub const Phase = loop_config.Phase;
+
 pub const PhaseHook = loop_config.PhaseHook;
+
 pub const Config = loop_config.Config;
+
 pub const derive_poll_timeout_ns = loop_config.derive_poll_timeout_ns;
+
 pub const is_alive_state = loop_config.is_alive_state;
 
 /// Snapshot-safe iterator over registered handles in the intrusive walk list.
@@ -356,6 +361,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
                     .active => {},
                     .idle, .unused => return error.InvalidArgument,
                 }
+
                 const sequence = self.request_sequence_next;
                 const req_tr = try request.transition_submit(snapshot_request(req), sequence);
                 const handle_tr = try handle.transition_begin_op(hot.*);
@@ -366,6 +372,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
                 self.apply_handle_transition(h, handle_tr);
                 return;
             }
+
             const sequence = self.request_sequence_next;
             const hot = snapshot_request(req);
             const tr = try request.transition_submit(hot, sequence);
@@ -550,6 +557,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             if (comptime @hasDecl(Backend, "pending_cancel_count")) {
                 if (self.backend.pending_cancel_count() > 0) return;
             }
+
             const count = self.close.pop_batch(self.close_batch);
             std.debug.assert(count <= self.config.close_batch_max);
             var index: u32 = 0;

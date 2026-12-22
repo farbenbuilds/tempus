@@ -3,11 +3,15 @@ const support = @import("support");
 const tempus = @import("tempus");
 
 const platform = tempus.platform;
+
 const contract = platform.contract;
+
 const posix = platform.posix;
 
 const epoll = if (platform.is_linux) platform.epoll else struct {};
+
 const linux = if (platform.is_linux) platform.linux else struct {};
+
 const LinuxLoop = if (platform.is_linux) tempus.LoopType(platform.linux.Backend, posix.MonotonicClock) else void;
 
 fn close_quiet(fd: posix.Fd) void {
@@ -100,6 +104,7 @@ fn tcp_loopback_readiness() !void {
         const events = try backend.poll(1_000_000);
         if (events.len > 0) listener_ready = events[0];
     }
+
     const accepted = listener_ready orelse return error.ExpectedListenerReadable;
     try std.testing.expectEqual(@as(u64, 0x21), accepted.token);
     try std.testing.expect(accepted.get_interest().readable);
@@ -128,6 +133,7 @@ fn tcp_loopback_readiness() !void {
             if (candidate.token == 0x23) peer_ready = candidate;
         }
     }
+
     const readable = peer_ready orelse return error.ExpectedPeerReadable;
     try std.testing.expect(readable.get_interest().readable);
     var buffer: [8]u8 = @splat(0);

@@ -2,12 +2,19 @@ const std = @import("std");
 const tempus = @import("tempus");
 
 const request = tempus.request;
+
 const Request = tempus.Request;
+
 const RequestCancelOutcome = tempus.RequestCancelOutcome;
+
 const RequestControl = tempus.RequestControl;
+
 const RequestEffectSet = tempus.RequestEffectSet;
+
 const RequestFlags = tempus.RequestFlags;
+
 const RequestHotRecord = tempus.RequestHotRecord;
+
 const RequestState = tempus.RequestState;
 
 const RequestProbe = struct {
@@ -60,6 +67,7 @@ test "Request: layout matches the fixed control word and hot record" {
         .cancel_outcome = .busy,
         .reserved = 0x5a,
     };
+
     const word: u32 = @backingInt(ctrl);
     try std.testing.expectEqualDeep(ctrl, @as(RequestControl, @fromBackingInt(word)));
     try std.testing.expect(word != 0);
@@ -198,6 +206,7 @@ test "Request: transitions reject out-of-order states and allow direct activatio
     for ([_]RequestHotRecord{ idle, active }) |hot| {
         try std.testing.expectError(error.InvalidArgument, request.transition_activate(hot));
     }
+
     const direct = try request.transition_activate(submitted);
     try std.testing.expectEqual(RequestState.active, direct.hot.get_state());
     try std.testing.expectEqual(@as(u64, 11), direct.hot.sequence);
@@ -207,10 +216,12 @@ test "Request: transitions reject out-of-order states and allow direct activatio
     for ([_]RequestHotRecord{ idle, submitted, queued }) |hot| {
         try std.testing.expectError(error.InvalidArgument, request.transition_post_completion(hot));
     }
+
     const completing = try request.transition_post_completion(active);
     for ([_]RequestHotRecord{ idle, submitted, queued, active }) |hot| {
         try std.testing.expectError(error.InvalidArgument, request.transition_enter_callback(hot));
     }
+
     const callback = try request.transition_enter_callback(completing.hot);
     try std.testing.expectError(error.Busy, request.transition_post_completion(completing.hot));
     try std.testing.expectError(error.Busy, request.transition_post_completion(callback.hot));

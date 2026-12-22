@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const tempus = @import("tempus");
 
 const max_scan_depth = 16;
+
 const max_source_bytes = 1 << 20;
 
 fn is_in_error_set(name: []const u8) bool {
@@ -72,6 +73,7 @@ fn validate_manifest(manifest: [:0]const u8) !void {
         dependencies: struct {},
         paths: []const []const u8,
     };
+
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     var diagnostics: std.zon.parse.Diagnostics = undefined;

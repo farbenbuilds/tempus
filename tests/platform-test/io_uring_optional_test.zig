@@ -2,11 +2,15 @@ const std = @import("std");
 const tempus = @import("tempus");
 
 const platform = tempus.platform;
+
 const contract = platform.contract;
+
 const posix = platform.posix;
+
 const io_uring_state = platform.io_uring_state;
 
 const io_uring = if (platform.is_linux) platform.io_uring else struct {};
+
 const optional = if (platform.is_linux) platform.io_uring_optional else struct {};
 
 const ecanceled: i32 = -@as(i32, @intCast(@backingInt(std.posix.E.CANCELED)));
