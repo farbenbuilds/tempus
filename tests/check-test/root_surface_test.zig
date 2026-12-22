@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const tempus = @import("tempus");
 
 const max_scan_depth = 16;
@@ -202,6 +203,40 @@ test "Root surface: re-exports loop types with explicit aliases" {
     try std.testing.expect(tempus.LoopPhase == tempus.loop.Phase);
     try std.testing.expect(tempus.LoopPhaseHook == tempus.loop.PhaseHook);
     try std.testing.expect(tempus.HandleWalk == tempus.loop.HandleWalk);
+}
+
+test "Root surface: re-exports platform contract with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "platform"));
+    try std.testing.expect(@hasDecl(tempus, "Interest"));
+    try std.testing.expect(@hasDecl(tempus, "ReadyEvent"));
+    try std.testing.expect(@hasDecl(tempus, "BackendKind"));
+    try std.testing.expect(@hasDecl(tempus, "LinuxBackendPreference"));
+    try std.testing.expect(@hasDecl(tempus, "RingCapabilities"));
+    try std.testing.expect(@hasDecl(tempus, "RingSetupStatus"));
+    try std.testing.expect(@hasDecl(tempus, "UserDataTag"));
+    try std.testing.expect(@hasDecl(tempus, "UserData"));
+    try std.testing.expect(@hasDecl(tempus, "decide_linux_backend"));
+    try std.testing.expect(@hasDecl(tempus, "validate_backend"));
+
+    try std.testing.expect(tempus.Interest == tempus.platform.contract.Interest);
+    try std.testing.expect(tempus.ReadyEvent == tempus.platform.contract.ReadyEvent);
+    try std.testing.expect(tempus.BackendKind == tempus.platform.contract.BackendKind);
+    try std.testing.expect(tempus.LinuxBackendPreference == tempus.platform.contract.LinuxBackendPreference);
+    try std.testing.expect(tempus.RingCapabilities == tempus.platform.contract.RingCapabilities);
+    try std.testing.expect(tempus.RingSetupStatus == tempus.platform.contract.RingSetupStatus);
+    try std.testing.expect(tempus.UserDataTag == tempus.platform.contract.UserDataTag);
+    try std.testing.expect(tempus.UserData == tempus.platform.contract.UserData);
+
+    try std.testing.expect(@hasDecl(tempus.platform, "contract"));
+    try std.testing.expect(@hasDecl(tempus.platform, "posix"));
+    try std.testing.expect(@hasDecl(tempus.platform, "is_posix"));
+    try std.testing.expect(@hasDecl(tempus.platform, "is_linux"));
+    try std.testing.expect(@hasDecl(tempus.platform, "is_macos"));
+    try std.testing.expect(@hasDecl(tempus.platform, "is_windows"));
+    try std.testing.expectEqual(builtin.target.os.tag == .linux, tempus.platform.is_linux);
+    try std.testing.expectEqual(builtin.target.os.tag == .macos, tempus.platform.is_macos);
+    try std.testing.expectEqual(builtin.target.os.tag == .windows, tempus.platform.is_windows);
+    try std.testing.expectEqual(tempus.platform.posix.is_posix, tempus.platform.is_posix);
 }
 
 test "Root surface: error taxonomy includes distinct planned outcomes" {

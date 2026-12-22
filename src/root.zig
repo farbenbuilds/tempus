@@ -2,14 +2,26 @@
 //!
 //! Exposes the error taxonomy, raw OS code storage, result types, the
 //! handle, request, and timer lifecycle state machines, the completion queue,
-//! and the eight-phase loop core.
+//! the eight-phase loop core, and the platform contract and POSIX layer.
 
 pub const completion = @import("completion.zig");
 pub const errors = @import("error.zig");
 pub const handle = @import("handle.zig");
 pub const loop = @import("loop.zig");
+pub const platform = @import("platform.zig");
 pub const request = @import("request.zig");
 pub const timer = @import("timer.zig");
+
+pub const Interest = platform.contract.Interest;
+pub const ReadyEvent = platform.contract.ReadyEvent;
+pub const BackendKind = platform.contract.BackendKind;
+pub const LinuxBackendPreference = platform.contract.LinuxBackendPreference;
+pub const RingCapabilities = platform.contract.RingCapabilities;
+pub const RingSetupStatus = platform.contract.RingSetupStatus;
+pub const UserDataTag = platform.contract.UserDataTag;
+pub const UserData = platform.contract.UserData;
+pub const decide_linux_backend = platform.contract.decide_linux_backend;
+pub const validate_backend = platform.contract.validate_backend;
 
 pub const HandleWalk = loop.HandleWalk;
 pub const LoopConfig = loop.Config;

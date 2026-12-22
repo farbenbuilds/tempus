@@ -1,0 +1,11 @@
+//! Platform contract and POSIX layer selection.
+
+const builtin = @import("builtin");
+
+pub const contract = @import("platform/contract.zig");
+pub const posix = @import("platform/posix.zig");
+
+pub const is_posix = posix.is_posix;
+pub const is_linux = builtin.target.os.tag == .linux;
+pub const is_macos = builtin.target.os.tag == .macos;
+pub const is_windows = builtin.target.os.tag == .windows;
