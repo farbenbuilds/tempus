@@ -119,6 +119,7 @@ test "Loop: config validation and in-place lifecycle" {
         .{ .handle_capacity_max = 0 },
         .{ .timer_capacity_max = 0 },
         .{ .completion_capacity_max = 0 },
+        .{ .op_capacity_max = 0 },
         .{ .timer_batch_max = 0 },
         .{ .idle_batch_max = 0 },
         .{ .prepare_batch_max = 0 },

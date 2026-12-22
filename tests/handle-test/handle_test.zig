@@ -442,6 +442,43 @@ test "Handle: HotRecord alive and registered predicates match lifecycle states" 
     try std.testing.expect(!closed.is_registered());
 }
 
+test "Handle: release callback set, reset, and preserved by release init" {
+    const ReleaseProbe = struct {
+        fn callback(h: *Handle) void {
+            _ = h;
+        }
+    };
+    const release_cb: tempus.HandleReleaseCallback = ReleaseProbe.callback;
+    var self: Handle = undefined;
+    self.release_callback = release_cb;
+    self.init_in_place(.stream, CloseProbe.callback, null);
+    try std.testing.expect(self.release_callback == null);
+    try self.set_release_callback(release_cb);
+    try std.testing.expect(self.release_callback == release_cb);
+    self.init_in_place_with_release(.timer, CloseProbe.callback, release_cb, null);
+    try std.testing.expectEqual(HandleKind.timer, self.kind);
+    try std.testing.expect(self.close_callback == CloseProbe.callback);
+    try std.testing.expect(self.release_callback == release_cb);
+    try self.set_release_callback(null);
+    try std.testing.expect(self.release_callback == null);
+}
+
+test "Handle: set_release_callback rejects changes once registered" {
+    const ReleaseProbe = struct {
+        fn callback(h: *Handle) void {
+            _ = h;
+        }
+    };
+    const release_cb: tempus.HandleReleaseCallback = ReleaseProbe.callback;
+    var self: Handle = undefined;
+    self.init_in_place_with_release(.stream, CloseProbe.callback, release_cb, null);
+    self.slot = slot_for(3);
+    try std.testing.expectError(error.Busy, self.set_release_callback(null));
+    try std.testing.expect(self.release_callback == release_cb);
+    try std.testing.expectError(error.Busy, self.set_release_callback(release_cb));
+    try std.testing.expect(self.release_callback == release_cb);
+}
+
 test "Handle: pure transitions never invoke the close callback" {
     var probe: CloseProbe = .{};
     var self: Handle = undefined;

@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const errors = @import("error.zig");
+const Handle = @import("handle.zig").Handle;
 
 /// Lifecycle states following the documented request progression.
 pub const State = enum(u8) {
@@ -148,6 +149,7 @@ pub const Request = struct {
     callback: ?Callback = null,
     userdata: ?*anyopaque = null,
     next: ?*Request = null,
+    handle: ?*Handle = null,
 
     pub fn init_in_place(self: *Request, callback: Callback, userdata: ?*anyopaque) void {
         self.* = .{
@@ -156,8 +158,19 @@ pub const Request = struct {
             .callback = callback,
             .userdata = userdata,
             .next = null,
+            .handle = null,
         };
         std.debug.assert(self.hot.generation == HotRecord.initial_generation);
+    }
+
+    pub fn init_in_place_on_handle(
+        self: *Request,
+        h: *Handle,
+        callback: Callback,
+        userdata: ?*anyopaque,
+    ) void {
+        self.init_in_place(callback, userdata);
+        self.handle = h;
     }
 
     pub fn matches_generation(self: *const Request, expected_generation: u32) bool {

@@ -118,6 +118,7 @@ test "Root surface: re-exports handle lifecycle types with explicit aliases" {
     try std.testing.expect(@hasDecl(tempus, "HandleEffectSet"));
     try std.testing.expect(@hasDecl(tempus, "HandleTransition"));
     try std.testing.expect(@hasDecl(tempus, "HandleCloseCallback"));
+    try std.testing.expect(@hasDecl(tempus, "HandleReleaseCallback"));
 
     try std.testing.expect(tempus.Handle == tempus.handle.Handle);
     try std.testing.expect(tempus.HandleKind == tempus.handle.HandleKind);
@@ -129,6 +130,7 @@ test "Root surface: re-exports handle lifecycle types with explicit aliases" {
     try std.testing.expect(tempus.HandleEffectSet == tempus.handle.EffectSet);
     try std.testing.expect(tempus.HandleTransition == tempus.handle.Transition);
     try std.testing.expect(tempus.HandleCloseCallback == tempus.handle.CloseCallback);
+    try std.testing.expect(tempus.HandleReleaseCallback == tempus.handle.ReleaseCallback);
 }
 
 test "Root surface: re-exports request lifecycle types with explicit aliases" {
@@ -197,12 +199,22 @@ test "Root surface: re-exports loop types with explicit aliases" {
     try std.testing.expect(@hasDecl(tempus, "LoopPhase"));
     try std.testing.expect(@hasDecl(tempus, "LoopPhaseHook"));
     try std.testing.expect(@hasDecl(tempus, "HandleWalk"));
+    try std.testing.expect(@hasDecl(tempus, "LinuxLoop"));
 
     try std.testing.expect(tempus.LoopType == tempus.loop.LoopType);
     try std.testing.expect(tempus.LoopConfig == tempus.loop.Config);
     try std.testing.expect(tempus.LoopPhase == tempus.loop.Phase);
     try std.testing.expect(tempus.LoopPhaseHook == tempus.loop.PhaseHook);
     try std.testing.expect(tempus.HandleWalk == tempus.loop.HandleWalk);
+    try std.testing.expect(tempus.LinuxLoop == tempus.platform.LinuxLoop);
+    if (comptime builtin.target.os.tag == .linux) {
+        try std.testing.expect(tempus.LinuxLoop != void);
+        try std.testing.expect(
+            tempus.LinuxLoop == tempus.LoopType(tempus.platform.linux.Backend, tempus.platform.posix.MonotonicClock),
+        );
+    } else {
+        try std.testing.expect(tempus.LinuxLoop == void);
+    }
 }
 
 test "Root surface: re-exports platform contract with explicit aliases" {
@@ -231,6 +243,7 @@ test "Root surface: re-exports platform contract with explicit aliases" {
 
     try std.testing.expect(@hasDecl(tempus.platform, "contract"));
     try std.testing.expect(@hasDecl(tempus.platform, "posix"));
+    try std.testing.expect(@hasDecl(tempus.platform, "LinuxLoop"));
     try std.testing.expect(@hasDecl(tempus.platform, "is_posix"));
     try std.testing.expect(@hasDecl(tempus.platform, "is_linux"));
     try std.testing.expect(@hasDecl(tempus.platform, "is_macos"));

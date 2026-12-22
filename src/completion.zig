@@ -116,6 +116,19 @@ pub const CompletionQueue = struct {
         std.debug.assert(req.load_control_atomic().flags.in_completion_queue);
     }
 
+    /// Reports whether one more completion can be queued.
+    pub fn has_capacity(self: *CompletionQueue, io: std.Io) bool {
+        return self.pending_count(io) < self.capacity_max;
+    }
+
+    /// Appends a request whose capacity was verified before destructive work.
+    pub fn push_assuming_capacity(self: *CompletionQueue, io: std.Io, req: *request.Request) void {
+        self.push(io, req) catch |err| switch (err) {
+            error.QueueFull => std.debug.assert(false),
+            else => unreachable,
+        };
+    }
+
     /// Detaches up to batch_max requests from the FIFO head and returns them.
     ///
     /// The lock is released before returning so the loop can invoke callbacks
