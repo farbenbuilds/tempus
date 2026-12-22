@@ -3,9 +3,9 @@
 Codex custom agents in `.codex/agents/` mirror the specialists in
 `.opencode/agents/`, `.claude/agents/`, and `.agents/agents/` and add the four
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
-map remains in `AGENT_DIRECTORY.md`. tempus has M0 build scaffolding only: treat role
-scopes as ownership from `CODEBASE.md`, mark unimplemented work as planned, and never claim
-unverified build commands or implemented behavior.
+map remains in `AGENT_DIRECTORY.md`. tempus has M0, M1, and M2 implemented, including the loop
+core and Linux platform layer: treat role scopes as ownership from `CODEBASE.md`, mark
+unimplemented work as planned, and never claim unverified build commands or implemented behavior.
 
 ## Procedure
 

@@ -8,10 +8,11 @@ body:
         ## Bug Report
         Thank you for reporting an issue in **tempus**.
 
-        tempus has M0 build scaffolding, the error surface, and deterministic
-        tests, but no event-loop runtime or platform backends yet. This form
-        also covers defects in documentation, repository tooling, and the
-        development environment.
+        tempus has M0, M1, and M2 implemented, including the build graph, error
+        surface, loop core, and Linux POSIX/epoll/io_uring platform layer, with
+        deterministic and live Linux tests. M3+ backends and runtime layers are
+        still planned. This form also covers defects in documentation,
+        repository tooling, and the development environment.
 
         If this may be a security issue, do not open a public issue. Follow the
         private reporting instructions in `SECURITY.md`.

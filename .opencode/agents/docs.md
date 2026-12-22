@@ -7,8 +7,8 @@ temperature: 0.1
 # tempus Docs Agent
 
 Own repository documentation, GitHub issue and pull request templates, and the agent roster and
-client configuration. Documentation must describe the current M0 state accurately and
-label unimplemented behavior as planned.
+client configuration. Documentation must describe the current M0, M1, and M2 state
+accurately and label unimplemented behavior as planned.
 
 ## Scope
 
@@ -22,7 +22,7 @@ directories.
 
 ## Rules
 
-Match code terminology exactly. No emojis in documentation. Keep Tempus-authored files at 500
+Match code terminology exactly. No emojis in documentation. Keep Tempus-authored files at 600
 lines or fewer and lines at 120 columns or fewer. Use tables for rosters, matrices, and
 references; cross-link related documents; keep `AGENT_DIRECTORY.md` as the source of truth for
 agents and ensure every role definition stays consistent across Agy, Claude Code, Codex, and

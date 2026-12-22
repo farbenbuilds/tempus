@@ -1,11 +1,13 @@
 # tempus Performance Design Guide
 
 This is a targeted design guide for performance work in tempus. tempus has M0
-build scaffolding and M1 core loop, handle, request, completion, and timer
-modules with deterministic tests; no platform backends or benchmark suite exist
-yet, and nothing here is a measured guarantee. libuv is an API semantics guide
-only; it is not an implementation template, and design choices are optimized
-for Zig rather than C or ABI parity. No source is copied, vendored, or linked.
+build scaffolding, M1 core loop, handle, request, completion, and timer modules,
+and M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and backend-selection
+modules with deterministic and live Linux tests; M3+ backends and runtime layers
+remain planned, no benchmark suite exists yet, and nothing here is a measured
+guarantee. libuv is an API semantics guide only; it is not an implementation
+template, and design choices are optimized for Zig rather than C or ABI parity.
+No source is copied, vendored, or linked.
 All library code is pure Zig 0.17.1 using only the Zig standard library and
 native OS interfaces. No third-party libraries are allowed, including in tests
 and examples. Development tools stay separate from the library.
@@ -105,16 +107,17 @@ address or endpoint comparison. Do not add SIMD where I/O latency dominates.
 - Keep SQ/CQ submission and completion batches bounded, drain fairly, apply
   backpressure, and keep request, fd, and buffer storage stable until the
   terminal target CQE, including cancellation and multishot `F_MORE` sequences.
-- Consider registered files/buffers and multishot accept/recv only when measured
-  on the host, with no kernel-version assumptions. Before any claim, benchmark
-  with fixed seeds against forced epoll: uWebZockets parity, throughput, p99
-  latency, CPU time, syscall counts, and memory footprint under identical
-  workloads. No speed claim is made before recorded results.
+- Registered files/buffers and multishot accept/recv remain opt-in and
+  capability-gated, disabled by default, with no kernel-version assumptions;
+  enabling them by default requires measurement on the host. Before any speed
+  claim, benchmark with fixed seeds against forced epoll: uWebZockets parity,
+  throughput, p99 latency, CPU time, syscall counts, and memory footprint under
+  identical workloads. No speed claim is made before recorded results.
 
 ## Verification
 
 Documentation-only checks are `git diff --check`,
-`pre-commit run --all-files`, the 500-line and 120-column limits for
+`pre-commit run --all-files`, the 600-line and 120-column limits for
 Tempus-authored files, relative link resolution, and no emoji. Faithfully
 imported tachyon `.agents/skills/` content stays unchanged; only the three named
 upstream `SKILL.md` files are exempt from the `max-file-lines` hook in

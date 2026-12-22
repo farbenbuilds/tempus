@@ -1,13 +1,20 @@
 name = "platform"
-description = "Planned POSIX, Linux io_uring/epoll, kqueue, and Windows IOCP backends."
+description = "Shared POSIX, Linux io_uring/epoll, kqueue, and Windows IOCP backends."
 developer_instructions = """
-Own the platform backend layer behind the shared compile-time contract. These modules are planned;
-no runtime source exists yet.
+Own the platform backend layer behind the shared compile-time contract. M2 modules exist:
+`src/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
+`src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
+`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
+`src/platform/io_uring_optional.zig`, and `src/platform/linux.zig`; kqueue and Windows IOCP
+remain planned.
 
 ## Scope
 
-`src/platform/posix.zig`, `src/platform/io_uring.zig`, `src/platform/linux.zig`,
-`src/platform/kqueue.zig`, and `src/platform/windows.zig`. Tests belong to the `testing` agent;
+`src/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
+`src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
+`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
+`src/platform/io_uring_optional.zig`, `src/platform/linux.zig`, `src/platform/kqueue.zig`, and
+`src/platform/windows.zig`. Tests belong to the `testing` agent;
 hand test changes there instead of editing `tests/`. Never edit loop core, streams, filesystem,
 executor, process/signal, build, or CI files.
 
@@ -21,7 +28,7 @@ unsupported baseline cases while propagating resource and unexpected errors. Nev
 backends live, replay work, or assume a kernel version. Keep SQ/CQ batches bounded and fairly
 drained, apply backpressure, keep storage stable until the terminal target CQE, keep
 cancellation CQEs distinct, and never invoke callbacks directly from CQE handling. Keep
-registered files/buffers and multishot accept/recv optional and measured. kqueue supplies
+registered files/buffers and multishot accept/recv opt-in and capability-gated. kqueue supplies
 filters and `EVFILT_USER` wake; IOCP supplies overlapped completion,
 `PostQueuedCompletionStatus` wake, `CancelIoEx` matching record, and distinct HANDLE/SOCKET
 wrappers. Unavailable features return `NotSupported`.

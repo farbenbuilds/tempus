@@ -25,9 +25,14 @@ Once a private channel is established, include:
 ## Current State
 
 The repository contains documentation, the license, Nix development shells, the
-M0 build graph, `src/root.zig` and `src/error.zig`, and deterministic tests. No
-loop, handle, request, or platform runtime implementation, package, or release
-exists yet. This policy applies to the library and tooling as they are added.
+M0 build graph and public error surface (`src/root.zig`, `src/error.zig`), the M1
+loop and lifecycle layer (`src/loop.zig`, `src/loop_*.zig`, `src/handle.zig`,
+`src/request.zig`, `src/completion.zig`, and `src/timer.zig`), and the M2 POSIX
+and Linux platform layer (`src/platform.zig` and `src/platform/*.zig`) with
+deterministic and live Linux tests. No BSD, macOS, or Windows backend, executor,
+observers, async, streams, filesystem, DNS, random, process, signal, package, or
+release exists yet. This policy applies to the library and tooling as they are
+added.
 
 ## Scope
 

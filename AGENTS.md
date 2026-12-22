@@ -3,20 +3,27 @@
 ## Project
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
-0.17.1. M0 and M1 are implemented: `build.zig`, `build.zig.zon`, the `tempus`
+0.17.1. M0, M1, and M2 are implemented: `build.zig`, `build.zig.zon`, the `tempus`
 module and static library, the public error surface in `src/root.zig` and
-`src/error.zig`, the core loop, handle, request, completion, and timer modules
-in `src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`,
-and `src/loop.zig`, deterministic tests under `tests/`, and lint and test
-workflows under `.github/workflows/`. Platform backends, executor, observers,
-async, streams, filesystem, process, signal, and examples remain planned. Do
-not claim unimplemented behavior, platform support, or commands that do not
-exist.
+`src/error.zig`, the M1 loop and lifecycle modules in `src/loop.zig`,
+`src/loop_config.zig`, `src/loop_handles.zig`, `src/loop_close.zig`,
+`src/loop_ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
+`src/timer.zig`, the M2 platform layer in `src/platform.zig`,
+`src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
+`src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
+`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
+`src/platform/io_uring_optional.zig`, and `src/platform/linux.zig`,
+deterministic and live Linux tests under `tests/` (`tests/platform-test/` and
+`tests/contract-test/` included), and lint and test workflows under
+`.github/workflows/`. M3+ backends (kqueue, IOCP), executor, observers, async,
+streams (TCP, UDP, pipes, TTY), filesystem, DNS, random, process, signal, and
+examples remain planned. Do not claim unimplemented behavior, platform support,
+or commands that do not exist.
 
 Read the linked documents before acting:
 
 - [CODEBASE.md](CODEBASE.md) - architecture, module boundaries, platform plan.
-- [COUNTERPARTS.md](COUNTERPARTS.md) - pinned libuv, libxev, and zio counterparts.
+- [COUNTERPARTS.md](COUNTERPARTS.md) - pinned libuv, libxev, zio, and c-ares/c-ares counterparts.
 - [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md) - agent roster, ownership, and workflow.
 - [CODING_CONVENTION.md](CODING_CONVENTION.md) - Zig style, safety, API rules.
 - [TESTING.md](TESTING.md) - test contract, layout, and red-green loop.
@@ -49,8 +56,8 @@ silently choosing one.
 - Use SIMD only for measured hotspots, behind a portable scalar oracle and
   comptime ISA checks with a scalar fallback. Differential tests come before
   benchmarks; no architecture-specific assembly in the baseline.
-- libuv is an API semantics reference only. Do not copy, vendor, or link it or
-  reproduce its C ABI. libxev and zio are design references only.
+- libuv, libxev, zio, and c-ares/c-ares for DNS are design/API references only.
+  Never copy, vendor, or link them or reproduce libuv's C ABI.
 - Tests FIRST: for every implementation, feature, bug fix, or optimization,
   write a deterministic failing test for the intended reason, make the minimal
   change, then refactor and rerun in Debug and ReleaseSafe.
@@ -61,9 +68,9 @@ silently choosing one.
 
 - Do not use emojis in code, documentation, comments, branches, commits, or
   reviews.
-- Keep lines at 120 characters or fewer. Keep every file at 500 lines or fewer,
-  except verbatim imported upstream skills under `.agents/skills/`, which must
-  stay byte-for-byte identical.
+- Keep lines at 120 characters or fewer. Keep every Tempus-authored file at 600
+  lines or fewer, except verbatim imported upstream skills under `.agents/skills/`,
+  which must stay byte-for-byte identical.
 - Apply Linux kernel style and TigerBeetle safety rules from
   CODING_CONVENTION.md.
 - Project rules override imported skill examples.
@@ -213,7 +220,7 @@ pre-commit run --all-files
 git status --short
 ```
 
-Review relative links, balanced code fences, the 120-column and 500-line limits
+Review relative links, balanced code fences, the 120-column and 600-line limits
 (except verbatim upstream skills), no emoji, clean scope, and no generated
 output or secrets. For agent and skill changes, verify JSON syntax, symlink and
 skill parity, absence of hooks/plugins, and the local graphify update and query

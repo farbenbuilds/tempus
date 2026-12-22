@@ -1,15 +1,18 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-Status: M0 and M1 complete. The build graph, public error surface, core loop, handles, requests,
-completion queue, timer min-heap, and deterministic tests exist; M2 and later platform and runtime layers
-are planned work only. No examples or released API exist. Every item below is a target, not a claim.
+Status: M0, M1, and M2 complete. The build graph, public error surface, core loop, handles, requests,
+completion queue, timer min-heap, shared POSIX layer, Linux epoll/eventfd fallback, Linux io_uring
+backend with runtime capability probes and auto-fallback selector, loop-to-platform close-drain contract,
+and deterministic plus live Linux tests exist; M3 and later backends and runtime layers remain planned.
+No examples or released API exist. Every item below is a target, not a claim.
 This roadmap tracks both building tempus and replacing libxev inside farbenbuilds/uWebZockets.
 
 ## Non-Negotiable Rules for Every Milestone
 
 - Pure Zig 0.17.1 using only the Zig standard library and native OS interfaces. No third-party
-  libraries in the library, tests, examples, benchmarks, or fuzzers. No vendored or linked reference
-  source from libuv, libxev, lalinsky/zio, or any other project. Development tools stay separate.
+  libraries in the library, tests, examples, benchmarks, or fuzzers. libuv, libxev, lalinsky/zio,
+  and c-ares/c-ares (DNS) are design and API references only; never copy, vendor, or link their
+  source. Development tools stay separate.
 - Linux prefers io_uring through the Zig standard library, with epoll and eventfd as the fallback.
   Backend OS selection is compile-time; setup and opcode probes run once per loop at init. No C ABI,
   C callbacks, C headers, liburing, environment configuration, or Tempus-owned second thread pool.
@@ -39,9 +42,11 @@ This roadmap tracks both building tempus and replacing libxev inside farbenbuild
 
 ## Upstream Counterparts by Milestone
 
-[COUNTERPARTS.md](COUNTERPARTS.md) maps every planned path to pinned libuv,
-libxev, and lalinsky/zio files and states tempus differences. The focus
-columns abbreviate paths; read full paths and contrasts there.
+[COUNTERPARTS.md](COUNTERPARTS.md) maps every path to pinned libuv,
+libxev, lalinsky/zio, and c-ares/c-ares (DNS) files and states tempus differences.
+The focus columns abbreviate paths; read full paths and contrasts there. For M11
+DNS, `c-ares/c-ares` is an additional reference just like libuv, libxev, and
+lalinsky/zio; its verified entry points are listed in COUNTERPARTS.md.
 
 | Milestone | libuv focus | libxev focus | zio focus |
 | --- | --- | --- | --- |
@@ -132,7 +137,8 @@ epoll and eventfd when the ring is unavailable, blocked, or lacks a required bas
 resource and unexpected errors propagate; test-only override forces ring or epoll, with no live backend
 switch or request replay. Ring path: bounded SQ/CQ batches, fair drain, backpressure, safe cancellation,
 and stable request/fd/buffer storage until the terminal target CQE; optional registered files/buffers
-and multishot accept/recv only when measured, with no kernel-version assumptions. Epoll fallback:
+and multishot accept/recv opt-in, capability-gated, and disabled by default, with no kernel-version
+assumptions. Epoll fallback:
 readiness for sockets, pipes, and pollable descriptors; eventfd wake; nonblocking syscalls for ready
 operations; portable timer timeout; close only after backend references end; descriptor
 adoption/duplication rules; raw OS error mapping preserved; no callback inline during cancel or close;
@@ -142,15 +148,15 @@ processing, exactly-once safe cancellation and close, no inline callback, and se
 by tests. Benchmarks, including forced-epoll comparison, are deferred to M13; uWebZockets parity is
 deferred to M15.
 
-- [ ] src/platform/posix.zig - shared POSIX descriptors, sockets, paths, clock, errors, syscall ops.
-- [ ] src/platform/linux.zig - fallback epoll register/update, eventfd wake, readiness, cancel, close.
-- [ ] src/platform/linux.zig - compile-time OS, per-loop init setup/opcode probes, forced override, fallback.
-- [ ] src/platform/io_uring.zig - ring submit/poll, bounded SQ/CQ batching, fair drain, backpressure.
-- [ ] src/platform/io_uring.zig - safe cancellation, terminal target CQE retention, error propagation.
-- [ ] src/platform/io_uring.zig - measured optional registered files/buffers, multishot accept/recv.
-- [ ] tests/platform-test/epoll_test.zig - prove readiness, wake, timeout, rearm, cancel, stale fd.
-- [ ] tests/platform-test/io_uring_test.zig - prove denied/available selection, fallback, CQE races.
-- [ ] tests/contract-test/close_drain_test.zig - prove close rejects, drains, callback once, no free.
+- [x] src/platform/posix.zig - shared POSIX descriptors, sockets, paths, clock, errors, syscall ops.
+- [x] src/platform/linux.zig - fallback epoll register/update, eventfd wake, readiness, cancel, close.
+- [x] src/platform/linux.zig - compile-time OS, per-loop init setup/opcode probes, forced override, fallback.
+- [x] src/platform/io_uring.zig - ring submit/poll, bounded SQ/CQ batching, fair drain, backpressure.
+- [x] src/platform/io_uring.zig - safe cancellation, terminal target CQE retention, error propagation.
+- [x] src/platform/io_uring_optional.zig - opt-in, capability-gated registered files/buffers and multishot accept/recv.
+- [x] tests/platform-test/epoll_test.zig - prove readiness, wake, timeout, rearm, cancel, stale fd.
+- [x] tests/platform-test/io_uring_test.zig - prove denied/available selection, fallback, CQE races.
+- [x] tests/contract-test/close_drain_test.zig - prove close rejects, drains, callback once, no free.
 
 ## M3: kqueue and IOCP Backends Behind One Internal Contract
 
@@ -332,6 +338,9 @@ capacity; temporary OS storage released before callback; insufficient capacity i
 native entropy sources; callbacks on loop thread once; cancellation and close semantics; tests use
 numeric/loopback lookups and a deterministic resolver seam, no external DNS traffic or locale
 dependence.
+**DNS reference:** DNS uses `c-ares/c-ares` as a reference just like libuv, libxev, and zio. Read
+pinned `bc91829cce983a35ec01f5dbc05465858a3df469` (v1.34.9, 2026-10-20) as a design and API reference
+only; never copy, vendor, or link it. Verified entry points are in [COUNTERPARTS.md](COUNTERPARTS.md).
 **Gate:** zero Tempus per-request allocation, bounded concurrent DNS slots, no loop blocking, no OS
 allocation retained at callback; DNS/random parity via M13/M15 where applicable.
 

@@ -6,7 +6,7 @@ temperature: 0.1
 
 # tempus Release Agent
 
-Own the hermetic build, environment, check, and release surface. M0 build files exist, and the lint and test
+Own the hermetic build, environment, check, and release surface. Build files exist, and the lint and test
 workflows live in `.github/workflows/`.
 
 ## Scope

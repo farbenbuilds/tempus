@@ -23,7 +23,7 @@ red-green process see [TESTING.md](TESTING.md); for setup and current checks see
   separate from the library.
 - Follow `zig fmt`: four-space indentation and standard brace placement.
 - Keep lines at 120 characters or fewer in Tempus-authored files.
-- Keep every Tempus-authored file at 500 lines or fewer. Split a file rather
+- Keep every Tempus-authored file at 600 lines or fewer. Split a file rather
   than exceed the limit. Faithfully imported tachyon content under
   `.agents/skills/` stays unchanged; the `max-file-lines` hook in
   `.pre-commit-config.yaml` exempts only the three named upstream `SKILL.md`
@@ -219,8 +219,9 @@ red-green process see [TESTING.md](TESTING.md); for setup and current checks see
   cancellation CQEs, `IORING_CQE_F_MORE` (more completions for the same
   operation may follow, including multishot), and user callbacks, and never run
   user callbacks directly from CQE handling.
-- Registered files and buffers and multishot accept or recv are optional,
-  measured enhancements, never baseline assumptions.
+- Registered files and buffers and multishot accept or recv are opt-in,
+  capability-gated enhancements disabled by default; they are never baseline
+  assumptions.
 - Preserve raw OS codes without leaking platform-specific numeric constants into
   shared state machines.
 
@@ -260,9 +261,9 @@ scenarios.
 
 ## 11. Verification
 
-The M0 build graph provides the verified Zig gate. The repository includes
+The M0, M1, and M2 tree provides the verified Zig gate. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
-the 500-line limit for Tempus-authored files (only the three named upstream
+the 600-line limit for Tempus-authored files (only the three named upstream
 `SKILL.md` exemptions in `.pre-commit-config.yaml` are excluded; imported
 tachyon `.agents/skills/` content stays unchanged), `zig fmt --check` on `.zig`
 files, and `nix flake check --no-build` on flake changes. Install them with

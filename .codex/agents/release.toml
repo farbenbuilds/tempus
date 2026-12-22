@@ -1,7 +1,7 @@
 name = "release"
 description = "Build, Nix, checks, CI workflows, and Dependabot configuration."
 developer_instructions = """
-Own the hermetic build, environment, check, and release surface. M0 build files exist, and the lint and test
+Own the hermetic build, environment, check, and release surface. Build files exist, and the lint and test
 workflows live in `.github/workflows/`.
 
 ## Scope

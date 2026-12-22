@@ -1,14 +1,16 @@
 ---
-description: "Planned deterministic tests, fixtures, cancellation and close-drain coverage."
+description: "Deterministic tests, fixtures, cancellation and close-drain coverage."
 mode: subagent
 temperature: 0.1
 ---
 
 # tempus Testing Agent
 
-Own the test suite and deterministic fixtures. M0 scaffolding exists in `tests/main.zig`,
-`tests/support.zig`, and `tests/check-test/`; further test paths are planned from CODEBASE.md and
-TESTING.md.
+Own the test suite and deterministic fixtures. M0-M2 categories exist under `tests/check-test/`,
+`tests/error-test/`, `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
+`tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and `tests/contract-test/`,
+with `tests/main.zig` and `tests/support.zig`; further test paths are planned from CODEBASE.md
+and TESTING.md.
 
 ## Scope
 
