@@ -3,8 +3,8 @@
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0, M1,
 and M2 exist (`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`,
-the M1 loop modules `src/loop.zig`, `src/loop_config.zig`,
-`src/loop_handles.zig`, `src/loop_close.zig`, `src/loop_ops.zig`,
+the M1 loop modules `src/loop.zig`, `src/loop/config.zig`,
+`src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
 `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`,
 the M2 platform layer `src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`,

@@ -194,8 +194,8 @@ pub const ProvidedBufferRing = struct {
         if (buffer_size == 0 or buffers_count == 0) return error.InvalidArgument;
         if (!std.math.isPowerOfTwo(buffers_count)) return error.InvalidArgument;
         if (buffers_count > backend.config.max_provided_buffers) return error.InvalidArgument;
-        try backend.state.provided_buffers.reserveGroup(group_id, buffers_count);
-        errdefer backend.state.provided_buffers.releaseGroup(group_id);
+        try backend.state.provided_buffers.reserve_group(group_id, buffers_count);
+        errdefer backend.state.provided_buffers.release_group(group_id);
         const size: usize = @intCast(buffer_size);
         const total = std.math.mul(usize, size, @as(usize, buffers_count)) catch return error.InvalidArgument;
         const buffers = try gpa.alloc(u8, total);
@@ -241,7 +241,7 @@ pub const ProvidedBufferRing = struct {
             const unused = @backingInt(io_uring_state.MultishotState.unused);
             std.debug.assert(slot.state == unused or slot.group_id != self.group.group_id);
         }
-        backend.state.provided_buffers.releaseGroup(self.group.group_id);
+        backend.state.provided_buffers.release_group(self.group.group_id);
         self.group.deinit(self.gpa);
     }
 
@@ -253,7 +253,7 @@ pub const ProvidedBufferRing = struct {
             (@as(u32, buffer_id) << io_uring_state.cqe_buffer_shift);
         const cqe: linux.io_uring_cqe = .{ .user_data = 0, .res = 0, .flags = flags };
         self.group.put(cqe) catch {
-            backend.state.provided_buffers.rollbackReprovide(self.group.group_id, buffer_id);
+            backend.state.provided_buffers.rollback_reprovide(self.group.group_id, buffer_id);
             return error.InvalidArgument;
         };
     }

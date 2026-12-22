@@ -1,7 +1,7 @@
 //! Loop configuration, phase observation, and pure scheduling predicates.
 
 const std = @import("std");
-const errors = @import("error.zig");
+const errors = @import("../error.zig");
 
 /// Observable loop iteration categories in execution order.
 pub const Phase = enum(u8) {

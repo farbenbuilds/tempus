@@ -51,7 +51,7 @@ pub const RingState = struct {
         const multishots = try gpa.alloc(MultishotSlot, @intCast(config.max_multishot));
         errdefer gpa.free(multishots);
         var buffers: types.ProvidedBuffers = undefined;
-        try buffers.initInPlace(gpa, config.max_provided_buffers);
+        try buffers.init_in_place(gpa, config.max_provided_buffers);
         errdefer buffers.deinit(gpa);
         const staged_order = try gpa.alloc(u32, @intCast(config.sq_entries));
         errdefer gpa.free(staged_order);
@@ -73,7 +73,7 @@ pub const RingState = struct {
         std.debug.assert(self.staged_sqes == 0);
         std.debug.assert(self.staged_order_len == 0);
         std.debug.assert(!self.wake_armed);
-        self.provided_buffers.assertNoActiveGroups();
+        self.provided_buffers.assert_no_active_groups();
         gpa.free(self.staged_order);
         self.provided_buffers.deinit(gpa);
         gpa.free(self.multishots);
@@ -245,7 +245,7 @@ pub const RingState = struct {
         const slot = &self.oneshots[index];
         std.debug.assert(slot.get_state() == .staged);
         std.debug.assert(slot.generation == id.generation);
-        types.clearSlot(slot);
+        types.clear_slot(slot);
         self.in_flight_oneshot -= 1;
         self.staged_sqes -= 1;
         std.debug.assert(self.staged_order_len == self.staged_sqes);
@@ -360,7 +360,7 @@ pub const RingState = struct {
         const slot = &self.multishots[index];
         std.debug.assert(slot.get_state() == .active);
         std.debug.assert(slot.generation == id.generation);
-        types.clearSlot(slot);
+        types.clear_slot(slot);
         self.active_multishot -= 1;
         self.staged_sqes -= 1;
         std.debug.assert(self.staged_order_len == self.staged_sqes);
@@ -445,7 +445,7 @@ pub const RingState = struct {
         if (slot.state == @backingInt(OneshotState.unused)) return .ignore;
         if (slot.generation != decoded.generation) return .ignore;
         const token = slot.token;
-        types.clearSlot(slot);
+        types.clear_slot(slot);
         std.debug.assert(self.in_flight_oneshot > 0);
         self.in_flight_oneshot -= 1;
         var event: Event = .{ .token = token, .result_code = res };
@@ -453,7 +453,7 @@ pub const RingState = struct {
         return .{ .oneshot_complete = event };
     }
     fn release_multishot(self: *RingState, slot: *MultishotSlot) void {
-        types.clearSlot(slot);
+        types.clear_slot(slot);
         std.debug.assert(self.active_multishot > 0);
         self.active_multishot -= 1;
     }

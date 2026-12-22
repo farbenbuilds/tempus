@@ -42,8 +42,8 @@ platform layer:
 - the `tempus` module and static library,
 - `src/root.zig` and `src/error.zig` with the error taxonomy, raw OS code
   storage, and result outcome types,
-- M1 core modules: `src/loop.zig`, `src/loop_config.zig`,
-  `src/loop_handles.zig`, `src/loop_close.zig`, `src/loop_ops.zig`,
+- M1 core modules: `src/loop.zig`, `src/loop/config.zig`,
+  `src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
   `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`,
 - M2 platform layer: `src/platform.zig`, `src/platform/contract.zig`,
   `src/platform/posix.zig`, `src/platform/epoll.zig`,

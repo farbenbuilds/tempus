@@ -10,8 +10,8 @@ architecture baseline for that work.
 M0, M1, and M2 are implemented: `build.zig`, `build.zig.zon` with no
 dependencies, the `tempus` module and static library, `src/root.zig`,
 `src/error.zig`, the M1 loop and lifecycle modules in `src/loop.zig`,
-`src/loop_config.zig`, `src/loop_handles.zig`, `src/loop_close.zig`,
-`src/loop_ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
+`src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
+`src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
 `src/timer.zig`, and the M2 platform layer in `src/platform.zig`,
 `src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
@@ -270,8 +270,8 @@ one active read per stream unless a documented API states otherwise.
 ## Source Layout
 
 `build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`, the M1 loop
-helpers (`src/loop.zig`, `src/loop_config.zig`, `src/loop_handles.zig`,
-`src/loop_close.zig`, `src/loop_ops.zig`), `src/handle.zig`, `src/request.zig`,
+helpers (`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
+`src/loop/close.zig`, `src/loop/ops.zig`), `src/handle.zig`, `src/request.zig`,
 `src/completion.zig`, `src/timer.zig`, the M2 platform layer (`src/platform.zig`,
 `src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
@@ -295,10 +295,10 @@ behavioral contrasts, and deliberate differences for every row. Short aliases:
 | `src/root.zig` | Public entry and re-exports | uv include/uv.h; xev main.zig; zio ev/root.zig |
 | `src/error.zig` | Errors, raw OS code, mapping | uv uv/errno.h; xev backend; zio os/posix.zig |
 | `src/loop.zig` | Lifecycle, phases, time, alive | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
-| `src/loop_config.zig` | Phases, config, poll timeout | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
-| `src/loop_handles.zig` | Handle walk list | uv uv-common.c; xev watchers |
-| `src/loop_close.zig` | Close queue draining | uv unix/core.c; xev loop.zig |
-| `src/loop_ops.zig` | Generation-tagged op driver | xev backend/*.zig; zio ev/completion.zig |
+| `src/loop/config.zig` | Phases, config, poll timeout | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
+| `src/loop/handles.zig` | Handle walk list | uv uv-common.c; xev watchers |
+| `src/loop/close.zig` | Close queue draining | uv unix/core.c; xev loop.zig |
+| `src/loop/ops.zig` | Generation-tagged op driver | xev backend/*.zig; zio ev/completion.zig |
 | `src/handle.zig` | State, ref/unref, close order | uv uv-common.c; xev watchers; zio completions |
 | `src/request.zig` | State machine, links, cancel | uv include/uv.h; xev backend; zio ev/completion.zig |
 | `src/completion.zig` | FIFO splice, callback batch | uv unix/core.c; xev queue.zig; zio ev/loop.zig |
