@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const errors = @import("../error.zig");
+const io_uring_state = @import("io_uring_state.zig");
 const contract = @import("contract.zig");
 
 const linux = std.os.linux;
@@ -10,6 +11,8 @@ const Err = errors.Error;
 
 pub const max_sq_entries: u16 = 32768;
 const ebadf_neg: i32 = -@as(i32, @intCast(@backingInt(std.posix.E.BADF)));
+const wake_retry_max: usize = 8;
+const wake_drain_max: usize = 4;
 
 pub const RingInit = union(enum) {
     ring: linux.IoUring,
@@ -61,6 +64,77 @@ pub fn close_internal(fd: linux.fd_t) void {
     const rc = linux.close(fd);
     const errno = linux.errno(rc);
     std.debug.assert(errno == .SUCCESS or errno == .INTR);
+}
+
+/// Writes one wake byte to the eventfd with bounded EINTR retries.
+pub fn wake_eventfd(fd: linux.fd_t) void {
+    const value: u64 = 1;
+    const bytes: [*]const u8 = @ptrCast(&value);
+    var attempt: usize = 0;
+    while (attempt < wake_retry_max) : (attempt += 1) {
+        const errno = linux.errno(linux.write(fd, bytes, @sizeOf(u64)));
+        if (errno == .SUCCESS or errno == .AGAIN) return;
+        if (errno == .INTR) continue;
+        std.debug.assert(false);
+        return;
+    }
+}
+
+/// Drains one wake byte from the eventfd with bounded EINTR retries.
+pub fn drain_wake_eventfd(fd: linux.fd_t) void {
+    var value: u64 = 0;
+    const bytes: [*]u8 = @ptrCast(&value);
+    var attempt: usize = 0;
+    while (attempt < wake_drain_max) : (attempt += 1) {
+        const rc = linux.read(fd, bytes, @sizeOf(u64));
+        const errno = linux.errno(rc);
+        if (errno == .SUCCESS) {
+            std.debug.assert(rc == @sizeOf(u64));
+            return;
+        }
+        if (errno == .AGAIN) return;
+        if (errno == .INTR) continue;
+        std.debug.assert(false);
+        return;
+    }
+}
+
+pub fn cqe_interest(
+    oneshots: []const io_uring_state.OneshotSlot,
+    user_data: u64,
+    res: i32,
+) contract.Interest {
+    if (res < 0) return .{};
+    const decoded = contract.UserData.decode(user_data) orelse return .{};
+    if (decoded.tag != .oneshot) return .{};
+
+    const index: usize = @intCast(decoded.index);
+    if (index >= oneshots.len) return .{};
+    const slot = oneshots[index];
+    if (slot.generation != decoded.generation) return .{};
+
+    const kind: io_uring_state.OpKind = @fromBackingInt(slot.op_kind);
+    if (kind != .poll_add) return .{};
+    return translate_poll_events(@intCast(res));
+}
+
+pub fn cleanup_can_block(
+    state: *const io_uring_state.RingState,
+    cancel_wake: bool,
+    cancel_timeouts: bool,
+) bool {
+    if (state.staged_sqes > 0) return false;
+    if (state.in_flight_cancels > 0) return true;
+    if (state.in_flight_timeouts > 0) return cancel_timeouts;
+    if (state.wake_armed) return cancel_wake;
+
+    for (state.oneshots) |slot| {
+        if (slot.get_state() == .submitted) return false;
+    }
+    for (state.multishots) |slot| {
+        if (slot.get_state() == .active) return false;
+    }
+    return true;
 }
 
 pub fn timespec_from_ns(timeout_ns: u64) linux.kernel_timespec {
