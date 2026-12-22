@@ -3,9 +3,13 @@ const support = @import("support");
 const tempus = @import("tempus");
 
 const platform = tempus.platform;
+
 const contract = platform.contract;
+
 const posix = platform.posix;
+
 const io_uring_state = platform.io_uring_state;
+
 const io_uring = if (platform.is_linux) platform.io_uring else struct {};
 
 const ecanceled: i32 = -@as(i32, @intCast(@backingInt(std.posix.E.CANCELED)));
@@ -184,6 +188,7 @@ fn cancel_races_and_backpressure() !void {
             if (event.token == 0x302) target = event;
         }
     }
+
     const target_event = target orelse return error.ExpectedTargetEvent;
     try std.testing.expectEqual(@as(i32, 2), target_event.result_code);
     try std.testing.expect(!target_event.get_flags().canceled);

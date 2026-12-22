@@ -4,10 +4,13 @@ const support = @import("support");
 const tempus = @import("tempus");
 
 const platform = tempus.platform;
+
 const contract = platform.contract;
+
 const posix = platform.posix;
 
 const accept_budget: usize = 100_000;
+
 const recv_budget: usize = 4096;
 
 fn expect_errno(errno: std.posix.E, expected: tempus.Error) !void {
@@ -189,6 +192,7 @@ fn runtime_sigpipe_safe_send() !void {
             error.WouldBlock, error.ConnectionReset => {},
             else => return err,
         };
+
         const sent = posix.Runtime.send_nonblocking(client, "x") catch |err| switch (err) {
             error.BrokenPipe, error.ConnectionReset => return,
             else => return err,
@@ -262,6 +266,7 @@ test "Platform contract: Linux backend decision matrix has no forced fallback" {
         .send_recv = true,
         .read_write = true,
     };
+
     const partial: contract.RingCapabilities = .{ .poll_add = true };
     try std.testing.expectEqual(
         contract.BackendKind.epoll,
@@ -333,6 +338,7 @@ test "Platform contract: user data packs fields and rejects invalid tags" {
         try std.testing.expectEqual(@as(u32, @intCast(index + 7)), decoded.generation);
         try std.testing.expectEqual(tag, decoded.tag);
     }
+
     const boundaries = contract.UserData.encode(
         std.math.maxInt(u24),
         std.math.maxInt(u32),

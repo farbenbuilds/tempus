@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const errors = @import("error.zig");
+
 const Handle = @import("handle.zig").Handle;
 
 /// Lifecycle states following the documented request progression.
@@ -242,6 +243,7 @@ pub const Request = struct {
             if (observed.flags.cancel_requested or observed.cancel_outcome == .accepted) {
                 return error.Canceled;
             }
+
             const next = try transition_fn(observed);
             const conflict = self.cmpxchg_control_atomic(observed, next) orelse return next;
             if (conflict.flags.cancel_requested or conflict.cancel_outcome == .accepted) {

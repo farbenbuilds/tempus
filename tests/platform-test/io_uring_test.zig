@@ -3,10 +3,15 @@ const support = @import("support");
 const tempus = @import("tempus");
 
 const platform = tempus.platform;
+
 const contract = platform.contract;
+
 const posix = platform.posix;
+
 const io_uring = if (platform.is_linux) platform.io_uring else struct {};
+
 const linux = if (platform.is_linux) platform.linux else struct {};
+
 const LinuxLoop = if (platform.is_linux) tempus.LoopType(platform.linux.Backend, posix.MonotonicClock) else void;
 
 fn close_quiet(fd: posix.Fd) void {
@@ -149,6 +154,7 @@ fn selection_matrix() !void {
         else => return err,
     }
 }
+
 fn config_validation() !void {
     try (io_uring.Config{}).validate();
     try (io_uring.Config{ .sq_entries = 32768, .cq_entries = 32768 }).validate();

@@ -2,12 +2,19 @@ const std = @import("std");
 const tempus = @import("tempus");
 
 const handle = tempus.handle;
+
 const Handle = tempus.Handle;
+
 const HandleEffectSet = tempus.HandleEffectSet;
+
 const HandleFlags = tempus.HandleFlags;
+
 const HandleHotRecord = tempus.HandleHotRecord;
+
 const HandleKind = tempus.HandleKind;
+
 const HandleSlotId = tempus.HandleSlotId;
+
 const HandleState = tempus.HandleState;
 
 const CloseProbe = struct {
@@ -226,6 +233,7 @@ test "Handle: adopt records ownership once and clears stale descriptor release" 
         .kind = @backingInt(HandleKind.stream),
         .flags = @backingInt(stale_flags),
     };
+
     const readopted = try handle.transition_adopt(stale);
     try std.testing.expect(readopted.hot.get_flags().adopted);
     try std.testing.expect(!readopted.hot.get_flags().descriptor_released);
@@ -448,6 +456,7 @@ test "Handle: release callback set, reset, and preserved by release init" {
             _ = h;
         }
     };
+
     const release_cb: tempus.HandleReleaseCallback = ReleaseProbe.callback;
     var self: Handle = undefined;
     self.release_callback = release_cb;
@@ -469,6 +478,7 @@ test "Handle: set_release_callback rejects changes once registered" {
             _ = h;
         }
     };
+
     const release_cb: tempus.HandleReleaseCallback = ReleaseProbe.callback;
     var self: Handle = undefined;
     self.init_in_place_with_release(.stream, CloseProbe.callback, release_cb, null);

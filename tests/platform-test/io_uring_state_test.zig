@@ -2,13 +2,19 @@ const std = @import("std");
 const tempus = @import("tempus");
 
 const platform = tempus.platform;
+
 const contract = platform.contract;
+
 const state = platform.io_uring_state;
 
 const BudgetConfig = state.BudgetConfig;
+
 const CqeAction = state.CqeAction;
+
 const OpId = state.OpId;
+
 const OpKind = state.OpKind;
+
 const RingState = state.RingState;
 
 const ecanceled: i32 = -125;
@@ -257,6 +263,7 @@ test "IO uring state: reserved CQ headroom keeps control SQEs accepted" {
         .max_multishot = 2,
         .max_provided_buffers = 4,
     };
+
     var ring = try new_ring(config);
     defer ring.deinit(gpa);
     try std.testing.expectEqual(@as(u32, 2), ring.user_cq_limit());
@@ -297,6 +304,7 @@ test "IO uring state: SQ staging capacity returns QueueFull" {
         .max_multishot = 2,
         .max_provided_buffers = 2,
     };
+
     var ring = try new_ring(config);
     defer ring.deinit(gpa);
 

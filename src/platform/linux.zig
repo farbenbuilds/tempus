@@ -27,6 +27,7 @@ const BackendConfig = struct {
     epoll: epoll.Config = .{},
     probe_override: ?ProbeOverride = null,
 };
+
 pub const Config = BackendConfig;
 
 /// Tagged backend union; the arm is selected once at init with no live switch.
@@ -38,8 +39,11 @@ pub const Impl = union(enum) {
 /// Linux backend selector and dispatcher satisfying the loop backend contract.
 pub const Backend = struct {
     pub const Event = contract.ReadyEvent;
+
     pub const Config = BackendConfig;
+
     pub const Fd = posix.Fd;
+
     pub const Interest = contract.Interest;
 
     impl: Impl,
@@ -271,6 +275,7 @@ pub const Backend = struct {
         if (event.result_code >= 0) {
             return .{ .progress = .{ .amount = @intCast(event.result_code) } };
         }
+
         const magnitude: u32 = @intCast(-@as(i64, event.result_code));
         if (magnitude == canceled_code) {
             return .{ .failure = .{
@@ -278,6 +283,7 @@ pub const Backend = struct {
                 .os = .{ .domain = .posix, .value = magnitude },
             } };
         }
+
         const errno = std.enums.fromInt(std.posix.E, magnitude) orelse return .{
             .failure = .{
                 .kind = error.Os,

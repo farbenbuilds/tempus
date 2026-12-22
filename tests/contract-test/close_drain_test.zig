@@ -3,10 +3,15 @@ const tempus = @import("tempus");
 const support = @import("support");
 
 const Handle = tempus.Handle;
+
 const Request = tempus.Request;
+
 const Loop = tempus.LoopType(support.FakeBackend, *support.Clock);
+
 const Phase = tempus.loop.Phase;
+
 const io = std.testing.io;
+
 const gpa = std.testing.allocator;
 
 test {
@@ -320,6 +325,7 @@ test "Close drain: configured and owned backend initialization variants" {
         .{ .token = 0x1111, .readable = true },
         .{ .token = 0x2222, .writable = true },
     };
+
     var clock: support.Clock = .{};
     var configured: Loop = undefined;
     try configured.init_in_place_with_backend_config(gpa, &clock, .{ .events = &events }, .{});

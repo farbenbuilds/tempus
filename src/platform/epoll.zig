@@ -12,9 +12,13 @@ const posix = @import("posix.zig");
 const linux = std.os.linux;
 
 const slot_unused: u8 = 0;
+
 const slot_registered: u8 = 1;
+
 const wake_retry_max: usize = 8;
+
 const wake_drain_max: usize = 4;
+
 const max_registrations_limit: u32 = 1 << 24;
 
 /// Fixed capacities for the epoll backend; per-operation work never allocates.
@@ -36,7 +40,9 @@ pub const RegistrationId = extern struct {
     generation: u32 = invalid_generation,
 
     pub const invalid_index: u32 = std.math.maxInt(u32);
+
     pub const invalid_generation: u32 = 0;
+
     pub const invalid: RegistrationId = .{};
 
     pub fn is_valid(self: RegistrationId) bool {
@@ -162,6 +168,7 @@ pub const EpollBackend = struct {
             .events = linux.EPOLL.IN,
             .data = .{ .u64 = contract.UserData.encode(0, 0, .wake) },
         };
+
         const ctl_rc = linux.epoll_ctl(epoll_fd, linux.EPOLL.CTL_ADD, wake_fd, &wake_event);
         const ctl_errno = linux.errno(ctl_rc);
         if (ctl_errno != .SUCCESS) return posix.map_errno(ctl_errno);
@@ -262,6 +269,7 @@ pub const EpollBackend = struct {
             .events = epoll_mask(interest),
             .data = .{ .u64 = contract.UserData.encode(index_u24, generation, .oneshot) },
         };
+
         const rc = linux.epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_ADD, fd.raw(), &event);
         const errno = linux.errno(rc);
         if (errno != .SUCCESS) return posix.map_errno(errno);
@@ -287,6 +295,7 @@ pub const EpollBackend = struct {
                 .u64 = contract.UserData.encode(@intCast(id.index), id.generation, .oneshot),
             },
         };
+
         const rc = linux.epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_MOD, slot.fd, &event);
         const errno = linux.errno(rc);
         if (errno != .SUCCESS) return posix.map_errno(errno);

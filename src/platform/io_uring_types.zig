@@ -5,19 +5,26 @@ const errors = @import("../error.zig");
 const contract = @import("contract.zig");
 
 const Err = errors.Error;
+
 const Event = contract.ReadyEvent;
 
 /// Platform-neutral io_uring CQE flag bits, matched against kernel values on Linux.
 pub const cqe_flag_buffer: u32 = 1 << 0;
+
 pub const cqe_flag_more: u32 = 1 << 1;
+
 pub const cqe_buffer_shift: u5 = 16;
 
 pub const cancel_namespace_limit: u32 = 1 << 24;
+
 pub const first_generation: u32 = 1;
+
 /// Sentinel staged-order entry for SQEs that are not oneshot operations.
 pub const no_oneshot_slot: u32 = std.math.maxInt(u32);
+
 /// Shared user-data tags for kernel-owned timeout and control-cancel SQEs.
 pub const timeout_user_data: u64 = contract.UserData.encode(0, 1, .timeout);
+
 pub const control_cancel_user_data: u64 = contract.UserData.encode(0, 0, .cancel);
 
 pub const OpKind = enum(u8) {
@@ -38,27 +45,40 @@ pub const OpKind = enum(u8) {
 pub const OpId = extern struct {
     index: u32 = invalid_index,
     generation: u32 = invalid_generation,
+
     pub const invalid_index: u32 = std.math.maxInt(u32);
+
     pub const invalid_generation: u32 = 0;
+
     pub const invalid: OpId = .{};
+
     pub fn is_valid(self: OpId) bool {
         return self.index != invalid_index and self.generation != invalid_generation;
     }
+
     pub fn eql(a: OpId, b: OpId) bool {
         return a.index == b.index and a.generation == b.generation;
     }
+
     pub fn next_generation(current: u32) u32 {
         const next = current +% 1;
         return if (next == invalid_generation) 1 else next;
     }
 };
 
-pub const OneshotState = enum(u8) { unused = 0, staged = 1, submitted = 2, cancel_requested = 3 };
+pub const OneshotState = enum(u8) {
+    unused = 0,
+    staged = 1,
+    submitted = 2,
+    cancel_requested = 3,
+};
+
 pub const OneshotFlags = packed struct(u8) {
     buffer_pinned: bool = false,
     cancel_cqe_seen: bool = false,
     reserved: u6 = 0,
 };
+
 pub const OneshotSlot = extern struct {
     token: u64 align(8) = 0,
     generation: u32 = 0,
@@ -67,21 +87,30 @@ pub const OneshotSlot = extern struct {
     op_kind: u8 = @backingInt(OpKind.nop),
     flags: u8 = 0,
     reserved: u8 = 0,
+
     pub fn get_state(self: OneshotSlot) OneshotState {
         return @fromBackingInt(self.state);
     }
+
     pub fn set_state(self: *OneshotSlot, value: OneshotState) void {
         self.state = @backingInt(value);
     }
+
     pub fn get_flags(self: OneshotSlot) OneshotFlags {
         return @fromBackingInt(self.flags);
     }
+
     pub fn set_flags(self: *OneshotSlot, flags: OneshotFlags) void {
         self.flags = @backingInt(flags);
     }
 };
 
-pub const MultishotState = enum(u8) { unused = 0, active = 1, cancel_requested = 2 };
+pub const MultishotState = enum(u8) {
+    unused = 0,
+    active = 1,
+    cancel_requested = 2,
+};
+
 pub const MultishotSlot = extern struct {
     token: u64 align(8) = 0,
     generation: u32 = 0,
@@ -90,15 +119,21 @@ pub const MultishotSlot = extern struct {
     state: u8 = @backingInt(MultishotState.unused),
     op_kind: u8 = @backingInt(OpKind.accept_multishot),
     deliveries: u32 = 0,
+
     pub fn get_state(self: MultishotSlot) MultishotState {
         return @fromBackingInt(self.state);
     }
+
     pub fn set_state(self: *MultishotSlot, value: MultishotState) void {
         self.state = @backingInt(value);
     }
 };
 
-pub const ProvidedBufferOwner = enum(u8) { free = 0, kernel = 1, consumer = 2 };
+pub const ProvidedBufferOwner = enum(u8) {
+    free = 0,
+    kernel = 1,
+    consumer = 2,
+};
 
 /// Per-buffer ownership entry keyed by (group_id, buffer_id).
 pub const ProvidedBufferSlot = extern struct {
@@ -106,9 +141,11 @@ pub const ProvidedBufferSlot = extern struct {
     buffer_id: u16 = 0,
     owner: u8 = @backingInt(ProvidedBufferOwner.free),
     active: u8 = 0,
+
     pub fn get_owner(self: ProvidedBufferSlot) ProvidedBufferOwner {
         return @fromBackingInt(self.owner);
     }
+
     pub fn set_owner(self: *ProvidedBufferSlot, value: ProvidedBufferOwner) void {
         self.owner = @backingInt(value);
     }
@@ -117,27 +154,33 @@ pub const ProvidedBufferSlot = extern struct {
 /// Bounded per-group provided-buffer ownership table.
 pub const ProvidedBuffers = struct {
     slots: []ProvidedBufferSlot,
+
     pub fn init_in_place(self: *ProvidedBuffers, gpa: std.mem.Allocator, capacity: u32) Err!void {
         const slots = try gpa.alloc(ProvidedBufferSlot, @intCast(capacity));
         errdefer gpa.free(slots);
         for (slots) |*slot| slot.* = .{};
+
         self.* = .{ .slots = slots };
     }
+
     pub fn deinit(self: *ProvidedBuffers, gpa: std.mem.Allocator) void {
         gpa.free(self.slots);
     }
+
     fn find(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) ?*ProvidedBufferSlot {
         for (self.slots) |*slot| {
             if (slot.active != 0 and slot.group_id == group_id and slot.buffer_id == buffer_id) return slot;
         }
         return null;
     }
+
     fn find_const(self: *const ProvidedBuffers, group_id: u16, buffer_id: u16) ?ProvidedBufferSlot {
         for (self.slots) |slot| {
             if (slot.active != 0 and slot.group_id == group_id and slot.buffer_id == buffer_id) return slot;
         }
         return null;
     }
+
     pub fn reserve_group(self: *ProvidedBuffers, group_id: u16, count: u16) Err!void {
         var available: u16 = 0;
         for (self.slots) |slot| {
@@ -145,6 +188,7 @@ pub const ProvidedBuffers = struct {
             if (slot.active == 0) available += 1;
         }
         if (available < count) return error.QueueFull;
+
         var assigned: u16 = 0;
         for (self.slots) |*slot| {
             if (slot.active != 0) continue;
@@ -153,24 +197,29 @@ pub const ProvidedBuffers = struct {
             if (assigned == count) return;
         }
     }
+
     pub fn release_group(self: *ProvidedBuffers, group_id: u16) void {
         for (self.slots) |*slot| {
             if (slot.active != 0 and slot.group_id == group_id) slot.* = .{};
         }
     }
+
     pub fn assert_no_active_groups(self: *const ProvidedBuffers) void {
         for (self.slots) |slot| std.debug.assert(slot.active == 0);
     }
+
     pub fn provide(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) Err!void {
         const slot = self.find(group_id, buffer_id) orelse return error.InvalidArgument;
         if (slot.get_owner() != .free) return error.Busy;
         slot.set_owner(.kernel);
     }
+
     pub fn checkout(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) Err!void {
         const slot = self.find(group_id, buffer_id) orelse return error.InvalidArgument;
         if (slot.get_owner() != .kernel) return error.InvalidArgument;
         slot.set_owner(.consumer);
     }
+
     pub fn release(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) Err!void {
         const slot = self.find(group_id, buffer_id) orelse return error.InvalidArgument;
         switch (slot.get_owner()) {
@@ -179,6 +228,7 @@ pub const ProvidedBuffers = struct {
             .free => return error.InvalidArgument,
         }
     }
+
     pub fn reprovide(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) Err!void {
         const slot = self.find(group_id, buffer_id) orelse return error.InvalidArgument;
         switch (slot.get_owner()) {
@@ -187,6 +237,7 @@ pub const ProvidedBuffers = struct {
             .free => return error.InvalidArgument,
         }
     }
+
     pub fn rollback_reprovide(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) void {
         const slot = self.find(group_id, buffer_id) orelse {
             std.debug.assert(false);
@@ -195,6 +246,7 @@ pub const ProvidedBuffers = struct {
         std.debug.assert(slot.get_owner() == .kernel);
         slot.set_owner(.consumer);
     }
+
     pub fn owner(self: *const ProvidedBuffers, group_id: u16, buffer_id: u16) ?ProvidedBufferOwner {
         const slot = self.find_const(group_id, buffer_id) orelse return null;
         return slot.get_owner();
@@ -208,20 +260,36 @@ pub const BudgetConfig = struct {
     max_oneshot: u32 = 64,
     max_multishot: u32 = 16,
     max_provided_buffers: u16 = 32,
+
     pub fn validate(self: BudgetConfig) Err!void {
         const user_slots: u64 = @as(u64, self.max_oneshot) + @as(u64, self.max_multishot);
         const valid = self.sq_entries > 0 and self.cq_cancel_reserve > 0 and
             self.cq_entries > self.cq_cancel_reserve and self.max_oneshot > 0 and
             self.max_multishot > 0 and user_slots <= @as(u64, cancel_namespace_limit) and
             self.max_provided_buffers > 0;
+
         if (!valid) return error.InvalidArgument;
     }
 };
 
-pub const StageResult = struct { id: OpId, user_data: u64 };
-pub const CancelRequest = struct { target_user_data: u64, cancel_user_data: u64 };
-pub const MultishotEvent = struct { event: Event, terminal: bool, buffer_id: ?u16 };
+pub const StageResult = struct {
+    id: OpId,
+    user_data: u64,
+};
+
+pub const CancelRequest = struct {
+    target_user_data: u64,
+    cancel_user_data: u64,
+};
+
+pub const MultishotEvent = struct {
+    event: Event,
+    terminal: bool,
+    buffer_id: ?u16,
+};
+
 pub const Multishot = MultishotEvent;
+
 pub const CqeAction = union(enum) {
     ignore,
     wake_rearm,
@@ -261,6 +329,7 @@ pub fn clear_slot(slot: anytype) void {
     const Slot = @TypeOf(slot.*);
     const State = if (Slot == OneshotSlot) OneshotState else MultishotState;
     std.debug.assert(slot.state != @backingInt(State.unused));
+
     const generation = OpId.next_generation(slot.generation);
     slot.* = .{ .generation = generation };
     std.debug.assert(slot.state == @backingInt(State.unused));

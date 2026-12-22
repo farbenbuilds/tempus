@@ -17,6 +17,7 @@ pub const Fd = struct {
     value: i32 = invalid_value,
 
     pub const invalid_value: i32 = -1;
+
     pub const invalid: Fd = .{};
 
     pub fn is_valid(self: Fd) bool {
@@ -215,6 +216,7 @@ pub const PosixRuntime = struct {
         const duplicate: Fd = .{ .value = @intCast(rc) };
         // Best-effort cleanup; the cloexec failure propagates to the caller.
         errdefer close_fd(duplicate) catch {};
+
         try set_cloexec(duplicate);
         return duplicate;
     }
@@ -227,14 +229,17 @@ pub const PosixRuntime = struct {
             std.debug.assert(raw[0] >= 0 and raw[1] >= 0);
             return .{ .{ .value = @intCast(raw[0]) }, .{ .value = @intCast(raw[1]) } };
         }
+
         const rc = sys_rc(std.posix.system.pipe(&raw));
         const errno = std.posix.errno(rc);
         if (errno != .SUCCESS) return map_errno(errno);
+
         const read_fd: Fd = .{ .value = @intCast(raw[0]) };
         const write_fd: Fd = .{ .value = @intCast(raw[1]) };
         // Partial setup failures close both newly created descriptors.
         errdefer close_fd(read_fd) catch {};
         errdefer close_fd(write_fd) catch {};
+
         try set_nonblocking(read_fd);
         try set_cloexec(read_fd);
         try set_nonblocking(write_fd);
@@ -249,12 +254,14 @@ pub const PosixRuntime = struct {
             try linux_sys_result(rc);
             return .{ .value = @intCast(rc) };
         }
+
         const rc = sys_rc(std.posix.system.socket(domain, socket_type, protocol));
         const errno = std.posix.errno(rc);
         if (errno != .SUCCESS) return map_errno(errno);
         std.debug.assert(rc >= 0);
         const fd: Fd = .{ .value = @intCast(rc) };
         errdefer close_fd(fd) catch {};
+
         try set_nonblocking(fd);
         try set_cloexec(fd);
         try set_nosigpipe(fd);
@@ -267,6 +274,7 @@ pub const PosixRuntime = struct {
             .port = 0,
             .addr = std.mem.nativeToBig(u32, 0x7f00_0001),
         };
+
         const address_ptr: *const std.posix.sockaddr = @ptrCast(&address);
         const len: std.posix.socklen_t = @intCast(@sizeOf(std.posix.sockaddr.in));
         return check_success(sys_rc(std.posix.system.bind(fd.value, address_ptr, len)));
@@ -290,6 +298,7 @@ pub const PosixRuntime = struct {
             try linux_sys_result(rc);
             return .{ .value = @intCast(rc) };
         }
+
         const rc = sys_rc(std.posix.system.accept(listener.value, null, null));
         const errno = std.posix.errno(rc);
         if (errno != .SUCCESS) return map_errno(errno);
@@ -297,6 +306,7 @@ pub const PosixRuntime = struct {
         const peer: Fd = .{ .value = @intCast(rc) };
         // Partial setup failures close the accepted descriptor.
         errdefer close_fd(peer) catch {};
+
         try set_nonblocking(peer);
         try set_cloexec(peer);
         try set_nosigpipe(peer);
@@ -311,6 +321,7 @@ pub const PosixRuntime = struct {
             sys_rc(std.posix.system.connect(fd.value, address_ptr, len))
         else
             sys_rc(std.posix.system.connect(fd.value, @ptrCast(address_ptr), len));
+
         const errno = std.posix.errno(rc);
         if (errno == .SUCCESS) return .connected;
         // POSIX connect(2): EINTR leaves the attempt running asynchronously, so
@@ -355,6 +366,7 @@ pub const PosixRuntime = struct {
             ));
         const errno = std.posix.errno(rc);
         if (errno != .SUCCESS) return map_errno(errno);
+
         return value;
     }
 
@@ -430,56 +442,75 @@ pub const PosixRuntime = struct {
 
 pub const UnsupportedRuntime = struct {
     pub const ConnectOutcome = PosixRuntime.ConnectOutcome;
+
     pub const IoOutcome = PosixRuntime.IoOutcome;
+
     pub const ShutdownHow = PosixRuntime.ShutdownHow;
+
     pub fn set_nonblocking(_: Fd) errors.Error!void {
         return error.NotSupported;
     }
+
     pub fn set_cloexec(_: Fd) errors.Error!void {
         return error.NotSupported;
     }
+
     pub fn close_fd(_: Fd) errors.Error!void {
         return error.NotSupported;
     }
+
     pub fn dup_cloexec(_: Fd) errors.Error!Fd {
         return error.NotSupported;
     }
+
     pub fn pipe_nonblocking() errors.Error![2]Fd {
         return error.NotSupported;
     }
+
     pub fn socket_nonblocking(_: u32, _: u32, _: u32) errors.Error!Fd {
         return error.NotSupported;
     }
+
     pub fn bind_ephemeral_loopback(_: Fd) errors.Error!void {
         return error.NotSupported;
     }
+
     pub fn listen(_: Fd, _: u32) errors.Error!void {
         return error.NotSupported;
     }
+
     pub fn accept_nonblocking(_: Fd) errors.Error!Fd {
         return error.NotSupported;
     }
+
     pub fn connect_nonblocking(_: Fd, _: *const std.posix.sockaddr.in) errors.Error!ConnectOutcome {
         return error.NotSupported;
     }
+
     pub fn getsockname(_: Fd) errors.Error!std.posix.sockaddr.in {
         return error.NotSupported;
     }
+
     pub fn get_socket_error(_: Fd) errors.Error!i32 {
         return error.NotSupported;
     }
+
     pub fn shutdown_socket(_: Fd, _: ShutdownHow) errors.Error!void {
         return error.NotSupported;
     }
+
     pub fn read_nonblocking(_: Fd, _: []u8) errors.Error!IoOutcome {
         return error.NotSupported;
     }
+
     pub fn write_nonblocking(_: Fd, _: []const u8) errors.Error!IoOutcome {
         return error.NotSupported;
     }
+
     pub fn recv_nonblocking(_: Fd, _: []u8) errors.Error!IoOutcome {
         return error.NotSupported;
     }
+
     pub fn send_nonblocking(_: Fd, _: []const u8) errors.Error!IoOutcome {
         return error.NotSupported;
     }
@@ -487,4 +518,5 @@ pub const UnsupportedRuntime = struct {
 
 /// Monotonic clock seam; only POSIX targets define a concrete clock.
 pub const MonotonicClock = if (is_posix) PosixRuntime.MonotonicClock else void;
+
 pub const Runtime = if (is_posix) PosixRuntime else UnsupportedRuntime;

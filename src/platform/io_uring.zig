@@ -10,12 +10,17 @@ const io_uring_state = @import("io_uring_state.zig");
 const sys = @import("io_uring_sys.zig");
 
 const linux = std.os.linux;
+
 const Err = errors.Error;
+
 const OpId = io_uring_state.OpId;
+
 const OneshotState = io_uring_state.OneshotState;
 
 const cleanup_attempts_max: usize = 512;
+
 const max_sq_entries: u16 = sys.max_sq_entries;
+
 const ecanceled_neg: i32 = -@as(i32, @intCast(@backingInt(linux.E.CANCELED)));
 
 comptime {
@@ -111,6 +116,7 @@ pub fn try_init_with_config(gpa: std.mem.Allocator, config: Config) Err!InitResu
             .unexpected;
         return .{ .probe = .{ .status = status, .capabilities = caps } };
     }
+
     const wake_fd: linux.fd_t = @intCast(wake_raw);
     errdefer sys.close_internal(wake_fd);
 
@@ -128,6 +134,7 @@ pub fn try_init_with_config(gpa: std.mem.Allocator, config: Config) Err!InitResu
         .max_multishot = config.max_multishot,
         .max_provided_buffers = config.max_provided_buffers,
     };
+
     var state: io_uring_state.RingState = undefined;
     try state.init_in_place(gpa, budget);
     errdefer state.deinit(gpa);
@@ -344,6 +351,7 @@ pub const IoUringBackend = struct {
             if (self.state.staged_sqes >= self.state.config.sq_entries) {
                 _ = try self.submit_pending(0);
             }
+
             const wake_ud = try self.state.arm_wake();
             _ = self.ring.poll_add(wake_ud, self.wake_fd, linux.POLL.IN) catch |err| {
                 self.state.rollback_wake();
@@ -380,6 +388,7 @@ pub const IoUringBackend = struct {
             if (zero_timeout) break :blk false;
             break :blk timeout_staged;
         };
+
         const wait_nr: u32 = if (cq_waiting or zero_timeout or !can_block) 0 else 1;
         _ = try self.submit_pending(wait_nr);
 

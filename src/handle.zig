@@ -49,7 +49,9 @@ pub const SlotId = extern struct {
     generation: u32 = invalid_generation,
 
     pub const invalid_index: u32 = std.math.maxInt(u32);
+
     pub const invalid_generation: u32 = 0;
+
     pub const invalid: SlotId = .{};
 
     pub fn is_valid(self: SlotId) bool {
@@ -264,6 +266,7 @@ pub fn transition_register(
         .descriptor_released = false,
         .reserved = 0,
     };
+
     const next: HotRecord = .{
         .index = slot.index,
         .generation = slot.generation,
@@ -310,6 +313,7 @@ fn referenced_transition(hot: HotRecord, referenced: bool) errors.Error!Transiti
         .closing, .closed => return error.Closing,
         .idle, .active => {},
     }
+
     var flags = hot.get_flags();
     if (flags.referenced == referenced) return make_transition(hot, hot, EffectSet.empty);
     flags.referenced = referenced;
@@ -331,6 +335,7 @@ pub fn transition_adopt(hot: HotRecord) errors.Error!Transition {
         .closing, .closed => return error.Closing,
         .idle, .active => {},
     }
+
     var flags = hot.get_flags();
     if (flags.adopted) return error.Busy;
     flags.adopted = true;
@@ -375,6 +380,7 @@ pub fn transition_request_close(hot: HotRecord) errors.Error!Transition {
         .closing, .closed => return error.Closing,
         .idle, .active => {},
     }
+
     var next = with_state(hot, .closing);
     var effects = EffectSet.empty;
     if (next.pending_ops == 0) effects = queue_close_effects(&next);
