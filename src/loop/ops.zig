@@ -5,9 +5,9 @@
 //! an op table.
 
 const std = @import("std");
-const errors = @import("error.zig");
-const handle = @import("handle.zig");
-const request = @import("request.zig");
+const errors = @import("../error.zig");
+const handle = @import("../handle.zig");
+const request = @import("../request.zig");
 
 pub const OpState = enum(u8) {
     unused = 0,

@@ -101,7 +101,7 @@ const LiveProbe = struct {
         self.order_len += 1;
     }
 
-    fn orderSlice(self: *const LiveProbe) []const u8 {
+    fn order_slice(self: *const LiveProbe) []const u8 {
         return self.order[0..self.order_len];
     }
 
@@ -200,7 +200,7 @@ fn watchdog_wake(context: ?*anyopaque) void {
     loop.wake();
 }
 
-fn initEpollLoop(loop: *LinuxLoop, tracker: *PhaseTracker) !void {
+fn init_epoll_loop(loop: *LinuxLoop, tracker: *PhaseTracker) !void {
     try loop.init_in_place_with_backend_config(
         gpa,
         posix.MonotonicClock{},
@@ -210,7 +210,7 @@ fn initEpollLoop(loop: *LinuxLoop, tracker: *PhaseTracker) !void {
     try std.testing.expectEqual(platform.contract.BackendKind.epoll, loop.backend.active_kind());
 }
 
-fn initIoUringLoop(loop: *LinuxLoop, tracker: *PhaseTracker, config: tempus.LoopConfig) !void {
+fn init_io_uring_loop(loop: *LinuxLoop, tracker: *PhaseTracker, config: tempus.LoopConfig) !void {
     var merged = config;
     merged.phase_hook = PhaseTracker.hook;
     merged.phase_hook_context = tracker;
@@ -226,11 +226,11 @@ fn initIoUringLoop(loop: *LinuxLoop, tracker: *PhaseTracker, config: tempus.Loop
     try std.testing.expectEqual(platform.contract.BackendKind.io_uring, loop.backend.active_kind());
 }
 
-fn epollCloseDrain() !void {
+fn epoll_close_drain() !void {
     var tracker: PhaseTracker = .{};
     tracker.stop_after_updates = 1024;
     var loop: LinuxLoop = undefined;
-    try initEpollLoop(&loop, &tracker);
+    try init_epoll_loop(&loop, &tracker);
     tracker.loop = &loop;
     defer loop.deinit(gpa);
     var watchdog: support.Watchdog = .{};
@@ -276,7 +276,7 @@ fn epollCloseDrain() !void {
     try std.testing.expect(probe.canceled);
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), probe.request_phase);
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.release_phase);
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.close_phase);
@@ -291,11 +291,11 @@ fn epollCloseDrain() !void {
     try std.testing.expect(!loop.alive());
 }
 
-fn epollEndToEndTick() !void {
+fn epoll_end_to_end_tick() !void {
     var tracker: PhaseTracker = .{};
     tracker.stop_after_updates = 1024;
     var loop: LinuxLoop = undefined;
-    try initEpollLoop(&loop, &tracker);
+    try init_epoll_loop(&loop, &tracker);
     tracker.loop = &loop;
     defer loop.deinit(gpa);
     var watchdog: support.Watchdog = .{};
@@ -358,7 +358,7 @@ fn epollEndToEndTick() !void {
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
     try std.testing.expect(probe.close_error == null);
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expect(probe.fd_open_at_release and probe.fd_closed_after_release);
     try std.testing.expect(probe.fd_closed_at_close);
     try std.testing.expect(probe.active_zero_at_release and probe.cancels_zero_at_release);
@@ -370,11 +370,11 @@ fn epollEndToEndTick() !void {
     try std.testing.expect(!loop.alive());
 }
 
-fn epollWakeUnblocksNullPoll() !void {
+fn epoll_wake_unblocks_null_poll() !void {
     var tracker: PhaseTracker = .{};
     tracker.stop_on_first_close = true;
     var loop: LinuxLoop = undefined;
-    try initEpollLoop(&loop, &tracker);
+    try init_epoll_loop(&loop, &tracker);
     tracker.loop = &loop;
     defer loop.deinit(gpa);
     loop.ref();
@@ -403,11 +403,11 @@ fn epollWakeUnblocksNullPoll() !void {
     try std.testing.expect(!loop.alive());
 }
 
-fn ioUringCloseDrain() !void {
+fn io_uring_close_drain() !void {
     var tracker: PhaseTracker = .{};
     tracker.stop_after_updates = 1024;
     var loop: LinuxLoop = undefined;
-    try initIoUringLoop(&loop, &tracker, .{});
+    try init_io_uring_loop(&loop, &tracker, .{});
     tracker.loop = &loop;
     defer loop.deinit(gpa);
     var watchdog: support.Watchdog = .{};
@@ -452,7 +452,7 @@ fn ioUringCloseDrain() !void {
     try std.testing.expect(probe.canceled or probe.progress_amount > 0);
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), probe.request_phase);
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.release_phase);
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.close_phase);
@@ -464,11 +464,11 @@ fn ioUringCloseDrain() !void {
     try std.testing.expect(!loop.alive());
 }
 
-fn ioUringEndToEndTick() !void {
+fn io_uring_end_to_end_tick() !void {
     var tracker: PhaseTracker = .{};
     tracker.stop_after_updates = 1024;
     var loop: LinuxLoop = undefined;
-    try initIoUringLoop(&loop, &tracker, .{});
+    try init_io_uring_loop(&loop, &tracker, .{});
     tracker.loop = &loop;
     defer loop.deinit(gpa);
     var watchdog: support.Watchdog = .{};
@@ -533,7 +533,7 @@ fn ioUringEndToEndTick() !void {
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
     try std.testing.expect(probe.close_error == null);
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expect(probe.fd_open_at_release and probe.fd_closed_after_release);
     try std.testing.expect(probe.fd_closed_at_close);
     try std.testing.expect(probe.active_zero_at_release);
@@ -547,20 +547,20 @@ fn ioUringEndToEndTick() !void {
 }
 
 test "Live epoll: close drain cancels watcher and frees caller memory" {
-    if (comptime platform.is_linux) try epollCloseDrain();
+    if (comptime platform.is_linux) try epoll_close_drain();
 }
 
 test "Live epoll: timer, wake, readiness tick and wake unblocks null poll" {
     if (comptime platform.is_linux) {
-        try epollEndToEndTick();
-        try epollWakeUnblocksNullPoll();
+        try epoll_end_to_end_tick();
+        try epoll_wake_unblocks_null_poll();
     }
 }
 
 test "Live io_uring: in-flight read close drain cancels and unpins" {
-    if (comptime platform.is_linux) try ioUringCloseDrain();
+    if (comptime platform.is_linux) try io_uring_close_drain();
 }
 
 test "Live io_uring: timer, wake, and read completion tick" {
-    if (comptime platform.is_linux) try ioUringEndToEndTick();
+    if (comptime platform.is_linux) try io_uring_end_to_end_tick();
 }

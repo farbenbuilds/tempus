@@ -36,8 +36,8 @@ test "IO uring state: provided buffer ownership is keyed by group and buffer id"
     var ring = try new_ring(.{});
     defer ring.deinit(gpa);
 
-    try ring.provided_buffers.reserveGroup(0, 4);
-    defer ring.provided_buffers.releaseGroup(0);
+    try ring.provided_buffers.reserve_group(0, 4);
+    defer ring.provided_buffers.release_group(0);
     try std.testing.expectEqual(state.ProvidedBufferOwner.free, ring.provided_buffers.owner(0, 0).?);
     try std.testing.expect(ring.provided_buffers.owner(0, 100) == null);
     try std.testing.expectError(error.InvalidArgument, ring.provided_buffers.provide(0, 100));
@@ -73,7 +73,7 @@ test "IO uring state: provided buffer ownership is keyed by group and buffer id"
     try std.testing.expectEqual(state.ProvidedBufferOwner.consumer, ring.provided_buffers.owner(0, 1).?);
     try ring.provided_buffers.reprovide(0, 1);
     try std.testing.expectEqual(state.ProvidedBufferOwner.kernel, ring.provided_buffers.owner(0, 1).?);
-    ring.provided_buffers.rollbackReprovide(0, 1);
+    ring.provided_buffers.rollback_reprovide(0, 1);
     try std.testing.expectEqual(state.ProvidedBufferOwner.consumer, ring.provided_buffers.owner(0, 1).?);
     try ring.provided_buffers.release(0, 1);
     try std.testing.expectEqual(state.ProvidedBufferOwner.free, ring.provided_buffers.owner(0, 1).?);
@@ -94,11 +94,11 @@ test "IO uring state: distinct buffer groups do not collide on buffer id zero" {
     var ring = try new_ring(.{ .max_provided_buffers = 8 });
     defer ring.deinit(gpa);
 
-    try ring.provided_buffers.reserveGroup(0, 4);
-    defer ring.provided_buffers.releaseGroup(0);
-    try ring.provided_buffers.reserveGroup(1, 4);
-    defer ring.provided_buffers.releaseGroup(1);
-    try std.testing.expectError(error.Busy, ring.provided_buffers.reserveGroup(0, 1));
+    try ring.provided_buffers.reserve_group(0, 4);
+    defer ring.provided_buffers.release_group(0);
+    try ring.provided_buffers.reserve_group(1, 4);
+    defer ring.provided_buffers.release_group(1);
+    try std.testing.expectError(error.Busy, ring.provided_buffers.reserve_group(0, 1));
     try ring.provided_buffers.provide(0, 0);
     try ring.provided_buffers.provide(1, 0);
     try std.testing.expectEqual(state.ProvidedBufferOwner.kernel, ring.provided_buffers.owner(0, 0).?);

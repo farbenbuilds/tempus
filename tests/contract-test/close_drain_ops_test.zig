@@ -129,7 +129,7 @@ const FakeOpsBackend = struct {
 const OpsLoop = tempus.LoopType(FakeOpsBackend, *support.Clock);
 const PlainLoop = tempus.LoopType(support.FakeBackend, *support.Clock);
 
-fn initOpsLoop(loop: *OpsLoop, clock: *support.Clock) !void {
+fn init_ops_loop(loop: *OpsLoop, clock: *support.Clock) !void {
     const backend = try FakeOpsBackend.init(gpa);
     try loop.init_in_place_with_backend(gpa, clock, backend, .{});
 }
@@ -150,7 +150,7 @@ const ReleaseCounter = struct {
         self.order_len += 1;
     }
 
-    fn orderSlice(self: *const ReleaseCounter) []const u8 {
+    fn order_slice(self: *const ReleaseCounter) []const u8 {
         return self.order[0..self.order_len];
     }
 
@@ -197,7 +197,7 @@ const ReentrantProbe = struct {
         self.order_len += 1;
     }
 
-    fn orderSlice(self: *const ReentrantProbe) []const u8 {
+    fn order_slice(self: *const ReentrantProbe) []const u8 {
         return self.order[0..self.order_len];
     }
 
@@ -227,7 +227,7 @@ const ReentrantProbe = struct {
 test "Close drain: op driver reserves, aborts, commits, and rejects duplicates and closing handles" {
     var clock: support.Clock = .{};
     var loop: OpsLoop = undefined;
-    try initOpsLoop(&loop, &clock);
+    try init_ops_loop(&loop, &clock);
     defer loop.deinit(gpa);
 
     var probe: ReleaseCounter = .{};
@@ -261,14 +261,14 @@ test "Close drain: op driver reserves, aborts, commits, and rejects duplicates a
     try std.testing.expect(probe.canceled);
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expect(!loop.alive());
 }
 
 test "Close drain: pending cancel retry forces zero poll timeout" {
     var clock: support.Clock = .{};
     var loop: OpsLoop = undefined;
-    try initOpsLoop(&loop, &clock);
+    try init_ops_loop(&loop, &clock);
     defer loop.deinit(gpa);
 
     var probe: ReleaseCounter = .{};
@@ -297,14 +297,14 @@ test "Close drain: pending cancel retry forces zero poll timeout" {
     try std.testing.expect(probe.canceled);
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expect(!loop.alive());
 }
 
 test "Close drain: pending backend cancels defer phase-eight release" {
     var clock: support.Clock = .{};
     var loop: OpsLoop = undefined;
-    try initOpsLoop(&loop, &clock);
+    try init_ops_loop(&loop, &clock);
     defer loop.deinit(gpa);
 
     var probe: ReleaseCounter = .{ .backend = &loop.backend };
@@ -339,7 +339,7 @@ test "Close drain: pending backend cancels defer phase-eight release" {
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
     try std.testing.expectEqual(@as(u32, 0), probe.release_pending_cancels);
     try std.testing.expectEqual(@as(u32, 0), loop.backend.pending_cancel_count());
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expect(!loop.alive());
 }
 
@@ -396,7 +396,7 @@ test "Close drain: process_ready preserves op slot when completion queue is full
 test "Close drain: process_ready preserves op slot on invalid request state" {
     var clock: support.Clock = .{};
     var loop: OpsLoop = undefined;
-    try initOpsLoop(&loop, &clock);
+    try init_ops_loop(&loop, &clock);
     defer loop.deinit(gpa);
 
     var probe: ReleaseCounter = .{};
@@ -474,7 +474,7 @@ test "Close drain: release callback required for adoption and immutable once reg
 test "Close drain: closed handle loop entry points return InvalidArgument" {
     var clock: support.Clock = .{};
     var loop: OpsLoop = undefined;
-    try initOpsLoop(&loop, &clock);
+    try init_ops_loop(&loop, &clock);
     defer loop.deinit(gpa);
 
     var probe: ReleaseCounter = .{};
@@ -524,7 +524,7 @@ test "Close drain: callback reentrancy defers bound close and rejects resubmissi
     try std.testing.expectEqual(@as(usize, 0), probe.close_at_callback);
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expectEqual(tempus.RequestState.idle, req.load_control_atomic().state);
     try std.testing.expect(!loop.alive());
 }

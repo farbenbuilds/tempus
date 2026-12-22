@@ -41,7 +41,7 @@ const Probe = struct {
         self.order_len += 1;
     }
 
-    fn orderSlice(self: *const Probe) []const u8 {
+    fn order_slice(self: *const Probe) []const u8 {
         return self.order[0..self.order_len];
     }
 
@@ -137,7 +137,7 @@ test "Close drain: zero-pending adopted close defers release and close to phase 
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.release_phase);
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.close_phase);
-    try std.testing.expectEqualStrings("RC", probe.orderSlice());
+    try std.testing.expectEqualStrings("RC", probe.order_slice());
     try std.testing.expect(!h.slot.is_valid());
     try std.testing.expect(!loop.alive());
 }
@@ -200,7 +200,7 @@ test "Close drain: pending bound request drains before descriptor release" {
     try std.testing.expectEqual(@as(usize, 1), probe.request_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), probe.request_phase);
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.release_phase);
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.close_phase);
@@ -245,7 +245,7 @@ test "Close drain: multiple bound requests drain and repeated close is rejected"
     try std.testing.expectEqual(@as(usize, 2), probe.request_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expectEqualStrings("QQRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QQRC", probe.order_slice());
     try std.testing.expect(!h.slot.is_valid());
     try std.testing.expect(!loop.alive());
 }
@@ -279,7 +279,7 @@ test "Close drain: cancel request on closing handle delivers Canceled then drain
     try std.testing.expect(probe.saw_canceled);
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expectEqualStrings("QRC", probe.orderSlice());
+    try std.testing.expectEqualStrings("QRC", probe.order_slice());
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.release_phase);
     try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), probe.close_phase);
     try std.testing.expect(!h.slot.is_valid());

@@ -7,10 +7,10 @@ const handle = @import("handle.zig");
 const request = @import("request.zig");
 const completion = @import("completion.zig");
 const timer = @import("timer.zig");
-const loop_config = @import("loop_config.zig");
-const loop_handles = @import("loop_handles.zig");
-const loop_close = @import("loop_close.zig");
-const loop_ops = @import("loop_ops.zig");
+const loop_config = @import("loop/config.zig");
+const loop_handles = @import("loop/handles.zig");
+const loop_close = @import("loop/close.zig");
+const loop_ops = @import("loop/ops.zig");
 
 pub const Phase = loop_config.Phase;
 pub const PhaseHook = loop_config.PhaseHook;

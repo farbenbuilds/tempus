@@ -69,8 +69,8 @@ https://lalinsky.github.io/zio/.
 Each entry names the matching upstream files for a path in
 [CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
 position. M0, M1, and M2 paths exist: the build graph and error surface, loop
-helpers (`src/loop.zig`, `src/loop_config.zig`, `src/loop_handles.zig`,
-`src/loop_close.zig`, `src/loop_ops.zig`), core lifecycle modules, and the
+helpers (`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
+`src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, and the
 platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring_sys.zig`, `src/platform/io_uring_state.zig`,

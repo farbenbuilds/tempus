@@ -117,7 +117,7 @@ pub const ProvidedBufferSlot = extern struct {
 /// Bounded per-group provided-buffer ownership table.
 pub const ProvidedBuffers = struct {
     slots: []ProvidedBufferSlot,
-    pub fn initInPlace(self: *ProvidedBuffers, gpa: std.mem.Allocator, capacity: u32) Err!void {
+    pub fn init_in_place(self: *ProvidedBuffers, gpa: std.mem.Allocator, capacity: u32) Err!void {
         const slots = try gpa.alloc(ProvidedBufferSlot, @intCast(capacity));
         errdefer gpa.free(slots);
         for (slots) |*slot| slot.* = .{};
@@ -132,13 +132,13 @@ pub const ProvidedBuffers = struct {
         }
         return null;
     }
-    fn findConst(self: *const ProvidedBuffers, group_id: u16, buffer_id: u16) ?ProvidedBufferSlot {
+    fn find_const(self: *const ProvidedBuffers, group_id: u16, buffer_id: u16) ?ProvidedBufferSlot {
         for (self.slots) |slot| {
             if (slot.active != 0 and slot.group_id == group_id and slot.buffer_id == buffer_id) return slot;
         }
         return null;
     }
-    pub fn reserveGroup(self: *ProvidedBuffers, group_id: u16, count: u16) Err!void {
+    pub fn reserve_group(self: *ProvidedBuffers, group_id: u16, count: u16) Err!void {
         var available: u16 = 0;
         for (self.slots) |slot| {
             if (slot.active != 0 and slot.group_id == group_id) return error.Busy;
@@ -153,12 +153,12 @@ pub const ProvidedBuffers = struct {
             if (assigned == count) return;
         }
     }
-    pub fn releaseGroup(self: *ProvidedBuffers, group_id: u16) void {
+    pub fn release_group(self: *ProvidedBuffers, group_id: u16) void {
         for (self.slots) |*slot| {
             if (slot.active != 0 and slot.group_id == group_id) slot.* = .{};
         }
     }
-    pub fn assertNoActiveGroups(self: *const ProvidedBuffers) void {
+    pub fn assert_no_active_groups(self: *const ProvidedBuffers) void {
         for (self.slots) |slot| std.debug.assert(slot.active == 0);
     }
     pub fn provide(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) Err!void {
@@ -187,7 +187,7 @@ pub const ProvidedBuffers = struct {
             .free => return error.InvalidArgument,
         }
     }
-    pub fn rollbackReprovide(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) void {
+    pub fn rollback_reprovide(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) void {
         const slot = self.find(group_id, buffer_id) orelse {
             std.debug.assert(false);
             return;
@@ -196,7 +196,7 @@ pub const ProvidedBuffers = struct {
         slot.set_owner(.consumer);
     }
     pub fn owner(self: *const ProvidedBuffers, group_id: u16, buffer_id: u16) ?ProvidedBufferOwner {
-        const slot = self.findConst(group_id, buffer_id) orelse return null;
+        const slot = self.find_const(group_id, buffer_id) orelse return null;
         return slot.get_owner();
     }
 };
@@ -257,7 +257,7 @@ comptime {
     std.debug.assert(@offsetOf(MultishotSlot, "deliveries") == 20);
 }
 
-pub fn clearSlot(slot: anytype) void {
+pub fn clear_slot(slot: anytype) void {
     const Slot = @TypeOf(slot.*);
     const State = if (Slot == OneshotSlot) OneshotState else MultishotState;
     std.debug.assert(slot.state != @backingInt(State.unused));

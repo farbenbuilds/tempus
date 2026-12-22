@@ -6,8 +6,8 @@ tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 0.17.1. M0, M1, and M2 are implemented: `build.zig`, `build.zig.zon`, the `tempus`
 module and static library, the public error surface in `src/root.zig` and
 `src/error.zig`, the M1 loop and lifecycle modules in `src/loop.zig`,
-`src/loop_config.zig`, `src/loop_handles.zig`, `src/loop_close.zig`,
-`src/loop_ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
+`src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
+`src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
 `src/timer.zig`, the M2 platform layer in `src/platform.zig`,
 `src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,

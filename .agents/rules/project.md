@@ -12,7 +12,7 @@ description: Follow tempus repository guidance in AGENTS.md.
   M0, M1, and M2 are implemented (build graph, error surface, loop core, and Linux
   platform layer): `src/platform.zig`,
   `src/platform/{contract,posix,epoll,io_uring,io_uring_sys,io_uring_state,io_uring_types,io_uring_optional,linux}.zig`,
-  `src/loop_{config,handles,close,ops}.zig`, and `tests/platform-test/` plus
+  `src/loop/{config,handles,close,ops}.zig`, and `tests/platform-test/` plus
   `tests/contract-test/`; M3+ backends and runtime layers remain planned.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;
   functional core; measured SIMD with scalar fallback; libuv, libxev, zio, and
