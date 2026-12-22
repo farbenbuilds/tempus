@@ -11,17 +11,17 @@ skills:
 
 Own the platform backend layer behind the shared compile-time contract. M2 modules exist:
 `src/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
-`src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
-`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
-`src/platform/io_uring_optional.zig`, and `src/platform/linux.zig`; kqueue and Windows IOCP
+`src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
+`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
+`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`; kqueue and Windows IOCP
 remain planned.
 
 ## Scope
 
 `src/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
-`src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
-`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
-`src/platform/io_uring_optional.zig`, `src/platform/linux.zig`, `src/platform/kqueue.zig`, and
+`src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
+`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
+`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`, `src/platform/kqueue.zig`, and
 `src/platform/windows.zig`. Tests belong to the `testing` agent;
 hand test changes there instead of editing `tests/`. Never edit loop core, streams, filesystem,
 executor, process/signal, build, or CI files.

@@ -9,7 +9,7 @@ const errors = @import("../error.zig");
 const contract = @import("contract.zig");
 const epoll = @import("epoll.zig");
 const io_uring = @import("io_uring.zig");
-const io_uring_state = @import("io_uring_state.zig");
+const io_uring_state = @import("io_uring/state.zig");
 const posix = @import("posix.zig");
 
 pub const RegistrationId = epoll.RegistrationId;

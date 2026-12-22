@@ -73,8 +73,8 @@ helpers (`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, and the
 platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
-`src/platform/io_uring_sys.zig`, `src/platform/io_uring_state.zig`,
-`src/platform/io_uring_types.zig`, `src/platform/io_uring_optional.zig`, and
+`src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
+`src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`, and
 `src/platform/linux.zig`); M3+ paths remain planned.
 
 ### Build, public surface, and errors

@@ -2,9 +2,9 @@
 //! kernel ABI helpers. All kernel support checks are feature probes, never version checks.
 
 const std = @import("std");
-const errors = @import("../error.zig");
-const io_uring_state = @import("io_uring_state.zig");
-const contract = @import("contract.zig");
+const errors = @import("../../error.zig");
+const io_uring_state = @import("state.zig");
+const contract = @import("../contract.zig");
 
 const linux = std.os.linux;
 

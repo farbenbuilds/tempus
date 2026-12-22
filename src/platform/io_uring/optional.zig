@@ -3,11 +3,11 @@
 //! Every entry point is opt-in and also checks the probed ring capabilities.
 
 const std = @import("std");
-const errors = @import("../error.zig");
-const posix = @import("posix.zig");
-const io_uring = @import("io_uring.zig");
-const io_uring_state = @import("io_uring_state.zig");
-const sys = @import("io_uring_sys.zig");
+const errors = @import("../../error.zig");
+const posix = @import("../posix.zig");
+const io_uring = @import("../io_uring.zig");
+const io_uring_state = @import("state.zig");
+const sys = @import("sys.zig");
 
 const linux = std.os.linux;
 

@@ -6,8 +6,8 @@ const std = @import("std");
 const errors = @import("../error.zig");
 const contract = @import("contract.zig");
 const posix = @import("posix.zig");
-const io_uring_state = @import("io_uring_state.zig");
-const sys = @import("io_uring_sys.zig");
+const io_uring_state = @import("io_uring/state.zig");
+const sys = @import("io_uring/sys.zig");
 
 const linux = std.os.linux;
 
