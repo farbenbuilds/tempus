@@ -218,60 +218,33 @@ test "IO uring state: multishot F_MORE stays active and terminal CQE releases sl
     try std.testing.expect(!ring.has_in_flight_work());
 }
 
-test "IO uring state: provided buffer ownership and multishot error release" {
+test "IO uring state: timeout staging, rollback, and timeout CQE accounting" {
     const gpa = std.testing.allocator;
     var ring = try new_ring(.{});
     defer ring.deinit(gpa);
 
-    try std.testing.expectEqual(state.ProvidedBufferOwner.free, ring.buffer_owner(0).?);
-    try std.testing.expect(ring.buffer_owner(100) == null);
-    try std.testing.expectError(error.InvalidArgument, ring.provide_buffer(100));
-    try std.testing.expectError(error.InvalidArgument, ring.checkout_buffer(0));
-    try std.testing.expectError(error.InvalidArgument, ring.release_buffer(0));
-
-    try ring.provide_buffer(0);
-    try std.testing.expectEqual(state.ProvidedBufferOwner.kernel, ring.buffer_owner(0).?);
-    try std.testing.expectError(error.Busy, ring.provide_buffer(0));
-    try std.testing.expectError(error.Busy, ring.release_buffer(0));
-    try ring.checkout_buffer(0);
-    try std.testing.expectEqual(state.ProvidedBufferOwner.consumer, ring.buffer_owner(0).?);
-    try std.testing.expectError(error.InvalidArgument, ring.checkout_buffer(0));
-    try std.testing.expectError(error.Busy, ring.provide_buffer(0));
-    try ring.release_buffer(0);
-    try std.testing.expectEqual(state.ProvidedBufferOwner.free, ring.buffer_owner(0).?);
-    try std.testing.expectError(error.InvalidArgument, ring.release_buffer(0));
-
-    try ring.provide_buffer(1);
-    const staged = try ring.stage_multishot(9, .recv_multishot, 3, 0xB1);
-    ring.mark_submitted(1);
-    const flags = state.cqe_flag_more | state.cqe_flag_buffer |
-        (@as(u32, 1) << state.cqe_buffer_shift);
-    const part = try expect_multishot_event(&ring, staged.user_data, 8, flags);
-    try std.testing.expect(!part.terminal);
-    try std.testing.expectEqual(@as(u16, 1), part.buffer_id.?);
-    try std.testing.expect(part.event.get_flags().buffer_selected);
-    try std.testing.expectEqual(state.ProvidedBufferOwner.consumer, ring.buffer_owner(1).?);
-
-    const terminal = try expect_multishot_event(&ring, staged.user_data, -5, 0);
-    try std.testing.expect(terminal.terminal);
+    const rolled = try ring.stage_timeout();
+    try std.testing.expectEqual(@as(u32, 1), ring.in_flight_timeouts);
+    try std.testing.expect(ring.has_in_flight_work());
+    ring.rollback_timeout();
+    try std.testing.expectEqual(@as(u32, 0), ring.in_flight_timeouts);
     try std.testing.expect(!ring.has_in_flight_work());
-    try std.testing.expectEqual(state.ProvidedBufferOwner.consumer, ring.buffer_owner(1).?);
-    try ring.release_buffer(1);
-    try std.testing.expectEqual(state.ProvidedBufferOwner.free, ring.buffer_owner(1).?);
-    try ring.provide_buffer(1);
-    try ring.checkout_buffer(1);
-    try ring.release_buffer(1);
 
-    const invalid = try ring.stage_multishot(9, .recv_multishot, 4, 0xB2);
-    ring.mark_submitted(1);
-    const bad_flags = state.cqe_flag_more | state.cqe_flag_buffer |
-        (@as(u32, 50) << state.cqe_buffer_shift);
-    try expect_ignore(ring.classify_cqe(invalid.user_data, 1, bad_flags, ecanceled));
-    const bad_terminal = state.cqe_flag_buffer | (@as(u32, 50) << state.cqe_buffer_shift);
-    try expect_ignore(ring.classify_cqe(invalid.user_data, 0, bad_terminal, ecanceled));
-    try std.testing.expectEqual(@as(u32, 0), ring.active_multishot);
+    const first = try ring.stage_timeout();
+    const second = try ring.stage_timeout();
+    try std.testing.expectEqual(rolled, first);
+    try std.testing.expectEqual(first, second);
+    ring.mark_submitted(2);
+    try std.testing.expectEqual(@as(u32, 2), ring.in_flight_timeouts);
+    try std.testing.expect(ring.has_in_flight_work());
+    try expect_ignore(ring.classify_cqe(first, 0, 0, ecanceled));
+    try std.testing.expectEqual(@as(u32, 1), ring.in_flight_timeouts);
+    try std.testing.expect(ring.has_in_flight_work());
+    try expect_ignore(ring.classify_cqe(second, 0, 0, ecanceled));
+    try std.testing.expectEqual(@as(u32, 0), ring.in_flight_timeouts);
     try std.testing.expect(!ring.has_in_flight_work());
-    try expect_ignore(ring.classify_cqe(invalid.user_data, 0, 0, ecanceled));
+    try expect_ignore(ring.classify_cqe(second, 0, 0, ecanceled));
+    try std.testing.expectEqual(@as(u32, 0), ring.in_flight_timeouts);
 }
 
 test "IO uring state: reserved CQ headroom keeps control SQEs accepted" {

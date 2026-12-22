@@ -13,6 +13,12 @@ pub const cqe_flag_more: u32 = 1 << 1;
 pub const cqe_buffer_shift: u5 = 16;
 
 pub const cancel_namespace_limit: u32 = 1 << 24;
+pub const first_generation: u32 = 1;
+/// Sentinel staged-order entry for SQEs that are not oneshot operations.
+pub const no_oneshot_slot: u32 = std.math.maxInt(u32);
+/// Shared user-data tags for kernel-owned timeout and control-cancel SQEs.
+pub const timeout_user_data: u64 = contract.UserData.encode(0, 1, .timeout);
+pub const control_cancel_user_data: u64 = contract.UserData.encode(0, 0, .cancel);
 
 pub const OpKind = enum(u8) {
     nop = 0,
@@ -94,6 +100,107 @@ pub const MultishotSlot = extern struct {
 
 pub const ProvidedBufferOwner = enum(u8) { free = 0, kernel = 1, consumer = 2 };
 
+/// Per-buffer ownership entry keyed by (group_id, buffer_id).
+pub const ProvidedBufferSlot = extern struct {
+    group_id: u16 = 0,
+    buffer_id: u16 = 0,
+    owner: u8 = @backingInt(ProvidedBufferOwner.free),
+    active: u8 = 0,
+    pub fn get_owner(self: ProvidedBufferSlot) ProvidedBufferOwner {
+        return @fromBackingInt(self.owner);
+    }
+    pub fn set_owner(self: *ProvidedBufferSlot, value: ProvidedBufferOwner) void {
+        self.owner = @backingInt(value);
+    }
+};
+
+/// Bounded per-group provided-buffer ownership table.
+pub const ProvidedBuffers = struct {
+    slots: []ProvidedBufferSlot,
+    pub fn initInPlace(self: *ProvidedBuffers, gpa: std.mem.Allocator, capacity: u32) Err!void {
+        const slots = try gpa.alloc(ProvidedBufferSlot, @intCast(capacity));
+        errdefer gpa.free(slots);
+        for (slots) |*slot| slot.* = .{};
+        self.* = .{ .slots = slots };
+    }
+    pub fn deinit(self: *ProvidedBuffers, gpa: std.mem.Allocator) void {
+        gpa.free(self.slots);
+    }
+    fn find(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) ?*ProvidedBufferSlot {
+        for (self.slots) |*slot| {
+            if (slot.active != 0 and slot.group_id == group_id and slot.buffer_id == buffer_id) return slot;
+        }
+        return null;
+    }
+    fn findConst(self: *const ProvidedBuffers, group_id: u16, buffer_id: u16) ?ProvidedBufferSlot {
+        for (self.slots) |slot| {
+            if (slot.active != 0 and slot.group_id == group_id and slot.buffer_id == buffer_id) return slot;
+        }
+        return null;
+    }
+    pub fn reserveGroup(self: *ProvidedBuffers, group_id: u16, count: u16) Err!void {
+        var available: u16 = 0;
+        for (self.slots) |slot| {
+            if (slot.active != 0 and slot.group_id == group_id) return error.Busy;
+            if (slot.active == 0) available += 1;
+        }
+        if (available < count) return error.QueueFull;
+        var assigned: u16 = 0;
+        for (self.slots) |*slot| {
+            if (slot.active != 0) continue;
+            slot.* = .{ .group_id = group_id, .buffer_id = assigned, .active = 1 };
+            assigned += 1;
+            if (assigned == count) return;
+        }
+    }
+    pub fn releaseGroup(self: *ProvidedBuffers, group_id: u16) void {
+        for (self.slots) |*slot| {
+            if (slot.active != 0 and slot.group_id == group_id) slot.* = .{};
+        }
+    }
+    pub fn assertNoActiveGroups(self: *const ProvidedBuffers) void {
+        for (self.slots) |slot| std.debug.assert(slot.active == 0);
+    }
+    pub fn provide(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) Err!void {
+        const slot = self.find(group_id, buffer_id) orelse return error.InvalidArgument;
+        if (slot.get_owner() != .free) return error.Busy;
+        slot.set_owner(.kernel);
+    }
+    pub fn checkout(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) Err!void {
+        const slot = self.find(group_id, buffer_id) orelse return error.InvalidArgument;
+        if (slot.get_owner() != .kernel) return error.InvalidArgument;
+        slot.set_owner(.consumer);
+    }
+    pub fn release(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) Err!void {
+        const slot = self.find(group_id, buffer_id) orelse return error.InvalidArgument;
+        switch (slot.get_owner()) {
+            .consumer => slot.set_owner(.free),
+            .kernel => return error.Busy,
+            .free => return error.InvalidArgument,
+        }
+    }
+    pub fn reprovide(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) Err!void {
+        const slot = self.find(group_id, buffer_id) orelse return error.InvalidArgument;
+        switch (slot.get_owner()) {
+            .consumer => slot.set_owner(.kernel),
+            .kernel => return error.Busy,
+            .free => return error.InvalidArgument,
+        }
+    }
+    pub fn rollbackReprovide(self: *ProvidedBuffers, group_id: u16, buffer_id: u16) void {
+        const slot = self.find(group_id, buffer_id) orelse {
+            std.debug.assert(false);
+            return;
+        };
+        std.debug.assert(slot.get_owner() == .kernel);
+        slot.set_owner(.consumer);
+    }
+    pub fn owner(self: *const ProvidedBuffers, group_id: u16, buffer_id: u16) ?ProvidedBufferOwner {
+        const slot = self.findConst(group_id, buffer_id) orelse return null;
+        return slot.get_owner();
+    }
+};
+
 pub const BudgetConfig = struct {
     sq_entries: u32 = 64,
     cq_entries: u32 = 128,
@@ -148,4 +255,13 @@ comptime {
     std.debug.assert(@offsetOf(MultishotSlot, "state") == 18);
     std.debug.assert(@offsetOf(MultishotSlot, "op_kind") == 19);
     std.debug.assert(@offsetOf(MultishotSlot, "deliveries") == 20);
+}
+
+pub fn clearSlot(slot: anytype) void {
+    const Slot = @TypeOf(slot.*);
+    const State = if (Slot == OneshotSlot) OneshotState else MultishotState;
+    std.debug.assert(slot.state != @backingInt(State.unused));
+    const generation = OpId.next_generation(slot.generation);
+    slot.* = .{ .generation = generation };
+    std.debug.assert(slot.state == @backingInt(State.unused));
 }
