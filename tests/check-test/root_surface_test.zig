@@ -209,6 +209,7 @@ test "Root surface: re-exports platform contract with explicit aliases" {
     try std.testing.expect(@hasDecl(tempus, "platform"));
     try std.testing.expect(@hasDecl(tempus, "Interest"));
     try std.testing.expect(@hasDecl(tempus, "ReadyEvent"));
+    try std.testing.expect(@hasDecl(tempus, "ReadyFlags"));
     try std.testing.expect(@hasDecl(tempus, "BackendKind"));
     try std.testing.expect(@hasDecl(tempus, "LinuxBackendPreference"));
     try std.testing.expect(@hasDecl(tempus, "RingCapabilities"));
@@ -220,6 +221,7 @@ test "Root surface: re-exports platform contract with explicit aliases" {
 
     try std.testing.expect(tempus.Interest == tempus.platform.contract.Interest);
     try std.testing.expect(tempus.ReadyEvent == tempus.platform.contract.ReadyEvent);
+    try std.testing.expect(tempus.ReadyFlags == tempus.platform.contract.ReadyFlags);
     try std.testing.expect(tempus.BackendKind == tempus.platform.contract.BackendKind);
     try std.testing.expect(tempus.LinuxBackendPreference == tempus.platform.contract.LinuxBackendPreference);
     try std.testing.expect(tempus.RingCapabilities == tempus.platform.contract.RingCapabilities);
@@ -237,6 +239,31 @@ test "Root surface: re-exports platform contract with explicit aliases" {
     try std.testing.expectEqual(builtin.target.os.tag == .macos, tempus.platform.is_macos);
     try std.testing.expectEqual(builtin.target.os.tag == .windows, tempus.platform.is_windows);
     try std.testing.expectEqual(tempus.platform.posix.is_posix, tempus.platform.is_posix);
+    if (builtin.target.os.tag == .linux) {
+        try std.testing.expect(tempus.platform.epoll != void);
+        try std.testing.expect(tempus.platform.linux != void);
+    } else {
+        try std.testing.expect(tempus.platform.epoll == void);
+        try std.testing.expect(tempus.platform.linux == void);
+    }
+}
+
+test "Root surface: ReadyFlags layout and ReadyEvent flag helpers round-trip" {
+    try std.testing.expectEqual(@as(usize, 1), @sizeOf(tempus.ReadyFlags));
+    try std.testing.expectEqual(@as(u8, 0), @backingInt(tempus.ReadyFlags{}));
+    const flags: tempus.ReadyFlags = .{ .canceled = true, .more = true, .buffer_selected = true };
+    try std.testing.expectEqual(@as(u8, 0b0000_0111), @backingInt(flags));
+    var event: tempus.ReadyEvent = .{ .token = 0x1122_3344_5566_7788 };
+    try std.testing.expectEqual(@as(u8, 0), @backingInt(event.get_flags()));
+    event.set_flags(flags);
+    try std.testing.expectEqual(@as(u8, 0b0000_0111), event.flags);
+    const restored = event.get_flags();
+    try std.testing.expect(restored.canceled);
+    try std.testing.expect(restored.more);
+    try std.testing.expect(restored.buffer_selected);
+    try std.testing.expectEqual(@as(usize, 16), @sizeOf(tempus.ReadyEvent));
+    try std.testing.expectEqual(@as(usize, 8), @alignOf(tempus.ReadyEvent));
+    try std.testing.expectEqual(@as(usize, 9), @offsetOf(tempus.ReadyEvent, "flags"));
 }
 
 test "Root surface: error taxonomy includes distinct planned outcomes" {
