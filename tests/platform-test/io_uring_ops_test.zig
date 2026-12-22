@@ -113,8 +113,8 @@ fn poll_add_and_pipe_ops() !void {
     const pair = try posix.Runtime.pipe_nonblocking();
     defer close_quiet(pair[0]);
     defer close_quiet(pair[1]);
-    var empty: [8]u8 = @splat(0);
-    try std.testing.expectError(error.InvalidArgument, backend.submit_read(pair[0], &empty, 0, 2));
+    const empty: [8]u8 = @splat(0);
+    try std.testing.expectError(error.InvalidArgument, backend.submit_read(pair[0], empty[0..0], 0, 2));
     try std.testing.expectError(error.InvalidArgument, backend.submit_write(pair[1], &.{}, 0, 2));
     const write_id = try backend.submit_write(pair[1], "hello", 0, 0x102);
     try std.testing.expect(backend.is_buffer_pinned(write_id));

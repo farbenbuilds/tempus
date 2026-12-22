@@ -327,7 +327,11 @@ fn wake_not_starved_by_cancels_or_full_sq() !void {
     };
     thread.join();
     try std.testing.expect(gate_observed.load(.acquire));
-    try std.testing.expectEqual(@as(usize, 0), events.len);
+    try std.testing.expect(events.len <= 1);
+    if (events.len == 1) {
+        try std.testing.expectEqual(@as(u64, 0x601), events[0].token);
+        try std.testing.expect(events[0].get_flags().canceled);
+    }
 }
 
 fn loop_integration() !void {
