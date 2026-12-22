@@ -11,7 +11,8 @@ description: Follow tempus repository guidance in AGENTS.md.
 - Use only Zig 0.17.1 std and native OS interfaces; no third-party libraries.
   M0, M1, and M2 are implemented (build graph, error surface, loop core, and Linux
   platform layer): `src/platform.zig`,
-  `src/platform/{contract,posix,epoll,io_uring,io_uring_sys,io_uring_state,io_uring_types,io_uring_optional,linux}.zig`,
+  `src/platform/{contract,posix,epoll,io_uring,linux}.zig`,
+  `src/platform/io_uring/{sys,state,types,optional}.zig`,
   `src/loop/{config,handles,close,ops}.zig`, and `tests/platform-test/` plus
   `tests/contract-test/`; M3+ backends and runtime layers remain planned.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;

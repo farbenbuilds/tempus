@@ -14,9 +14,9 @@ dependencies, the `tempus` module and static library, `src/root.zig`,
 `src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
 `src/timer.zig`, and the M2 platform layer in `src/platform.zig`,
 `src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
-`src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
-`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
-`src/platform/io_uring_optional.zig`, and `src/platform/linux.zig`. Deterministic
+`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
+`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
+`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`. Deterministic
 and live Linux tests live under `tests/check-test/`, `tests/error-test/`,
 `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
 `tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and
@@ -274,9 +274,9 @@ helpers (`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`), `src/handle.zig`, `src/request.zig`,
 `src/completion.zig`, `src/timer.zig`, the M2 platform layer (`src/platform.zig`,
 `src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
-`src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
-`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
-`src/platform/io_uring_optional.zig`, `src/platform/linux.zig`), `tests/main.zig`,
+`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
+`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
+`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`), `tests/main.zig`,
 and `tests/support.zig` exist from M0, M1, and M2. Implemented test categories
 are `tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
@@ -308,10 +308,10 @@ behavioral contrasts, and deliberate differences for every row. Short aliases:
 | `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
 | `src/platform/epoll.zig` | Epoll and eventfd fallback | uv unix/linux.c; xev epoll.zig; zio linux/epoll.zig |
 | `src/platform/io_uring.zig` | Ring SQ/CQ, cancel | uv unix/linux.c; xev io_uring.zig; zio linux/io_uring.zig |
-| `src/platform/io_uring_sys.zig` | Ring syscalls and probes | uv unix/linux.c; xev io_uring.zig; zio linux/ |
-| `src/platform/io_uring_state.zig` | Budget, IDs, CQE classifier | uv unix/linux.c; xev io_uring.zig |
-| `src/platform/io_uring_types.zig` | Shared ring types and layout | uv unix/linux.c; xev io_uring.zig |
-| `src/platform/io_uring_optional.zig` | Opt-in files, buffers, multishot | xev io_uring.zig; zio linux/ |
+| `src/platform/io_uring/sys.zig` | Ring syscalls and probes | uv unix/linux.c; xev io_uring.zig; zio linux/ |
+| `src/platform/io_uring/state.zig` | Budget, IDs, CQE classifier | uv unix/linux.c; xev io_uring.zig |
+| `src/platform/io_uring/types.zig` | Shared ring types and layout | uv unix/linux.c; xev io_uring.zig |
+| `src/platform/io_uring/optional.zig` | Opt-in files, buffers, multishot | xev io_uring.zig; zio linux/ |
 | `src/platform/linux.zig` | Probe and epoll fallback | uv unix/linux.c; xev epoll.zig; zio backends/linux.zig |
 | `tests/main.zig`, `tests/support.zig` | Test harness | uv test/run-tests.c; xev inline tests; zio ev/tests.zig |
 | `tests/<area>-test/` | Unit, contract, loopback tests | uv test/test-*.c; xev inline tests; zio ev/test/*.zig |
@@ -410,7 +410,7 @@ target, and the target completion still arrives and delivers the deferred user
 completion.
 
 Optional multishot accept/recv, registered files, and registered buffers are
-implemented in `src/platform/io_uring_optional.zig` as opt-in, capability-gated
+implemented in `src/platform/io_uring/optional.zig` as opt-in, capability-gated
 enhancements behind the same contract; they are disabled by default and
 benchmark measurements are deferred to M13. `IORING_CQE_F_MORE` means further
 completions may follow, not partial bytes. Multishot keeps an internal

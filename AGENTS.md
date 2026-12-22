@@ -10,9 +10,9 @@ module and static library, the public error surface in `src/root.zig` and
 `src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
 `src/timer.zig`, the M2 platform layer in `src/platform.zig`,
 `src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
-`src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
-`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
-`src/platform/io_uring_optional.zig`, and `src/platform/linux.zig`,
+`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
+`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
+`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`,
 deterministic and live Linux tests under `tests/` (`tests/platform-test/` and
 `tests/contract-test/` included), and lint and test workflows under
 `.github/workflows/`. M3+ backends (kqueue, IOCP), executor, observers, async,

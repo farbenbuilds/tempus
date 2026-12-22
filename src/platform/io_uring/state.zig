@@ -2,9 +2,9 @@
 //! All storage is allocated once at init and completion classification is pure.
 
 const std = @import("std");
-const errors = @import("../error.zig");
-const contract = @import("contract.zig");
-const types = @import("io_uring_types.zig");
+const errors = @import("../../error.zig");
+const contract = @import("../contract.zig");
+const types = @import("types.zig");
 
 const Err = errors.Error;
 

@@ -22,9 +22,9 @@ repository attributes and ignores, `.pre-commit-config.yaml`,
 `src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`), the
 M2 platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`,
-`src/platform/io_uring.zig`, `src/platform/io_uring_sys.zig`,
-`src/platform/io_uring_state.zig`, `src/platform/io_uring_types.zig`,
-`src/platform/io_uring_optional.zig`, `src/platform/linux.zig`), and tests under
+`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
+`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
+`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`), and tests under
 `tests/` (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
 `tests/loop-test/`, `tests/platform-test/`, `tests/contract-test/`) with

@@ -153,7 +153,7 @@ deferred to M15.
 - [x] src/platform/linux.zig - compile-time OS, per-loop init setup/opcode probes, forced override, fallback.
 - [x] src/platform/io_uring.zig - ring submit/poll, bounded SQ/CQ batching, fair drain, backpressure.
 - [x] src/platform/io_uring.zig - safe cancellation, terminal target CQE retention, error propagation.
-- [x] src/platform/io_uring_optional.zig - opt-in, capability-gated registered files/buffers and multishot accept/recv.
+- [x] src/platform/io_uring/optional.zig - opt-in, capability-gated registered files/buffers and multishot accept/recv.
 - [x] tests/platform-test/epoll_test.zig - prove readiness, wake, timeout, rearm, cancel, stale fd.
 - [x] tests/platform-test/io_uring_test.zig - prove denied/available selection, fallback, CQE races.
 - [x] tests/contract-test/close_drain_test.zig - prove close rejects, drains, callback once, no free.
