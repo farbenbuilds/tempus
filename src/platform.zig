@@ -3,6 +3,7 @@
 const builtin = @import("builtin");
 
 pub const contract = @import("platform/contract.zig");
+pub const io_uring_state = @import("platform/io_uring_state.zig");
 pub const posix = @import("platform/posix.zig");
 
 pub const is_posix = posix.is_posix;
