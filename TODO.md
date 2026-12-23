@@ -170,23 +170,39 @@ checks report missing backend symbols before implementation.
 **Acceptance:** compile-time dispatch only, no runtime vtables; BSD/macOS kqueue filters and
 EVFILT_USER wake; queued target submitted before cancellation so target and distinct caller-owned
 cancel callbacks deliver once in order before release and close; kqueue flushes ready targets before
-cancel, updates filters transactionally, and rejects duplicate tokens including pending cancels;
-Windows IOCP with PostQueuedCompletionStatus wake, CancelIoEx plus matching completion record,
-distinct HANDLE/SOCKET wrappers, idempotent overlapped binding safe across handle reuse, and buffers
-retained until the matching packet; ready-event batches retained on QueueFull before the next poll;
-unavailable features return NotSupported; raw OS codes preserved; runtime gates only where runners
-exist.
+cancel with full filter-bit merge across bounded batches, updates filters transactionally with
+rollback and generation advance on failed registration, and rejects duplicate tokens including pending
+cancels; Windows IOCP with PostQueuedCompletionStatus wake, CancelIoEx plus matching completion record,
+distinct HANDLE/SOCKET wrappers with caller-owned bound registrations, idempotent repeated bind on
+the same wrapper, reservation before bind so rejected submissions never associate a wrapper, foreign
+port/key rejection before acceptance, wrapper invalidation at close, and fresh bind on raw handle
+reuse, plus buffers retained until the matching packet; ready-event batches retained on QueueFull,
+drained after completions with atomic reservation of target/cancel capacity before destructive backend
+work, and retried without extra poll; epoll can cancel undelivered readiness while kqueue preserves an
+already ready target; unavailable features return NotSupported including 32-bit kqueue user-data
+generation truncation; raw OS codes preserved including 995, with WSAEINTR 10004 mapped in direct
+event_result; runtime gates only where runners exist.
 **Gate:** one poll per iteration, no busy wait, no leaked OS handle, callback-once invariants;
 cross-reference parity via M13.
 
 - [x] src/platform/kqueue.zig - readiness, EVFILT_USER wake, transactional filters, flush before
-  cancel, duplicate tokens, close.
-- [x] src/platform/windows.zig - IOCP overlapped core, idempotent bind, queue wake, CancelIoEx record
-  wait, wrappers.
+  cancel with multi-filter merge, reported-readiness deduplication, bounded batch draining, fault
+  retention, duplicate tokens, close; 64-bit user data, 32-bit NotSupported.
+- [x] src/platform/windows.zig - IOCP overlapped core, caller-owned binding records with OS proof,
+  reserve-before-bind rejection, wrapper close invalidation, queue wake, CancelIoEx record wait,
+  wrappers.
 - [x] tests/platform-test/kqueue_test.zig - prove wake, readiness, submit-before-cancel ordering,
-  transactional update, duplicate tokens.
+  transactional update, duplicate tokens, batch-limit flush, and retained close without duplicate
+  flush.
+- [x] tests/platform-test/kqueue_ops_test.zig - prove loop cancellation callbacks, retained close
+  draining without extra poll, multi-filter socket merge, and injected fault rollback/retention.
 - [x] tests/platform-test/iocp_test.zig - prove wake, cancel record, close drain, handle separation,
-  repeated bind, socket coverage, capacity/batch.
+  capacity/batch, loop 995 mapping, and direct event_result 10004 mapping.
+- [x] tests/platform-test/iocp_ops_test.zig - prove socket round trip, socket cancel retention, loop
+  cancellation callbacks, and retained packet retry through normal run_now.
+- [x] tests/platform-test/iocp_binding_test.zig - prove foreign pipe/socket backend rejection,
+  same-port key mismatch, idempotent wrapper rebind, deterministic handle reuse with repeated I/O,
+  rejected submission without association, and wrapper invalidation after close.
 
 ## M4: Caller-Supplied std.Io Executor, Work Requests, and Bounded Concurrency
 

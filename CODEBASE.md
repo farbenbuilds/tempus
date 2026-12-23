@@ -236,10 +236,13 @@ hiding it:
   The target callback runs first and
   the cancel callback runs once after it; both settle before handle release and
   close. A canceled target reports `Canceled` with the backend's raw OS code
-  (`ECANCELED` or 995), while a target that was already ready keeps its real
-  result and the cancel callback reports `Busy`. Kqueue flushes ready target
-  events before removing filters; IOCP keeps overlapped slots and caller buffers
-  live until the matching completion packet.
+  (`ECANCELED` or 995), while a target whose readiness the backend can observe
+  or flush before withdrawal keeps its real result and the cancel callback
+  reports `Busy`. Kqueue flushes ready target events before removing filters so
+  an already ready result is preserved; epoll removes registered interest before
+  polling, so it can cancel undelivered readiness like any pending target. IOCP
+  keeps overlapped slots and caller buffers live until the matching completion
+  packet.
 - If an active readiness or overlapped operation can be withdrawn safely, the
   backend requests withdrawal and waits for its completion record. The callback
   reports `Canceled` only after the backend or executor task can no longer touch
@@ -256,7 +259,11 @@ Cancellation never frees a request or buffer and never invokes a callback
 inline. Callers must keep borrowed memory valid until the callback even when a
 cancel call succeeds. When a ready-event batch cannot be posted because the
 completion queue is full, the loop retains the unprocessed events in bounded
-loop-owned storage and retries them before the next poll without busy waiting.
+loop-owned storage, drains queued completions first, and retries the retained
+events before the next poll without busy waiting. Completion capacity for a
+target and optional cancel callback is reserved under the queue lock before
+destructive backend work, rolled back on error, and committed as one contiguous
+pair.
 
 ## Errors, Results, and Buffers
 
@@ -458,21 +465,37 @@ are isolated in this backend. Filter updates are transactional: oneshot-to-level
 changes replace filters, partial multi-filter failures roll back added filters
 and restore removed ones, duplicate tokens are rejected including pending
 cancels, and cancellation flushes ready target events before removing filters so
-an already ready result is preserved.
+an already ready result is preserved. Filter bits track each successful kernel
+add or delete, deletion and rollback failures propagate instead of corrupting
+state, failed registration advances the slot generation before kernel changes,
+and consumed ready events are retained before fallible cleanup. Slots track
+whether readiness was already reported so a flush merges every filter bit for a
+pending slot without duplicating a retained level-triggered event, and each
+flush drains bounded kernel batches across the event batch limit until readiness
+is exhausted. Kernel user data carries the full generation on 64-bit targets;
+32-bit targets return `NotSupported` instead of truncating generation tags.
 
 ### Windows
 
 IOCP is the completion core. Overlapped socket, pipe, and optional file
-operations bind to the loop's completion port. Binding is idempotent for a
-repeated handle or socket and does not cache associations, so handle values
-reused after close bind anew. PostQueuedCompletionStatus provides the wake path.
-Cancellation uses CancelIoEx and waits for the matching completion record before
-invoking the callback; overlapped slots and caller buffers stay live until that
-packet arrives. Win32 handles and Winsock sockets are distinct types and are
-wrapped explicitly; neither relies on POSIX cast assumptions. Filesystem
-baseline operations may run through caller-supplied `std.Io` concurrent work for
-one portable path before specialized overlapped paths are added. Process and
-signal support is planned for M12 and is not implemented.
+operations bind through caller-owned BoundHandle and BoundSocket wrappers that
+record the port and key proven for that handle lifetime. Each bind asks
+CreateIoCompletionPort again; ERROR_INVALID_PARAMETER succeeds only when the
+wrapper already proved the exact raw handle, port, and key, so a foreign port
+or different key fails before acceptance and a reused raw handle value binds
+freshly through a new wrapper. Submission reserves an overlapped slot and
+validates duplicate tokens or capacity before binding, rolling the reservation
+back on error, so a rejected submission never associates the wrapper with the
+backend. A wrapper lifetime ends when its wrapped handle or socket closes; a
+fresh wrapper is required for each lifetime and the old wrapper rejects use
+after close. PostQueuedCompletionStatus provides the wake path. Cancellation
+uses CancelIoEx and waits for the matching completion record before invoking the
+callback; overlapped slots and caller buffers stay live until that packet
+arrives. Win32 handles and Winsock sockets are distinct types and are wrapped
+explicitly; neither relies on POSIX cast assumptions. Filesystem baseline
+operations may run through caller-supplied `std.Io` concurrent work for one
+portable path before specialized overlapped paths are added. Process and signal
+support is planned for M12 and is not implemented.
 
 ## Target Matrix and Architecture Goals
 
@@ -488,7 +511,7 @@ The target support matrix covers:
 - RISC-V is compile-first and gains runtime gates when CI runners are available.
 
 CI workflows in `.github/workflows/` run formatting, native tests on
-`ubuntu-latest`, `macos-latest`, and `windows-latest`, and compile-only
+`ubuntu-latest`, `macos-15-intel`, and `windows-latest`, and compile-only
 cross-target type checks including macOS, FreeBSD, NetBSD, OpenBSD, and Windows.
 Runtime coverage exists for Linux and Windows IOCP; macOS kqueue tests are
 configured for the native macOS CI runner, while FreeBSD, NetBSD, and OpenBSD

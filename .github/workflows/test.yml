@@ -30,14 +30,18 @@ jobs:
     name: Run Zig Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     environment: Testing
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - macos-15-intel
-          - windows-latest
+        include:
+          - os: ubuntu-latest
+            timeout_minutes: 15
+          # Hosted macOS runners can queue long enough to expire a 15-minute job.
+          - os: macos-15-intel
+            timeout_minutes: 60
+          - os: windows-latest
+            timeout_minutes: 15
 
     steps:
       - name: Checkout code

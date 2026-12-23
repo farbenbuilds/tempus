@@ -57,15 +57,15 @@ layer, and M3 kqueue/IOCP backends:
   `tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and
   `tests/contract-test/`) with `tests/main.zig` and `tests/support.zig`, including
   live kqueue and IOCP suites, explicit operation cancellation with distinct
-  target and cancel callbacks, retained ready-event batches, and transactional
-  kqueue updates.
+  target and cancel callbacks, retained ready-event batches with atomic completion
+  reservation, transactional kqueue updates, and explicit IOCP binding validation.
 
 M4+ runtime layers (the caller `std.Io` executor, observers, async, streams such as
 TCP, UDP, pipes, and TTY, filesystem, DNS, random, process, signal), benchmarks,
 and examples are still planned; there are no examples or released API yet. Signal
 and process watchers are not implemented. GitHub Actions workflows in
 `.github/workflows/` run formatting, native tests on `ubuntu-latest`,
-`macos-latest`, and `windows-latest`, and cross-target type checks including
+`macos-15-intel`, and `windows-latest`, and cross-target type checks including
 macOS, FreeBSD, NetBSD, OpenBSD, and Windows. Linux and Windows IOCP runtime
 coverage exists; macOS kqueue tests are configured for the native macOS runner,
 while FreeBSD/NetBSD/OpenBSD remain compile-only and DragonFly is not compile-checked
@@ -178,15 +178,27 @@ backend can withdraw it without invalidating memory. Explicit operation
 cancellation through `loop.cancel_operation(io, target, cancel)` uses a distinct
 caller-owned cancel request bound to the same handle: the target callback runs
 first, then the cancel callback
-runs once, and both settle before handle release and close. A target that was
-already ready keeps its real result and the cancel callback reports `Busy`.
-Kqueue flushes ready target events before removing filters, and IOCP keeps
-overlapped slots and caller buffers live until the matching completion packet.
-In-flight blocking work that cannot be stopped safely returns `Busy` from the
-cancel call and completes normally. Callbacks always run on the loop thread.
-When a ready-event batch cannot be posted because the completion queue is full,
-the loop retains the unprocessed events in bounded storage and retries them
-before the next poll without busy waiting.
+runs once, and both settle before handle release and close. A canceled target
+reports `Canceled` with the backend's raw OS code; a target whose readiness the
+backend can observe or flush before withdrawal keeps its real result and the
+cancel callback reports `Busy`. Kqueue flushes ready target events before
+removing filters and merges all ready filter bits for a slot without stale
+duplicates; epoll removes registered interest before polling, so it can cancel
+undelivered readiness like any pending target. IOCP keeps overlapped slots and
+caller buffers live until the matching completion packet. In-flight blocking
+work that
+cannot be stopped safely returns `Busy` from the cancel call and completes
+normally. Callbacks always run on the loop thread. When a ready-event batch
+cannot be posted because the completion queue is full, the loop retains the
+unprocessed events in bounded storage, drains queued completions first, and
+retries them before the next poll without busy waiting. Target and optional
+cancel completion capacity is reserved under the queue lock before destructive
+backend work, rolled back on error, and committed as a contiguous pair. Windows
+IOCP binds through caller-owned wrappers recording the proven port and key,
+reserves capacity and validates duplicate tokens before binding, rejects foreign
+bindings and key changes before acceptance, invalidates a wrapper when its
+handle or socket closes, and binds reused raw handle values freshly through a
+new wrapper.
 
 ## Platform Targets
 
@@ -202,8 +214,9 @@ have live tests; the BSD/macOS kqueue backend is implemented with live tests gat
 to kqueue targets, configured for the native macOS CI runner, and compile-checked
 on macOS, FreeBSD, NetBSD, and OpenBSD. DragonFly is recognized by the kqueue
 selector but is not compile-checked because its libc is unavailable in the
-verified toolchain. No FreeBSD/NetBSD/OpenBSD runtime claim is made without a
-kqueue runner.
+verified toolchain. Kqueue uses full-generation 64-bit user data and returns
+`NotSupported` on 32-bit pointer targets instead of truncating generation tags.
+No FreeBSD/NetBSD/OpenBSD runtime claim is made without a kqueue runner.
 
 ## Compatibility and Limits
 

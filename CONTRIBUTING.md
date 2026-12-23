@@ -115,8 +115,10 @@ Build rules:
   `zig build check -Dtarget=x86_64-freebsd`,
   `zig build check -Dtarget=x86_64-netbsd`, or
   `zig build check -Dtarget=x86_64-openbsd`. Native CI runs `zig build test`
-  on `ubuntu-latest`, `macos-latest`, and `windows-latest`; DragonFly is not
+  on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`; DragonFly is not
   compile-checked because its libc is unavailable in the verified toolchain.
+  The native macOS job allows up to 60 minutes for runner queue capacity; the
+  Linux and Windows native jobs keep 15-minute timeouts.
 - No project uses a different Zig version globally for repository work.
 
 ## Pre-commit Hooks

@@ -331,9 +331,13 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   Compile-time dispatch, platform differences isolated here, and `NotSupported`
   for unavailable features. Implemented in `src/platform/kqueue.zig` and
   `src/platform/kqueue/types.zig` with bounded generation-tagged slots,
-  transactional filter updates with rollback, duplicate token rejection
-  including pending cancels, and flush-before-cancel that preserves an already
-  ready target result.
+  transactional filter updates with per-filter rollback and generation advance on
+  failed registration, duplicate token rejection including pending cancels,
+  flush-before-cancel that preserves an already ready target result across
+  bounded batches while merging same-slot filters, and reported-readiness dedup
+  so a retained level-triggered event is not flushed twice. Kernel user data
+  keeps the full generation on 64-bit targets; 32-bit targets return
+  `NotSupported` instead of truncating generation tags.
 - `src/platform/windows.zig`
   libuv: `src/win/core.c`, `src/win/internal.h`, `src/win/handle.c`,
   `src/win/handle-inl.h`, `src/win/req-inl.h`, `src/win/winsock.c`,
@@ -345,9 +349,12 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   `src/os/windows/win32error.zig`.
   Tempus: IOCP overlapped core with `PostQueuedCompletionStatus` wake,
   `CancelIoEx` plus matching completion record, distinct HANDLE/SOCKET wrappers,
-  idempotent repeated binding that does not cache associations across handle
-  reuse, compile-time dispatch, and `std.Io` work fallback for portable baseline
-  operations where specialized overlapped paths are not yet added. Implemented in
+  caller-owned bound registrations recording port and key, reservation before
+  bind so rejected submissions never associate a wrapper, OS re-proof on every
+  bind so foreign bindings and key changes fail before acceptance and reused raw
+  handles bind freshly, one wrapper lifetime invalidated by close, compile-time
+  dispatch, and `std.Io` work fallback for portable baseline operations where
+  specialized overlapped paths are not yet added. Implemented in
   `src/platform/windows.zig` and `src/platform/windows/sys.zig` with bounded
   overlapped slots and caller buffers retained until the matching completion
   packet; process and signal support remains planned for M12.
@@ -364,8 +371,10 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   `tests/support.zig` holds the deterministic fake backend and fake ops backend,
   injected clock, manual gates, and bounded waits; library sources contain no
   test blocks. M3 adds kqueue and IOCP platform tests with live gating by target,
-  explicit cancellation callback ordering, retained event batches, transactional
-  kqueue updates, and idempotent IOCP binding. Native CI is configured to run
+  explicit cancellation callback ordering, retained event batches with atomic
+  completion reservation, transactional kqueue updates with fault retention, and
+  explicit IOCP binding validation including rejected submission and wrapper
+  lifetime coverage. Native CI is configured to run
   Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and
   DragonFly is not compile-checked because its libc is unavailable in the verified
   toolchain.

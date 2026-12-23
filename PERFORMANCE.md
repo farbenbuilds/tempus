@@ -56,8 +56,11 @@ after cancellation.
   may allocate internally. Never grow a queue without a bound and never busy-wait.
   Prefer embedded intrusive links and bounded queue capacity with typed rejection
   errors. When a ready-event batch cannot be posted because the completion queue
-  is full, retain the unprocessed events in loop-owned bounded storage and retry
-  them before the next poll instead of dropping or spinning.
+  is full, retain the unprocessed events in loop-owned bounded storage, drain
+  queued completions first, and retry them before the next poll instead of
+  dropping or spinning. Reserve completion capacity for target and optional
+  cancel callbacks under the queue lock before destructive backend work, roll it
+  back on error, and commit contiguous pairs under the lock.
 
 ## Functional State Transitions
 

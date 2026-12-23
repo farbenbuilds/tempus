@@ -9,12 +9,14 @@ const contract = platform.contract;
 
 const posix = platform.posix;
 
-const is_kqueue_target = switch (builtin.target.os.tag) {
+const is_kqueue_os = switch (builtin.target.os.tag) {
     .macos, .freebsd, .netbsd, .openbsd, .dragonfly => true,
     else => false,
 };
 
-const kqueue = if (is_kqueue_target) platform.kqueue else struct {};
+const is_kqueue_target = is_kqueue_os and @sizeOf(usize) >= 8;
+
+const kqueue = if (is_kqueue_os) platform.kqueue else struct {};
 
 const KqueueLoop = if (is_kqueue_target)
     tempus.LoopType(platform.kqueue.Backend, posix.MonotonicClock)
@@ -348,6 +350,22 @@ fn bounded_capacity_and_batch() !void {
     try std.testing.expect(first_token != second[0].token);
     try limited.unregister_fd(id1);
     try limited.unregister_fd(id2);
+    // Level-ready pipe data stays buffered for reuse unless drained before requeueing the descriptors.
+    var drain_buf: [4]u8 = @splat(0);
+    const drained_first = try posix.Runtime.read_nonblocking(p1[0], &drain_buf);
+    try std.testing.expectEqual(@as(usize, 1), drained_first.progress);
+    try std.testing.expectEqual(@as(u8, 'a'), drain_buf[0]);
+    try std.testing.expectError(
+        error.WouldBlock,
+        posix.Runtime.read_nonblocking(p1[0], &drain_buf),
+    );
+    const drained_second = try posix.Runtime.read_nonblocking(p2[0], &drain_buf);
+    try std.testing.expectEqual(@as(usize, 1), drained_second.progress);
+    try std.testing.expectEqual(@as(u8, 'b'), drain_buf[0]);
+    try std.testing.expectError(
+        error.WouldBlock,
+        posix.Runtime.read_nonblocking(p2[0], &drain_buf),
+    );
 
     var queued = try kqueue.KqueueBackend.init_with_config(allocator, .{
         .max_registrations = 2,
@@ -537,5 +555,11 @@ test "Platform kqueue: full backend contract and loop close drain ordering" {
     if (comptime is_kqueue_target) {
         try contract_validation();
         try loop_close_drain();
+    }
+}
+
+test "Platform kqueue: 32-bit targets return NotSupported instead of truncating generations" {
+    if (comptime is_kqueue_os and @sizeOf(usize) < 8) {
+        try std.testing.expectError(error.NotSupported, kqueue.KqueueBackend.init(gpa));
     }
 }

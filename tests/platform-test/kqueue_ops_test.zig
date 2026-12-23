@@ -11,12 +11,14 @@ const Request = tempus.Request;
 const io = std.testing.io;
 const gpa = std.testing.allocator;
 
-const is_kqueue_target = switch (builtin.target.os.tag) {
+const is_kqueue_os = switch (builtin.target.os.tag) {
     .macos, .freebsd, .netbsd, .openbsd, .dragonfly => true,
     else => false,
 };
 
-const kqueue = if (is_kqueue_target) platform.kqueue else struct {};
+const is_kqueue_target = is_kqueue_os and @sizeOf(usize) >= 8;
+
+const kqueue = if (is_kqueue_os) platform.kqueue else struct {};
 
 const KqueueLoop = if (is_kqueue_target)
     tempus.LoopType(platform.kqueue.Backend, posix.MonotonicClock)
@@ -331,6 +333,24 @@ fn open_connected_pair(backend: *kqueue.KqueueBackend) !SocketPair {
     return .{ .client = client, .peer = accepted };
 }
 
+fn expect_socket_read_write_ready(fd: posix.Fd) !void {
+    // Poll both readiness states without consuming bytes so both filters are active when registered.
+    var readable = [_]std.posix.pollfd{.{
+        .fd = fd.raw(),
+        .events = std.posix.POLL.IN,
+        .revents = 0,
+    }};
+    try std.testing.expectEqual(@as(usize, 1), try std.posix.poll(&readable, 1000));
+    try std.testing.expect((readable[0].revents & std.posix.POLL.IN) != 0);
+    var writable = [_]std.posix.pollfd{.{
+        .fd = fd.raw(),
+        .events = std.posix.POLL.OUT,
+        .revents = 0,
+    }};
+    try std.testing.expectEqual(@as(usize, 1), try std.posix.poll(&writable, 1000));
+    try std.testing.expect((writable[0].revents & std.posix.POLL.OUT) != 0);
+}
+
 fn cancel_merges_multi_filter_socket_pair() !void {
     var backend = try kqueue.KqueueBackend.init_with_config(gpa, .{
         .max_registrations = 1,
@@ -341,6 +361,7 @@ fn cancel_merges_multi_filter_socket_pair() !void {
     defer pair.close();
     const sent = try posix.Runtime.send_nonblocking(pair.peer, "hi");
     try std.testing.expectEqual(@as(usize, 2), sent.progress);
+    try expect_socket_read_write_ready(pair.client);
 
     const id = try backend.register_fd(pair.client, .{ .readable = true, .writable = true }, 0xA1);
     defer unregister_quiet(&backend, id);

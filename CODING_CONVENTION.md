@@ -253,9 +253,13 @@ scenarios.
 - For Linux backend changes, cover the io_uring completion, cancellation,
   multishot, buffer-reuse, probe, and forced-ring scenarios in
   [TESTING.md](TESTING.md). For kqueue cover EVFILT_USER wake, readiness,
-  flush-before-cancel ordering, and close drain; for IOCP cover wake packets,
-  CancelIoEx matching records, slot retention through cancellation, distinct
-  HANDLE/SOCKET wrappers, and close drain.
+  flush-before-cancel ordering across bounded batches, multi-filter merge during
+  cancellation, injected filter fault rollback and retained events, retained-close
+  deduplication, and close drain; for IOCP cover wake packets, CancelIoEx
+  matching records, slot retention through cancellation, distinct HANDLE/SOCKET
+  wrappers with caller-owned binding proof, foreign/key-mismatch rejection,
+  reservation-before-bind rejection without association, wrapper invalidation
+  after close, deterministic handle reuse, and close drain.
 - Cover exactly-once callback delivery, loop-thread completion, buffer borrowing
   through cancellation, queue bounds, timer order, and handle close ordering.
 - Cover boundary lengths and overflow cases at OS-facing arithmetic.
