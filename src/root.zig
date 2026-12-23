@@ -30,6 +30,8 @@ pub const LoopPhase = loop.Phase;
 pub const LoopPhaseHook = loop.PhaseHook;
 pub const LoopType = loop.LoopType;
 pub const LinuxLoop = platform.LinuxLoop;
+pub const KqueueLoop = platform.KqueueLoop;
+pub const WindowsLoop = platform.WindowsLoop;
 
 pub const CompletionBatch = completion.Batch;
 pub const CompletionQueue = completion.CompletionQueue;

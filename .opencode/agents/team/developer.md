@@ -14,8 +14,8 @@ complete change, and report paths and checks.
 ## Workflow
 
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
-exact paths and ownership boundaries, and wait for prerequisites. The tree has M0, M1, and M2
-implemented, including the loop core and Linux platform layer; do not present unimplemented
+exact paths and ownership boundaries, and wait for prerequisites. The tree has M0, M1, M2, and M3
+implemented, including the loop core, Linux platform layer, kqueue, and IOCP backends; do not present unimplemented
 behavior or unverified commands as shipped. Documentation and agent
 updates do not require version bumps.
 

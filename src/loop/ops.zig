@@ -37,6 +37,7 @@ pub const Token = struct {
 
 pub const Slot = struct {
     request: ?*request.Request = null,
+    cancel: ?*request.Request = null,
     handle: ?*handle.Handle = null,
     generation: u32 = 0,
     state: OpState = .unused,
@@ -110,11 +111,92 @@ pub const Table = struct {
         std.debug.assert(slot.state != .unused and slot.state != .reserved);
         slot.* = .{ .generation = next_generation(slot.generation), .state = .unused };
     }
+
+    pub fn find_by_request(self: *Table, req: *request.Request) ?u32 {
+        for (self.slots, 0..) |slot, index| {
+            if (slot.state == .unused or slot.request != req) continue;
+            return @intCast(index);
+        }
+        return null;
+    }
 };
 
 fn next_generation(current: u32) u32 {
     const next = current +% 1;
     return if (next == 0) 1 else next;
+}
+
+pub fn process_events(
+    comptime Loop: type,
+    comptime Event: type,
+    loop: *Loop,
+    io: std.Io,
+    events: []const Event,
+) errors.Error!void {
+    var processed: usize = 0;
+    loop.ops.process_ready(Loop, loop, io, events, &processed) catch |err| {
+        const remaining = events[processed..];
+        std.debug.assert(remaining.len <= loop.deferred_events.len);
+        std.mem.copyForwards(Event, loop.deferred_events[0..remaining.len], remaining);
+        loop.deferred_len = @intCast(remaining.len);
+        return err;
+    };
+    loop.deferred_len = 0;
+}
+
+pub fn cancel_submitted_request(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    req: *request.Request,
+) errors.Error!request.CancelOutcome {
+    const before = req.load_control_atomic();
+    const tr = req.try_cancel_atomic();
+    if (tr.outcome != .accepted) return tr.outcome;
+    const previous_result = req.result;
+    req.result = .{ .failure = .{ .kind = error.Canceled } };
+    loop.completions.push(io, req) catch |err| {
+        req.result = previous_result;
+        std.debug.assert(req.cmpxchg_control_atomic(tr.control, before) == null);
+        return err;
+    };
+    loop.backend.wake();
+    return tr.outcome;
+}
+
+pub fn post_completion(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    req: *request.Request,
+    result: errors.Result,
+) errors.Error!void {
+    const before = req.load_control_atomic();
+    const next = try req.try_post_completion_atomic();
+    const previous_result = req.result;
+    req.result = result;
+    loop.completions.push(io, req) catch |err| {
+        req.result = previous_result;
+        std.debug.assert(req.cmpxchg_control_atomic(next, before) == null);
+        return err;
+    };
+    loop.backend.wake();
+}
+
+fn snapshot_request(req: *request.Request) request.HotRecord {
+    const ctrl = req.load_control_atomic();
+    return .{
+        .control = @backingInt(ctrl),
+        .generation = req.hot.generation,
+        .sequence = req.hot.sequence,
+    };
+}
+
+fn store_completion(req: *request.Request, tr: request.Transition, result: errors.Result) void {
+    req.result = result;
+    req.hot.generation = tr.hot.generation;
+    req.hot.sequence = tr.hot.sequence;
+    req.store_control_atomic(tr.hot.get_control());
 }
 
 fn has_all_ops(comptime Backend: type) bool {
@@ -237,6 +319,74 @@ pub fn Driver(comptime Backend: type) type {
             return false;
         }
 
+        pub fn cancel_operation(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            target: *request.Request,
+            cancel: *request.Request,
+        ) errors.Error!request.CancelOutcome {
+            if (comptime !has_ops) return error.NotSupported;
+            switch (target.load_control_atomic().state) {
+                .idle => return .not_submitted,
+                .completing, .callback => return .already_completed,
+                .submitted, .queued, .active => {},
+            }
+            const index = self.table.find_by_request(target) orelse return .busy;
+            const slot = &self.table.slots[index];
+            if (slot.state != .active or slot.cancel != null) return .busy;
+            const target_handle = target.handle orelse return error.InvalidArgument;
+            if (cancel.handle == null or cancel.handle != target_handle) return error.InvalidArgument;
+            if (cancel.load_control_atomic().state != .idle) return error.Busy;
+
+            const previous_hot = cancel.hot;
+            const previous_result = cancel.result;
+            loop.submit_request(cancel) catch |err| return err;
+            loop.activate_request(cancel) catch |err| {
+                self.rollback_cancel_request(Loop, loop, cancel, previous_hot, previous_result);
+                return err;
+            };
+            slot.cancel = cancel;
+            slot.state = .cancel_pending;
+            const token = Token.encode(index, slot.generation);
+            Backend.cancel_token(&loop.backend, token) catch |err| switch (err) {
+                error.QueueFull => return .accepted,
+                error.Busy => {
+                    slot.state = .cancel_requested;
+                    return .accepted;
+                },
+                else => {
+                    slot.cancel = null;
+                    slot.state = .active;
+                    self.rollback_cancel_request(Loop, loop, cancel, previous_hot, previous_result);
+                    return err;
+                },
+            };
+            slot.state = .cancel_requested;
+            return .accepted;
+        }
+
+        fn rollback_cancel_request(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            cancel: *request.Request,
+            previous_hot: request.HotRecord,
+            previous_result: errors.Result,
+        ) void {
+            _ = self;
+            if (cancel.handle) |h| {
+                loop.handle_finish_op(h) catch {
+                    std.debug.assert(false);
+                };
+            }
+            std.debug.assert(loop.pending_requests > 0);
+            loop.pending_requests -= 1;
+            cancel.hot = previous_hot;
+            cancel.result = previous_result;
+            cancel.store_control_atomic(previous_hot.get_control());
+        }
+
         /// Best-effort close cancellation: failed attempts stay pending for retry_cancels.
         pub fn cancel_for_handle(
             self: *Self,
@@ -249,7 +399,13 @@ pub fn Driver(comptime Backend: type) type {
                     if (slot.state != .active or slot.handle != h) continue;
                     slot.state = .cancel_pending;
                     const token = Token.encode(@intCast(raw_index), slot.generation);
-                    Backend.cancel_token(&loop.backend, token) catch continue;
+                    Backend.cancel_token(&loop.backend, token) catch |err| switch (err) {
+                        error.Busy => {
+                            slot.state = .cancel_requested;
+                            continue;
+                        },
+                        else => continue,
+                    };
                     slot.state = .cancel_requested;
                 }
             }
@@ -262,6 +418,10 @@ pub fn Driver(comptime Backend: type) type {
                     const token = Token.encode(@intCast(raw_index), slot.generation);
                     Backend.cancel_token(&loop.backend, token) catch |err| switch (err) {
                         error.QueueFull => continue,
+                        error.Busy => {
+                            slot.state = .cancel_requested;
+                            continue;
+                        },
                         else => return err,
                     };
                     slot.state = .cancel_requested;
@@ -270,43 +430,57 @@ pub fn Driver(comptime Backend: type) type {
             }
         }
 
+        fn process_event(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            io: std.Io,
+            event: Backend.Event,
+        ) errors.Error!void {
+            const decoded = Token.decode(event.token);
+            const slot = self.table.resolve(event.token) orelse return;
+            if (slot.state != .active and slot.state != .cancel_pending and
+                slot.state != .cancel_requested) return;
+            const req = slot.request orelse return;
+            const index = decoded.index;
+            const hot = snapshot_request(req);
+            const target_tr = try request.transition_post_completion(hot);
+            const cancel_req = slot.cancel;
+            var cancel_tr: ?request.Transition = null;
+            if (cancel_req) |cr| cancel_tr = try request.transition_post_completion(snapshot_request(cr));
+            const required: u32 = if (cancel_req != null) 2 else 1;
+            const reservation = try loop.completions.reserve(io, required);
+            const canceled = event.get_flags().canceled;
+            const result: errors.Result = Backend.event_result(&loop.backend, event);
+            Backend.finish_token(&loop.backend, event.token) catch |err| {
+                loop.completions.rollback(io, reservation);
+                return err;
+            };
+            self.table.clear(index);
+            store_completion(req, target_tr, result);
+            if (cancel_req) |cr| {
+                const cancel_result: errors.Result = if (canceled)
+                    .{ .progress = .{ .amount = 0 } }
+                else
+                    .{ .failure = .{ .kind = error.Busy } };
+                store_completion(cr, cancel_tr.?, cancel_result);
+            }
+            loop.completions.commit(io, reservation, req, cancel_req);
+        }
+
         pub fn process_ready(
             self: *Self,
             comptime Loop: type,
             loop: *Loop,
             io: std.Io,
             events: []const Backend.Event,
+            processed: *usize,
         ) errors.Error!void {
             if (comptime has_ops) {
-                for (events) |event| {
-                    const decoded = Token.decode(event.token);
-                    const slot = self.table.resolve(event.token) orelse continue;
-                    if (slot.state != .active and slot.state != .cancel_pending and
-                        slot.state != .cancel_requested) continue;
-                    const req = slot.request orelse continue;
-                    const index = decoded.index;
-                    const ctrl = req.load_control_atomic();
-                    const hot: request.HotRecord = .{
-                        .control = @backingInt(ctrl),
-                        .generation = req.hot.generation,
-                        .sequence = req.hot.sequence,
-                    };
-
-                    const tr = try request.transition_post_completion(hot);
-                    if (!loop.completions.has_capacity(io)) return error.QueueFull;
-                    const result: errors.Result = if (event.get_flags().canceled)
-                        .{ .failure = .{ .kind = error.Canceled } }
-                    else
-                        Backend.event_result(&loop.backend, event);
-                    try Backend.finish_token(&loop.backend, event.token);
-                    self.table.clear(index);
-                    req.result = result;
-                    req.hot.generation = tr.hot.generation;
-                    req.hot.sequence = tr.hot.sequence;
-                    req.store_control_atomic(tr.hot.get_control());
-                    loop.completions.push_assuming_capacity(io, req);
+                for (events, 0..) |event, event_index| {
+                    try self.process_event(Loop, loop, io, event);
+                    processed.* = event_index + 1;
                 }
-                return;
             }
         }
     };

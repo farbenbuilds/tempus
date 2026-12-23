@@ -12,7 +12,7 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
-The repository has M0, M1, and M2. It contains the license, architecture and
+The repository has M0, M1, M2, and M3. It contains the license, architecture and
 policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
 repository attributes and ignores, `.pre-commit-config.yaml`,
 `.github/FUNDING.yml`, `.github/workflows/lint.yml`,
@@ -24,13 +24,18 @@ M2 platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`), and tests under
+`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`), the M3 backends
+(`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
+`src/platform/windows.zig`, `src/platform/windows/sys.zig`), and tests under
 `tests/` (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
 `tests/loop-test/`, `tests/platform-test/`, `tests/contract-test/`) with
-`tests/main.zig` and `tests/support.zig`. M3+ backends, executor, observers,
-async, streams, filesystem, DNS, random, process, signal, and examples remain
-planned.
+`tests/main.zig` and `tests/support.zig`. M4+ runtime layers (executor, observers,
+async, streams, filesystem, DNS, random, process, signal) and examples remain
+planned; signal and process watchers are not implemented. Native CI runs Linux,
+macOS, and Windows tests; BSD/macOS kqueue tests run on the native macOS runner,
+while FreeBSD/NetBSD/OpenBSD are compile-checked only and DragonFly is not
+compile-checked because its libc is unavailable in the verified toolchain.
 
 ## Local Setup
 
@@ -81,7 +86,7 @@ Also review the change for:
 
 ## Build and Check Interface
 
-The following commands are verified for the current M0, M1, and M2 tree:
+The following commands are verified for the current M0-M3 tree:
 
 ```sh
 zig build          # module and static library build
@@ -105,7 +110,15 @@ Build rules:
 - `build.zig.zon` has no third-party Zig dependencies; do not add `zon2nix` or
   other dependency-lock tooling for them.
 - Cross-target compile checks use the same `check` step with target overrides,
-  for example `zig build check -Dtarget=x86_64-windows`.
+  for example `zig build check -Dtarget=x86_64-windows`,
+  `zig build check -Dtarget=x86_64-macos`,
+  `zig build check -Dtarget=x86_64-freebsd`,
+  `zig build check -Dtarget=x86_64-netbsd`, or
+  `zig build check -Dtarget=x86_64-openbsd`. Native CI runs `zig build test`
+  on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`; DragonFly is not
+  compile-checked because its libc is unavailable in the verified toolchain.
+  The native macOS job allows up to 60 minutes for runner queue capacity; the
+  Linux and Windows native jobs keep 15-minute timeouts.
 - No project uses a different Zig version globally for repository work.
 
 ## Pre-commit Hooks

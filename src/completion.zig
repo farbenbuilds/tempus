@@ -56,6 +56,11 @@ pub const Batch = struct {
     }
 };
 
+/// Capacity reserved under the queue lock before destructive backend work.
+pub const Reservation = struct {
+    count: u32,
+};
+
 /// Bounded single-consumer completion queue shared between posting threads and
 /// the loop thread.
 ///
@@ -67,6 +72,7 @@ pub const CompletionQueue = struct {
     head: ?*request.Request align(std.atomic.cache_line) = null,
     tail: ?*request.Request = null,
     len: u32 = 0,
+    reserved: u32 = 0,
     capacity_max: u32 = 0,
     drained_total: u64 align(std.atomic.cache_line) = 0,
 
@@ -79,25 +85,18 @@ pub const CompletionQueue = struct {
         self.* = .{ .capacity_max = capacity_max };
         std.debug.assert(self.capacity_max == capacity_max);
         std.debug.assert(self.len == 0);
+        std.debug.assert(self.reserved == 0);
         std.debug.assert(self.head == null);
         std.debug.assert(self.tail == null);
         std.debug.assert(self.drained_total == 0);
     }
 
-    /// Appends a finished request at the FIFO tail under the queue lock.
-    ///
-    /// A full queue rejects with error.QueueFull before touching the queue or
-    /// the request. User callbacks never run under the lock.
-    pub fn push(self: *CompletionQueue, io: std.Io, req: *request.Request) errors.Error!void {
-        std.debug.assert(self.capacity_max > 0);
-        self.lock.lockUncancelable(io);
-        defer self.lock.unlock(io);
-
+    fn append_locked(self: *CompletionQueue, req: *request.Request) void {
+        std.debug.assert(self.reserved <= self.capacity_max);
+        std.debug.assert(self.len < self.capacity_max - self.reserved);
         std.debug.assert(req.next == null);
         const entry_ctrl = req.load_control_atomic();
         std.debug.assert(!entry_ctrl.flags.in_completion_queue);
-        if (self.len >= self.capacity_max) return error.QueueFull;
-
         req.set_in_completion_queue_atomic(true);
         if (self.tail) |tail| {
             std.debug.assert(tail.next == null);
@@ -111,22 +110,83 @@ pub const CompletionQueue = struct {
         self.len += 1;
         std.debug.assert(self.tail == req);
         std.debug.assert(self.head != null);
-        std.debug.assert(self.len <= self.capacity_max);
+        std.debug.assert(self.len <= self.capacity_max - self.reserved);
         std.debug.assert(req.next == null);
         std.debug.assert(req.load_control_atomic().flags.in_completion_queue);
     }
 
-    /// Reports whether one more completion can be queued.
-    pub fn has_capacity(self: *CompletionQueue, io: std.Io) bool {
-        return self.pending_count(io) < self.capacity_max;
+    /// Appends a finished request at the FIFO tail under the queue lock.
+    ///
+    /// A full queue rejects with error.QueueFull before touching the queue or
+    /// the request. User callbacks never run under the lock.
+    pub fn push(self: *CompletionQueue, io: std.Io, req: *request.Request) errors.Error!void {
+        std.debug.assert(self.capacity_max > 0);
+        self.lock.lockUncancelable(io);
+        defer self.lock.unlock(io);
+
+        std.debug.assert(self.reserved <= self.capacity_max);
+        std.debug.assert(self.len <= self.capacity_max - self.reserved);
+        if (self.len >= self.capacity_max - self.reserved) return error.QueueFull;
+        self.append_locked(req);
     }
 
-    /// Appends a request whose capacity was verified before destructive work.
-    pub fn push_assuming_capacity(self: *CompletionQueue, io: std.Io, req: *request.Request) void {
-        self.push(io, req) catch |err| switch (err) {
-            error.QueueFull => std.debug.assert(false),
-            else => unreachable,
-        };
+    /// Reports whether one more completion can be queued.
+    pub fn has_capacity(self: *CompletionQueue, io: std.Io) bool {
+        return self.has_capacity_for(io, 1);
+    }
+
+    /// Reports whether count completions can be queued without exceeding the bound.
+    pub fn has_capacity_for(self: *CompletionQueue, io: std.Io, count: u32) bool {
+        std.debug.assert(count > 0);
+        self.lock.lockUncancelable(io);
+        defer self.lock.unlock(io);
+        std.debug.assert(self.reserved <= self.capacity_max);
+        std.debug.assert(self.len <= self.capacity_max - self.reserved);
+        return count <= self.capacity_max - self.reserved - self.len;
+    }
+
+    /// Reserves capacity for a contiguous commit before any destructive work.
+    ///
+    /// Posting threads cannot consume reserved slots, so a later commit cannot
+    /// fail or split a target/cancel pair. Release with rollback on error.
+    pub fn reserve(self: *CompletionQueue, io: std.Io, count: u32) errors.Error!Reservation {
+        std.debug.assert(self.capacity_max > 0);
+        std.debug.assert(count > 0);
+        self.lock.lockUncancelable(io);
+        defer self.lock.unlock(io);
+        std.debug.assert(self.reserved <= self.capacity_max);
+        std.debug.assert(self.len <= self.capacity_max - self.reserved);
+        const available = self.capacity_max - self.reserved - self.len;
+        if (count > available) return error.QueueFull;
+        self.reserved += count;
+        std.debug.assert(self.len <= self.capacity_max - self.reserved);
+        return .{ .count = count };
+    }
+
+    /// Returns an unused reservation after a failed backend transition.
+    pub fn rollback(self: *CompletionQueue, io: std.Io, reservation: Reservation) void {
+        std.debug.assert(reservation.count > 0);
+        self.lock.lockUncancelable(io);
+        defer self.lock.unlock(io);
+        std.debug.assert(self.reserved >= reservation.count);
+        self.reserved -= reservation.count;
+    }
+
+    /// Commits one or two requests contiguously under the queue lock.
+    pub fn commit(
+        self: *CompletionQueue,
+        io: std.Io,
+        reservation: Reservation,
+        first: *request.Request,
+        second: ?*request.Request,
+    ) void {
+        std.debug.assert(reservation.count == 1 + @as(u32, @intFromBool(second != null)));
+        self.lock.lockUncancelable(io);
+        defer self.lock.unlock(io);
+        std.debug.assert(self.reserved >= reservation.count);
+        self.reserved -= reservation.count;
+        self.append_locked(first);
+        if (second) |req| self.append_locked(req);
     }
 
     /// Detaches up to batch_max requests from the FIFO head and returns them.
@@ -189,7 +249,8 @@ pub const CompletionQueue = struct {
         std.debug.assert(self.capacity_max > 0);
         self.lock.lockUncancelable(io);
         defer self.lock.unlock(io);
-        std.debug.assert(self.len <= self.capacity_max);
+        std.debug.assert(self.reserved <= self.capacity_max);
+        std.debug.assert(self.len <= self.capacity_max - self.reserved);
         return self.len;
     }
 

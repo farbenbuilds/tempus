@@ -252,7 +252,14 @@ scenarios.
 - Cover success, error, cancellation, and close-drain paths for changed code.
 - For Linux backend changes, cover the io_uring completion, cancellation,
   multishot, buffer-reuse, probe, and forced-ring scenarios in
-  [TESTING.md](TESTING.md).
+  [TESTING.md](TESTING.md). For kqueue cover EVFILT_USER wake, readiness,
+  flush-before-cancel ordering across bounded batches, multi-filter merge during
+  cancellation, injected filter fault rollback and retained events, retained-close
+  deduplication, and close drain; for IOCP cover wake packets, CancelIoEx
+  matching records, slot retention through cancellation, distinct HANDLE/SOCKET
+  wrappers with caller-owned binding proof, foreign/key-mismatch rejection,
+  pre-bind reservation rejection without association, wrapper invalidation
+  after close, deterministic handle reuse, and close drain.
 - Cover exactly-once callback delivery, loop-thread completion, buffer borrowing
   through cancellation, queue bounds, timer order, and handle close ordering.
 - Cover boundary lengths and overflow cases at OS-facing arithmetic.
@@ -261,7 +268,7 @@ scenarios.
 
 ## 11. Verification
 
-The M0, M1, and M2 tree provides the verified Zig gate. The repository includes
+The M0, M1, M2, and M3 tree provides the verified Zig gate. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for Tempus-authored files (only the three named upstream
 `SKILL.md` exemptions in `.pre-commit-config.yaml` are excluded; imported

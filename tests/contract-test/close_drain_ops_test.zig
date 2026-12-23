@@ -8,126 +8,12 @@ const Request = tempus.Request;
 const io = std.testing.io;
 const gpa = std.testing.allocator;
 
-/// Deterministic backend with full optional op hooks for driver and close tests.
-const FakeOpsBackend = struct {
-    pub const Event = tempus.ReadyEvent;
-    pub const Fd = u32;
-    pub const Interest = tempus.Interest;
-    pub const capacity = 16;
-
-    events: [capacity]Event = undefined,
-    len: usize = 0,
-    polls: usize = 0,
-    last_timeout_ns: ?u64 = null,
-    has_last_timeout: bool = false,
-    saw_null_timeout: bool = false,
-    wake_count: usize = 0,
-    watch_calls: u32 = 0,
-    submit_read_calls: u32 = 0,
-    cancel_calls: u32 = 0,
-    finish_calls: u32 = 0,
-    last_token: u64 = 0,
-    fail_watch: bool = false,
-    fail_cancel_queue_full: u32 = 0,
-    cancel_sets_pending: bool = false,
-    auto_cancel_event: bool = true,
-    release_cancel_on_poll: bool = false,
-    pending_cancels: u32 = 0,
-    deinit_calls: ?*usize = null,
-
-    pub fn init(allocator: std.mem.Allocator) tempus.Error!FakeOpsBackend {
-        _ = allocator;
-        return .{};
-    }
-
-    pub fn deinit(self: *FakeOpsBackend) void {
-        if (self.deinit_calls) |calls| calls.* += 1;
-    }
-
-    pub fn poll_event_limit(_: *const FakeOpsBackend) u32 {
-        return capacity;
-    }
-
-    pub fn push(self: *FakeOpsBackend, event: Event) tempus.Error!void {
-        if (self.len == capacity) return error.QueueFull;
-        self.events[self.len] = event;
-        self.len += 1;
-    }
-
-    pub fn watch_fd(self: *FakeOpsBackend, fd: Fd, interest: Interest, token: u64) tempus.Error!void {
-        _ = fd;
-        _ = interest;
-        self.watch_calls += 1;
-        if (self.fail_watch) return error.QueueFull;
-        self.last_token = token;
-    }
-
-    pub fn submit_read(
-        self: *FakeOpsBackend,
-        fd: Fd,
-        buf: []u8,
-        offset: u64,
-        token: u64,
-    ) tempus.Error!void {
-        _ = fd;
-        _ = buf;
-        _ = offset;
-        self.submit_read_calls += 1;
-        if (self.fail_watch) return error.QueueFull;
-        self.last_token = token;
-    }
-
-    pub fn cancel_token(self: *FakeOpsBackend, token: u64) tempus.Error!void {
-        self.cancel_calls += 1;
-        if (self.fail_cancel_queue_full > 0) {
-            self.fail_cancel_queue_full -= 1;
-            return error.QueueFull;
-        }
-        if (self.cancel_sets_pending) self.pending_cancels += 1;
-        if (self.auto_cancel_event) {
-            var event: Event = .{ .token = token, .result_code = 0 };
-            event.set_flags(.{ .canceled = true });
-            try self.push(event);
-        }
-    }
-
-    pub fn finish_token(self: *FakeOpsBackend, token: u64) tempus.Error!void {
-        _ = token;
-        self.finish_calls += 1;
-    }
-
-    pub fn event_result(_: *const FakeOpsBackend, event: Event) tempus.Result {
-        if (event.result_code >= 0) {
-            return .{ .progress = .{ .amount = @intCast(event.result_code) } };
-        }
-        return .{ .failure = .{
-            .kind = error.Os,
-            .os = .{ .domain = .posix, .value = @intCast(-@as(i64, event.result_code)) },
-        } };
-    }
-
-    pub fn pending_cancel_count(self: *const FakeOpsBackend) u32 {
-        return self.pending_cancels;
-    }
-
-    pub fn poll(self: *FakeOpsBackend, timeout_ns: ?u64) tempus.Error![]const Event {
-        self.last_timeout_ns = timeout_ns;
-        self.has_last_timeout = true;
-        if (timeout_ns == null) self.saw_null_timeout = true;
-        self.polls += 1;
-        if (self.release_cancel_on_poll and self.pending_cancels > 0) {
-            self.pending_cancels -= 1;
-        }
-        return self.events[0..self.len];
-    }
-
-    pub fn wake(self: *FakeOpsBackend) void {
-        self.wake_count += 1;
-    }
-};
+const FakeOpsBackend = support.FakeOpsBackend;
 
 const OpsLoop = tempus.LoopType(FakeOpsBackend, *support.Clock);
 const PlainLoop = tempus.LoopType(support.FakeBackend, *support.Clock);
+
+fn noop_request(_: *Request) void {}
 
 fn init_ops_loop(loop: *OpsLoop, clock: *support.Clock) !void {
     const backend = try FakeOpsBackend.init(gpa);
@@ -365,8 +251,10 @@ test "Close drain: process_ready preserves op slot when completion queue is full
 
     var dummy1: Request = undefined;
     var dummy2: Request = undefined;
-    dummy1.init_in_place(ReleaseCounter.on_request, &probe);
-    dummy2.init_in_place(ReleaseCounter.on_request, &probe);
+    support.init_completing_request(&dummy1, noop_request, &probe);
+    support.init_completing_request(&dummy2, noop_request, &probe);
+    // Injected completions keep loop pending accounting aligned with delivery.
+    loop.pending_requests += 2;
     try loop.completions.push(io, &dummy1);
     try loop.completions.push(io, &dummy2);
     try std.testing.expect(!loop.completions.has_capacity(io));
@@ -378,16 +266,12 @@ test "Close drain: process_ready preserves op slot when completion queue is full
     try std.testing.expectEqual(@as(u32, 1), loop.handle_hot[h.slot.index].pending_ops);
     try std.testing.expectEqual(@as(usize, 0), probe.request_calls);
 
-    var batch = loop.completions.splice_batch(io, 2);
-    while (batch.pop()) |dummy| {
-        _ = dummy;
-    }
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 1), probe.request_calls);
     try std.testing.expectEqual(@as(u32, 1), loop.backend.finish_calls);
     try std.testing.expectEqual(tempus.RequestState.idle, req.load_control_atomic().state);
     try loop.close_handle(&h);
-    try loop.run_now(io);
+    try loop.run(io);
     try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
     try std.testing.expect(!loop.alive());

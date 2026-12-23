@@ -1,0 +1,429 @@
+//! Windows IOCP completion backend with bounded overlapped slots and wake.
+//!
+//! Every overlapped operation owns a stable loop-allocated slot until its
+//! matching completion packet is reaped. CancelIoEx only marks the slot; the
+//! slot and caller buffer remain live until the completion record arrives.
+
+const std = @import("std");
+const errors = @import("../error.zig");
+const contract = @import("contract.zig");
+const sys = @import("windows/sys.zig");
+
+const Err = errors.Error;
+const RegistrationId = contract.RegistrationId;
+
+pub const Handle = sys.Handle;
+pub const Socket = sys.Socket;
+pub const Binding = sys.Binding;
+pub const BoundHandle = sys.BoundHandle;
+pub const BoundSocket = sys.BoundSocket;
+pub const Overlapped = sys.Overlapped;
+pub const MonotonicClock = sys.MonotonicClock;
+pub const windows = sys.windows;
+
+const max_ops_limit: u32 = 1 << 20;
+const max_batch_limit: u32 = 1 << 20;
+const error_operation_aborted = sys.error_operation_aborted;
+
+/// Fixed capacities for the IOCP backend; per-operation work never allocates.
+pub const BackendConfig = struct {
+    max_ops: u32 = 64,
+    event_batch_max: u32 = 64,
+
+    pub fn validate(self: BackendConfig) errors.Error!void {
+        if (self.max_ops == 0 or self.max_ops > max_ops_limit) return error.InvalidArgument;
+        if (self.event_batch_max == 0 or self.event_batch_max > max_batch_limit) {
+            return error.InvalidArgument;
+        }
+    }
+};
+
+pub const Config = BackendConfig;
+
+pub const OpState = enum(u8) {
+    unused = 0,
+    active = 1,
+    cancel_requested = 2,
+    completed = 3,
+};
+
+pub const OpKind = enum(u8) {
+    handle_read = 0,
+    handle_write = 1,
+    socket_recv = 2,
+    socket_send = 3,
+};
+
+/// Stable overlapped slot; OVERLAPPED is first so a packet pointer resolves to
+/// its owning slot without a lookup table or per-request allocation.
+pub const OpSlot = extern struct {
+    overlapped: Overlapped = .{},
+    token: u64 = 0,
+    generation: u32 = 0,
+    handle_value: usize = 0,
+    kind: u8 = 0,
+    state: u8 = 0,
+    reserved: u16 = 0,
+};
+
+comptime {
+    std.debug.assert(@offsetOf(OpSlot, "overlapped") == 0);
+    if (@sizeOf(usize) == 8) {
+        std.debug.assert(@offsetOf(OpSlot, "token") == @sizeOf(Overlapped));
+        std.debug.assert(@offsetOf(OpSlot, "generation") == @sizeOf(Overlapped) + 8);
+    }
+}
+
+fn clear_slot(slot: *OpSlot) void {
+    std.debug.assert(slot.state != @backingInt(OpState.unused));
+    const generation = RegistrationId.next_generation(slot.generation);
+    slot.* = .{ .generation = generation };
+    std.debug.assert(slot.state == @backingInt(OpState.unused));
+}
+
+fn slot_state(slot: OpSlot) OpState {
+    return @fromBackingInt(slot.state);
+}
+
+fn slot_kind(slot: OpSlot) OpKind {
+    return @fromBackingInt(slot.kind);
+}
+
+/// Windows IOCP backend; all buffers and slots are allocated once at init.
+pub const IocpBackend = struct {
+    pub const Event = contract.ReadyEvent;
+    pub const Config = BackendConfig;
+    pub const Fd = *BoundHandle;
+    pub const Interest = contract.Interest;
+
+    gpa: std.mem.Allocator,
+    port: sys.windows.HANDLE,
+    config: BackendConfig,
+    slots: []OpSlot,
+    raw_entries: []sys.OverlappedEntry,
+    ready_events: []Event,
+    active_ops: u32,
+    pending_cancels: u32,
+
+    pub fn init(gpa: std.mem.Allocator) errors.Error!IocpBackend {
+        return init_with_config(gpa, .{});
+    }
+
+    pub fn init_with_config(gpa: std.mem.Allocator, config: BackendConfig) errors.Error!IocpBackend {
+        try config.validate();
+        const port = try sys.create_completion_port();
+        errdefer sys.windows.CloseHandle(port);
+
+        const slot_count: usize = @intCast(config.max_ops);
+        const batch_cap: usize = @intCast(config.event_batch_max);
+        const slots = try gpa.alloc(OpSlot, slot_count);
+        errdefer gpa.free(slots);
+        const raw_entries = try gpa.alloc(sys.OverlappedEntry, batch_cap);
+        errdefer gpa.free(raw_entries);
+        const ready_events = try gpa.alloc(Event, batch_cap);
+        errdefer gpa.free(ready_events);
+
+        for (slots) |*slot| slot.* = .{};
+        for (raw_entries) |*entry| entry.* = .{};
+        for (ready_events) |*event| event.* = .{};
+
+        return .{
+            .gpa = gpa,
+            .port = port,
+            .config = config,
+            .slots = slots,
+            .raw_entries = raw_entries,
+            .ready_events = ready_events,
+            .active_ops = 0,
+            .pending_cancels = 0,
+        };
+    }
+
+    pub fn deinit(self: *IocpBackend) void {
+        std.debug.assert(self.active_ops == 0);
+        std.debug.assert(self.pending_cancels == 0);
+        sys.windows.CloseHandle(self.port);
+        self.gpa.free(self.ready_events);
+        self.gpa.free(self.raw_entries);
+        self.gpa.free(self.slots);
+    }
+
+    fn find_free_slot(self: *IocpBackend) ?usize {
+        for (self.slots, 0..) |slot, index| {
+            if (slot.state == @backingInt(OpState.unused)) return index;
+        }
+        return null;
+    }
+
+    fn reserve_slot(
+        self: *IocpBackend,
+        token: u64,
+        kind: OpKind,
+        handle_value: usize,
+    ) errors.Error!*OpSlot {
+        for (self.slots) |slot| {
+            if (slot.state != @backingInt(OpState.unused) and slot.token == token) {
+                return error.AlreadyExists;
+            }
+        }
+        if (self.active_ops >= self.slots.len) return error.QueueFull;
+        const index = self.find_free_slot() orelse return error.QueueFull;
+        const slot = &self.slots[index];
+        std.debug.assert(slot.state == @backingInt(OpState.unused));
+        const generation = RegistrationId.next_generation(slot.generation);
+        slot.* = .{
+            .token = token,
+            .generation = generation,
+            .handle_value = handle_value,
+            .kind = @backingInt(kind),
+            .state = @backingInt(OpState.active),
+        };
+        self.active_ops += 1;
+        std.debug.assert(self.active_ops <= self.slots.len);
+        return slot;
+    }
+
+    fn rollback_slot(self: *IocpBackend, slot: *OpSlot) void {
+        std.debug.assert(slot_state(slot.*) == .active);
+        clear_slot(slot);
+        std.debug.assert(self.active_ops > 0);
+        self.active_ops -= 1;
+    }
+
+    pub fn bind_handle(self: *IocpBackend, handle: *BoundHandle) errors.Error!void {
+        return sys.bind_handle(self.port, handle);
+    }
+
+    pub fn bind_socket(self: *IocpBackend, socket: *BoundSocket) errors.Error!void {
+        return sys.bind_socket(self.port, socket);
+    }
+
+    pub fn submit_read(
+        self: *IocpBackend,
+        handle: *BoundHandle,
+        buf: []u8,
+        offset: u64,
+        token: u64,
+    ) errors.Error!void {
+        if (!handle.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        const slot = try self.reserve_slot(token, .handle_read, handle.handle.completion_key());
+        sys.bind_handle(self.port, handle) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+        sys.submit_read(handle.handle, buf, offset, &slot.overlapped) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+    }
+
+    pub fn submit_write(
+        self: *IocpBackend,
+        handle: *BoundHandle,
+        buf: []const u8,
+        offset: u64,
+        token: u64,
+    ) errors.Error!void {
+        if (!handle.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        const slot = try self.reserve_slot(token, .handle_write, handle.handle.completion_key());
+        sys.bind_handle(self.port, handle) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+        sys.submit_write(handle.handle, buf, offset, &slot.overlapped) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+    }
+
+    pub fn submit_socket_recv(
+        self: *IocpBackend,
+        socket: *BoundSocket,
+        buf: []u8,
+        token: u64,
+    ) errors.Error!void {
+        if (!socket.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        const slot = try self.reserve_slot(token, .socket_recv, socket.socket.completion_key());
+        sys.bind_socket(self.port, socket) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+        sys.submit_socket_recv(socket.socket, buf, &slot.overlapped) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+    }
+
+    pub fn submit_socket_send(
+        self: *IocpBackend,
+        socket: *BoundSocket,
+        buf: []const u8,
+        token: u64,
+    ) errors.Error!void {
+        if (!socket.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        const slot = try self.reserve_slot(token, .socket_send, socket.socket.completion_key());
+        sys.bind_socket(self.port, socket) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+        sys.submit_socket_send(socket.socket, buf, &slot.overlapped) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+    }
+
+    fn find_slot_by_token(self: *IocpBackend, token: u64) ?*OpSlot {
+        for (self.slots) |*slot| {
+            if (slot.state == @backingInt(OpState.unused)) continue;
+            if (slot.token == token) return slot;
+        }
+        return null;
+    }
+
+    pub fn cancel_token(self: *IocpBackend, token: u64) errors.Error!void {
+        const slot = self.find_slot_by_token(token) orelse return error.InvalidArgument;
+        switch (slot_state(slot.*)) {
+            .unused => return error.InvalidArgument,
+            .cancel_requested, .completed => return error.Busy,
+            .active => {},
+        }
+        const raw_handle: sys.windows.HANDLE = @ptrFromInt(slot.handle_value);
+        const code = sys.cancel_io(raw_handle, &slot.overlapped);
+        if (code != 0 and code != sys.error_not_found) return sys.map_error(code);
+        slot.state = @backingInt(OpState.cancel_requested);
+        self.pending_cancels += 1;
+        std.debug.assert(self.pending_cancels <= self.slots.len);
+    }
+
+    pub fn finish_token(self: *IocpBackend, token: u64) errors.Error!void {
+        const slot = self.find_slot_by_token(token) orelse return error.InvalidArgument;
+        if (slot_state(slot.*) != .completed) return error.Busy;
+        clear_slot(slot);
+        std.debug.assert(self.active_ops > 0);
+        self.active_ops -= 1;
+    }
+
+    pub fn wake(self: *IocpBackend) void {
+        sys.post_wake(self.port);
+    }
+
+    /// Ready events borrow internal backend storage and stay valid only until the next poll() or deinit().
+    pub fn poll(self: *IocpBackend, timeout_ns: ?u64) errors.Error![]const Event {
+        const removed = try sys.poll_entries(self.port, self.raw_entries, timeout_ns);
+        var out_len: usize = 0;
+        for (self.raw_entries[0..removed]) |entry| {
+            const overlapped = entry.overlapped orelse continue;
+            const base = @intFromPtr(self.slots.ptr);
+            const address = @intFromPtr(overlapped);
+            if (address < base) continue;
+            const offset = address - base;
+            if (offset % @sizeOf(OpSlot) != 0) continue;
+            const index = offset / @sizeOf(OpSlot);
+            if (index >= self.slots.len) continue;
+            const slot = &self.slots[index];
+            const state = slot_state(slot.*);
+            if (state != .active and state != .cancel_requested) continue;
+            if (entry.completion_key != slot.handle_value) continue;
+
+            const result_code: i32 = switch (slot_kind(slot.*)) {
+                .handle_read, .handle_write => blk: {
+                    const raw_handle: sys.windows.HANDLE = @ptrFromInt(slot.handle_value);
+                    break :blk sys.handle_result(raw_handle, &slot.overlapped);
+                },
+                .socket_recv, .socket_send => blk: {
+                    const socket = Socket.from_raw(slot.handle_value);
+                    break :blk sys.socket_result(socket, &slot.overlapped);
+                },
+            };
+            const was_canceled = state == .cancel_requested;
+            slot.state = @backingInt(OpState.completed);
+            if (was_canceled) {
+                std.debug.assert(self.pending_cancels > 0);
+                self.pending_cancels -= 1;
+            }
+            var event: Event = .{ .token = slot.token, .result_code = result_code };
+            if (result_code == -@as(i32, @intCast(error_operation_aborted))) {
+                event.set_flags(.{ .canceled = true });
+            }
+            std.debug.assert(out_len < self.ready_events.len);
+            self.ready_events[out_len] = event;
+            out_len += 1;
+        }
+        return self.ready_events[0..out_len];
+    }
+
+    pub fn active_count(self: *const IocpBackend) u32 {
+        return self.active_ops;
+    }
+
+    pub fn pending_cancel_count(self: *const IocpBackend) u32 {
+        return self.pending_cancels;
+    }
+
+    pub fn active_kind(self: *const IocpBackend) contract.BackendKind {
+        _ = self;
+        return .iocp;
+    }
+
+    pub fn poll_event_limit(self: *const IocpBackend) u32 {
+        return self.config.event_batch_max;
+    }
+
+    pub fn watch_fd(self: *IocpBackend, fd: Fd, interest: contract.Interest, token: u64) errors.Error!void {
+        _ = self;
+        if (!fd.is_valid()) return error.InvalidArgument;
+        _ = interest;
+        _ = token;
+        return error.NotSupported;
+    }
+
+    pub fn register_fd(
+        self: *IocpBackend,
+        fd: Fd,
+        interest: contract.Interest,
+        token: u64,
+    ) errors.Error!RegistrationId {
+        _ = self;
+        if (!fd.is_valid()) return error.InvalidArgument;
+        _ = interest;
+        _ = token;
+        return error.NotSupported;
+    }
+
+    pub fn update_fd(self: *IocpBackend, id: RegistrationId, interest: contract.Interest) errors.Error!void {
+        _ = self;
+        _ = id;
+        _ = interest;
+        return error.NotSupported;
+    }
+
+    pub fn unregister_fd(self: *IocpBackend, id: RegistrationId) errors.Error!void {
+        _ = self;
+        _ = id;
+        return error.NotSupported;
+    }
+
+    pub fn cancel(self: *IocpBackend, id: RegistrationId) errors.Error!void {
+        _ = self;
+        _ = id;
+        return error.NotSupported;
+    }
+
+    pub fn close_fd_after_unregister(self: *IocpBackend, id: RegistrationId, fd: Fd) errors.Error!void {
+        _ = self;
+        _ = id;
+        _ = fd;
+        return error.NotSupported;
+    }
+
+    pub fn event_result(self: *const IocpBackend, event: Event) errors.Result {
+        _ = self;
+        return sys.event_result(event);
+    }
+};
+
+pub const Backend = IocpBackend;
+
+comptime {
+    contract.validate_full_backend(IocpBackend);
+}

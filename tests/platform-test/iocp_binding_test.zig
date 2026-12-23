@@ -1,0 +1,439 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const tempus = @import("tempus");
+
+const platform = tempus.platform;
+const is_windows_target = builtin.target.os.tag == .windows;
+const windows = if (is_windows_target) platform.windows else struct {};
+const win = std.os.windows;
+const DWORD = win.DWORD;
+const BOOL = win.BOOL;
+const HANDLE = win.HANDLE;
+const gpa = std.testing.allocator;
+
+const pipe_access_duplex: DWORD = 0x0000_0003;
+const file_flag_overlapped: DWORD = 0x4000_0000;
+const file_flag_first_pipe_instance: DWORD = 0x0008_0000;
+const generic_read: DWORD = 0x8000_0000;
+const generic_write: DWORD = 0x4000_0000;
+const open_existing: DWORD = 3;
+const error_pipe_connected: DWORD = 535;
+
+extern "kernel32" fn CreateNamedPipeA(
+    lp_name: [*:0]const u8,
+    dw_open_mode: DWORD,
+    dw_pipe_mode: DWORD,
+    n_max_instances: DWORD,
+    n_out_buffer_size: DWORD,
+    n_in_buffer_size: DWORD,
+    n_default_time_out: DWORD,
+    lp_security_attributes: ?*anyopaque,
+) callconv(.winapi) HANDLE;
+extern "kernel32" fn CreateFileA(
+    lp_file_name: [*:0]const u8,
+    dw_desired_access: DWORD,
+    dw_share_mode: DWORD,
+    lp_security_attributes: ?*anyopaque,
+    dw_creation_disposition: DWORD,
+    dw_flags_and_attributes: DWORD,
+    h_template_file: ?HANDLE,
+) callconv(.winapi) HANDLE;
+extern "kernel32" fn ConnectNamedPipe(h_named_pipe: HANDLE, lp_overlapped: ?*anyopaque) callconv(.winapi) BOOL;
+extern "kernel32" fn CloseHandle(h: HANDLE) callconv(.winapi) BOOL;
+extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
+
+const WSADATA = extern struct { data: [512]u8 align(8) = @splat(0) };
+const SockAddrIn = extern struct {
+    family: u16 = 2,
+    port: u16 = 0,
+    addr: u32 = 0,
+    zero: [8]u8 = @splat(0),
+};
+extern "ws2_32" fn WSAStartup(version: u16, data: *WSADATA) callconv(.winapi) i32;
+extern "ws2_32" fn WSACleanup() callconv(.winapi) i32;
+extern "ws2_32" fn socket(af: i32, socket_type: i32, protocol: i32) callconv(.winapi) usize;
+extern "ws2_32" fn closesocket(s: usize) callconv(.winapi) i32;
+extern "ws2_32" fn bind(s: usize, name: *const SockAddrIn, namelen: i32) callconv(.winapi) i32;
+extern "ws2_32" fn listen(s: usize, backlog: i32) callconv(.winapi) i32;
+extern "ws2_32" fn getsockname(s: usize, name: *SockAddrIn, namelen: *i32) callconv(.winapi) i32;
+extern "ws2_32" fn connect(s: usize, name: *const SockAddrIn, namelen: i32) callconv(.winapi) i32;
+extern "ws2_32" fn accept(s: usize, name: ?*SockAddrIn, namelen: ?*i32) callconv(.winapi) usize;
+
+const PipePair = struct {
+    server: windows.BoundHandle,
+    client: windows.BoundHandle,
+
+    fn close(self: *PipePair) void {
+        // Best-effort test cleanup: wrapper close failures must not mask assertions.
+        self.server.close() catch {};
+        self.client.close() catch {};
+    }
+};
+
+fn open_pipe_pair(nonce: *u32) !PipePair {
+    var name_buf: [128]u8 = @splat(0);
+    nonce.* += 1;
+    const written = try std.fmt.bufPrint(
+        name_buf[0 .. name_buf.len - 1],
+        "\\\\.\\pipe\\tempus-bind-{d}-{d}",
+        .{ win.GetCurrentProcessId(), nonce.* },
+    );
+    name_buf[written.len] = 0;
+    const name: [*:0]const u8 = @ptrCast(&name_buf);
+    const server_raw = CreateNamedPipeA(
+        name,
+        pipe_access_duplex | file_flag_overlapped | file_flag_first_pipe_instance,
+        0,
+        1,
+        4096,
+        4096,
+        0,
+        null,
+    );
+    if (server_raw == win.INVALID_HANDLE_VALUE) return error.CreateNamedPipeFailed;
+    const server = windows.BoundHandle.init(windows.Handle.from_raw(server_raw));
+    errdefer _ = CloseHandle(server_raw);
+    const client_raw = CreateFileA(
+        name,
+        generic_read | generic_write,
+        0,
+        null,
+        open_existing,
+        file_flag_overlapped,
+        null,
+    );
+    if (client_raw == win.INVALID_HANDLE_VALUE) return error.CreateFileFailed;
+    const client = windows.BoundHandle.init(windows.Handle.from_raw(client_raw));
+    errdefer _ = CloseHandle(client_raw);
+    if (!ConnectNamedPipe(server_raw, null).toBool()) {
+        if (GetLastError() != error_pipe_connected) return error.ConnectNamedPipeFailed;
+    }
+    return .{ .server = server, .client = client };
+}
+
+const SocketPair = struct {
+    client: windows.BoundSocket,
+    peer: windows.BoundSocket,
+
+    fn close(self: *SocketPair) void {
+        // Best-effort test cleanup: wrapper close failures must not mask assertions.
+        self.client.close() catch {};
+        self.peer.close() catch {};
+    }
+};
+
+fn open_socket_pair() !SocketPair {
+    var wsa: WSADATA = .{};
+    if (WSAStartup(0x0202, &wsa) != 0) return error.WsaStartupFailed;
+    errdefer _ = WSACleanup();
+    const listener = socket(2, 1, 0);
+    if (listener == windows.Socket.invalid_raw) return error.SocketFailed;
+    errdefer _ = closesocket(listener);
+    var address: SockAddrIn = .{ .addr = std.mem.nativeToBig(u32, 0x7f00_0001) };
+    if (bind(listener, &address, @sizeOf(SockAddrIn)) != 0) return error.BindFailed;
+    if (listen(listener, 4) != 0) return error.ListenFailed;
+    var bound_len: i32 = @sizeOf(SockAddrIn);
+    if (getsockname(listener, &address, &bound_len) != 0) return error.GetSockNameFailed;
+    const client_raw = socket(2, 1, 0);
+    if (client_raw == windows.Socket.invalid_raw) return error.SocketFailed;
+    errdefer _ = closesocket(client_raw);
+    if (connect(client_raw, &address, @sizeOf(SockAddrIn)) != 0) return error.ConnectFailed;
+    const peer_raw = accept(listener, null, null);
+    if (peer_raw == windows.Socket.invalid_raw) return error.AcceptFailed;
+    errdefer _ = closesocket(peer_raw);
+    _ = closesocket(listener);
+    return .{
+        .client = windows.BoundSocket.init(windows.Socket.from_raw(client_raw)),
+        .peer = windows.BoundSocket.init(windows.Socket.from_raw(peer_raw)),
+    };
+}
+
+const Found = struct {
+    tokens: []const u64,
+    events: [4]?tempus.ReadyEvent = @splat(null),
+
+    fn complete(self: *const Found) bool {
+        for (self.events[0..self.tokens.len]) |entry| {
+            if (entry == null) return false;
+        }
+        return true;
+    }
+
+    fn collect(self: *Found, events: []const tempus.ReadyEvent) void {
+        for (events) |event| {
+            for (self.tokens, 0..) |token, index| {
+                if (event.token == token) self.events[index] = event;
+            }
+        }
+    }
+};
+
+fn poll_tokens(backend: *windows.IocpBackend, tokens: []const u64) !Found {
+    var found: Found = .{ .tokens = tokens };
+    var attempts: usize = 0;
+    while (attempts < 200 and !found.complete()) : (attempts += 1) {
+        found.collect(try backend.poll(1_000_000));
+    }
+    if (!found.complete()) return error.ExpectedReadyEvents;
+    return found;
+}
+
+fn pipe_round_trip(backend: *windows.IocpBackend, pipe: *PipePair, base_token: u64) !void {
+    var buffer: [4]u8 = @splat(0);
+    try backend.submit_read(&pipe.server, &buffer, 0, base_token);
+    try backend.submit_write(&pipe.client, "ok", 0, base_token + 1);
+    const found = try poll_tokens(backend, &.{ base_token, base_token + 1 });
+    try std.testing.expectEqual(@as(i32, 2), found.events[0].?.result_code);
+    try std.testing.expectEqual(@as(i32, 2), found.events[1].?.result_code);
+    try std.testing.expectEqualStrings("ok", buffer[0..2]);
+    try backend.finish_token(base_token);
+    try backend.finish_token(base_token + 1);
+    try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+}
+
+fn foreign_pipe_binding_fails() !void {
+    var backend_a = try windows.IocpBackend.init(gpa);
+    defer backend_a.deinit();
+    var backend_b = try windows.IocpBackend.init(gpa);
+    defer backend_b.deinit();
+    var nonce: u32 = 0;
+    var pipe = try open_pipe_pair(&nonce);
+    defer pipe.close();
+    try backend_a.bind_handle(&pipe.server);
+    try std.testing.expectError(error.Busy, backend_b.bind_handle(&pipe.server));
+    var buffer: [4]u8 = @splat(0);
+    try std.testing.expectError(error.Busy, backend_b.submit_read(&pipe.server, &buffer, 0, 0x11));
+    try std.testing.expectEqual(@as(u32, 0), backend_b.active_count());
+    try pipe_round_trip(&backend_a, &pipe, 0x12);
+}
+
+fn foreign_socket_binding_fails() !void {
+    var backend_a = try windows.IocpBackend.init(gpa);
+    defer backend_a.deinit();
+    var backend_b = try windows.IocpBackend.init(gpa);
+    defer backend_b.deinit();
+    var socket_pair = try open_socket_pair();
+    defer socket_pair.close();
+    defer _ = WSACleanup();
+    try backend_a.bind_socket(&socket_pair.client);
+    try std.testing.expectError(error.Busy, backend_b.bind_socket(&socket_pair.client));
+    var buffer: [4]u8 = @splat(0);
+    try std.testing.expectError(error.Busy, backend_b.submit_socket_send(&socket_pair.client, "x", 0x21));
+    try std.testing.expectEqual(@as(u32, 0), backend_b.active_count());
+    try backend_a.submit_socket_recv(&socket_pair.peer, &buffer, 0x22);
+    try backend_a.submit_socket_send(&socket_pair.client, "ok", 0x23);
+    const found = try poll_tokens(&backend_a, &.{ 0x22, 0x23 });
+    try std.testing.expectEqual(@as(i32, 2), found.events[0].?.result_code);
+    try std.testing.expectEqualStrings("ok", buffer[0..2]);
+    try backend_a.finish_token(0x22);
+    try backend_a.finish_token(0x23);
+}
+
+fn same_port_different_key_fails() !void {
+    var backend = try windows.IocpBackend.init(gpa);
+    defer backend.deinit();
+    var nonce: u32 = 0;
+    var pipe = try open_pipe_pair(&nonce);
+    defer pipe.close();
+    try backend.bind_handle(&pipe.server);
+    const raw_handle = pipe.server.raw();
+    const key = pipe.server.handle.completion_key();
+    try std.testing.expectError(error.Busy, pipe.server.binding.bind(raw_handle, backend.port, key + 1));
+    var other: windows.Binding = .{};
+    try std.testing.expectError(error.Busy, other.bind(raw_handle, backend.port, key));
+    try backend.bind_handle(&pipe.server);
+    try pipe_round_trip(&backend, &pipe, 0x31);
+}
+
+fn deterministic_handle_reuse_binds_fresh() !void {
+    var backend_a = try windows.IocpBackend.init(gpa);
+    defer backend_a.deinit();
+    var backend_b = try windows.IocpBackend.init(gpa);
+    defer backend_b.deinit();
+
+    var nonce: u32 = 0;
+    var current = try open_pipe_pair(&nonce);
+    try backend_a.bind_handle(&current.server);
+    try pipe_round_trip(&backend_a, &current, 0x41);
+    try pipe_round_trip(&backend_a, &current, 0x43);
+    const watched_raw = current.server.raw();
+    current.close();
+
+    var reused = false;
+    var attempts: usize = 0;
+    while (attempts < 64 and !reused) : (attempts += 1) {
+        var next = try open_pipe_pair(&nonce);
+        if (next.server.raw() == watched_raw) {
+            reused = true;
+            try backend_b.bind_handle(&next.server);
+            try pipe_round_trip(&backend_b, &next, 0x45);
+        }
+        next.close();
+    }
+    try std.testing.expect(reused);
+    try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
+    try std.testing.expectEqual(@as(u32, 0), backend_b.active_count());
+}
+
+fn rejected_pipe_submission_does_not_bind() !void {
+    var backend_a = try windows.IocpBackend.init_with_config(gpa, .{ .max_ops = 1 });
+    defer backend_a.deinit();
+    var backend_b = try windows.IocpBackend.init(gpa);
+    defer backend_b.deinit();
+    var nonce: u32 = 0;
+    var first = try open_pipe_pair(&nonce);
+    defer first.close();
+    var second = try open_pipe_pair(&nonce);
+    defer second.close();
+    var third = try open_pipe_pair(&nonce);
+    defer third.close();
+
+    var buffer: [4]u8 = @splat(0);
+    try backend_a.submit_read(&first.server, &buffer, 0, 0x51);
+    try std.testing.expectError(error.AlreadyExists, backend_a.submit_read(&second.server, &buffer, 0, 0x51));
+    try std.testing.expectError(error.AlreadyExists, backend_a.submit_write(&second.server, "x", 0, 0x51));
+    try std.testing.expectError(error.QueueFull, backend_a.submit_read(&third.server, &buffer, 0, 0x52));
+    try std.testing.expectError(error.QueueFull, backend_a.submit_write(&third.server, "x", 0, 0x53));
+    try std.testing.expectEqual(@as(u32, 1), backend_a.active_count());
+
+    try backend_b.bind_handle(&second.server);
+    try backend_b.bind_handle(&third.server);
+    try pipe_round_trip(&backend_b, &second, 0x54);
+    try pipe_round_trip(&backend_b, &third, 0x56);
+
+    try backend_a.cancel_token(0x51);
+    const found = try poll_tokens(&backend_a, &.{0x51});
+    try std.testing.expect(found.events[0].?.get_flags().canceled);
+    try backend_a.finish_token(0x51);
+    try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
+}
+
+fn rejected_socket_submission_does_not_bind() !void {
+    var backend_a = try windows.IocpBackend.init_with_config(gpa, .{ .max_ops = 1 });
+    defer backend_a.deinit();
+    var backend_b = try windows.IocpBackend.init(gpa);
+    defer backend_b.deinit();
+    var filler = try open_socket_pair();
+    defer filler.close();
+    var target = try open_socket_pair();
+    defer target.close();
+    defer _ = WSACleanup();
+
+    var buffer: [8]u8 = @splat(0);
+    try backend_a.submit_socket_recv(&filler.peer, &buffer, 0x61);
+    try std.testing.expectError(
+        error.AlreadyExists,
+        backend_a.submit_socket_recv(&target.client, &buffer, 0x61),
+    );
+    try std.testing.expectError(
+        error.AlreadyExists,
+        backend_a.submit_socket_send(&target.client, "x", 0x61),
+    );
+    try std.testing.expectError(
+        error.QueueFull,
+        backend_a.submit_socket_recv(&target.client, &buffer, 0x62),
+    );
+    try std.testing.expectError(
+        error.QueueFull,
+        backend_a.submit_socket_send(&target.client, "x", 0x63),
+    );
+    try std.testing.expectEqual(@as(u32, 1), backend_a.active_count());
+
+    try backend_b.bind_socket(&target.client);
+    try backend_a.cancel_token(0x61);
+    const found = try poll_tokens(&backend_a, &.{0x61});
+    try std.testing.expect(found.events[0].?.get_flags().canceled);
+    try backend_a.finish_token(0x61);
+    try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
+
+    var recv_buffer: [4]u8 = @splat(0);
+    try backend_b.submit_socket_recv(&target.peer, &recv_buffer, 0x64);
+    try backend_b.submit_socket_send(&target.client, "ok", 0x65);
+    const round_trip = try poll_tokens(&backend_b, &.{ 0x64, 0x65 });
+    try std.testing.expectEqualStrings("ok", recv_buffer[0..2]);
+    try std.testing.expectEqual(@as(i32, 2), round_trip.events[0].?.result_code);
+    try backend_b.finish_token(0x64);
+    try backend_b.finish_token(0x65);
+    try std.testing.expectEqual(@as(u32, 0), backend_b.active_count());
+}
+
+fn old_wrapper_invalid_after_close() !void {
+    var backend_a = try windows.IocpBackend.init(gpa);
+    defer backend_a.deinit();
+    var backend_b = try windows.IocpBackend.init(gpa);
+    defer backend_b.deinit();
+
+    var nonce: u32 = 0;
+    var current = try open_pipe_pair(&nonce);
+    defer current.close();
+    try backend_a.bind_handle(&current.server);
+    try pipe_round_trip(&backend_a, &current, 0x71);
+    const watched_raw = current.server.raw();
+    try current.server.close();
+    try current.client.close();
+    try std.testing.expect(!current.server.is_valid());
+    try std.testing.expect(!current.client.is_valid());
+
+    var reused = false;
+    var attempts: usize = 0;
+    while (attempts < 64 and !reused) : (attempts += 1) {
+        var next = try open_pipe_pair(&nonce);
+        defer next.close();
+        if (next.server.raw() == watched_raw) {
+            reused = true;
+            try backend_b.bind_handle(&next.server);
+            try std.testing.expectError(error.InvalidArgument, backend_a.bind_handle(&current.server));
+            try std.testing.expectError(error.InvalidArgument, backend_b.bind_handle(&current.server));
+            try pipe_round_trip(&backend_b, &next, 0x73);
+        }
+    }
+    try std.testing.expect(reused);
+}
+
+fn bound_handle_close_reports_errors() !void {
+    var nonce: u32 = 0;
+    var pipe = try open_pipe_pair(&nonce);
+    defer pipe.close();
+    const server_raw = pipe.server.raw();
+    try std.testing.expect(pipe.server.is_valid());
+    try pipe.server.close();
+    try std.testing.expect(!pipe.server.is_valid());
+    try pipe.server.close();
+
+    var stale = windows.BoundHandle.init(windows.Handle.from_raw(server_raw));
+    try std.testing.expect(stale.is_valid());
+    try std.testing.expectError(error.InvalidArgument, stale.close());
+    try std.testing.expect(!stale.is_valid());
+}
+
+test "Platform IOCP binding: wrapper close validates native CloseHandle result" {
+    if (comptime is_windows_target) try bound_handle_close_reports_errors();
+}
+
+test "Platform IOCP binding: handle bound by another backend is rejected" {
+    if (comptime is_windows_target) try foreign_pipe_binding_fails();
+}
+
+test "Platform IOCP binding: socket bound by another backend is rejected" {
+    if (comptime is_windows_target) try foreign_socket_binding_fails();
+}
+
+test "Platform IOCP binding: same port with a different key is rejected" {
+    if (comptime is_windows_target) try same_port_different_key_fails();
+}
+
+test "Platform IOCP binding: deterministic raw handle reuse binds fresh and does I/O" {
+    if (comptime is_windows_target) try deterministic_handle_reuse_binds_fresh();
+}
+
+test "Platform IOCP binding: rejected pipe submissions do not bind a wrapper" {
+    if (comptime is_windows_target) try rejected_pipe_submission_does_not_bind();
+}
+
+test "Platform IOCP binding: rejected socket submissions do not bind a wrapper" {
+    if (comptime is_windows_target) try rejected_socket_submission_does_not_bind();
+}
+
+test "Platform IOCP binding: wrapper is invalid after close and reuse needs a fresh wrapper" {
+    if (comptime is_windows_target) try old_wrapper_invalid_after_close();
+}

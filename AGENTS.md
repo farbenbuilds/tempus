@@ -3,7 +3,7 @@
 ## Project
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
-0.17.1. M0, M1, and M2 are implemented: `build.zig`, `build.zig.zon`, the `tempus`
+0.17.1. M0, M1, M2, and M3 are implemented: `build.zig`, `build.zig.zon`, the `tempus`
 module and static library, the public error surface in `src/root.zig` and
 `src/error.zig`, the M1 loop and lifecycle modules in `src/loop.zig`,
 `src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
@@ -12,13 +12,18 @@ module and static library, the public error surface in `src/root.zig` and
 `src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`,
-deterministic and live Linux tests under `tests/` (`tests/platform-test/` and
-`tests/contract-test/` included), and lint and test workflows under
-`.github/workflows/`. M3+ backends (kqueue, IOCP), executor, observers, async,
-streams (TCP, UDP, pipes, TTY), filesystem, DNS, random, process, signal, and
-examples remain planned. Do not claim unimplemented behavior, platform support,
-or commands that do not exist.
+`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, and the M3
+backends in `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
+`src/platform/windows.zig`, and `src/platform/windows/sys.zig`, with deterministic
+tests under `tests/` (`tests/platform-test/` and `tests/contract-test/` included),
+live Linux and Windows runtime coverage, native macOS kqueue test workflow, and
+lint and test workflows under `.github/workflows/`. M4+ runtime layers (executor,
+observers, async, streams, filesystem, DNS, random, process, signal) and examples
+remain planned; signal and process watchers are not implemented. BSD/macOS kqueue
+tests exist and are configured for the native macOS runner; FreeBSD/NetBSD/OpenBSD
+are compile-checked only, and DragonFly is not compile-checked because its libc is
+unavailable in the verified toolchain.
+Do not claim unimplemented behavior, platform support, or commands that do not exist.
 
 Read the linked documents before acting:
 

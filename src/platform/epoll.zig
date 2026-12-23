@@ -11,6 +11,8 @@ const posix = @import("posix.zig");
 
 const linux = std.os.linux;
 
+pub const RegistrationId = contract.RegistrationId;
+
 const slot_unused: u8 = 0;
 
 const slot_registered: u8 = 1;
@@ -34,32 +36,6 @@ pub const Config = struct {
     }
 };
 
-/// Dense slot identity with a generation tag. Generation 0 is always invalid.
-pub const RegistrationId = extern struct {
-    index: u32 = invalid_index,
-    generation: u32 = invalid_generation,
-
-    pub const invalid_index: u32 = std.math.maxInt(u32);
-
-    pub const invalid_generation: u32 = 0;
-
-    pub const invalid: RegistrationId = .{};
-
-    pub fn is_valid(self: RegistrationId) bool {
-        return self.index != invalid_index and self.generation != invalid_generation;
-    }
-
-    pub fn eql(a: RegistrationId, b: RegistrationId) bool {
-        return a.index == b.index and a.generation == b.generation;
-    }
-
-    /// Wraps past zero so a released slot never collides with the unused sentinel.
-    pub fn next_generation(current: u32) u32 {
-        const next = current +% 1;
-        return if (next == invalid_generation) 1 else next;
-    }
-};
-
 /// Hot per-registration slot stored in the backend's contiguous slot array.
 pub const HotSlot = extern struct {
     token: u64 align(8),
@@ -71,10 +47,6 @@ pub const HotSlot = extern struct {
 };
 
 comptime {
-    std.debug.assert(@sizeOf(RegistrationId) == 8);
-    std.debug.assert(@alignOf(RegistrationId) == 4);
-    std.debug.assert(@offsetOf(RegistrationId, "index") == 0);
-    std.debug.assert(@offsetOf(RegistrationId, "generation") == 4);
     std.debug.assert(@sizeOf(HotSlot) == 24);
     std.debug.assert(@alignOf(HotSlot) == 8);
     std.debug.assert(@offsetOf(HotSlot, "token") == 0);
@@ -240,6 +212,19 @@ pub const EpollBackend = struct {
         return null;
     }
 
+    fn token_in_use(self: *const EpollBackend, token: u64) bool {
+        for (self.slots) |slot| {
+            if (slot.state == slot_registered and slot.token == token) return true;
+        }
+        const capacity: usize = self.cancel_queue.len;
+        var offset: usize = 0;
+        while (offset < self.cancel_len) : (offset += 1) {
+            const index = (@as(usize, self.cancel_head) + offset) % capacity;
+            if (self.cancel_queue[index].token == token) return true;
+        }
+        return false;
+    }
+
     fn delete_fd(self: *EpollBackend, fd: linux.fd_t) errors.Error!void {
         const rc = linux.epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_DEL, fd, null);
         const errno = linux.errno(rc);
@@ -257,6 +242,7 @@ pub const EpollBackend = struct {
     ) errors.Error!RegistrationId {
         if (!fd.is_valid()) return error.InvalidArgument;
         try validate_interest(interest);
+        if (self.token_in_use(token)) return error.AlreadyExists;
         // Active slots plus undelivered cancels are bounded by max_registrations.
         const used: usize = @as(usize, self.active_registrations) + @as(usize, self.cancel_len);
         if (used >= self.slots.len) return error.QueueFull;

@@ -12,6 +12,18 @@ pub fn link(walk_head: *?*handle.Handle, h: *handle.Handle) void {
     std.debug.assert(walk_head.* == h);
 }
 
+/// Snapshot-safe iterator over registered handles in the intrusive walk list.
+pub const Walk = struct {
+    current: ?*handle.Handle = null,
+
+    pub fn next(self: *Walk) ?*handle.Handle {
+        const current = self.current orelse return null;
+        // Capture the successor before yielding so the caller may close it.
+        self.current = current.walk_next;
+        return current;
+    }
+};
+
 /// Unlinks a closing handle before its close callback may free it.
 pub fn unlink(walk_head: *?*handle.Handle, h: *handle.Handle) void {
     if (h.walk_prev) |prev| {

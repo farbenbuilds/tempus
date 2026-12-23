@@ -35,7 +35,7 @@ docs agent.
 
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
 exact paths and ownership boundaries, and wait for prerequisites. Do not invent ownership.
-The tree has M0, M1, and M2 implemented, including the loop core and Linux platform layer;
+The tree has M0, M1, M2, and M3 implemented, including the loop core, Linux platform layer, kqueue, and IOCP backends;
 keep unimplemented work clearly labeled and never claim unverified build commands or
 implemented behavior. Documentation and agent updates do not
 require version bumps.

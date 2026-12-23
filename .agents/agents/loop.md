@@ -19,7 +19,7 @@ skills:
 # tempus Loop Agent
 
 Own the event-loop core: lifecycle, handles, requests, errors, completions, timers, observers, and
-async notification. M0, M1, and M2 loop modules exist (`src/root.zig`, `src/error.zig`,
+async notification. M0-M3 loop modules exist (`src/root.zig`, `src/error.zig`,
 `src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
 `src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
 `src/timer.zig`); observers and async remain planned ownership boundaries from CODEBASE.md.

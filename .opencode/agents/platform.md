@@ -6,20 +6,23 @@ temperature: 0.1
 
 # tempus Platform Agent
 
-Own the platform backend layer behind the shared compile-time contract. M2 modules exist:
+Own the platform backend layer behind the shared compile-time contract. M2-M3 modules exist:
 `src/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
 `src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`; kqueue and Windows IOCP
-remain planned.
+`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,
+`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
+`src/platform/windows.zig`, and `src/platform/windows/sys.zig`.
 
 ## Scope
 
 `src/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
 `src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`, `src/platform/kqueue.zig`, and
-`src/platform/windows.zig`. Tests belong to the `testing` agent;
+`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,
+`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
+`src/platform/windows.zig`, and `src/platform/windows/sys.zig`. Tests belong to the
+`testing` agent;
 hand test changes there instead of editing `tests/`. Never edit loop core, streams, filesystem,
 executor, process/signal, build, or CI files.
 
@@ -36,7 +39,8 @@ cancellation CQEs distinct, and never invoke callbacks directly from CQE handlin
 registered files/buffers and multishot accept/recv opt-in and capability-gated. kqueue supplies
 filters and `EVFILT_USER` wake; IOCP supplies overlapped completion,
 `PostQueuedCompletionStatus` wake, `CancelIoEx` matching record, and distinct HANDLE/SOCKET
-wrappers. Unavailable features return `NotSupported`.
+wrappers. `contract.validate_full_backend` checks the shared registration, ops, and
+cancellation surface at comptime. Unavailable features return `NotSupported`.
 
 ## Workflow
 

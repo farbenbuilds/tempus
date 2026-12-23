@@ -27,10 +27,21 @@ concurrency:
 
 jobs:
   test:
-    name: Run Zig Tests
-    runs-on: ubuntu-latest
+    name: Run Zig Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     environment: Testing
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            timeout_minutes: 15
+          # Hosted macOS runners can queue long enough to expire a 15-minute job.
+          - os: macos-15-intel
+            timeout_minutes: 60
+          - os: windows-latest
+            timeout_minutes: 15
 
     steps:
       - name: Checkout code
@@ -42,6 +53,7 @@ jobs:
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: 0.17.1
+          cache-key: ${{ matrix.os }}
 
       - name: Run Zig tests
         run: zig build test --summary all
@@ -66,7 +78,14 @@ jobs:
           - x86-linux-musl
           - x86_64-macos
           - aarch64-macos
+          - x86_64-freebsd
+          - aarch64-freebsd
+          - x86_64-netbsd
+          - aarch64-netbsd
+          - x86_64-openbsd
+          - aarch64-openbsd
           - x86_64-windows
+          - aarch64-windows
 
     steps:
       - name: Checkout code

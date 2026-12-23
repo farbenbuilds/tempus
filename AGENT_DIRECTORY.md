@@ -2,7 +2,7 @@
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0, M1,
-and M2 exist (`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`,
+M2, and M3 exist (`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`,
 the M1 loop modules `src/loop.zig`, `src/loop/config.zig`,
 `src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
 `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`,
@@ -10,11 +10,16 @@ the M2 platform layer `src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, `tests/`,
-and lint/test workflows in `.github/workflows/`). M3+ backends (kqueue, IOCP),
-executor, observers, async, streams, filesystem, DNS, random, process, signal,
-and examples remain planned; role scopes below refer to paths from
-[CODEBASE.md](CODEBASE.md).
+`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, the M3
+kqueue and IOCP backends `src/platform/kqueue.zig`,
+`src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
+`src/platform/windows/sys.zig`, `tests/`, and lint/test workflows in
+`.github/workflows/`). M4+ runtime layers (executor, observers, async, streams,
+filesystem, DNS, random, process, signal) and examples remain planned; signal
+and process watchers are not implemented. Native CI runs Linux, macOS, and
+Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked only, and DragonFly is
+not compile-checked because its libc is unavailable in the verified toolchain.
+Role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
 
@@ -63,7 +68,7 @@ tools only.
 | `stream` | Stream core, TCP, UDP, pipes, TTY | `src/{stream,tcp,udp,pipe,tty}.zig` |
 | `filesystem` | Filesystem, DNS, OS entropy | `src/{fs,dns,random}.zig` |
 | `process` | Process lifecycle and signal watchers | `src/{process,signal}.zig` |
-| `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform.zig`, `src/platform/*.zig` |
+| `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform.zig`, `src/platform/**/*.zig` |
 | `testing` | Deterministic tests and fixtures | `tests/main.zig`, `tests/support.zig`, `tests/<area>-test/` |
 | `review` | Read-only review of any change | any changed file |
 | `release` | Build, Nix, checks, CI, Dependabot | see ownership detail below |
@@ -150,7 +155,7 @@ Role definitions mark unimplemented paths as planned until the corresponding fil
 
 ## Required Checks
 
-The M0, M1, and M2 build graph and runtime exist. Code changes use the verified Zig commands recorded
+The M0-M3 build graph and runtime exist. Code changes use the verified Zig commands recorded
 in [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`.
 
