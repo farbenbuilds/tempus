@@ -41,8 +41,19 @@ pub const BackendConfig = struct {
         const filter_mask = read_filter_bit | write_filter_bit;
         if ((self.test_fail_filter_bits & ~filter_mask) != 0) return error.InvalidArgument;
         if ((self.test_fail_remove_bits & ~filter_mask) != 0) return error.InvalidArgument;
+        _ = try raw_scratch_capacity(self);
     }
 };
+
+pub fn raw_scratch_capacity(config: BackendConfig) errors.Error!usize {
+    const slot_count: usize = @intCast(config.max_registrations);
+    const filter_events = std.math.mul(usize, slot_count, 2) catch return error.InvalidArgument;
+    const snapshot_events = std.math.add(usize, filter_events, 1) catch return error.InvalidArgument;
+    const batch_events: usize = @intCast(config.event_batch_max);
+    const capacity = @max(snapshot_events, batch_events);
+    if (capacity > @as(usize, @intCast(std.math.maxInt(c_int)))) return error.InvalidArgument;
+    return capacity;
+}
 
 /// Hot per-registration slot stored in the backend's contiguous slot array.
 pub const HotSlot = extern struct {

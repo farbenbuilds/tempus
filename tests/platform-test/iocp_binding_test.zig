@@ -390,6 +390,26 @@ fn old_wrapper_invalid_after_close() !void {
     try std.testing.expect(reused);
 }
 
+fn bound_handle_close_reports_errors() !void {
+    var nonce: u32 = 0;
+    var pipe = try open_pipe_pair(&nonce);
+    defer pipe.close();
+    const server_raw = pipe.server.raw();
+    try std.testing.expect(pipe.server.is_valid());
+    try pipe.server.close();
+    try std.testing.expect(!pipe.server.is_valid());
+    try pipe.server.close();
+
+    var stale = windows.BoundHandle.init(windows.Handle.from_raw(server_raw));
+    try std.testing.expect(stale.is_valid());
+    try std.testing.expectError(error.InvalidArgument, stale.close());
+    try std.testing.expect(!stale.is_valid());
+}
+
+test "Platform IOCP binding: wrapper close validates native CloseHandle result" {
+    if (comptime is_windows_target) try bound_handle_close_reports_errors();
+}
+
 test "Platform IOCP binding: handle bound by another backend is rejected" {
     if (comptime is_windows_target) try foreign_pipe_binding_fails();
 }

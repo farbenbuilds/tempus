@@ -196,9 +196,11 @@ cancel completion capacity is reserved under the queue lock before destructive
 backend work, rolled back on error, and committed as a contiguous pair. Windows
 IOCP binds through caller-owned wrappers recording the proven port and key,
 reserves capacity and validates duplicate tokens before binding, rejects foreign
-bindings and key changes before acceptance, invalidates a wrapper when its
-handle or socket closes, and binds reused raw handle values freshly through a
-new wrapper.
+bindings and key changes before acceptance, and leaves the wrapper unassociated
+on those pre-bind rejections; a post-bind OS submission failure still keeps the
+wrapper associated even when the slot reservation is rolled back. It invalidates
+a wrapper when its handle or socket closes and binds reused raw handle values
+freshly through a new wrapper.
 
 ## Platform Targets
 

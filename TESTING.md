@@ -103,9 +103,10 @@ and rerun. Steps:
   send/receive and cancel, repeated bind through the same wrapper, real pipe and
   socket handles bound by one backend rejected by another before acceptance,
   same-port different-key rejection, deterministic raw handle value reuse with a
-  fresh wrapper binding and repeated I/O, rejected duplicate or capacity-full
-  submissions leaving a wrapper unbound and rebindable by another backend,
-  wrapper invalidation after close with fresh wrapper binding for a new lifetime,
+  fresh wrapper binding and repeated I/O, pre-bind rejected duplicate or
+  capacity-full submissions leaving a wrapper unbound and rebindable by another
+  backend, wrapper close success and failure reporting, invalidation after
+  close with fresh wrapper binding for a new lifetime,
   `CancelIoEx` with the matching completion record, completion-before-cancel slot
   retention, raw Win32 code mapping including 995 to `Canceled` through the loop
   and direct `event_result` mapping of 10004 (`WSAEINTR`) to `Interrupted`,

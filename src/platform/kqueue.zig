@@ -94,9 +94,10 @@ pub const KqueueBackend = struct {
 
         const slot_count: usize = @intCast(config.max_registrations);
         const batch_cap: usize = @intCast(config.event_batch_max);
+        const raw_capacity = try types.raw_scratch_capacity(config);
         const slots = try gpa.alloc(HotSlot, slot_count);
         errdefer gpa.free(slots);
-        const raw_events = try gpa.alloc(Change, batch_cap);
+        const raw_events = try gpa.alloc(Change, raw_capacity);
         errdefer gpa.free(raw_events);
         const ready_events = try gpa.alloc(Event, batch_cap);
         errdefer gpa.free(ready_events);
@@ -331,46 +332,32 @@ pub const KqueueBackend = struct {
 
     fn flush_ready(self: *KqueueBackend, target_token: u64, target_ready: *bool) errors.Error!void {
         self.prune_flushed();
-        const raw_limit = self.slots.len * 2 + 4;
-        var attempts: usize = 0;
-        while (attempts < raw_limit) : (attempts += 1) {
-            const raw_count = try types.wait_raw(self.kq_fd, self.raw_events, self.raw_events.len, 0);
-            if (raw_count == 0) return;
-            var first_error: ?errors.Error = null;
-            for (self.raw_events[0..raw_count]) |raw| {
-                if (raw.filter == c.EVFILT.USER) continue;
-                if (raw.filter != c.EVFILT.READ and raw.filter != c.EVFILT.WRITE) continue;
-                const decoded = decode_udata(@intCast(raw.udata)) orelse continue;
-                const index: usize = @intCast(decoded.index);
-                if (index >= self.slots.len) continue;
-                const slot = &self.slots[index];
-                if (slot.state != slot_registered) continue;
-                if (!generation_matches(slot.generation, decoded.generation)) continue;
-                const event = translate_slot(slot, raw) orelse continue;
-                if (event.token == target_token) target_ready.* = true;
-                var merged = false;
-                for (self.flushed_events[0..self.flushed_len]) |*existing| {
-                    if (merge_event(existing, event)) {
-                        merged = true;
-                        break;
-                    }
-                }
-                if (!merged) {
-                    if ((slot.flags & slot_reported_flag) == 0) {
-                        self.retain_event(event);
-                        slot.flags |= slot_reported_flag;
-                    }
-                }
-                const raw_bit: u8 = if (raw.filter == c.EVFILT.READ) read_filter_bit else write_filter_bit;
-                if ((slot.filters & raw_bit) != 0) {
-                    types.remove_slot_bits(self.kq_fd, &self.config, slot, raw_bit) catch |err| {
-                        first_error = first_error orelse err;
-                    };
-                }
+        // One snapshot captures every registered filter plus user wake without
+        // re-polling unchanged level readiness.
+        const raw_count = try types.wait_raw(self.kq_fd, self.raw_events, self.raw_events.len, 0);
+        var first_error: ?errors.Error = null;
+        for (self.raw_events[0..raw_count]) |raw| {
+            if (raw.filter == c.EVFILT.USER) continue;
+            if (raw.filter != c.EVFILT.READ and raw.filter != c.EVFILT.WRITE) continue;
+            const decoded = decode_udata(@intCast(raw.udata)) orelse continue;
+            const index: usize = @intCast(decoded.index);
+            if (index >= self.slots.len) continue;
+            const slot = &self.slots[index];
+            if (slot.state != slot_registered) continue;
+            if (!generation_matches(slot.generation, decoded.generation)) continue;
+            const slot_interest: contract.Interest = @fromBackingInt(slot.interest);
+            const event = translate_slot(slot, raw) orelse continue;
+            if (event.token == target_token) target_ready.* = true;
+            // Retain before fallible cleanup so consumed readiness is kept.
+            self.retain_event(event);
+            slot.flags |= slot_reported_flag;
+            if (slot_interest.oneshot and slot.filters != 0) {
+                types.remove_slot_bits(self.kq_fd, &self.config, slot, slot.filters) catch |err| {
+                    first_error = first_error orelse err;
+                };
             }
-            if (first_error) |err| return err;
         }
-        if (!target_ready.*) return error.QueueFull;
+        if (first_error) |err| return err;
     }
 
     pub fn cancel(self: *KqueueBackend, id: RegistrationId) errors.Error!void {

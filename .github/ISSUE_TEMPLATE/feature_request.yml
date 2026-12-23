@@ -8,9 +8,11 @@ body:
         ## Feature Request
         Thank you for contributing to **tempus**.
 
-        tempus has M0, M1, and M2 implemented, including the build graph, error
-        surface, loop core, and Linux POSIX/epoll/io_uring platform layer;
-        M3+ backends and runtime layers are still planned. Proposals must
+        tempus has M0, M1, M2, and M3 implemented, including the build graph,
+        error surface, loop core, Linux POSIX/epoll/io_uring platform layer,
+        kqueue and IOCP backends, and deterministic plus native Linux, Windows,
+        and configured macOS kqueue tests; M4+ runtime layers and examples are
+        still planned. Proposals must
         preserve the pure-Zig 0.17.1 standard-library and native-OS design: no
         third-party libraries, no C ABI compatibility layer, no Tempus-owned
         second thread pool, bounded queues and waits, and libuv, libxev, zio,

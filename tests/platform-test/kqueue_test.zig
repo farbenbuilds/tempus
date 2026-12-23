@@ -355,17 +355,13 @@ fn bounded_capacity_and_batch() !void {
     const drained_first = try posix.Runtime.read_nonblocking(p1[0], &drain_buf);
     try std.testing.expectEqual(@as(usize, 1), drained_first.progress);
     try std.testing.expectEqual(@as(u8, 'a'), drain_buf[0]);
-    try std.testing.expectError(
-        error.WouldBlock,
-        posix.Runtime.read_nonblocking(p1[0], &drain_buf),
-    );
+    const drained_first_empty = try posix.Runtime.read_nonblocking(p1[0], &drain_buf);
+    try std.testing.expect(drained_first_empty == .would_block);
     const drained_second = try posix.Runtime.read_nonblocking(p2[0], &drain_buf);
     try std.testing.expectEqual(@as(usize, 1), drained_second.progress);
     try std.testing.expectEqual(@as(u8, 'b'), drain_buf[0]);
-    try std.testing.expectError(
-        error.WouldBlock,
-        posix.Runtime.read_nonblocking(p2[0], &drain_buf),
-    );
+    const drained_second_empty = try posix.Runtime.read_nonblocking(p2[0], &drain_buf);
+    try std.testing.expect(drained_second_empty == .would_block);
 
     var queued = try kqueue.KqueueBackend.init_with_config(allocator, .{
         .max_registrations = 2,
@@ -507,6 +503,41 @@ fn flush_drains_ready_behind_batch_limit() !void {
     try std.testing.expectEqual(@as(u32, 0), backend.active_count());
 }
 
+fn cancel_leaves_other_level_fd_pollable() !void {
+    var backend = try kqueue.KqueueBackend.init_with_config(std.testing.allocator, .{
+        .max_registrations = 2,
+        .event_batch_max = 1,
+    });
+    defer backend.deinit();
+    defer drain_cancels_quiet(&backend);
+    const first = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(first[0]);
+    defer close_quiet(first[1]);
+    const second = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(second[0]);
+    defer close_quiet(second[1]);
+    const first_id = try backend.register_fd(first[0], .{ .readable = true }, 0x83);
+    defer unregister_quiet(&backend, first_id);
+    const second_id = try backend.register_fd(second[0], .{ .readable = true }, 0x84);
+    defer unregister_quiet(&backend, second_id);
+    _ = try posix.Runtime.write_nonblocking(second[1], "r");
+    const before = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), before.len);
+    try std.testing.expectEqual(@as(u64, 0x84), before[0].token);
+    try backend.cancel(first_id);
+    try std.testing.expectEqual(@as(u32, 1), backend.pending_cancel_count());
+    const canceled = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), canceled.len);
+    try std.testing.expect(canceled[0].get_flags().canceled);
+    for (0..3) |_| {
+        const ready = try backend.poll(0);
+        try std.testing.expectEqual(@as(usize, 1), ready.len);
+        try std.testing.expectEqual(@as(u64, 0x84), ready[0].token);
+    }
+    try std.testing.expectEqual(kqueue.read_filter_bit, backend.slots[1].filters);
+    try backend.unregister_fd(second_id);
+}
+
 test "Platform kqueue: pipe readiness and hangup after write end closes" {
     if (comptime is_kqueue_target) try pipe_readiness_and_hangup();
 }
@@ -556,6 +587,10 @@ test "Platform kqueue: full backend contract and loop close drain ordering" {
         try contract_validation();
         try loop_close_drain();
     }
+}
+
+test "Platform kqueue: cancelling one token keeps other level pipes pollable" {
+    if (comptime is_kqueue_target) try cancel_leaves_other_level_fd_pollable();
 }
 
 test "Platform kqueue: 32-bit targets return NotSupported instead of truncating generations" {

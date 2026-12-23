@@ -485,8 +485,10 @@ wrapper already proved the exact raw handle, port, and key, so a foreign port
 or different key fails before acceptance and a reused raw handle value binds
 freshly through a new wrapper. Submission reserves an overlapped slot and
 validates duplicate tokens or capacity before binding, rolling the reservation
-back on error, so a rejected submission never associates the wrapper with the
-backend. A wrapper lifetime ends when its wrapped handle or socket closes; a
+back on error. Pre-bind rejections never associate the wrapper with the
+backend, while an OS submission failure after a successful bind still leaves
+the wrapper associated even though the slot reservation is rolled back. A
+wrapper lifetime ends when its wrapped handle or socket closes; a
 fresh wrapper is required for each lifetime and the old wrapper rejects use
 after close. PostQueuedCompletionStatus provides the wake path. Cancellation
 uses CancelIoEx and waits for the matching completion record before invoking the

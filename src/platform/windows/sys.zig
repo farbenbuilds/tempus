@@ -172,6 +172,8 @@ extern "kernel32" fn GetOverlappedResult(
 
 extern "kernel32" fn GetLastError() callconv(.winapi) windows.DWORD;
 
+extern "kernel32" fn CloseHandle(handle: windows.HANDLE) callconv(.winapi) windows.BOOL;
+
 extern "ws2_32" fn WSARecv(
     socket: usize,
     buffers: [*]Wsabuf,
@@ -298,7 +300,7 @@ pub const BoundHandle = struct {
         const handle = self.handle;
         self.* = .{ .handle = .invalid };
         if (!handle.is_valid()) return;
-        windows.CloseHandle(handle.raw());
+        if (!CloseHandle(handle.raw()).toBool()) return map_error(get_last_error());
     }
 };
 

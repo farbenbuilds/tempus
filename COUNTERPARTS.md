@@ -350,7 +350,9 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   Tempus: IOCP overlapped core with `PostQueuedCompletionStatus` wake,
   `CancelIoEx` plus matching completion record, distinct HANDLE/SOCKET wrappers,
   caller-owned bound registrations recording port and key, reservation before
-  bind so rejected submissions never associate a wrapper, OS re-proof on every
+  bind so pre-bind validation or capacity rejections never associate a wrapper
+  while a post-bind OS submission failure still leaves it associated even when
+  the slot is rolled back, OS re-proof on every
   bind so foreign bindings and key changes fail before acceptance and reused raw
   handles bind freshly, one wrapper lifetime invalidated by close, compile-time
   dispatch, and `std.Io` work fallback for portable baseline operations where
@@ -373,8 +375,8 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   test blocks. M3 adds kqueue and IOCP platform tests with live gating by target,
   explicit cancellation callback ordering, retained event batches with atomic
   completion reservation, transactional kqueue updates with fault retention, and
-  explicit IOCP binding validation including rejected submission and wrapper
-  lifetime coverage. Native CI is configured to run
+  explicit IOCP binding validation including pre-bind rejected submissions and
+  wrapper lifetime coverage. Native CI is configured to run
   Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and
   DragonFly is not compile-checked because its libc is unavailable in the verified
   toolchain.

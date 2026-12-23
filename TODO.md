@@ -174,9 +174,10 @@ cancel with full filter-bit merge across bounded batches, updates filters transa
 rollback and generation advance on failed registration, and rejects duplicate tokens including pending
 cancels; Windows IOCP with PostQueuedCompletionStatus wake, CancelIoEx plus matching completion record,
 distinct HANDLE/SOCKET wrappers with caller-owned bound registrations, idempotent repeated bind on
-the same wrapper, reservation before bind so rejected submissions never associate a wrapper, foreign
-port/key rejection before acceptance, wrapper invalidation at close, and fresh bind on raw handle
-reuse, plus buffers retained until the matching packet; ready-event batches retained on QueueFull,
+the same wrapper, reservation before bind so pre-bind validation or capacity rejections never associate
+a wrapper while a post-bind OS submission failure still leaves it associated even if the slot rolls
+back, foreign port/key rejection before acceptance, wrapper invalidation at close, and fresh bind on raw
+handle reuse, plus buffers retained until the matching packet; ready-event batches retained on QueueFull,
 drained after completions with atomic reservation of target/cancel capacity before destructive backend
 work, and retried without extra poll; epoll can cancel undelivered readiness while kqueue preserves an
 already ready target; unavailable features return NotSupported including 32-bit kqueue user-data
@@ -189,8 +190,8 @@ cross-reference parity via M13.
   cancel with multi-filter merge, reported-readiness deduplication, bounded batch draining, fault
   retention, duplicate tokens, close; 64-bit user data, 32-bit NotSupported.
 - [x] src/platform/windows.zig - IOCP overlapped core, caller-owned binding records with OS proof,
-  reserve-before-bind rejection, wrapper close invalidation, queue wake, CancelIoEx record wait,
-  wrappers.
+  reserve-before-bind rejection without association, post-bind submission failure retaining association
+  after slot rollback, wrapper close invalidation, queue wake, CancelIoEx record wait, wrappers.
 - [x] tests/platform-test/kqueue_test.zig - prove wake, readiness, submit-before-cancel ordering,
   transactional update, duplicate tokens, batch-limit flush, and retained close without duplicate
   flush.
@@ -202,7 +203,8 @@ cross-reference parity via M13.
   cancellation callbacks, and retained packet retry through normal run_now.
 - [x] tests/platform-test/iocp_binding_test.zig - prove foreign pipe/socket backend rejection,
   same-port key mismatch, idempotent wrapper rebind, deterministic handle reuse with repeated I/O,
-  rejected submission without association, and wrapper invalidation after close.
+  pre-bind rejected submission without association, wrapper close error handling, and invalidation
+  after close.
 
 ## M4: Caller-Supplied std.Io Executor, Work Requests, and Bounded Concurrency
 

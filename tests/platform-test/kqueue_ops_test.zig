@@ -572,3 +572,29 @@ test "Platform kqueue ops: reported cancel deletion failure keeps the slot" {
 test "Platform kqueue ops: poll deletion failure retains the oneshot event" {
     if (comptime is_kqueue_target) try poll_delete_failure_retains_event();
 }
+
+fn cancel_snapshots_unrelated_oneshot_once() !void {
+    var backend = try kqueue.KqueueBackend.init_with_config(gpa, .{ .event_batch_max = 1 });
+    defer backend.deinit();
+    try std.testing.expectEqual(@as(usize, 2049), backend.raw_events.len);
+    const ready_pair = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(ready_pair[0]);
+    defer close_quiet(ready_pair[1]);
+    const idle_pair = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(idle_pair[0]);
+    defer close_quiet(idle_pair[1]);
+    const oneshot_id = try backend.register_fd(ready_pair[0], .{ .readable = true, .oneshot = true }, 1);
+    defer unregister_quiet(&backend, oneshot_id);
+    _ = try posix.Runtime.write_nonblocking(ready_pair[1], "o");
+    try backend.cancel(try backend.register_fd(idle_pair[0], .{ .readable = true }, 2));
+    const canceled = try backend.poll(0);
+    try std.testing.expect(canceled.len == 1 and canceled[0].token == 2 and canceled[0].get_flags().canceled);
+    const ready = try backend.poll(0);
+    try std.testing.expect(ready.len == 1 and ready[0].token == 1 and ready[0].get_interest().readable);
+    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
+    try std.testing.expectEqual(@as(u8, 0), backend.slots[0].filters);
+}
+
+test "Platform kqueue ops: cancel snapshot disarms unrelated oneshot once" {
+    if (comptime is_kqueue_target) try cancel_snapshots_unrelated_oneshot_once();
+}

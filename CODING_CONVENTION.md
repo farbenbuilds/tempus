@@ -258,7 +258,7 @@ scenarios.
   deduplication, and close drain; for IOCP cover wake packets, CancelIoEx
   matching records, slot retention through cancellation, distinct HANDLE/SOCKET
   wrappers with caller-owned binding proof, foreign/key-mismatch rejection,
-  reservation-before-bind rejection without association, wrapper invalidation
+  pre-bind reservation rejection without association, wrapper invalidation
   after close, deterministic handle reuse, and close drain.
 - Cover exactly-once callback delivery, loop-thread completion, buffer borrowing
   through cancellation, queue bounds, timer order, and handle close ordering.
