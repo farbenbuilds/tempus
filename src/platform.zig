@@ -15,5 +15,13 @@ pub const is_windows = builtin.target.os.tag == .windows;
 pub const epoll = if (is_linux) @import("platform/epoll.zig") else void;
 pub const io_uring = if (is_linux) @import("platform/io_uring.zig") else void;
 pub const io_uring_optional = if (is_linux) @import("platform/io_uring/optional.zig") else void;
+pub const is_kqueue: bool = switch (builtin.target.os.tag) {
+    .macos, .freebsd, .netbsd, .openbsd, .dragonfly => true,
+    else => false,
+};
+pub const kqueue = if (is_kqueue) @import("platform/kqueue.zig") else void;
+pub const windows = if (is_windows) @import("platform/windows.zig") else void;
 pub const linux = if (is_linux) @import("platform/linux.zig") else void;
 pub const LinuxLoop = if (is_linux) loop.LoopType(linux.Backend, posix.MonotonicClock) else void;
+pub const KqueueLoop = if (is_kqueue) loop.LoopType(kqueue.Backend, posix.MonotonicClock) else void;
+pub const WindowsLoop = if (is_windows) loop.LoopType(windows.Backend, windows.MonotonicClock) else void;

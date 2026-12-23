@@ -1,0 +1,252 @@
+//! Shared kqueue configuration, dense slots, and kevent user-data helpers.
+//!
+//! Kept separate from the backend body so layout and encoding invariants stay
+//! small and the backend file remains under the repository file-size limit.
+
+const std = @import("std");
+const errors = @import("../../error.zig");
+const contract = @import("../contract.zig");
+const posix = @import("../posix.zig");
+
+const c = std.c;
+
+pub const Change = c.Kevent;
+pub const ChangeFilter = @TypeOf(@as(Change, undefined).filter);
+pub const ChangeFlags = @TypeOf(@as(Change, undefined).flags);
+pub const ChangeFflags = @TypeOf(@as(Change, undefined).fflags);
+
+pub const slot_unused: u8 = 0;
+pub const slot_registered: u8 = 1;
+pub const slot_reported_flag: u8 = 1 << 0;
+pub const read_filter_bit: u8 = 1 << 0;
+pub const write_filter_bit: u8 = 1 << 1;
+pub const max_registrations_limit: u32 = if (@sizeOf(usize) >= 8) 1 << 24 else 1 << 17;
+
+/// Fixed capacities for the kqueue backend; per-operation work never allocates.
+pub const BackendConfig = struct {
+    max_registrations: u32 = 1024,
+    event_batch_max: u32 = 64,
+    /// Test-only fault injection for transactional filter update rollback tests.
+    test_fail_filter_bits: u8 = 0,
+
+    pub fn validate(self: BackendConfig) errors.Error!void {
+        if (self.max_registrations == 0 or self.max_registrations > max_registrations_limit) {
+            return error.InvalidArgument;
+        }
+        if (self.event_batch_max == 0) return error.InvalidArgument;
+        if ((self.test_fail_filter_bits & ~(read_filter_bit | write_filter_bit)) != 0) {
+            return error.InvalidArgument;
+        }
+    }
+};
+
+/// Hot per-registration slot stored in the backend's contiguous slot array.
+pub const HotSlot = extern struct {
+    token: u64 align(8),
+    generation: u32,
+    fd: i32,
+    interest: u8,
+    filters: u8,
+    state: u8,
+    flags: u8,
+};
+
+comptime {
+    std.debug.assert(@sizeOf(HotSlot) == 24);
+    std.debug.assert(@alignOf(HotSlot) == 8);
+    std.debug.assert(@offsetOf(HotSlot, "token") == 0);
+    std.debug.assert(@offsetOf(HotSlot, "generation") == 8);
+    std.debug.assert(@offsetOf(HotSlot, "fd") == 12);
+    std.debug.assert(@offsetOf(HotSlot, "interest") == 16);
+    std.debug.assert(@offsetOf(HotSlot, "filters") == 17);
+    std.debug.assert(@offsetOf(HotSlot, "state") == 18);
+    std.debug.assert(@offsetOf(HotSlot, "flags") == 19);
+    std.debug.assert(@offsetOf(Change, "ident") == 0);
+    std.debug.assert(@offsetOf(Change, "filter") == @sizeOf(usize));
+}
+
+pub const Decoded = struct {
+    index: u32,
+    generation: u32,
+};
+
+pub fn validate_interest(interest: contract.Interest) errors.Error!void {
+    if (!interest.readable and !interest.writable) return error.InvalidArgument;
+}
+
+pub fn filter_bits(interest: contract.Interest) u8 {
+    var bits: u8 = 0;
+    if (interest.readable) bits |= read_filter_bit;
+    if (interest.writable) bits |= write_filter_bit;
+    return bits;
+}
+
+pub fn encode_udata(index: u32, generation: u32) usize {
+    if (@sizeOf(usize) >= 8) {
+        return @intCast(contract.UserData.encode(@intCast(index), generation, .oneshot));
+    }
+    const masked: u32 = generation & 0x1fff;
+    const gen: u32 = if (masked == 0) 1 else masked;
+    return @intCast((gen << 19) | ((index & 0x1ffff) << 2) | 2);
+}
+
+pub fn decode_udata(raw: usize) ?Decoded {
+    if (@sizeOf(usize) >= 8) {
+        const decoded = contract.UserData.decode(@as(u64, @intCast(raw))) orelse return null;
+        if (decoded.tag != .oneshot) return null;
+        return .{ .index = decoded.index, .generation = decoded.generation };
+    }
+    const packed32: u32 = @intCast(raw);
+    if ((packed32 & 3) != 2) return null;
+    return .{
+        .index = (packed32 >> 2) & 0x1ffff,
+        .generation = (packed32 >> 19) & 0x1fff,
+    };
+}
+
+pub fn generation_matches(slot_generation: u32, decoded_generation: u32) bool {
+    if (@sizeOf(usize) >= 8) return slot_generation == decoded_generation;
+    const masked: u32 = slot_generation & 0x1fff;
+    const gen: u32 = if (masked == 0) 1 else masked;
+    return gen == decoded_generation;
+}
+
+pub fn make_change(
+    ident: usize,
+    filter: ChangeFilter,
+    flags: ChangeFlags,
+    fflags: ChangeFflags,
+    udata: usize,
+) Change {
+    return .{
+        .ident = ident,
+        .filter = filter,
+        .flags = flags,
+        .fflags = fflags,
+        .data = 0,
+        .udata = udata,
+    };
+}
+
+const retry_max: usize = 8;
+
+pub fn submit_user_change(kq_fd: posix.Fd, flags: ChangeFlags, fflags: ChangeFflags) errors.Error!void {
+    const changes = [1]Change{make_change(0, c.EVFILT.USER, flags, fflags, 0)};
+    var dummy = [1]Change{std.mem.zeroes(Change)};
+    var attempt: usize = 0;
+    while (attempt < retry_max) : (attempt += 1) {
+        const rc = c.kevent(kq_fd.raw(), changes[0..].ptr, 1, dummy[0..].ptr, 0, null);
+        if (rc >= 0) return;
+        const errno = std.posix.errno(rc);
+        if (errno == .INTR) continue;
+        return posix.map_errno(errno);
+    }
+    return error.Interrupted;
+}
+
+pub fn apply_changes(kq_fd: posix.Fd, changes: []const Change) errors.Error!void {
+    var dummy = [1]Change{std.mem.zeroes(Change)};
+    var attempt: usize = 0;
+    while (attempt < retry_max) : (attempt += 1) {
+        const rc = c.kevent(kq_fd.raw(), changes.ptr, @intCast(changes.len), dummy[0..].ptr, 0, null);
+        if (rc >= 0) return;
+        const errno = std.posix.errno(rc);
+        if (errno == .INTR) continue;
+        return posix.map_errno(errno);
+    }
+    return error.Interrupted;
+}
+
+pub fn delete_filter(kq_fd: posix.Fd, fd: i32, filter: ChangeFilter) errors.Error!void {
+    const changes = [1]Change{make_change(@intCast(fd), filter, c.EV.DELETE, 0, 0)};
+    var dummy = [1]Change{std.mem.zeroes(Change)};
+    var attempt: usize = 0;
+    while (attempt < retry_max) : (attempt += 1) {
+        const rc = c.kevent(kq_fd.raw(), changes[0..].ptr, 1, dummy[0..].ptr, 0, null);
+        if (rc >= 0) return;
+        const errno = std.posix.errno(rc);
+        if (errno == .NOENT) return;
+        if (errno == .INTR) continue;
+        return posix.map_errno(errno);
+    }
+    return error.Interrupted;
+}
+
+pub fn remove_filter_bits(kq_fd: posix.Fd, fd: i32, bits: u8) errors.Error!void {
+    if ((bits & read_filter_bit) != 0) try delete_filter(kq_fd, fd, c.EVFILT.READ);
+    if ((bits & write_filter_bit) != 0) try delete_filter(kq_fd, fd, c.EVFILT.WRITE);
+}
+
+pub fn add_filter(
+    kq_fd: posix.Fd,
+    fd: i32,
+    filter: ChangeFilter,
+    interest: contract.Interest,
+    udata: usize,
+) errors.Error!void {
+    var flags: ChangeFlags = c.EV.ADD;
+    if (interest.oneshot) flags |= c.EV.ONESHOT;
+    const changes = [1]Change{make_change(@intCast(fd), filter, flags, 0, udata)};
+    try apply_changes(kq_fd, changes[0..]);
+}
+
+pub fn wait_raw(
+    kq_fd: posix.Fd,
+    raw_events: []Change,
+    max_events: usize,
+    timeout_ns: ?u64,
+) errors.Error!usize {
+    std.debug.assert(max_events > 0 and max_events <= raw_events.len);
+    var ts: c.timespec = undefined;
+    var timeout_ptr: ?*const c.timespec = null;
+    if (timeout_ns) |ns| {
+        ts = .{
+            .sec = @intCast(ns / std.time.ns_per_s),
+            .nsec = @intCast(ns % std.time.ns_per_s),
+        };
+        timeout_ptr = &ts;
+    }
+    const empty_changes = [1]Change{std.mem.zeroes(Change)};
+    const rc = c.kevent(
+        kq_fd.raw(),
+        empty_changes[0..].ptr,
+        0,
+        raw_events.ptr,
+        @intCast(max_events),
+        timeout_ptr,
+    );
+    if (rc >= 0) {
+        std.debug.assert(rc <= max_events);
+        return @intCast(rc);
+    }
+    const errno = std.posix.errno(rc);
+    if (errno == .INTR) return 0;
+    return posix.map_errno(errno);
+}
+
+pub fn event_result(event: contract.ReadyEvent) errors.Result {
+    const canceled_code: u32 = @intCast(@backingInt(std.posix.E.CANCELED));
+    if (event.get_flags().canceled) {
+        return .{ .failure = .{
+            .kind = error.Canceled,
+            .os = .{ .domain = .posix, .value = canceled_code },
+        } };
+    }
+    if (event.result_code >= 0) {
+        return .{ .progress = .{ .amount = @intCast(event.result_code) } };
+    }
+    const magnitude: u32 = @intCast(-@as(i64, event.result_code));
+    if (magnitude == canceled_code) {
+        return .{ .failure = .{
+            .kind = error.Canceled,
+            .os = .{ .domain = .posix, .value = magnitude },
+        } };
+    }
+    const errno = std.enums.fromInt(std.posix.E, magnitude) orelse return .{
+        .failure = .{
+            .kind = error.Os,
+            .os = .{ .domain = .posix, .value = magnitude },
+        },
+    };
+    return .{ .failure = posix.failure_from_errno(errno) };
+}

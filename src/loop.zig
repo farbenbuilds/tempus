@@ -1,7 +1,6 @@
 //! Eight-phase single-threaded event loop core.
 //!
 //! Compiled per backend and clock at comptime with no runtime vtable; callbacks never run inline.
-
 const std = @import("std");
 const errors = @import("error.zig");
 const handle = @import("handle.zig");
@@ -12,7 +11,6 @@ const loop_config = @import("loop/config.zig");
 const loop_handles = @import("loop/handles.zig");
 const loop_close = @import("loop/close.zig");
 const loop_ops = @import("loop/ops.zig");
-
 pub const Phase = loop_config.Phase;
 
 pub const PhaseHook = loop_config.PhaseHook;
@@ -24,16 +22,7 @@ pub const derive_poll_timeout_ns = loop_config.derive_poll_timeout_ns;
 pub const is_alive_state = loop_config.is_alive_state;
 
 /// Snapshot-safe iterator over registered handles in the intrusive walk list.
-pub const HandleWalk = struct {
-    current: ?*handle.Handle = null,
-
-    pub fn next(self: *HandleWalk) ?*handle.Handle {
-        const current = self.current orelse return null;
-        // Capture the successor before yielding so the caller may close it.
-        self.current = current.walk_next;
-        return current;
-    }
-};
+pub const HandleWalk = loop_handles.Walk;
 
 /// Comptime-dispatched loop type for a backend and monotonic clock.
 pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
@@ -68,6 +57,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         ops: OpDriver = .{},
         timer_batch: []*timer.Timer = &.{},
         close_batch: []*handle.Handle = &.{},
+        deferred_events: []Backend.Event = &.{},
+        deferred_len: u32 = 0,
         close: loop_close.Queue = .{},
         now_ns: u64 = 0,
         request_sequence_next: u64 = 1,
@@ -141,6 +132,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             errdefer gpa.free(self.timer_batch);
             self.close_batch = try gpa.alloc(*handle.Handle, config.close_batch_max);
             errdefer gpa.free(self.close_batch);
+            self.deferred_events = try gpa.alloc(Backend.Event, @intCast(config.poll_event_batch_max));
+            errdefer gpa.free(self.deferred_events);
             try self.ops.init_in_place(gpa, config.op_capacity_max);
             errdefer self.ops.deinit(gpa);
             if (comptime @hasDecl(Backend, "poll_event_limit")) {
@@ -154,7 +147,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
             std.debug.assert(!self.iterating and self.alive_handles == 0 and self.pending_requests == 0);
             std.debug.assert(self.close.is_empty() and self.walk_head == null and self.timer_heap.is_empty());
-            std.debug.assert(self.loop_ref_count == 0 and self.ops.active_count() == 0);
+            std.debug.assert(self.loop_ref_count == 0 and self.ops.active_count() == 0 and self.deferred_len == 0);
+            gpa.free(self.deferred_events);
             gpa.free(self.close_batch);
             gpa.free(self.timer_batch);
             self.timer_heap.deinit(gpa);
@@ -392,20 +386,21 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             _ = try req.try_activate_atomic();
         }
 
+        /// Requests explicit cancellation of an active backend operation through a
+        /// distinct caller-owned cancel request; both callbacks run on the loop.
+        pub fn cancel_operation(
+            self: *Self,
+            io: std.Io,
+            target: *request.Request,
+            cancel: *request.Request,
+        ) errors.Error!request.CancelOutcome {
+            _ = io;
+            return self.ops.cancel_operation(Self, self, target, cancel);
+        }
+
         /// Thread-safe cancellation; an accepted cancel defers its callback to a later turn.
         pub fn cancel_request(self: *Self, io: std.Io, req: *request.Request) errors.Error!request.CancelOutcome {
-            const before = req.load_control_atomic();
-            const tr = req.try_cancel_atomic();
-            if (tr.outcome != .accepted) return tr.outcome;
-            const previous_result = req.result;
-            req.result = .{ .failure = .{ .kind = error.Canceled } };
-            self.completions.push(io, req) catch |err| {
-                req.result = previous_result;
-                std.debug.assert(req.cmpxchg_control_atomic(tr.control, before) == null);
-                return err;
-            };
-            self.backend.wake();
-            return tr.outcome;
+            return loop_ops.cancel_submitted_request(Self, self, io, req);
         }
 
         /// Posts a finished request and wakes the poller; never calls user code inline.
@@ -415,16 +410,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             req: *request.Request,
             result: errors.Result,
         ) errors.Error!void {
-            const before = req.load_control_atomic();
-            const next = try req.try_post_completion_atomic();
-            const previous_result = req.result;
-            req.result = result;
-            self.completions.push(io, req) catch |err| {
-                req.result = previous_result;
-                std.debug.assert(req.cmpxchg_control_atomic(next, before) == null);
-                return err;
-            };
-            self.backend.wake();
+            return loop_ops.post_completion(Self, self, io, req, result);
         }
 
         fn observe_phase(self: *Self, phase: Phase) void {
@@ -468,29 +454,40 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             self.observe_phase(.poll);
             const had_pending_cancels = self.ops.has_pending_cancels();
             try self.ops.retry_cancels(Self, self);
-            const has_in_flight_cancels = if (comptime @hasDecl(Backend, "pending_cancel_count"))
-                self.backend.pending_cancel_count() > 0
-            else
-                false;
-            const timeout_ns: ?u64 = if (had_pending_cancels or self.ops.has_pending_cancels())
-                0
-            else
-                derive_poll_timeout_ns(
-                    run_now_mode,
-                    self.stop_requested,
-                    !self.completions.is_empty(io),
-                    !self.close.is_empty() and !has_in_flight_cancels,
-                    self.timer_heap.next_timeout_ns(self.now_ns),
-                );
-            const event_slice: []const Backend.Event = try self.backend.poll(timeout_ns);
-            const poll_budget: usize = @intCast(self.config.poll_event_batch_max);
-            std.debug.assert(event_slice.len <= poll_budget);
-            try self.ops.process_ready(Self, self, io, event_slice);
+            if (self.deferred_len == 0) {
+                const has_in_flight_cancels = if (comptime @hasDecl(Backend, "pending_cancel_count"))
+                    self.backend.pending_cancel_count() > 0
+                else
+                    false;
+                const timeout_ns: ?u64 = if (had_pending_cancels or self.ops.has_pending_cancels())
+                    0
+                else
+                    derive_poll_timeout_ns(
+                        run_now_mode,
+                        self.stop_requested,
+                        !self.completions.is_empty(io),
+                        !self.close.is_empty() and !has_in_flight_cancels,
+                        self.timer_heap.next_timeout_ns(self.now_ns),
+                    );
+                const event_slice: []const Backend.Event = try self.backend.poll(timeout_ns);
+                std.debug.assert(event_slice.len <= self.config.poll_event_batch_max);
+                try self.process_events(io, event_slice);
+            }
             self.observe_phase(.completions);
             try self.run_completions(io);
+            // Retry retained events only after completions free capacity; never poll over them.
+            if (self.deferred_len > 0) {
+                const retained = self.deferred_events[0..self.deferred_len];
+                try self.process_events(io, retained);
+                try self.run_completions(io);
+            }
             self.observe_phase(.check);
             self.observe_phase(.close);
             try self.run_closes();
+        }
+
+        fn process_events(self: *Self, io: std.Io, events: []const Backend.Event) errors.Error!void {
+            return loop_ops.process_events(Self, Backend.Event, self, io, events);
         }
 
         fn run_timers(self: *Self) errors.Error!void {

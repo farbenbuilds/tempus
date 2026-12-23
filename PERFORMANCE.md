@@ -1,11 +1,14 @@
 # tempus Performance Design Guide
 
 This is a targeted design guide for performance work in tempus. tempus has M0
-build scaffolding, M1 core loop, handle, request, completion, and timer modules,
-and M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and backend-selection
-modules with deterministic and live Linux tests; M3+ backends and runtime layers
-remain planned, no benchmark suite exists yet, and nothing here is a measured
-guarantee. libuv is an API semantics guide only; it is not an implementation
+build scaffolding, M1 core loop, handle, request, completion, and timer
+modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and selection
+modules, and M3 kqueue/IOCP backends with deterministic and live platform tests;
+M4+ runtime layers remain planned, no benchmark suite exists yet, and nothing
+here is a measured guarantee. Native CI runs Linux, macOS, and Windows tests;
+FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not compile-checked
+because its libc is unavailable in the verified toolchain. libuv is an API
+semantics guide only; it is not an implementation
 template, and design choices are optimized for Zig rather than C or ABI parity.
 No source is copied, vendored, or linked.
 All library code is pure Zig 0.17.1 using only the Zig standard library and
@@ -52,7 +55,9 @@ after cancellation.
 - No per-request allocation is a Tempus goal; caller-supplied `std.Io` futures
   may allocate internally. Never grow a queue without a bound and never busy-wait.
   Prefer embedded intrusive links and bounded queue capacity with typed rejection
-  errors.
+  errors. When a ready-event batch cannot be posted because the completion queue
+  is full, retain the unprocessed events in loop-owned bounded storage and retry
+  them before the next poll instead of dropping or spinning.
 
 ## Functional State Transitions
 
@@ -61,10 +66,13 @@ to next state plus an explicit list of loop-side effects: poll registration,
 close, post to the loop, or callback delivery. Separate deciding a transition
 from executing its effects. This makes cancellation, close ordering, and overload
 deterministic and testable with a fake backend and injected clock, and keeps
-state machines iterative with bounded loops. Loop-side effects run only on the
-loop thread. Executor tasks execute blocking work without holding internal locks
-and may post a completion and wake the poller across threads; that worker posting
-and wake is not a loop effect, and callbacks still run on a later loop turn.
+state machines iterative with bounded loops. Explicit operation cancellation
+uses a distinct caller-owned cancel request; the target callback runs before the
+cancel callback and both settle before handle release and close. Loop-side
+effects run only on the loop thread. Executor tasks execute blocking work without
+holding internal locks and may post a completion and wake the poller across
+threads; that worker posting and wake is not a loop effect, and callbacks still
+run on a later loop turn.
 
 ## SIMD for Asynchronous I/O
 

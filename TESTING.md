@@ -14,12 +14,19 @@ tooling stays separate from the library.
   not what. Do not use emojis.
 - Test only public behavior through caller-owned state. Share test-only
   fakes through `tests/support.zig`, not the library.
-- Implemented M0-M2 categories are `tests/check-test/`, `tests/error-test/`,
+- Implemented M0-M3 categories are `tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and
-  `tests/contract-test/`; M3+ categories remain planned.
-- Platform and contract tests include deterministic and live Linux cases;
-  io_uring cases skip only when ring setup or support is unavailable.
+  `tests/contract-test/`, including `kqueue_test.zig`, `kqueue_ops_test.zig`,
+  `iocp_test.zig`, `iocp_ops_test.zig`, `cancel_operation_test.zig`,
+  `event_retention_test.zig`, and `platform_hardening_live_test.zig`; M4+
+  categories remain planned.
+- Platform and contract tests include deterministic and live Linux cases,
+  live Windows IOCP cases, and kqueue cases gated to kqueue targets; io_uring
+  cases skip only when ring setup or support is unavailable. Native CI runs
+  `zig build test` on Linux, macOS, and Windows; FreeBSD, NetBSD, and OpenBSD
+  are compile-checked only, and DragonFly is not compile-checked because its
+  libc is unavailable in the verified toolchain.
 
 ## Red-green loop
 
@@ -68,6 +75,36 @@ and rerun. Steps:
   Keep optional registered files/buffers and multishot behind opt-in,
   capability-gated switches disabled by default; no test assumes a kernel
   version. Performance comparisons belong in [PERFORMANCE.md](PERFORMANCE.md).
+
+## BSD/macOS kqueue and Windows IOCP scenarios
+
+- kqueue tests use real kqueue descriptors on macOS and BSD only, covering pipe
+  readability and hangup, `EVFILT_USER` wake coalescing, wake-before-readiness
+  ordering, cross-thread wake of a null poll, one-shot rearm and oneshot-to-level
+  update, transactional multi-filter update rollback, duplicate token rejection
+  including pending cancels, deferred cancellation, flush-before-cancel preserving
+  an already ready target, stale generation rejection, bounded slots/batches,
+  explicit loop cancellation delivering target then cancel callbacks before close,
+  and close-drain callback ordering. Tests never read from a pipe write end. On
+  non-kqueue targets the tests compile out without claims; native macOS CI is
+  configured to run them, while FreeBSD/NetBSD/OpenBSD are compile-checked and
+  DragonFly is not compile-checked because its libc is unavailable in the verified
+  toolchain.
+- IOCP tests run on Windows only, covering `PostQueuedCompletionStatus` wake,
+  timeouts, distinct HANDLE and SOCKET wrappers, `NotSupported` for readiness
+  registration, named-pipe overlapped read/write completion, live loopback socket
+  overlapped send/receive and cancel, repeated bind on the same handle and socket
+  with handle reuse, `CancelIoEx` with the matching completion record,
+  completion-before-cancel slot retention, raw Win32 code mapping including 995
+  through the loop, bounded slots/batches and capacity `QueueFull`, retained
+  unprocessed packets across `QueueFull` retry, explicit loop cancellation with
+  both callbacks before release, and loop close-drain order. The overlapped slot
+  and caller buffer stay live until the matching packet arrives.
+- Loop contract tests cover explicit operation cancellation with a distinct
+  caller-owned cancel request, target-then-cancel callback ordering, ready-target
+  and post-cancel races, completion-capacity bounds, backend cancel retry, raw
+  `ECANCELED`/995 preservation through the loop, and retained ready-event batches
+  on both fake and real backends without busy waiting.
 
 ## Determinism
 
@@ -138,5 +175,8 @@ zig build check
 zig build test --summary all  # Debug and ReleaseSafe over tests/main.zig
 ```
 
-Cross-target type checks use `zig build check -Dtarget=<target>`. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full check list.
+Cross-target type checks use `zig build check -Dtarget=<target>`, including
+`x86_64-netbsd`, `aarch64-netbsd`, `x86_64-openbsd`, and `aarch64-openbsd`.
+Native CI runs `zig build test --summary all` on `ubuntu-latest`,
+`macos-latest`, and `windows-latest`. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for setup and the full check list.

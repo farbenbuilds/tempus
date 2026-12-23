@@ -192,6 +192,39 @@ pub const UserData = struct {
     }
 };
 
+/// Shared dense-slot identity with a generation tag. Generation 0 is always invalid.
+pub const RegistrationId = extern struct {
+    index: u32 = invalid_index,
+    generation: u32 = invalid_generation,
+
+    pub const invalid_index: u32 = std.math.maxInt(u32);
+
+    pub const invalid_generation: u32 = 0;
+
+    pub const invalid: RegistrationId = .{};
+
+    pub fn is_valid(self: RegistrationId) bool {
+        return self.index != invalid_index and self.generation != invalid_generation;
+    }
+
+    pub fn eql(a: RegistrationId, b: RegistrationId) bool {
+        return a.index == b.index and a.generation == b.generation;
+    }
+
+    /// Wraps past zero so a released slot never collides with the unused sentinel.
+    pub fn next_generation(current: u32) u32 {
+        const next = current +% 1;
+        return if (next == invalid_generation) 1 else next;
+    }
+};
+
+comptime {
+    std.debug.assert(@sizeOf(RegistrationId) == 8);
+    std.debug.assert(@alignOf(RegistrationId) == 4);
+    std.debug.assert(@offsetOf(RegistrationId, "index") == 0);
+    std.debug.assert(@offsetOf(RegistrationId, "generation") == 4);
+}
+
 const TestClock = struct {
     pub fn now(_: *const TestClock) u64 {
         return 0;
@@ -267,5 +300,101 @@ pub fn validate_backend(comptime Backend: type) void {
         if (wake_arg != *Backend) @compileError("loop Backend.wake must take *Backend");
         const wake_return = wake_info.return_type orelse @compileError("loop Backend.wake must be concrete");
         if (wake_return != void) @compileError("loop Backend.wake must return void");
+
+        const has_any_ops = @hasDecl(Backend, "Fd") or @hasDecl(Backend, "Interest") or
+            @hasDecl(Backend, "watch_fd") or
+            @hasDecl(Backend, "cancel_token") or @hasDecl(Backend, "finish_token") or
+            @hasDecl(Backend, "event_result");
+        if (has_any_ops) {
+            if (!@hasDecl(Backend, "Fd")) @compileError("loop Backend ops must declare Fd");
+            if (!@hasDecl(Backend, "Interest")) @compileError("loop Backend ops must declare Interest");
+            if (!@hasDecl(Backend, "watch_fd")) @compileError("loop Backend ops must declare watch_fd");
+            if (!@hasDecl(Backend, "submit_read")) @compileError("loop Backend ops must declare submit_read");
+            if (!@hasDecl(Backend, "cancel_token")) @compileError("loop Backend ops must declare cancel_token");
+            if (!@hasDecl(Backend, "finish_token")) @compileError("loop Backend ops must declare finish_token");
+            if (!@hasDecl(Backend, "event_result")) @compileError("loop Backend ops must declare event_result");
+            if (!@hasDecl(Backend, "poll_event_limit")) {
+                @compileError("loop Backend ops must declare poll_event_limit");
+            }
+            const FdType: type = Backend.Fd;
+            const InterestType: type = Backend.Interest;
+            if (@TypeOf(Backend.watch_fd) != fn (*Backend, FdType, InterestType, u64) errors.Error!void) {
+                @compileError("loop Backend.watch_fd has the wrong signature");
+            }
+            if (@TypeOf(Backend.submit_read) != fn (*Backend, FdType, []u8, u64, u64) errors.Error!void) {
+                @compileError("loop Backend.submit_read has the wrong signature");
+            }
+            if (@TypeOf(Backend.cancel_token) != fn (*Backend, u64) errors.Error!void) {
+                @compileError("loop Backend.cancel_token has the wrong signature");
+            }
+            if (@TypeOf(Backend.finish_token) != fn (*Backend, u64) errors.Error!void) {
+                @compileError("loop Backend.finish_token has the wrong signature");
+            }
+            if (@TypeOf(Backend.event_result) != fn (*const Backend, Event) errors.Result) {
+                @compileError("loop Backend.event_result has the wrong signature");
+            }
+            if (@TypeOf(Backend.poll_event_limit) != fn (*const Backend) u32) {
+                @compileError("loop Backend.poll_event_limit has the wrong signature");
+            }
+        }
+    }
+}
+
+/// Comptime verification of the full registration and control surface shared
+/// by the Linux, kqueue, and IOCP backends.
+pub fn validate_full_backend(comptime Backend: type) void {
+    comptime {
+        validate_backend(Backend);
+        if (!@hasDecl(Backend, "Config")) @compileError("full backend must declare Config");
+        if (!@hasDecl(Backend, "init_with_config")) @compileError("full backend must declare init_with_config");
+        if (!@hasDecl(Backend, "register_fd")) @compileError("full backend must declare register_fd");
+        if (!@hasDecl(Backend, "update_fd")) @compileError("full backend must declare update_fd");
+        if (!@hasDecl(Backend, "unregister_fd")) @compileError("full backend must declare unregister_fd");
+        if (!@hasDecl(Backend, "cancel")) @compileError("full backend must declare cancel");
+        if (!@hasDecl(Backend, "close_fd_after_unregister")) {
+            @compileError("full backend must declare close_fd_after_unregister");
+        }
+        if (!@hasDecl(Backend, "active_count")) @compileError("full backend must declare active_count");
+        if (!@hasDecl(Backend, "pending_cancel_count")) {
+            @compileError("full backend must declare pending_cancel_count");
+        }
+        if (!@hasDecl(Backend, "active_kind")) @compileError("full backend must declare active_kind");
+
+        const ConfigType: type = Backend.Config;
+        if (@TypeOf(Backend.init_with_config) != fn (std.mem.Allocator, ConfigType) errors.Error!Backend) {
+            @compileError("full backend init_with_config has the wrong signature");
+        }
+        const FdType: type = Backend.Fd;
+        const InterestType: type = Backend.Interest;
+        const register_info = @typeInfo(@TypeOf(Backend.register_fd)).@"fn";
+        const register_return = register_info.return_type orelse @compileError("register_fd return missing");
+        const register_payload = switch (@typeInfo(register_return)) {
+            .error_union => |info| info.payload,
+            else => @compileError("register_fd must return an error union"),
+        };
+        if (@TypeOf(Backend.register_fd) != fn (*Backend, FdType, InterestType, u64) errors.Error!register_payload) {
+            @compileError("full backend register_fd has the wrong signature");
+        }
+        if (@TypeOf(Backend.update_fd) != fn (*Backend, register_payload, InterestType) errors.Error!void) {
+            @compileError("full backend update_fd has the wrong signature");
+        }
+        if (@TypeOf(Backend.unregister_fd) != fn (*Backend, register_payload) errors.Error!void) {
+            @compileError("full backend unregister_fd has the wrong signature");
+        }
+        if (@TypeOf(Backend.cancel) != fn (*Backend, register_payload) errors.Error!void) {
+            @compileError("full backend cancel has the wrong signature");
+        }
+        if (@TypeOf(Backend.close_fd_after_unregister) != fn (*Backend, register_payload, FdType) errors.Error!void) {
+            @compileError("full backend close_fd_after_unregister has the wrong signature");
+        }
+        if (@TypeOf(Backend.active_count) != fn (*const Backend) u32) {
+            @compileError("full backend active_count has the wrong signature");
+        }
+        if (@TypeOf(Backend.pending_cancel_count) != fn (*const Backend) u32) {
+            @compileError("full backend pending_cancel_count has the wrong signature");
+        }
+        if (@TypeOf(Backend.active_kind) != fn (*const Backend) BackendKind) {
+            @compileError("full backend active_kind has the wrong signature");
+        }
     }
 }

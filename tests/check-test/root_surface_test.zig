@@ -202,6 +202,8 @@ test "Root surface: re-exports loop types with explicit aliases" {
     try std.testing.expect(@hasDecl(tempus, "LoopPhaseHook"));
     try std.testing.expect(@hasDecl(tempus, "HandleWalk"));
     try std.testing.expect(@hasDecl(tempus, "LinuxLoop"));
+    try std.testing.expect(@hasDecl(tempus, "KqueueLoop"));
+    try std.testing.expect(@hasDecl(tempus, "WindowsLoop"));
 
     try std.testing.expect(tempus.LoopType == tempus.loop.LoopType);
     try std.testing.expect(tempus.LoopConfig == tempus.loop.Config);
@@ -209,6 +211,8 @@ test "Root surface: re-exports loop types with explicit aliases" {
     try std.testing.expect(tempus.LoopPhaseHook == tempus.loop.PhaseHook);
     try std.testing.expect(tempus.HandleWalk == tempus.loop.HandleWalk);
     try std.testing.expect(tempus.LinuxLoop == tempus.platform.LinuxLoop);
+    try std.testing.expect(tempus.KqueueLoop == tempus.platform.KqueueLoop);
+    try std.testing.expect(tempus.WindowsLoop == tempus.platform.WindowsLoop);
     if (comptime builtin.target.os.tag == .linux) {
         try std.testing.expect(tempus.LinuxLoop != void);
         try std.testing.expect(
@@ -216,6 +220,25 @@ test "Root surface: re-exports loop types with explicit aliases" {
         );
     } else {
         try std.testing.expect(tempus.LinuxLoop == void);
+    }
+    if (comptime tempus.platform.is_kqueue) {
+        try std.testing.expect(tempus.KqueueLoop != void);
+        try std.testing.expect(
+            tempus.KqueueLoop == tempus.LoopType(tempus.platform.kqueue.Backend, tempus.platform.posix.MonotonicClock),
+        );
+    } else {
+        try std.testing.expect(tempus.KqueueLoop == void);
+    }
+    if (comptime tempus.platform.is_windows) {
+        try std.testing.expect(tempus.WindowsLoop != void);
+        try std.testing.expect(
+            tempus.WindowsLoop == tempus.LoopType(
+                tempus.platform.windows.Backend,
+                tempus.platform.windows.MonotonicClock,
+            ),
+        );
+    } else {
+        try std.testing.expect(tempus.WindowsLoop == void);
     }
 }
 
@@ -246,13 +269,23 @@ test "Root surface: re-exports platform contract with explicit aliases" {
     try std.testing.expect(@hasDecl(tempus.platform, "contract"));
     try std.testing.expect(@hasDecl(tempus.platform, "posix"));
     try std.testing.expect(@hasDecl(tempus.platform, "LinuxLoop"));
+    try std.testing.expect(@hasDecl(tempus.platform, "KqueueLoop"));
+    try std.testing.expect(@hasDecl(tempus.platform, "WindowsLoop"));
     try std.testing.expect(@hasDecl(tempus.platform, "is_posix"));
     try std.testing.expect(@hasDecl(tempus.platform, "is_linux"));
+    try std.testing.expect(@hasDecl(tempus.platform, "is_kqueue"));
     try std.testing.expect(@hasDecl(tempus.platform, "is_macos"));
     try std.testing.expect(@hasDecl(tempus.platform, "is_windows"));
+    try std.testing.expect(@hasDecl(tempus.platform, "kqueue"));
+    try std.testing.expect(@hasDecl(tempus.platform, "windows"));
     try std.testing.expectEqual(builtin.target.os.tag == .linux, tempus.platform.is_linux);
     try std.testing.expectEqual(builtin.target.os.tag == .macos, tempus.platform.is_macos);
     try std.testing.expectEqual(builtin.target.os.tag == .windows, tempus.platform.is_windows);
+    const expects_kqueue = switch (builtin.target.os.tag) {
+        .macos, .freebsd, .netbsd, .openbsd, .dragonfly => true,
+        else => false,
+    };
+    try std.testing.expectEqual(expects_kqueue, tempus.platform.is_kqueue);
     try std.testing.expectEqual(tempus.platform.posix.is_posix, tempus.platform.is_posix);
     if (builtin.target.os.tag == .linux) {
         try std.testing.expect(tempus.platform.epoll != void);
@@ -260,6 +293,16 @@ test "Root surface: re-exports platform contract with explicit aliases" {
     } else {
         try std.testing.expect(tempus.platform.epoll == void);
         try std.testing.expect(tempus.platform.linux == void);
+    }
+    if (comptime expects_kqueue) {
+        try std.testing.expect(tempus.platform.kqueue != void);
+    } else {
+        try std.testing.expect(tempus.platform.kqueue == void);
+    }
+    if (comptime builtin.target.os.tag == .windows) {
+        try std.testing.expect(tempus.platform.windows != void);
+    } else {
+        try std.testing.expect(tempus.platform.windows == void);
     }
 }
 

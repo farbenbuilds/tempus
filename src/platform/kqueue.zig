@@ -1,0 +1,591 @@
+//! BSD and macOS kqueue readiness backend with EVFILT_USER wake.
+//!
+//! Storage is allocated once at init. Registrations use generation-tagged
+//! dense slots, and cancellation flushes ready events before removing filters
+//! so an already ready target keeps its result. Every kevent change is
+//! submitted before returning, so a cancel always removes filters that were
+//! already applied to the kernel.
+
+const std = @import("std");
+const errors = @import("../error.zig");
+const contract = @import("contract.zig");
+const posix = @import("posix.zig");
+
+const c = std.c;
+const Err = errors.Error;
+const RegistrationId = contract.RegistrationId;
+const types = @import("kqueue/types.zig");
+const BackendConfig = types.BackendConfig;
+pub const HotSlot = types.HotSlot;
+const Change = types.Change;
+const ChangeFilter = types.ChangeFilter;
+const ChangeFlags = types.ChangeFlags;
+const ChangeFflags = types.ChangeFflags;
+const Decoded = types.Decoded;
+const slot_unused = types.slot_unused;
+const slot_registered = types.slot_registered;
+const slot_reported_flag = types.slot_reported_flag;
+const read_filter_bit = types.read_filter_bit;
+pub const write_filter_bit = types.write_filter_bit;
+const validate_interest = types.validate_interest;
+const filter_bits = types.filter_bits;
+const encode_udata = types.encode_udata;
+const decode_udata = types.decode_udata;
+const generation_matches = types.generation_matches;
+
+pub const Config = types.BackendConfig;
+
+fn close_fd_internal(fd: posix.Fd) void {
+    posix.Runtime.close_fd(fd) catch {
+        // Owned kqueue descriptor cleanup is best-effort during teardown.
+        std.debug.assert(false);
+    };
+}
+
+fn clear_slot(slot: *HotSlot) void {
+    std.debug.assert(slot.state == slot_registered);
+    const generation = RegistrationId.next_generation(slot.generation);
+    slot.* = .{
+        .token = 0,
+        .generation = generation,
+        .fd = -1,
+        .interest = 0,
+        .filters = 0,
+        .state = slot_unused,
+        .flags = 0,
+    };
+}
+
+fn merge_event(existing: *contract.ReadyEvent, incoming: contract.ReadyEvent) bool {
+    if (existing.token != incoming.token) return false;
+    const combined = existing.get_interest();
+    const next_interest = incoming.get_interest();
+    var merged: contract.Interest = combined;
+    if (next_interest.readable) merged.readable = true;
+    if (next_interest.writable) merged.writable = true;
+    if (next_interest.error_event) merged.error_event = true;
+    if (next_interest.hangup) merged.hangup = true;
+    if (next_interest.rdhup) merged.rdhup = true;
+    existing.set_interest(merged);
+    if (incoming.result_code != 0) existing.result_code = incoming.result_code;
+    return true;
+}
+
+fn translate_slot(slot: *const HotSlot, raw: Change) ?contract.ReadyEvent {
+    var interest: contract.Interest = .{};
+    if (raw.filter == c.EVFILT.READ) interest.readable = true;
+    if (raw.filter == c.EVFILT.WRITE) interest.writable = true;
+    const flags = raw.flags;
+    if ((flags & c.EV.EOF) != 0) {
+        interest.hangup = true;
+        interest.rdhup = true;
+    }
+    var event: contract.ReadyEvent = .{ .token = slot.token, .result_code = 0 };
+    if ((flags & c.EV.ERROR) != 0) {
+        if (raw.data > 0) event.result_code = -@as(i32, @intCast(raw.data));
+    }
+    event.set_interest(interest);
+    return event;
+}
+
+/// BSD and macOS kqueue backend driven by one kqueue descriptor and EVFILT_USER.
+pub const KqueueBackend = struct {
+    pub const Event = contract.ReadyEvent;
+    pub const Config = BackendConfig;
+    pub const Fd = posix.Fd;
+    pub const Interest = contract.Interest;
+
+    gpa: std.mem.Allocator,
+    kq_fd: posix.Fd,
+    config: BackendConfig,
+    slots: []HotSlot,
+    raw_events: []Change,
+    ready_events: []Event,
+    cancel_queue: []Event,
+    cancel_head: u32,
+    cancel_len: u32,
+    flushed_events: []Event,
+    flushed_len: u32,
+    active_registrations: u32,
+
+    pub fn init(gpa: std.mem.Allocator) errors.Error!KqueueBackend {
+        return init_with_config(gpa, .{});
+    }
+
+    pub fn init_with_config(gpa: std.mem.Allocator, config: BackendConfig) errors.Error!KqueueBackend {
+        try config.validate();
+        const kq_raw = c.kqueue();
+        if (kq_raw < 0) return posix.map_errno(std.posix.errno(kq_raw));
+        const kq_fd: posix.Fd = .{ .value = @intCast(kq_raw) };
+        errdefer close_fd_internal(kq_fd);
+        try posix.Runtime.set_cloexec(kq_fd);
+        try types.submit_user_change(kq_fd, c.EV.ADD | c.EV.CLEAR, 0);
+
+        const slot_count: usize = @intCast(config.max_registrations);
+        const batch_cap: usize = @intCast(config.event_batch_max);
+        const slots = try gpa.alloc(HotSlot, slot_count);
+        errdefer gpa.free(slots);
+        const raw_events = try gpa.alloc(Change, batch_cap);
+        errdefer gpa.free(raw_events);
+        const ready_events = try gpa.alloc(Event, batch_cap);
+        errdefer gpa.free(ready_events);
+        const cancel_queue = try gpa.alloc(Event, slot_count);
+        errdefer gpa.free(cancel_queue);
+        const flushed_events = try gpa.alloc(Event, slot_count);
+        errdefer gpa.free(flushed_events);
+
+        for (slots) |*slot| {
+            slot.* = .{
+                .token = 0,
+                .generation = 0,
+                .fd = -1,
+                .interest = 0,
+                .filters = 0,
+                .state = slot_unused,
+                .flags = 0,
+            };
+        }
+        for (raw_events) |*raw| raw.* = std.mem.zeroes(Change);
+        for (ready_events) |*event| event.* = .{};
+        for (cancel_queue) |*event| event.* = .{};
+        for (flushed_events) |*event| event.* = .{};
+
+        return .{
+            .gpa = gpa,
+            .kq_fd = kq_fd,
+            .config = config,
+            .slots = slots,
+            .raw_events = raw_events,
+            .ready_events = ready_events,
+            .cancel_queue = cancel_queue,
+            .cancel_head = 0,
+            .cancel_len = 0,
+            .flushed_events = flushed_events,
+            .flushed_len = 0,
+            .active_registrations = 0,
+        };
+    }
+
+    pub fn deinit(self: *KqueueBackend) void {
+        std.debug.assert(self.active_registrations == 0);
+        std.debug.assert(self.cancel_len == 0);
+        std.debug.assert(self.flushed_len == 0);
+        close_fd_internal(self.kq_fd);
+        self.gpa.free(self.flushed_events);
+        self.gpa.free(self.cancel_queue);
+        self.gpa.free(self.ready_events);
+        self.gpa.free(self.raw_events);
+        self.gpa.free(self.slots);
+    }
+
+    fn resolve_slot(self: *KqueueBackend, id: RegistrationId) errors.Error!*HotSlot {
+        if (!id.is_valid()) return error.InvalidArgument;
+        const index: usize = @intCast(id.index);
+        if (index >= self.slots.len) return error.InvalidArgument;
+        const slot = &self.slots[index];
+        if (slot.state != slot_registered) return error.InvalidArgument;
+        if (slot.generation != id.generation) return error.InvalidArgument;
+        return slot;
+    }
+
+    fn find_free_slot(self: *KqueueBackend) ?usize {
+        for (self.slots, 0..) |slot, index| {
+            if (slot.state == slot_unused) return index;
+        }
+        return null;
+    }
+
+    fn fd_already_registered(self: *const KqueueBackend, fd: i32) bool {
+        for (self.slots) |slot| {
+            if (slot.state == slot_registered and slot.fd == fd) return true;
+        }
+        return false;
+    }
+
+    fn token_in_use(self: *const KqueueBackend, token: u64) bool {
+        for (self.slots) |slot| {
+            if (slot.state == slot_registered and slot.token == token) return true;
+        }
+        const capacity: usize = self.cancel_queue.len;
+        var offset: usize = 0;
+        while (offset < self.cancel_len) : (offset += 1) {
+            const index = (@as(usize, self.cancel_head) + offset) % capacity;
+            if (self.cancel_queue[index].token == token) return true;
+        }
+        for (self.flushed_events[0..self.flushed_len]) |event| {
+            if (event.token == token) return true;
+        }
+        return false;
+    }
+
+    fn add_filter_bits(
+        self: *KqueueBackend,
+        fd: i32,
+        interest: contract.Interest,
+        bits: u8,
+        udata: usize,
+        inject_fault: bool,
+    ) errors.Error!void {
+        if ((bits & read_filter_bit) != 0) {
+            if (inject_fault and (self.config.test_fail_filter_bits & read_filter_bit) != 0) {
+                return error.Os;
+            }
+            try types.add_filter(self.kq_fd, fd, c.EVFILT.READ, interest, udata);
+        }
+        if ((bits & write_filter_bit) != 0) {
+            if (inject_fault and (self.config.test_fail_filter_bits & write_filter_bit) != 0) {
+                return error.Os;
+            }
+            try types.add_filter(self.kq_fd, fd, c.EVFILT.WRITE, interest, udata);
+        }
+    }
+
+    fn restore_filter_bits(
+        self: *KqueueBackend,
+        fd: i32,
+        interest: contract.Interest,
+        bits: u8,
+        udata: usize,
+    ) void {
+        self.add_filter_bits(fd, interest, bits, udata, false) catch {
+            // Best-effort rollback after a failed update; the original error wins.
+        };
+    }
+
+    pub fn register_fd(
+        self: *KqueueBackend,
+        fd: posix.Fd,
+        interest: contract.Interest,
+        token: u64,
+    ) errors.Error!RegistrationId {
+        if (!fd.is_valid()) return error.InvalidArgument;
+        try validate_interest(interest);
+        if (self.fd_already_registered(fd.raw())) return error.AlreadyExists;
+        if (self.token_in_use(token)) return error.AlreadyExists;
+        const used: usize = @as(usize, self.active_registrations) + @as(usize, self.cancel_len);
+        if (used >= self.slots.len) return error.QueueFull;
+        const index = self.find_free_slot() orelse return error.QueueFull;
+        const slot = &self.slots[index];
+        std.debug.assert(slot.state == slot_unused);
+        const generation = RegistrationId.next_generation(slot.generation);
+        const udata = encode_udata(@intCast(index), generation);
+        const bits = filter_bits(interest);
+        self.add_filter_bits(fd.raw(), interest, bits, udata, true) catch |err| {
+            types.remove_filter_bits(self.kq_fd, fd.raw(), bits) catch {};
+            return err;
+        };
+        slot.* = .{
+            .token = token,
+            .generation = generation,
+            .fd = fd.raw(),
+            .interest = @backingInt(interest),
+            .filters = bits,
+            .state = slot_registered,
+            .flags = 0,
+        };
+        self.active_registrations += 1;
+        std.debug.assert(self.active_registrations <= self.slots.len);
+        return .{ .index = @intCast(index), .generation = generation };
+    }
+
+    pub fn update_fd(self: *KqueueBackend, id: RegistrationId, interest: contract.Interest) errors.Error!void {
+        try validate_interest(interest);
+        const slot = try self.resolve_slot(id);
+        const old_interest: contract.Interest = @fromBackingInt(slot.interest);
+        const old_bits = slot.filters;
+        const new_bits = filter_bits(interest);
+        if (@backingInt(old_interest) == @backingInt(interest) and old_bits == new_bits) return;
+        const flags_changed = old_interest.oneshot != interest.oneshot;
+        const remove_bits: u8 = if (flags_changed) old_bits else old_bits & ~new_bits;
+        const add_bits: u8 = if (flags_changed) new_bits else new_bits & ~old_bits;
+        const udata = encode_udata(id.index, id.generation);
+        types.remove_filter_bits(self.kq_fd, slot.fd, remove_bits) catch |err| {
+            self.restore_filter_bits(slot.fd, old_interest, remove_bits, udata);
+            return err;
+        };
+        self.add_filter_bits(slot.fd, interest, add_bits, udata, true) catch |err| {
+            types.remove_filter_bits(self.kq_fd, slot.fd, add_bits) catch {};
+            self.restore_filter_bits(slot.fd, old_interest, remove_bits, udata);
+            return err;
+        };
+        slot.interest = @backingInt(interest);
+        slot.filters = new_bits;
+        slot.flags &= ~slot_reported_flag;
+    }
+
+    pub fn unregister_fd(self: *KqueueBackend, id: RegistrationId) errors.Error!void {
+        const slot = try self.resolve_slot(id);
+        try types.remove_filter_bits(self.kq_fd, slot.fd, slot.filters);
+        clear_slot(slot);
+        std.debug.assert(self.active_registrations > 0);
+        self.active_registrations -= 1;
+        self.prune_flushed();
+    }
+
+    fn event_token_is_registered(self: *const KqueueBackend, token: u64) bool {
+        for (self.slots) |slot| {
+            if (slot.state == slot_registered and slot.token == token) return true;
+        }
+        return false;
+    }
+
+    fn prune_flushed(self: *KqueueBackend) void {
+        var write_index: usize = 0;
+        for (self.flushed_events[0..self.flushed_len]) |event| {
+            if (!self.event_token_is_registered(event.token)) continue;
+            self.flushed_events[write_index] = event;
+            write_index += 1;
+        }
+        self.flushed_len = @intCast(write_index);
+    }
+
+    fn flush_ready(self: *KqueueBackend, target_token: u64, target_ready: *bool) errors.Error!void {
+        self.prune_flushed();
+        const capacity = self.flushed_events.len;
+        const raw_limit = self.slots.len * 2 + 4;
+        var attempts: usize = 0;
+        while (attempts < raw_limit) : (attempts += 1) {
+            const free = capacity - @min(capacity, @as(usize, self.flushed_len));
+            if (free == 0) {
+                if (target_ready.*) return;
+                return error.QueueFull;
+            }
+            const max_raw = @min(self.raw_events.len, free);
+            const raw_count = try types.wait_raw(self.kq_fd, self.raw_events, max_raw, 0);
+            if (raw_count == 0) return;
+            for (self.raw_events[0..raw_count]) |raw| {
+                if (raw.filter == c.EVFILT.USER) continue;
+                if (raw.filter != c.EVFILT.READ and raw.filter != c.EVFILT.WRITE) continue;
+                const decoded = decode_udata(@intCast(raw.udata)) orelse continue;
+                const index: usize = @intCast(decoded.index);
+                if (index >= self.slots.len) continue;
+                const slot = &self.slots[index];
+                if (slot.state != slot_registered) continue;
+                if (!generation_matches(slot.generation, decoded.generation)) continue;
+                if (slot.filters != 0) {
+                    const bits = slot.filters;
+                    slot.filters = 0;
+                    try types.remove_filter_bits(self.kq_fd, slot.fd, bits);
+                }
+                if ((slot.flags & slot_reported_flag) != 0) {
+                    if (slot.token == target_token) target_ready.* = true;
+                    continue;
+                }
+                const event = translate_slot(slot, raw) orelse continue;
+                if (event.token == target_token) target_ready.* = true;
+                var merged = false;
+                for (self.flushed_events[0..self.flushed_len]) |*existing| {
+                    if (merge_event(existing, event)) {
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged) {
+                    std.debug.assert(self.flushed_len < capacity);
+                    self.flushed_events[self.flushed_len] = event;
+                    self.flushed_len += 1;
+                }
+                slot.flags |= slot_reported_flag;
+            }
+        }
+        if (!target_ready.*) return error.QueueFull;
+    }
+
+    pub fn cancel(self: *KqueueBackend, id: RegistrationId) errors.Error!void {
+        const slot = try self.resolve_slot(id);
+        if (@as(usize, self.cancel_len) >= self.cancel_queue.len) return error.QueueFull;
+        const token = slot.token;
+        if ((slot.flags & slot_reported_flag) != 0) {
+            if (slot.filters != 0) {
+                const bits = slot.filters;
+                slot.filters = 0;
+                try types.remove_filter_bits(self.kq_fd, slot.fd, bits);
+            }
+            return error.Busy;
+        }
+        var target_ready = false;
+        for (self.flushed_events[0..self.flushed_len]) |event| {
+            if (event.token != token) continue;
+            target_ready = true;
+            break;
+        }
+        try self.flush_ready(token, &target_ready);
+        if (target_ready) {
+            if (slot.filters != 0) {
+                const bits = slot.filters;
+                slot.filters = 0;
+                try types.remove_filter_bits(self.kq_fd, slot.fd, bits);
+            }
+            return error.Busy;
+        }
+        try types.remove_filter_bits(self.kq_fd, slot.fd, slot.filters);
+        clear_slot(slot);
+        std.debug.assert(self.active_registrations > 0);
+        self.active_registrations -= 1;
+
+        var canceled: Event = .{
+            .token = token,
+            .result_code = -@as(i32, @intCast(@backingInt(std.posix.E.CANCELED))),
+        };
+        canceled.set_flags(.{ .canceled = true });
+        const capacity: usize = self.cancel_queue.len;
+        const tail: usize = (@as(usize, self.cancel_head) + @as(usize, self.cancel_len)) % capacity;
+        self.cancel_queue[tail] = canceled;
+        self.cancel_len += 1;
+        std.debug.assert(self.cancel_len <= self.cancel_queue.len);
+    }
+
+    pub fn close_fd_after_unregister(self: *KqueueBackend, id: RegistrationId, fd: posix.Fd) errors.Error!void {
+        if (!fd.is_valid()) return error.InvalidArgument;
+        const slot = try self.resolve_slot(id);
+        if (slot.fd != fd.raw()) return error.InvalidArgument;
+        try self.unregister_fd(id);
+        try posix.Runtime.close_fd(fd);
+    }
+
+    pub fn wake(self: *KqueueBackend) void {
+        types.submit_user_change(self.kq_fd, 0, c.NOTE.TRIGGER) catch {
+            // The owned kqueue descriptor remains valid while polling; a failed trigger is a bug.
+            std.debug.assert(false);
+        };
+    }
+
+    /// Ready events borrow internal backend storage and stay valid only until the next poll() or deinit().
+    pub fn poll(self: *KqueueBackend, timeout_ns: ?u64) errors.Error![]const Event {
+        const batch_max: usize = @intCast(self.config.event_batch_max);
+        std.debug.assert(batch_max > 0 and batch_max == self.ready_events.len);
+        var out_len: usize = 0;
+
+        const saved_cancel_head = self.cancel_head;
+        const saved_cancel_len = self.cancel_len;
+        errdefer {
+            self.cancel_head = saved_cancel_head;
+            self.cancel_len = saved_cancel_len;
+        }
+
+        const cancel_capacity: usize = self.cancel_queue.len;
+        while (out_len < batch_max and self.cancel_len > 0) : (out_len += 1) {
+            std.debug.assert(cancel_capacity > 0);
+            const head: usize = @intCast(self.cancel_head);
+            self.ready_events[out_len] = self.cancel_queue[head];
+            self.cancel_head = @intCast((head + 1) % cancel_capacity);
+            self.cancel_len -= 1;
+        }
+
+        const flushed_take = @min(batch_max - out_len, @as(usize, self.flushed_len));
+        for (self.flushed_events[0..flushed_take], 0..) |event, index| {
+            self.ready_events[out_len + index] = event;
+        }
+        out_len += flushed_take;
+
+        const remaining = batch_max - out_len;
+        if (remaining > 0) {
+            const merge_start = out_len;
+            const effective_ns: ?u64 = if (out_len > 0) 0 else timeout_ns;
+            const raw_count = try types.wait_raw(self.kq_fd, self.raw_events, remaining, effective_ns);
+            for (self.raw_events[0..raw_count]) |raw| {
+                if (raw.filter == c.EVFILT.USER) continue;
+                if (raw.filter != c.EVFILT.READ and raw.filter != c.EVFILT.WRITE) continue;
+                const decoded = decode_udata(@intCast(raw.udata)) orelse continue;
+                const index: usize = @intCast(decoded.index);
+                if (index >= self.slots.len) continue;
+                const slot = &self.slots[index];
+                if (slot.state != slot_registered) continue;
+                if (!generation_matches(slot.generation, decoded.generation)) continue;
+                const slot_interest: contract.Interest = @fromBackingInt(slot.interest);
+                const event = translate_slot(slot, raw) orelse continue;
+                slot.flags |= slot_reported_flag;
+                if (slot_interest.oneshot and slot.filters != 0) {
+                    try types.remove_filter_bits(self.kq_fd, slot.fd, slot.filters);
+                    slot.filters = 0;
+                }
+                var merged = false;
+                for (self.ready_events[merge_start..out_len]) |*existing| {
+                    if (merge_event(existing, event)) {
+                        merged = true;
+                        break;
+                    }
+                }
+                if (merged) continue;
+                std.debug.assert(out_len < batch_max);
+                self.ready_events[out_len] = event;
+                out_len += 1;
+            }
+        }
+        if (flushed_take > 0) {
+            const remaining_flushed: usize = @as(usize, self.flushed_len) - flushed_take;
+            const destination = self.flushed_events[0..remaining_flushed];
+            const source = self.flushed_events[flushed_take..self.flushed_len];
+            std.mem.copyForwards(Event, destination, source);
+            self.flushed_len = @intCast(remaining_flushed);
+        }
+        return self.ready_events[0..out_len];
+    }
+
+    pub fn active_count(self: *const KqueueBackend) u32 {
+        return self.active_registrations;
+    }
+
+    pub fn pending_cancel_count(self: *const KqueueBackend) u32 {
+        return self.cancel_len;
+    }
+
+    pub fn active_kind(self: *const KqueueBackend) contract.BackendKind {
+        _ = self;
+        return .kqueue;
+    }
+
+    pub fn poll_event_limit(self: *const KqueueBackend) u32 {
+        return self.config.event_batch_max;
+    }
+
+    pub fn watch_fd(self: *KqueueBackend, fd: posix.Fd, interest: contract.Interest, token: u64) errors.Error!void {
+        _ = try self.register_fd(fd, interest, token);
+    }
+
+    pub fn submit_read(
+        self: *KqueueBackend,
+        fd: posix.Fd,
+        buf: []u8,
+        offset: u64,
+        token: u64,
+    ) errors.Error!void {
+        _ = self;
+        _ = fd;
+        _ = buf;
+        _ = offset;
+        _ = token;
+        return error.NotSupported;
+    }
+
+    pub fn cancel_token(self: *KqueueBackend, token: u64) errors.Error!void {
+        for (self.slots, 0..) |slot, index| {
+            if (slot.state != slot_registered or slot.token != token) continue;
+            const id: RegistrationId = .{ .index = @intCast(index), .generation = slot.generation };
+            try self.cancel(id);
+            return;
+        }
+        return error.InvalidArgument;
+    }
+
+    pub fn finish_token(self: *KqueueBackend, token: u64) errors.Error!void {
+        for (self.slots, 0..) |slot, index| {
+            if (slot.state != slot_registered or slot.token != token) continue;
+            const id: RegistrationId = .{ .index = @intCast(index), .generation = slot.generation };
+            try self.unregister_fd(id);
+            return;
+        }
+        // A canceled registration already cleared its slot before poll delivered Canceled.
+    }
+
+    pub fn event_result(self: *const KqueueBackend, event: Event) errors.Result {
+        _ = self;
+        return types.event_result(event);
+    }
+};
+
+pub const Backend = KqueueBackend;
+
+comptime {
+    contract.validate_full_backend(KqueueBackend);
+}

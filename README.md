@@ -33,10 +33,10 @@ references for backend organization and completion-oriented design.
 
 ## Status
 
-M0, M1, and M2 are complete. The repository contains the architecture and policy
+M0, M1, M2, and M3 are complete. The repository contains the architecture and policy
 documents, the MIT license, Nix development shells pinned to Zig 0.17.1, and
-`.pre-commit-config.yaml`, plus the build scaffolding, core runtime, and Linux
-platform layer:
+`.pre-commit-config.yaml`, plus the build scaffolding, core runtime, Linux platform
+layer, and M3 kqueue/IOCP backends:
 
 - `build.zig` and `build.zig.zon` with no third-party dependencies,
 - the `tempus` module and static library,
@@ -50,20 +50,27 @@ platform layer:
   `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
   `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
   `src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`,
-- deterministic and live Linux tests under `tests/` (`tests/check-test/`,
-  `tests/error-test/`, `tests/handle-test/`, `tests/request-test/`,
-  `tests/completion-test/`, `tests/timer-test/`, `tests/loop-test/`,
-  `tests/platform-test/`, and `tests/contract-test/`) with `tests/main.zig` and
-  `tests/support.zig`.
+- M3 backends: `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
+  `src/platform/windows.zig`, and `src/platform/windows/sys.zig`,
+- deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
+  `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
+  `tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and
+  `tests/contract-test/`) with `tests/main.zig` and `tests/support.zig`, including
+  live kqueue and IOCP suites, explicit operation cancellation with distinct
+  target and cancel callbacks, retained ready-event batches, and transactional
+  kqueue updates.
 
-M3+ platform backends (kqueue, IOCP), the caller `std.Io` executor, observers,
-async, streams (TCP, UDP, pipes, TTY), filesystem, DNS, random, process, signal,
-and examples are still planned; there are no examples or released API yet.
-GitHub Actions workflows in `.github/workflows/` run formatting, tests, and
-cross-target type checks. Everything described below other than the M0 error
-surface, M1 core modules, and M2 Linux platform layer is planned behavior. Linux
-runtime coverage exists; no BSD, macOS, or Windows runtime support is claimed.
-See [CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
+M4+ runtime layers (the caller `std.Io` executor, observers, async, streams such as
+TCP, UDP, pipes, and TTY, filesystem, DNS, random, process, signal), benchmarks,
+and examples are still planned; there are no examples or released API yet. Signal
+and process watchers are not implemented. GitHub Actions workflows in
+`.github/workflows/` run formatting, native tests on `ubuntu-latest`,
+`macos-latest`, and `windows-latest`, and cross-target type checks including
+macOS, FreeBSD, NetBSD, OpenBSD, and Windows. Linux and Windows IOCP runtime
+coverage exists; macOS kqueue tests are configured for the native macOS runner,
+while FreeBSD/NetBSD/OpenBSD remain compile-only and DragonFly is not compile-checked
+because its libc is unavailable in the verified toolchain. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
 
 ## Design Goals
 
@@ -114,6 +121,10 @@ are omitted.
 | DNS and work | getaddrinfo, getnameinfo, random, generic work requests |
 | Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
 
+Only the loop, handle/request lifecycle, timer, completion, and platform backend
+modules exist today; signal and process watchers, observers, async, streams,
+filesystem, DNS, random, and executor/work layers remain planned.
+
 Lean means no C ABI, no C callbacks, no libuv thread or synchronization
 wrappers, no buffer or queue containers, and no allocator helpers. Those
 utility layers belong to Zig's standard library. tempus uses only Zig 0.17.1's
@@ -163,9 +174,19 @@ Ownership is caller-side and explicit:
 
 Cancellation is best-effort. Work that is still queued and removable completes
 with `Canceled`. An event-loop operation completes with `Canceled` when the
-backend can withdraw it without invalidating memory. In-flight blocking work
-that cannot be stopped safely returns `Busy` from the cancel call and completes
-normally. The callback always runs on the loop thread.
+backend can withdraw it without invalidating memory. Explicit operation
+cancellation through `loop.cancel_operation(io, target, cancel)` uses a distinct
+caller-owned cancel request bound to the same handle: the target callback runs
+first, then the cancel callback
+runs once, and both settle before handle release and close. A target that was
+already ready keeps its real result and the cancel callback reports `Busy`.
+Kqueue flushes ready target events before removing filters, and IOCP keeps
+overlapped slots and caller buffers live until the matching completion packet.
+In-flight blocking work that cannot be stopped safely returns `Busy` from the
+cancel call and completes normally. Callbacks always run on the loop thread.
+When a ready-event batch cannot be posted because the completion queue is full,
+the loop retains the unprocessed events in bounded storage and retries them
+before the next poll without busy waiting.
 
 ## Platform Targets
 
@@ -176,9 +197,13 @@ normally. The callback always runs on the loop thread.
 | Windows | IOCP for overlapped operations | PostQueuedCompletionStatus |
 
 Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
-and RISC-V (riscv64). The Linux io_uring and epoll/eventfd backends are
-implemented with deterministic and live Linux tests; BSD, macOS, and Windows
-backends remain planned and no runtime support beyond Linux is claimed.
+and RISC-V (riscv64). The Linux io_uring/epoll backends and Windows IOCP backend
+have live tests; the BSD/macOS kqueue backend is implemented with live tests gated
+to kqueue targets, configured for the native macOS CI runner, and compile-checked
+on macOS, FreeBSD, NetBSD, and OpenBSD. DragonFly is recognized by the kqueue
+selector but is not compile-checked because its libc is unavailable in the
+verified toolchain. No FreeBSD/NetBSD/OpenBSD runtime claim is made without a
+kqueue runner.
 
 ## Compatibility and Limits
 
@@ -221,9 +246,12 @@ direnv exec . pre-commit install   # install hooks from .pre-commit-config.yaml
 pre-commit run --all-files         # run every hook on the tree
 ```
 
-Cross-target checks use `zig build check -Dtarget=<target>`; Linux io_uring and
-epoll backends are implemented, while BSD, macOS, and Windows runtime support is
-not implemented yet.
+Cross-target checks use `zig build check -Dtarget=<target>`; Linux and Windows
+IOCP backends are implemented and live-tested, while BSD/macOS kqueue backends
+are implemented, compile-checked on macOS, FreeBSD, NetBSD, and OpenBSD, and
+gated to kqueue runners for runtime execution. Native CI runs `zig build test`
+on Linux, macOS, and Windows; DragonFly is not compile-checked because its libc
+is unavailable in the verified toolchain.
 
 The hooks check staged whitespace and conflict markers, the 600-line limit for
 Tempus-authored files, `zig fmt --check` for `.zig` files, and

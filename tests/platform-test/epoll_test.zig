@@ -205,24 +205,62 @@ fn rearm_and_update_interest() !void {
     try std.testing.expect(first[0].get_interest().readable);
     try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
 
-    try backend.update_fd(read_id, oneshot);
+    try backend.update_fd(read_id, .{ .readable = true });
     const second = try backend.poll(0);
     try std.testing.expectEqual(@as(usize, 1), second.len);
     try std.testing.expect(second[0].get_interest().readable);
+    var buffer: [2]u8 = @splat(0);
+    const read = try posix.Runtime.read_nonblocking(pair[0], &buffer);
+    try std.testing.expectEqual(@as(usize, 2), read.progress);
+    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
     try backend.unregister_fd(read_id);
 
     const other = try posix.Runtime.pipe_nonblocking();
     defer close_quiet(other[0]);
     defer close_quiet(other[1]);
-    const write_id = try backend.register_fd(other[1], .{ .readable = true }, 0x32);
+    const write_id = try backend.register_fd(other[1], .{ .writable = true }, 0x32);
     defer unregister_quiet(&backend, write_id);
-    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
-    try backend.update_fd(write_id, .{ .writable = true });
+    const writable = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), writable.len);
+    try std.testing.expect(writable[0].get_interest().writable);
+    try backend.update_fd(write_id, .{ .writable = true, .oneshot = true });
     const changed = try backend.poll(0);
     try std.testing.expectEqual(@as(usize, 1), changed.len);
     try std.testing.expect(changed[0].get_interest().writable);
     try std.testing.expectEqual(@as(u64, 0x32), changed[0].token);
     try backend.unregister_fd(write_id);
+}
+
+fn duplicate_tokens_rejected() !void {
+    const gpa = std.testing.allocator;
+    var backend = try epoll.EpollBackend.init(gpa);
+    defer backend.deinit();
+    defer drain_cancels_quiet(&backend);
+    const p1 = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(p1[0]);
+    defer close_quiet(p1[1]);
+    const p2 = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(p2[0]);
+    defer close_quiet(p2[1]);
+
+    const first = try backend.register_fd(p1[0], .{ .readable = true }, 0x91);
+    defer unregister_quiet(&backend, first);
+    try std.testing.expectError(
+        error.AlreadyExists,
+        backend.register_fd(p2[0], .{ .readable = true }, 0x91),
+    );
+    try backend.unregister_fd(first);
+
+    const pending = try backend.register_fd(p1[0], .{ .readable = true }, 0x92);
+    try backend.cancel(pending);
+    try std.testing.expectError(
+        error.AlreadyExists,
+        backend.register_fd(p2[0], .{ .readable = true }, 0x92),
+    );
+    const canceled = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), canceled.len);
+    const reused = try backend.register_fd(p2[0], .{ .readable = true }, 0x92);
+    try backend.unregister_fd(reused);
 }
 
 fn cancel_deferred_translation() !void {
@@ -456,6 +494,12 @@ test "Platform epoll: zero and finite timeouts return cleanly" {
 test "Platform epoll: oneshot rearm and interest update change readiness" {
     if (comptime platform.is_linux) {
         try rearm_and_update_interest();
+    }
+}
+
+test "Platform epoll: duplicate tokens are rejected including pending cancels" {
+    if (comptime platform.is_linux) {
+        try duplicate_tokens_rejected();
     }
 }
 

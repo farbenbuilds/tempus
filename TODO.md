@@ -1,9 +1,11 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-Status: M0, M1, and M2 complete. The build graph, public error surface, core loop, handles, requests,
-completion queue, timer min-heap, shared POSIX layer, Linux epoll/eventfd fallback, Linux io_uring
-backend with runtime capability probes and auto-fallback selector, loop-to-platform close-drain contract,
-and deterministic plus live Linux tests exist; M3 and later backends and runtime layers remain planned.
+Status: M0, M1, M2, and M3 complete. The build graph, public error surface, core loop,
+handles, requests, completion queue, timer min-heap, shared POSIX layer, Linux
+epoll/eventfd fallback, Linux io_uring backend with runtime capability probes and
+auto-fallback selector, BSD/macOS kqueue backend, and Windows IOCP backend with
+loop-to-platform close-drain contract, deterministic tests, live Linux/Windows tests,
+and cross-target compile checks exist. M4 and later runtime layers remain planned.
 No examples or released API exist. Every item below is a target, not a claim.
 This roadmap tracks both building tempus and replacing libxev inside farbenbuilds/uWebZockets.
 
@@ -166,17 +168,25 @@ fail the shared register/update/arm-wake/poll/translate/cancel contract.
 checks report missing backend symbols before implementation.
 **Depends on:** M2; backend contract and fake backend.
 **Acceptance:** compile-time dispatch only, no runtime vtables; BSD/macOS kqueue filters and
-EVFILT_USER wake; queued target submitted before cancellation so target and cancel callbacks deliver
-once before close; Windows IOCP with PostQueuedCompletionStatus wake, CancelIoEx plus matching
-completion record, distinct HANDLE/SOCKET wrappers, overlapped binding; unavailable features return
-NotSupported; raw OS codes preserved; runtime gates only where runners exist.
+EVFILT_USER wake; queued target submitted before cancellation so target and distinct caller-owned
+cancel callbacks deliver once in order before release and close; kqueue flushes ready targets before
+cancel, updates filters transactionally, and rejects duplicate tokens including pending cancels;
+Windows IOCP with PostQueuedCompletionStatus wake, CancelIoEx plus matching completion record,
+distinct HANDLE/SOCKET wrappers, idempotent overlapped binding safe across handle reuse, and buffers
+retained until the matching packet; ready-event batches retained on QueueFull before the next poll;
+unavailable features return NotSupported; raw OS codes preserved; runtime gates only where runners
+exist.
 **Gate:** one poll per iteration, no busy wait, no leaked OS handle, callback-once invariants;
 cross-reference parity via M13.
 
-- [ ] src/platform/kqueue.zig - readiness, EVFILT_USER wake, filters, flush before cancel, close.
-- [ ] src/platform/windows.zig - IOCP overlapped core, queue wake, CancelIoEx record wait, wrappers.
-- [ ] tests/platform-test/kqueue_test.zig - prove wake, readiness, submit-before-cancel ordering.
-- [ ] tests/platform-test/iocp_test.zig - prove wake, cancel record, close drain, handle separation.
+- [x] src/platform/kqueue.zig - readiness, EVFILT_USER wake, transactional filters, flush before
+  cancel, duplicate tokens, close.
+- [x] src/platform/windows.zig - IOCP overlapped core, idempotent bind, queue wake, CancelIoEx record
+  wait, wrappers.
+- [x] tests/platform-test/kqueue_test.zig - prove wake, readiness, submit-before-cancel ordering,
+  transactional update, duplicate tokens.
+- [x] tests/platform-test/iocp_test.zig - prove wake, cancel record, close drain, handle separation,
+  repeated bind, socket coverage, capacity/batch.
 
 ## M4: Caller-Supplied std.Io Executor, Work Requests, and Bounded Concurrency
 

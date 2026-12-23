@@ -302,5 +302,5 @@ pub const Backend = struct {
 };
 
 comptime {
-    contract.validate_backend(Backend);
+    contract.validate_full_backend(Backend);
 }

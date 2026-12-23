@@ -37,6 +37,21 @@ pub const ManualGate = struct {
     }
 };
 
+/// Builds a request already in completing state for direct completion-queue tests.
+pub fn init_completing_request(
+    req: *@import("tempus").Request,
+    callback: @import("tempus").RequestCallback,
+    userdata: ?*anyopaque,
+) void {
+    const tempus = @import("tempus");
+    req.init_in_place(callback, userdata);
+    const submitted = tempus.request.transition_submit(req.hot, 1) catch unreachable;
+    const active = tempus.request.transition_activate(submitted.hot) catch unreachable;
+    const completing = tempus.request.transition_post_completion(active.hot) catch unreachable;
+    req.hot = completing.hot;
+    req.store_control_atomic(completing.hot.get_control());
+}
+
 /// Bounded recheck budget so a blocked test fails instead of hanging.
 pub const WaitBudget = struct {
     remaining: usize,
@@ -216,6 +231,157 @@ pub const FakeBackend = struct {
 
     pub fn clear(self: *FakeBackend) void {
         self.len = 0;
+    }
+};
+
+/// Deterministic backend with full optional op hooks for driver and close tests.
+pub const FakeOpsBackend = struct {
+    pub const Event = @import("tempus").ReadyEvent;
+    pub const Fd = u32;
+    pub const Interest = @import("tempus").Interest;
+    pub const capacity = 16;
+
+    events: [capacity]Event = undefined,
+    len: usize = 0,
+    polls: usize = 0,
+    last_timeout_ns: ?u64 = null,
+    has_last_timeout: bool = false,
+    saw_null_timeout: bool = false,
+    wake_count: usize = 0,
+    watch_calls: u32 = 0,
+    submit_read_calls: u32 = 0,
+    cancel_calls: u32 = 0,
+    finish_calls: u32 = 0,
+    last_token: u64 = 0,
+    fail_watch: bool = false,
+    fail_cancel_queue_full: u32 = 0,
+    cancel_sets_pending: bool = false,
+    auto_cancel_event: bool = true,
+    cancel_returns_busy: bool = false,
+    release_cancel_on_poll: bool = false,
+    consume_on_poll: bool = false,
+    pending_cancels: u32 = 0,
+    canceled_os_value: u32 = @intCast(@backingInt(std.posix.E.CANCELED)),
+    finish_fail: bool = false,
+    finish_entered: ?*FutexGate = null,
+    finish_release: ?*FutexGate = null,
+    finish_io: ?std.Io = null,
+    deinit_calls: ?*usize = null,
+
+    pub fn init(allocator: std.mem.Allocator) @import("tempus").Error!FakeOpsBackend {
+        _ = allocator;
+        return .{};
+    }
+
+    pub fn deinit(self: *FakeOpsBackend) void {
+        if (self.deinit_calls) |calls| calls.* += 1;
+    }
+
+    pub fn poll_event_limit(_: *const FakeOpsBackend) u32 {
+        return capacity;
+    }
+
+    pub fn push(self: *FakeOpsBackend, event: Event) @import("tempus").Error!void {
+        if (self.len == capacity) return error.QueueFull;
+        self.events[self.len] = event;
+        self.len += 1;
+    }
+
+    pub fn watch_fd(self: *FakeOpsBackend, fd: Fd, interest: Interest, token: u64) @import("tempus").Error!void {
+        _ = fd;
+        _ = interest;
+        self.watch_calls += 1;
+        if (self.fail_watch) return error.QueueFull;
+        self.last_token = token;
+    }
+
+    pub fn submit_read(
+        self: *FakeOpsBackend,
+        fd: Fd,
+        buf: []u8,
+        offset: u64,
+        token: u64,
+    ) @import("tempus").Error!void {
+        _ = fd;
+        _ = buf;
+        _ = offset;
+        self.submit_read_calls += 1;
+        if (self.fail_watch) return error.QueueFull;
+        self.last_token = token;
+    }
+
+    pub fn cancel_token(self: *FakeOpsBackend, token: u64) @import("tempus").Error!void {
+        self.cancel_calls += 1;
+        if (self.fail_cancel_queue_full > 0) {
+            self.fail_cancel_queue_full -= 1;
+            return error.QueueFull;
+        }
+        if (self.cancel_returns_busy) return error.Busy;
+        if (self.cancel_sets_pending) self.pending_cancels += 1;
+        if (self.auto_cancel_event) {
+            var event: Event = .{ .token = token, .result_code = -@as(i32, @intCast(self.canceled_os_value)) };
+            event.set_flags(.{ .canceled = true });
+            try self.push(event);
+        }
+    }
+
+    pub fn finish_token(self: *FakeOpsBackend, token: u64) @import("tempus").Error!void {
+        _ = token;
+        self.finish_calls += 1;
+        if (self.finish_entered) |gate| gate.open(self.finish_io.?);
+        if (self.finish_release) |gate| {
+            const opened = gate.wait(self.finish_io.?, 2 * std.time.ns_per_s);
+            std.debug.assert(opened);
+        }
+        if (self.finish_fail) return error.Os;
+    }
+
+    pub fn event_result(self: *const FakeOpsBackend, event: Event) @import("tempus").Result {
+        if (event.get_flags().canceled) {
+            const raw: u32 = if (event.result_code < 0)
+                @intCast(-@as(i64, event.result_code))
+            else
+                self.canceled_os_value;
+            return .{ .failure = .{
+                .kind = error.Canceled,
+                .os = .{ .domain = .posix, .value = raw },
+            } };
+        }
+        if (event.result_code >= 0) {
+            return .{ .progress = .{ .amount = @intCast(event.result_code) } };
+        }
+        const raw: u32 = @intCast(-@as(i64, event.result_code));
+        if (raw == self.canceled_os_value) {
+            return .{ .failure = .{
+                .kind = error.Canceled,
+                .os = .{ .domain = .posix, .value = raw },
+            } };
+        }
+        return .{ .failure = .{
+            .kind = error.Os,
+            .os = .{ .domain = .posix, .value = raw },
+        } };
+    }
+
+    pub fn pending_cancel_count(self: *const FakeOpsBackend) u32 {
+        return self.pending_cancels;
+    }
+
+    pub fn poll(self: *FakeOpsBackend, timeout_ns: ?u64) @import("tempus").Error![]const Event {
+        self.last_timeout_ns = timeout_ns;
+        self.has_last_timeout = true;
+        if (timeout_ns == null) self.saw_null_timeout = true;
+        self.polls += 1;
+        if (self.release_cancel_on_poll and self.pending_cancels > 0) {
+            self.pending_cancels -= 1;
+        }
+        const result = self.events[0..self.len];
+        if (self.consume_on_poll) self.len = 0;
+        return result;
+    }
+
+    pub fn wake(self: *FakeOpsBackend) void {
+        self.wake_count += 1;
     }
 };
 

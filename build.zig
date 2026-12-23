@@ -1,5 +1,11 @@
 const std = @import("std");
 
+fn link_platform(module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    if (target.result.os.tag == .windows) {
+        module.linkSystemLibrary("ws2_32", .{ .use_pkg_config = .no });
+    }
+}
+
 fn test_root_module(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -10,11 +16,15 @@ fn test_root_module(
         .target = target,
         .optimize = optimize,
     });
+    link_platform(tempus, target);
 
     const support = b.createModule(.{
         .root_source_file = b.path("tests/support.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{
+            .{ .name = "tempus", .module = tempus },
+        },
     });
 
     const root = b.createModule(.{
@@ -42,6 +52,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    link_platform(mod, target);
 
     const lib = b.addLibrary(.{
         .linkage = .static,

@@ -68,14 +68,16 @@ https://lalinsky.github.io/zio/.
 
 Each entry names the matching upstream files for a path in
 [CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
-position. M0, M1, and M2 paths exist: the build graph and error surface, loop
+position. M0-M3 paths exist: the build graph and error surface, loop
 helpers (`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
-`src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, and the
+`src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the
 platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
-`src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`, and
-`src/platform/linux.zig`); M3+ paths remain planned.
+`src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`,
+`src/platform/linux.zig`, `src/platform/kqueue.zig`,
+`src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
+`src/platform/windows/sys.zig`); M4+ paths remain planned.
 
 ### Build, public surface, and errors
 
@@ -274,17 +276,18 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   pid/job where supported); zio: `src/process.zig` (`childWait`, `childKill` over
   `std.process.Child`), `src/ev/completion.zig` (`ProcessWait`),
   `src/ev/test/process_wait.zig`.
-  Tempus: spawn, exit notification, and kill with handle adoption, cancel/drain,
-  typed errors, loop-thread completion, and self-owned child processes only in
-  tests; no fork helper in the public surface.
+  Tempus: planned for M12, not implemented. Spawn, exit notification, and kill
+  with handle adoption, cancel/drain, typed errors, loop-thread completion, and
+  self-owned child processes only in tests; no fork helper in the public surface.
 - `src/signal.zig`
   libuv: `src/unix/signal.c`, `src/win/signal.c`, `docs/src/signal.rst`;
   libxev: no signal watcher in `src/watcher/`; zio: `src/signal.zig` (`Signal`,
   `SignalKind`, `ExecutorHook`), `src/io.zig` signal waits.
-  Tempus: POSIX watchers via signalfd/kqueue filters and Windows console
-  equivalents where available, bounded caller-supplied concurrency fallback
-  where no native watcher exists, callbacks only on the loop thread in completion
-  phase, stop/cancel drain, and `NotSupported` where absent.
+  Tempus: planned for M12, not implemented. POSIX watchers via signalfd/kqueue
+  filters and Windows console equivalents where available, bounded
+  caller-supplied concurrency fallback where no native watcher exists, callbacks
+  only on the loop thread in completion phase, stop/cancel drain, and
+  `NotSupported` where absent.
 
 ### Platform backends
 
@@ -323,9 +326,14 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   `src/unix/bsd-proctitle.c`, `src/unix/fsevents.c`, `src/unix/no-fsevents.c`;
   libxev: `src/backend/kqueue.zig`, `src/darwin.zig`; zio:
   `src/ev/backends/kqueue.zig`, `src/os/darwin.zig`, `src/dns/darwin.zig`.
-  Tempus: kqueue filters for readiness and process/signal events, `EVFILT_USER`
-  wake, compile-time dispatch, platform differences isolated here, and
-  `NotSupported` for unavailable features.
+  Tempus: kqueue readiness filters and `EVFILT_USER` wake are implemented;
+  signal and process filters are planned for M12 and are not implemented.
+  Compile-time dispatch, platform differences isolated here, and `NotSupported`
+  for unavailable features. Implemented in `src/platform/kqueue.zig` and
+  `src/platform/kqueue/types.zig` with bounded generation-tagged slots,
+  transactional filter updates with rollback, duplicate token rejection
+  including pending cancels, and flush-before-cancel that preserves an already
+  ready target result.
 - `src/platform/windows.zig`
   libuv: `src/win/core.c`, `src/win/internal.h`, `src/win/handle.c`,
   `src/win/handle-inl.h`, `src/win/req-inl.h`, `src/win/winsock.c`,
@@ -337,8 +345,12 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   `src/os/windows/win32error.zig`.
   Tempus: IOCP overlapped core with `PostQueuedCompletionStatus` wake,
   `CancelIoEx` plus matching completion record, distinct HANDLE/SOCKET wrappers,
-  compile-time dispatch, and `std.Io` work fallback for portable baseline
-  operations where specialized overlapped paths are not yet added.
+  idempotent repeated binding that does not cache associations across handle
+  reuse, compile-time dispatch, and `std.Io` work fallback for portable baseline
+  operations where specialized overlapped paths are not yet added. Implemented in
+  `src/platform/windows.zig` and `src/platform/windows/sys.zig` with bounded
+  overlapped slots and caller buffers retained until the matching completion
+  packet; process and signal support remains planned for M12.
 
 ### Tests
 
@@ -349,8 +361,14 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   benchmarks; zio: `src/ev/tests.zig`, `src/dns/test.zig`, `build.zig` test step,
   `check.sh`.
   Tempus: `tests/main.zig` aggregates all categories for Debug and ReleaseSafe;
-  `tests/support.zig` holds the deterministic fake backend, injected clock,
-  manual gates, and bounded waits; library sources contain no test blocks.
+  `tests/support.zig` holds the deterministic fake backend and fake ops backend,
+  injected clock, manual gates, and bounded waits; library sources contain no
+  test blocks. M3 adds kqueue and IOCP platform tests with live gating by target,
+  explicit cancellation callback ordering, retained event batches, transactional
+  kqueue updates, and idempotent IOCP binding. Native CI is configured to run
+  Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and
+  DragonFly is not compile-checked because its libc is unavailable in the verified
+  toolchain.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,
@@ -462,8 +480,9 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   buffers, and deterministic test seams.
 - Process and signals: libuv has native watchers; libxev only waits on an existing
   process/job and has no signal watcher; zio layers waits on its runtime. Tempus
-  plans spawn/exit/kill plus platform watchers or bounded concurrency fallback,
-  with callbacks only on the loop thread.
+  plans spawn/exit/kill plus platform watchers or bounded concurrency fallback
+  for M12, with callbacks only on the loop thread; neither process nor signal
+  watchers are implemented yet.
 
 ### Cancellation, close, buffers, and errors
 
@@ -475,11 +494,13 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 - zio: `Loop.cancel` and per-operation cancel cooperate with completion state;
   operations return `Cancelable`/`Canceled` outcomes and typed OS errors.
 - tempus: cancellation is best-effort and explicit (success, `Busy`, or already
-  completed); accepted request callbacks run exactly once; close rejects new work,
-  drains pending operations, closes descriptors once after backend references end,
-  then invokes close callbacks; buffers stay borrowed through callback even after
-  cancel; errors are typed with raw OS codes preserved separately; capacities are
-  validated before acceptance.
+  completed); explicit operation cancellation uses a distinct caller-owned cancel
+  request whose callback runs once after the target callback and before handle
+  release and close; accepted request callbacks run exactly once; close rejects
+  new work, drains pending operations, closes descriptors once after backend
+  references end, then invokes close callbacks; buffers stay borrowed through
+  callback even after cancel; errors are typed with raw OS codes preserved
+  separately; capacities are validated before acceptance.
 
 ### Data layout, allocation, and performance
 
