@@ -192,6 +192,8 @@ extern "ws2_32" fn WSASend(
     completion_routine: ?*anyopaque,
 ) callconv(.winapi) i32;
 
+extern "ws2_32" fn closesocket(socket: usize) callconv(.winapi) i32;
+
 extern "ws2_32" fn WSAGetOverlappedResult(
     socket: usize,
     overlapped: *Overlapped,
@@ -226,7 +228,10 @@ pub fn create_completion_port() Err!windows.HANDLE {
 ///
 /// Every bind asks the OS again so a reused raw handle is freshly associated;
 /// ERROR_INVALID_PARAMETER succeeds only when this record already proved the
-/// exact raw handle, port, and key tuple.
+/// exact raw handle, port, and key tuple. A wrapper is valid only until its
+/// wrapped handle or socket is closed; never reuse a wrapper across handle
+/// lifetimes, even when Windows recycles the same raw value. Construct a fresh
+/// BoundHandle or BoundSocket for each lifetime.
 pub const Binding = struct {
     raw_handle: usize = 0,
     port: windows.HANDLE = windows.INVALID_HANDLE_VALUE,
@@ -261,6 +266,8 @@ pub const Binding = struct {
 };
 
 /// Caller-owned HANDLE wrapper with an explicit completion-port association.
+/// Its lifetime ends when the wrapped handle closes; use one fresh wrapper per
+/// handle lifetime.
 pub const BoundHandle = struct {
     handle: Handle,
     binding: Binding = .{},
@@ -285,9 +292,19 @@ pub const BoundHandle = struct {
         if (!self.handle.is_valid()) return error.InvalidArgument;
         try self.binding.bind(self.handle.raw(), port, self.handle.completion_key());
     }
+
+    /// Closes the owned handle and ends this wrapper lifetime.
+    pub fn close(self: *BoundHandle) Err!void {
+        const handle = self.handle;
+        self.* = .{ .handle = .invalid };
+        if (!handle.is_valid()) return;
+        windows.CloseHandle(handle.raw());
+    }
 };
 
 /// Caller-owned SOCKET wrapper with an explicit completion-port association.
+/// Its lifetime ends when the wrapped socket closes; use one fresh wrapper per
+/// socket lifetime.
 pub const BoundSocket = struct {
     socket: Socket,
     binding: Binding = .{},
@@ -312,6 +329,14 @@ pub const BoundSocket = struct {
         if (!self.socket.is_valid()) return error.InvalidArgument;
         const raw_handle: windows.HANDLE = @ptrFromInt(self.socket.raw());
         try self.binding.bind(raw_handle, port, self.socket.completion_key());
+    }
+
+    /// Closes the owned socket and ends this wrapper lifetime.
+    pub fn close(self: *BoundSocket) Err!void {
+        const socket = self.socket;
+        self.* = .{ .socket = .invalid };
+        if (!socket.is_valid()) return;
+        if (closesocket(socket.raw()) != 0) return map_error(get_wsa_last_error());
     }
 };
 

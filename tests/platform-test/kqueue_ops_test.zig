@@ -297,6 +297,217 @@ fn loop_retained_close_without_extra_poll() !void {
     try std.testing.expect(!loop.alive());
 }
 
+const SocketPair = struct {
+    client: posix.Fd,
+    peer: posix.Fd,
+
+    fn close(self: *SocketPair) void {
+        close_quiet(self.client);
+        close_quiet(self.peer);
+    }
+};
+
+fn open_connected_pair(backend: *kqueue.KqueueBackend) !SocketPair {
+    const listener = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
+    defer close_quiet(listener);
+    try posix.Runtime.bind_ephemeral_loopback(listener);
+    try posix.Runtime.listen(listener, 4);
+    const address = try posix.Runtime.getsockname(listener);
+    const listener_id = try backend.register_fd(listener, .{ .readable = true }, 0xF0);
+    defer unregister_quiet(backend, listener_id);
+    const client = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
+    errdefer close_quiet(client);
+    _ = try posix.Runtime.connect_nonblocking(client, &address);
+    var peer: ?posix.Fd = null;
+    var attempts: usize = 0;
+    while (attempts < 100 and peer == null) : (attempts += 1) {
+        _ = try backend.poll(1_000_000);
+        peer = posix.Runtime.accept_nonblocking(listener) catch |err| switch (err) {
+            error.WouldBlock => null,
+            else => return err,
+        };
+    }
+    const accepted = peer orelse return error.ExpectedAcceptedSocket;
+    return .{ .client = client, .peer = accepted };
+}
+
+fn cancel_merges_multi_filter_socket_pair() !void {
+    var backend = try kqueue.KqueueBackend.init_with_config(gpa, .{
+        .max_registrations = 1,
+        .event_batch_max = 1,
+    });
+    defer backend.deinit();
+    var pair = try open_connected_pair(&backend);
+    defer pair.close();
+    const sent = try posix.Runtime.send_nonblocking(pair.peer, "hi");
+    try std.testing.expectEqual(@as(usize, 2), sent.progress);
+
+    const id = try backend.register_fd(pair.client, .{ .readable = true, .writable = true }, 0xA1);
+    defer unregister_quiet(&backend, id);
+    try std.testing.expectError(error.Busy, backend.cancel(id));
+    try std.testing.expectEqual(@as(u32, 1), backend.flushed_len);
+    const events = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), events.len);
+    try std.testing.expectEqual(@as(u64, 0xA1), events[0].token);
+    try std.testing.expect(events[0].get_interest().readable);
+    try std.testing.expect(events[0].get_interest().writable);
+    try std.testing.expect(!events[0].get_flags().canceled);
+    try std.testing.expectEqual(@as(i32, 0), events[0].result_code);
+    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
+    try backend.unregister_fd(id);
+    try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+}
+
+fn register_failure_advances_generation_and_drops_stale_events() !void {
+    var backend = try kqueue.KqueueBackend.init_with_config(gpa, .{
+        .max_registrations = 1,
+        .event_batch_max = 4,
+        .test_fail_filter_bits = kqueue.write_filter_bit,
+        .test_fail_remove_bits = kqueue.read_filter_bit,
+    });
+    defer backend.deinit();
+    const stale_pipe = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(stale_pipe[0]);
+    defer close_quiet(stale_pipe[1]);
+    const fresh_pipe = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(fresh_pipe[0]);
+    defer close_quiet(fresh_pipe[1]);
+
+    try std.testing.expectError(
+        error.Os,
+        backend.register_fd(stale_pipe[0], .{ .readable = true, .writable = true }, 0xB1),
+    );
+    try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+    backend.config.test_fail_filter_bits = 0;
+    backend.config.test_fail_remove_bits = 0;
+    const id = try backend.register_fd(fresh_pipe[0], .{ .readable = true }, 0xB2);
+    defer unregister_quiet(&backend, id);
+    try std.testing.expectEqual(@as(u32, 2), id.generation);
+
+    _ = try posix.Runtime.write_nonblocking(stale_pipe[1], "s");
+    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
+    _ = try posix.Runtime.write_nonblocking(fresh_pipe[1], "f");
+    const ready = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), ready.len);
+    try std.testing.expectEqual(@as(u64, 0xB2), ready[0].token);
+    try std.testing.expect(ready[0].get_interest().readable);
+    try backend.unregister_fd(id);
+    try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+}
+
+fn update_rollback_does_not_swallow_cleanup_failure() !void {
+    var backend = try kqueue.KqueueBackend.init_with_config(gpa, .{
+        .max_registrations = 1,
+        .test_fail_filter_bits = kqueue.write_filter_bit,
+        .test_fail_remove_bits = kqueue.read_filter_bit,
+        .test_fail_remove_after = 1,
+    });
+    defer backend.deinit();
+    const pair = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(pair[0]);
+    defer close_quiet(pair[1]);
+    const old_interest: contract.Interest = .{ .readable = true, .oneshot = true };
+    const id = try backend.register_fd(pair[0], old_interest, 0xC1);
+    defer unregister_quiet(&backend, id);
+
+    try std.testing.expectError(
+        error.Os,
+        backend.update_fd(id, .{ .readable = true, .writable = true }),
+    );
+    try std.testing.expectEqual(kqueue.read_filter_bit, backend.slots[0].filters);
+    try std.testing.expectEqual(@backingInt(old_interest), backend.slots[0].interest);
+    backend.config.test_fail_filter_bits = 0;
+    backend.config.test_fail_remove_bits = 0;
+    _ = try posix.Runtime.write_nonblocking(pair[1], "u");
+    const ready = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), ready.len);
+    try std.testing.expect(ready[0].get_interest().readable);
+    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
+    try backend.unregister_fd(id);
+    try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+}
+
+fn flush_delete_failure_retains_event_and_state() !void {
+    var backend = try kqueue.KqueueBackend.init_with_config(gpa, .{
+        .max_registrations = 2,
+        .event_batch_max = 1,
+        .test_fail_remove_bits = kqueue.read_filter_bit,
+    });
+    defer backend.deinit();
+    const pair = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(pair[0]);
+    defer close_quiet(pair[1]);
+    const id = try backend.register_fd(pair[0], .{ .readable = true }, 0xD1);
+    defer unregister_quiet(&backend, id);
+    _ = try posix.Runtime.write_nonblocking(pair[1], "e");
+
+    try std.testing.expectError(error.Os, backend.cancel(id));
+    try std.testing.expectEqual(@as(u32, 1), backend.active_count());
+    try std.testing.expectEqual(@as(u32, 0), backend.pending_cancel_count());
+    try std.testing.expectEqual(@as(u32, 1), backend.flushed_len);
+    try std.testing.expectEqual(kqueue.read_filter_bit, backend.slots[0].filters);
+    backend.config.test_fail_remove_bits = 0;
+    const ready = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), ready.len);
+    try std.testing.expectEqual(@as(u64, 0xD1), ready[0].token);
+    try std.testing.expect(ready[0].get_interest().readable);
+    try std.testing.expect(!ready[0].get_flags().canceled);
+    try std.testing.expectEqual(@as(u32, 0), backend.flushed_len);
+    try backend.unregister_fd(id);
+    try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+}
+
+fn cancel_reported_delete_failure_keeps_slot() !void {
+    var backend = try kqueue.KqueueBackend.init_with_config(gpa, .{
+        .max_registrations = 1,
+        .test_fail_remove_bits = kqueue.read_filter_bit,
+    });
+    defer backend.deinit();
+    const pair = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(pair[0]);
+    defer close_quiet(pair[1]);
+    const id = try backend.register_fd(pair[0], .{ .readable = true }, 0xD2);
+    defer unregister_quiet(&backend, id);
+    _ = try posix.Runtime.write_nonblocking(pair[1], "r");
+    const first = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), first.len);
+
+    try std.testing.expectError(error.Os, backend.cancel(id));
+    try std.testing.expectEqual(@as(u32, 1), backend.active_count());
+    try std.testing.expectEqual(kqueue.read_filter_bit, backend.slots[0].filters);
+    backend.config.test_fail_remove_bits = 0;
+    try std.testing.expectError(error.Busy, backend.cancel(id));
+    try std.testing.expectEqual(@as(u32, 0), backend.slots[0].filters);
+    try backend.unregister_fd(id);
+    try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+}
+
+fn poll_delete_failure_retains_event() !void {
+    var backend = try kqueue.KqueueBackend.init_with_config(gpa, .{
+        .max_registrations = 1,
+        .test_fail_remove_bits = kqueue.read_filter_bit,
+    });
+    defer backend.deinit();
+    const pair = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(pair[0]);
+    defer close_quiet(pair[1]);
+    const id = try backend.register_fd(pair[0], .{ .readable = true, .oneshot = true }, 0xD3);
+    defer unregister_quiet(&backend, id);
+    _ = try posix.Runtime.write_nonblocking(pair[1], "p");
+
+    try std.testing.expectError(error.Os, backend.poll(0));
+    try std.testing.expectEqual(@as(u32, 1), backend.flushed_len);
+    try std.testing.expectEqual(kqueue.read_filter_bit, backend.slots[0].filters);
+    backend.config.test_fail_remove_bits = 0;
+    const ready = try backend.poll(0);
+    try std.testing.expectEqual(@as(usize, 1), ready.len);
+    try std.testing.expectEqual(@as(u64, 0xD3), ready[0].token);
+    try std.testing.expect(ready[0].get_interest().readable);
+    try std.testing.expectEqual(@as(u32, 0), backend.flushed_len);
+    try backend.unregister_fd(id);
+    try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+}
+
 test "Platform kqueue ops: duplicate tokens are rejected including pending cancels" {
     if (comptime is_kqueue_target) try duplicate_tokens_rejected();
 }
@@ -315,4 +526,28 @@ test "Platform kqueue ops: loop cancel delivers canceled target and cancel callb
 
 test "Platform kqueue ops: retained close drains without extra poll or duplicate flush" {
     if (comptime is_kqueue_target) try loop_retained_close_without_extra_poll();
+}
+
+test "Platform kqueue ops: cancellation merges socket read and write readiness across batches" {
+    if (comptime is_kqueue_target) try cancel_merges_multi_filter_socket_pair();
+}
+
+test "Platform kqueue ops: failed register advances generation and rejects stale events" {
+    if (comptime is_kqueue_target) try register_failure_advances_generation_and_drops_stale_events();
+}
+
+test "Platform kqueue ops: update rollback reports cleanup failure and stays usable" {
+    if (comptime is_kqueue_target) try update_rollback_does_not_swallow_cleanup_failure();
+}
+
+test "Platform kqueue ops: flush deletion failure retains the ready event and filters" {
+    if (comptime is_kqueue_target) try flush_delete_failure_retains_event_and_state();
+}
+
+test "Platform kqueue ops: reported cancel deletion failure keeps the slot" {
+    if (comptime is_kqueue_target) try cancel_reported_delete_failure_keeps_slot();
+}
+
+test "Platform kqueue ops: poll deletion failure retains the oneshot event" {
+    if (comptime is_kqueue_target) try poll_delete_failure_retains_event();
 }

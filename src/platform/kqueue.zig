@@ -25,13 +25,15 @@ const Decoded = types.Decoded;
 const slot_unused = types.slot_unused;
 const slot_registered = types.slot_registered;
 const slot_reported_flag = types.slot_reported_flag;
-const read_filter_bit = types.read_filter_bit;
+pub const read_filter_bit = types.read_filter_bit;
 pub const write_filter_bit = types.write_filter_bit;
 const validate_interest = types.validate_interest;
 const filter_bits = types.filter_bits;
 const encode_udata = types.encode_udata;
 const decode_udata = types.decode_udata;
 const generation_matches = types.generation_matches;
+const merge_event = types.merge_event;
+const translate_slot = types.translate_slot;
 
 pub const Config = types.BackendConfig;
 
@@ -54,38 +56,6 @@ fn clear_slot(slot: *HotSlot) void {
         .state = slot_unused,
         .flags = 0,
     };
-}
-
-fn merge_event(existing: *contract.ReadyEvent, incoming: contract.ReadyEvent) bool {
-    if (existing.token != incoming.token) return false;
-    const combined = existing.get_interest();
-    const next_interest = incoming.get_interest();
-    var merged: contract.Interest = combined;
-    if (next_interest.readable) merged.readable = true;
-    if (next_interest.writable) merged.writable = true;
-    if (next_interest.error_event) merged.error_event = true;
-    if (next_interest.hangup) merged.hangup = true;
-    if (next_interest.rdhup) merged.rdhup = true;
-    existing.set_interest(merged);
-    if (incoming.result_code != 0) existing.result_code = incoming.result_code;
-    return true;
-}
-
-fn translate_slot(slot: *const HotSlot, raw: Change) ?contract.ReadyEvent {
-    var interest: contract.Interest = .{};
-    if (raw.filter == c.EVFILT.READ) interest.readable = true;
-    if (raw.filter == c.EVFILT.WRITE) interest.writable = true;
-    const flags = raw.flags;
-    if ((flags & c.EV.EOF) != 0) {
-        interest.hangup = true;
-        interest.rdhup = true;
-    }
-    var event: contract.ReadyEvent = .{ .token = slot.token, .result_code = 0 };
-    if ((flags & c.EV.ERROR) != 0) {
-        if (raw.data > 0) event.result_code = -@as(i32, @intCast(raw.data));
-    }
-    event.set_interest(interest);
-    return event;
 }
 
 /// BSD and macOS kqueue backend driven by one kqueue descriptor and EVFILT_USER.
@@ -113,6 +83,7 @@ pub const KqueueBackend = struct {
     }
 
     pub fn init_with_config(gpa: std.mem.Allocator, config: BackendConfig) errors.Error!KqueueBackend {
+        if (comptime @sizeOf(usize) < 8) return error.NotSupported;
         try config.validate();
         const kq_raw = c.kqueue();
         if (kq_raw < 0) return posix.map_errno(std.posix.errno(kq_raw));
@@ -218,40 +189,6 @@ pub const KqueueBackend = struct {
         return false;
     }
 
-    fn add_filter_bits(
-        self: *KqueueBackend,
-        fd: i32,
-        interest: contract.Interest,
-        bits: u8,
-        udata: usize,
-        inject_fault: bool,
-    ) errors.Error!void {
-        if ((bits & read_filter_bit) != 0) {
-            if (inject_fault and (self.config.test_fail_filter_bits & read_filter_bit) != 0) {
-                return error.Os;
-            }
-            try types.add_filter(self.kq_fd, fd, c.EVFILT.READ, interest, udata);
-        }
-        if ((bits & write_filter_bit) != 0) {
-            if (inject_fault and (self.config.test_fail_filter_bits & write_filter_bit) != 0) {
-                return error.Os;
-            }
-            try types.add_filter(self.kq_fd, fd, c.EVFILT.WRITE, interest, udata);
-        }
-    }
-
-    fn restore_filter_bits(
-        self: *KqueueBackend,
-        fd: i32,
-        interest: contract.Interest,
-        bits: u8,
-        udata: usize,
-    ) void {
-        self.add_filter_bits(fd, interest, bits, udata, false) catch {
-            // Best-effort rollback after a failed update; the original error wins.
-        };
-    }
-
     pub fn register_fd(
         self: *KqueueBackend,
         fd: posix.Fd,
@@ -268,18 +205,32 @@ pub const KqueueBackend = struct {
         const slot = &self.slots[index];
         std.debug.assert(slot.state == slot_unused);
         const generation = RegistrationId.next_generation(slot.generation);
-        const udata = encode_udata(@intCast(index), generation);
+        const udata = try encode_udata(@intCast(index), generation);
+        // Advance the generation before any kernel change so failed rollback
+        // cleanup can never alias a later registration on this slot.
+        slot.generation = generation;
         const bits = filter_bits(interest);
-        self.add_filter_bits(fd.raw(), interest, bits, udata, true) catch |err| {
-            types.remove_filter_bits(self.kq_fd, fd.raw(), bits) catch {};
-            return err;
+        var pending: HotSlot = .{
+            .token = token,
+            .generation = generation,
+            .fd = fd.raw(),
+            .interest = @backingInt(interest),
+            .filters = 0,
+            .state = slot_unused,
+            .flags = 0,
+        };
+        types.add_slot_bits(self.kq_fd, &self.config, &pending, interest, bits, udata) catch |add_err| {
+            types.remove_slot_bits(self.kq_fd, &self.config, &pending, pending.filters) catch |cleanup_err| {
+                return cleanup_err;
+            };
+            return add_err;
         };
         slot.* = .{
             .token = token,
             .generation = generation,
             .fd = fd.raw(),
             .interest = @backingInt(interest),
-            .filters = bits,
+            .filters = pending.filters,
             .state = slot_registered,
             .flags = 0,
         };
@@ -295,27 +246,50 @@ pub const KqueueBackend = struct {
         const old_bits = slot.filters;
         const new_bits = filter_bits(interest);
         if (@backingInt(old_interest) == @backingInt(interest) and old_bits == new_bits) return;
+        const udata = try encode_udata(id.index, id.generation);
         const flags_changed = old_interest.oneshot != interest.oneshot;
         const remove_bits: u8 = if (flags_changed) old_bits else old_bits & ~new_bits;
         const add_bits: u8 = if (flags_changed) new_bits else new_bits & ~old_bits;
-        const udata = encode_udata(id.index, id.generation);
-        types.remove_filter_bits(self.kq_fd, slot.fd, remove_bits) catch |err| {
-            self.restore_filter_bits(slot.fd, old_interest, remove_bits, udata);
-            return err;
-        };
-        self.add_filter_bits(slot.fd, interest, add_bits, udata, true) catch |err| {
-            types.remove_filter_bits(self.kq_fd, slot.fd, add_bits) catch {};
-            self.restore_filter_bits(slot.fd, old_interest, remove_bits, udata);
-            return err;
-        };
+        if (remove_bits != 0) {
+            types.remove_slot_bits(self.kq_fd, &self.config, slot, remove_bits) catch |remove_err| {
+                const removed_now = old_bits & ~slot.filters;
+                var rollback_err: ?errors.Error = null;
+                if (removed_now != 0) {
+                    types.add_slot_bits(self.kq_fd, &self.config, slot, old_interest, removed_now, udata) catch |err| {
+                        rollback_err = err;
+                    };
+                }
+                if (rollback_err) |err| return err;
+                return remove_err;
+            };
+        }
+        const removed_now = old_bits & ~slot.filters;
+        if (add_bits != 0) {
+            types.add_slot_bits(self.kq_fd, &self.config, slot, interest, add_bits, udata) catch |add_err| {
+                var rollback_err: ?errors.Error = null;
+                const added_now = slot.filters & add_bits;
+                if (added_now != 0) {
+                    types.remove_slot_bits(self.kq_fd, &self.config, slot, added_now) catch |err| {
+                        rollback_err = err;
+                    };
+                }
+                if (removed_now != 0) {
+                    types.add_slot_bits(self.kq_fd, &self.config, slot, old_interest, removed_now, udata) catch |err| {
+                        rollback_err = rollback_err orelse err;
+                    };
+                }
+                if (rollback_err) |err| return err;
+                return add_err;
+            };
+        }
         slot.interest = @backingInt(interest);
-        slot.filters = new_bits;
-        slot.flags &= ~slot_reported_flag;
+        std.debug.assert(slot.filters == new_bits);
+        if (!self.flushed_has_token(slot.token)) slot.flags &= ~slot_reported_flag;
     }
 
     pub fn unregister_fd(self: *KqueueBackend, id: RegistrationId) errors.Error!void {
         const slot = try self.resolve_slot(id);
-        try types.remove_filter_bits(self.kq_fd, slot.fd, slot.filters);
+        try types.remove_slot_bits(self.kq_fd, &self.config, slot, slot.filters);
         clear_slot(slot);
         std.debug.assert(self.active_registrations > 0);
         self.active_registrations -= 1;
@@ -327,6 +301,22 @@ pub const KqueueBackend = struct {
             if (slot.state == slot_registered and slot.token == token) return true;
         }
         return false;
+    }
+
+    fn flushed_has_token(self: *const KqueueBackend, token: u64) bool {
+        for (self.flushed_events[0..self.flushed_len]) |event| {
+            if (event.token == token) return true;
+        }
+        return false;
+    }
+
+    fn retain_event(self: *KqueueBackend, event: contract.ReadyEvent) void {
+        for (self.flushed_events[0..self.flushed_len]) |*existing| {
+            if (merge_event(existing, event)) return;
+        }
+        std.debug.assert(self.flushed_len < self.flushed_events.len);
+        self.flushed_events[self.flushed_len] = event;
+        self.flushed_len += 1;
     }
 
     fn prune_flushed(self: *KqueueBackend) void {
@@ -341,18 +331,12 @@ pub const KqueueBackend = struct {
 
     fn flush_ready(self: *KqueueBackend, target_token: u64, target_ready: *bool) errors.Error!void {
         self.prune_flushed();
-        const capacity = self.flushed_events.len;
         const raw_limit = self.slots.len * 2 + 4;
         var attempts: usize = 0;
         while (attempts < raw_limit) : (attempts += 1) {
-            const free = capacity - @min(capacity, @as(usize, self.flushed_len));
-            if (free == 0) {
-                if (target_ready.*) return;
-                return error.QueueFull;
-            }
-            const max_raw = @min(self.raw_events.len, free);
-            const raw_count = try types.wait_raw(self.kq_fd, self.raw_events, max_raw, 0);
+            const raw_count = try types.wait_raw(self.kq_fd, self.raw_events, self.raw_events.len, 0);
             if (raw_count == 0) return;
+            var first_error: ?errors.Error = null;
             for (self.raw_events[0..raw_count]) |raw| {
                 if (raw.filter == c.EVFILT.USER) continue;
                 if (raw.filter != c.EVFILT.READ and raw.filter != c.EVFILT.WRITE) continue;
@@ -362,15 +346,6 @@ pub const KqueueBackend = struct {
                 const slot = &self.slots[index];
                 if (slot.state != slot_registered) continue;
                 if (!generation_matches(slot.generation, decoded.generation)) continue;
-                if (slot.filters != 0) {
-                    const bits = slot.filters;
-                    slot.filters = 0;
-                    try types.remove_filter_bits(self.kq_fd, slot.fd, bits);
-                }
-                if ((slot.flags & slot_reported_flag) != 0) {
-                    if (slot.token == target_token) target_ready.* = true;
-                    continue;
-                }
                 const event = translate_slot(slot, raw) orelse continue;
                 if (event.token == target_token) target_ready.* = true;
                 var merged = false;
@@ -381,12 +356,19 @@ pub const KqueueBackend = struct {
                     }
                 }
                 if (!merged) {
-                    std.debug.assert(self.flushed_len < capacity);
-                    self.flushed_events[self.flushed_len] = event;
-                    self.flushed_len += 1;
+                    if ((slot.flags & slot_reported_flag) == 0) {
+                        self.retain_event(event);
+                        slot.flags |= slot_reported_flag;
+                    }
                 }
-                slot.flags |= slot_reported_flag;
+                const raw_bit: u8 = if (raw.filter == c.EVFILT.READ) read_filter_bit else write_filter_bit;
+                if ((slot.filters & raw_bit) != 0) {
+                    types.remove_slot_bits(self.kq_fd, &self.config, slot, raw_bit) catch |err| {
+                        first_error = first_error orelse err;
+                    };
+                }
             }
+            if (first_error) |err| return err;
         }
         if (!target_ready.*) return error.QueueFull;
     }
@@ -396,29 +378,16 @@ pub const KqueueBackend = struct {
         if (@as(usize, self.cancel_len) >= self.cancel_queue.len) return error.QueueFull;
         const token = slot.token;
         if ((slot.flags & slot_reported_flag) != 0) {
-            if (slot.filters != 0) {
-                const bits = slot.filters;
-                slot.filters = 0;
-                try types.remove_filter_bits(self.kq_fd, slot.fd, bits);
-            }
+            try types.remove_slot_bits(self.kq_fd, &self.config, slot, slot.filters);
             return error.Busy;
         }
-        var target_ready = false;
-        for (self.flushed_events[0..self.flushed_len]) |event| {
-            if (event.token != token) continue;
-            target_ready = true;
-            break;
-        }
+        var target_ready = self.flushed_has_token(token);
         try self.flush_ready(token, &target_ready);
         if (target_ready) {
-            if (slot.filters != 0) {
-                const bits = slot.filters;
-                slot.filters = 0;
-                try types.remove_filter_bits(self.kq_fd, slot.fd, bits);
-            }
+            try types.remove_slot_bits(self.kq_fd, &self.config, slot, slot.filters);
             return error.Busy;
         }
-        try types.remove_filter_bits(self.kq_fd, slot.fd, slot.filters);
+        try types.remove_slot_bits(self.kq_fd, &self.config, slot, slot.filters);
         clear_slot(slot);
         std.debug.assert(self.active_registrations > 0);
         self.active_registrations -= 1;
@@ -472,17 +441,12 @@ pub const KqueueBackend = struct {
             self.cancel_len -= 1;
         }
 
-        const flushed_take = @min(batch_max - out_len, @as(usize, self.flushed_len));
-        for (self.flushed_events[0..flushed_take], 0..) |event, index| {
-            self.ready_events[out_len + index] = event;
-        }
-        out_len += flushed_take;
-
-        const remaining = batch_max - out_len;
+        const pending_before = @min(batch_max - out_len, @as(usize, self.flushed_len));
+        const remaining = batch_max - out_len - pending_before;
         if (remaining > 0) {
-            const merge_start = out_len;
-            const effective_ns: ?u64 = if (out_len > 0) 0 else timeout_ns;
+            const effective_ns: ?u64 = if (out_len > 0 or pending_before > 0) 0 else timeout_ns;
             const raw_count = try types.wait_raw(self.kq_fd, self.raw_events, remaining, effective_ns);
+            var first_error: ?errors.Error = null;
             for (self.raw_events[0..raw_count]) |raw| {
                 if (raw.filter == c.EVFILT.USER) continue;
                 if (raw.filter != c.EVFILT.READ and raw.filter != c.EVFILT.WRITE) continue;
@@ -494,24 +458,24 @@ pub const KqueueBackend = struct {
                 if (!generation_matches(slot.generation, decoded.generation)) continue;
                 const slot_interest: contract.Interest = @fromBackingInt(slot.interest);
                 const event = translate_slot(slot, raw) orelse continue;
+                // Retain every dequeued event before any fallible cleanup so an
+                // error never loses a consumed kernel event or duplicates it later.
+                self.retain_event(event);
                 slot.flags |= slot_reported_flag;
                 if (slot_interest.oneshot and slot.filters != 0) {
-                    try types.remove_filter_bits(self.kq_fd, slot.fd, slot.filters);
-                    slot.filters = 0;
+                    types.remove_slot_bits(self.kq_fd, &self.config, slot, slot.filters) catch |err| {
+                        first_error = first_error orelse err;
+                    };
                 }
-                var merged = false;
-                for (self.ready_events[merge_start..out_len]) |*existing| {
-                    if (merge_event(existing, event)) {
-                        merged = true;
-                        break;
-                    }
-                }
-                if (merged) continue;
-                std.debug.assert(out_len < batch_max);
-                self.ready_events[out_len] = event;
-                out_len += 1;
             }
+            if (first_error) |err| return err;
         }
+
+        const flushed_take = @min(batch_max - out_len, @as(usize, self.flushed_len));
+        for (self.flushed_events[0..flushed_take], 0..) |event, index| {
+            self.ready_events[out_len + index] = event;
+        }
+        out_len += flushed_take;
         if (flushed_take > 0) {
             const remaining_flushed: usize = @as(usize, self.flushed_len) - flushed_take;
             const destination = self.flushed_events[0..remaining_flushed];

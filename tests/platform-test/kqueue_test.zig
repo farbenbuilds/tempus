@@ -116,6 +116,9 @@ fn wake_readiness_ordering() !void {
     try std.testing.expectEqual(@as(usize, 1), ready.len);
     try std.testing.expectEqual(@as(u64, 0x12), ready[0].token);
     try std.testing.expect(ready[0].get_interest().readable);
+    var drain: [2]u8 = @splat(0);
+    const drained = try posix.Runtime.read_nonblocking(pair[0], &drain);
+    try std.testing.expectEqual(@as(usize, 2), drained.progress);
     try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
 }
 

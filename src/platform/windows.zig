@@ -206,8 +206,11 @@ pub const IocpBackend = struct {
         token: u64,
     ) errors.Error!void {
         if (!handle.is_valid() or buf.len == 0) return error.InvalidArgument;
-        try sys.bind_handle(self.port, handle);
         const slot = try self.reserve_slot(token, .handle_read, handle.handle.completion_key());
+        sys.bind_handle(self.port, handle) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
         sys.submit_read(handle.handle, buf, offset, &slot.overlapped) catch |err| {
             self.rollback_slot(slot);
             return err;
@@ -222,8 +225,11 @@ pub const IocpBackend = struct {
         token: u64,
     ) errors.Error!void {
         if (!handle.is_valid() or buf.len == 0) return error.InvalidArgument;
-        try sys.bind_handle(self.port, handle);
         const slot = try self.reserve_slot(token, .handle_write, handle.handle.completion_key());
+        sys.bind_handle(self.port, handle) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
         sys.submit_write(handle.handle, buf, offset, &slot.overlapped) catch |err| {
             self.rollback_slot(slot);
             return err;
@@ -237,8 +243,11 @@ pub const IocpBackend = struct {
         token: u64,
     ) errors.Error!void {
         if (!socket.is_valid() or buf.len == 0) return error.InvalidArgument;
-        try sys.bind_socket(self.port, socket);
         const slot = try self.reserve_slot(token, .socket_recv, socket.socket.completion_key());
+        sys.bind_socket(self.port, socket) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
         sys.submit_socket_recv(socket.socket, buf, &slot.overlapped) catch |err| {
             self.rollback_slot(slot);
             return err;
@@ -252,8 +261,11 @@ pub const IocpBackend = struct {
         token: u64,
     ) errors.Error!void {
         if (!socket.is_valid() or buf.len == 0) return error.InvalidArgument;
-        try sys.bind_socket(self.port, socket);
         const slot = try self.reserve_slot(token, .socket_send, socket.socket.completion_key());
+        sys.bind_socket(self.port, socket) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
         sys.submit_socket_send(socket.socket, buf, &slot.overlapped) catch |err| {
             self.rollback_slot(slot);
             return err;

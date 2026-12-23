@@ -128,6 +128,53 @@ fn epoll_loop_cancel_both_callbacks() !void {
     try std.testing.expect(!loop.alive());
 }
 
+fn epoll_loop_cancel_already_ready_target_cancels() !void {
+    var loop: LinuxLoop = undefined;
+    try init_epoll_loop(&loop, .{ .completion_capacity_max = 8 });
+    defer loop.deinit(gpa);
+    const pair = try posix.Runtime.pipe_nonblocking();
+    defer close_quiet(pair[0]);
+    defer close_quiet(pair[1]);
+
+    var probe: CancelProbe = .{};
+    var h: Handle = undefined;
+    h.init_in_place_with_release(.stream, CancelProbe.close, CancelProbe.release, &probe);
+    var target: Request = undefined;
+    target.init_in_place_on_handle(&h, CancelProbe.target_callback, &probe);
+    var cancel_req: Request = undefined;
+    cancel_req.init_in_place_on_handle(&h, CancelProbe.cancel_callback, &probe);
+    try loop.register_handle(&h, true);
+    try loop.handle_activate(&h);
+    try loop.submit_request(&target);
+    try loop.activate_request(&target);
+    try loop.watch_fd(&target, pair[0], .{ .readable = true });
+    const written = try posix.Runtime.write_nonblocking(pair[1], "r");
+    try std.testing.expectEqual(@as(usize, 1), written.progress);
+
+    try std.testing.expectEqual(
+        tempus.RequestCancelOutcome.accepted,
+        try loop.cancel_operation(io, &target, &cancel_req),
+    );
+    try loop.close_handle(&h);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.target_calls);
+    try std.testing.expectEqual(@as(usize, 1), probe.cancel_calls);
+    try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
+    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+    try std.testing.expect(probe.target_canceled);
+    try std.testing.expectEqual(tempus.OsDomain.posix, probe.target_domain);
+    try std.testing.expectEqual(
+        @as(u32, @intCast(@backingInt(std.posix.E.CANCELED))),
+        probe.target_os,
+    );
+    try std.testing.expect(probe.cancel_kind == null);
+    try std.testing.expectEqual(@as(?u64, 0), probe.cancel_progress);
+    try std.testing.expectEqualStrings("QKRC", probe.order[0..probe.order_len]);
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.active_count());
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.pending_cancel_count());
+    try std.testing.expect(!loop.alive());
+}
+
 const RetentionEntry = struct {
     owner: *RetentionProbe,
     id: u64,
@@ -208,6 +255,10 @@ fn epoll_loop_retains_unprocessed_events() !void {
 
 test "Platform hardening live: epoll loop cancel delivers both callbacks and ECANCELED" {
     if (comptime platform.is_linux) try epoll_loop_cancel_both_callbacks();
+}
+
+test "Platform hardening live: epoll cancel discards already ready target readiness" {
+    if (comptime platform.is_linux) try epoll_loop_cancel_already_ready_target_cancels();
 }
 
 test "Platform hardening live: epoll loop retains consumed events across QueueFull retry" {

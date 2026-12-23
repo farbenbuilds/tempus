@@ -64,9 +64,9 @@ const PipePair = struct {
     client: windows.BoundHandle,
 
     fn close(self: *PipePair) void {
-        if (self.server.is_valid()) _ = CloseHandle(self.server.raw());
-        if (self.client.is_valid()) _ = CloseHandle(self.client.raw());
-        self.* = undefined;
+        // Best-effort test cleanup: wrapper close failures must not mask assertions.
+        self.server.close() catch {};
+        self.client.close() catch {};
     }
 };
 
@@ -116,9 +116,9 @@ const SocketPair = struct {
     peer: windows.BoundSocket,
 
     fn close(self: *SocketPair) void {
-        if (self.client.is_valid()) _ = closesocket(self.client.raw());
-        if (self.peer.is_valid()) _ = closesocket(self.peer.raw());
-        self.* = undefined;
+        // Best-effort test cleanup: wrapper close failures must not mask assertions.
+        self.client.close() catch {};
+        self.peer.close() catch {};
     }
 };
 
@@ -275,6 +275,121 @@ fn deterministic_handle_reuse_binds_fresh() !void {
     try std.testing.expectEqual(@as(u32, 0), backend_b.active_count());
 }
 
+fn rejected_pipe_submission_does_not_bind() !void {
+    var backend_a = try windows.IocpBackend.init_with_config(gpa, .{ .max_ops = 1 });
+    defer backend_a.deinit();
+    var backend_b = try windows.IocpBackend.init(gpa);
+    defer backend_b.deinit();
+    var nonce: u32 = 0;
+    var first = try open_pipe_pair(&nonce);
+    defer first.close();
+    var second = try open_pipe_pair(&nonce);
+    defer second.close();
+    var third = try open_pipe_pair(&nonce);
+    defer third.close();
+
+    var buffer: [4]u8 = @splat(0);
+    try backend_a.submit_read(&first.server, &buffer, 0, 0x51);
+    try std.testing.expectError(error.AlreadyExists, backend_a.submit_read(&second.server, &buffer, 0, 0x51));
+    try std.testing.expectError(error.AlreadyExists, backend_a.submit_write(&second.server, "x", 0, 0x51));
+    try std.testing.expectError(error.QueueFull, backend_a.submit_read(&third.server, &buffer, 0, 0x52));
+    try std.testing.expectError(error.QueueFull, backend_a.submit_write(&third.server, "x", 0, 0x53));
+    try std.testing.expectEqual(@as(u32, 1), backend_a.active_count());
+
+    try backend_b.bind_handle(&second.server);
+    try backend_b.bind_handle(&third.server);
+    try pipe_round_trip(&backend_b, &second, 0x54);
+    try pipe_round_trip(&backend_b, &third, 0x56);
+
+    try backend_a.cancel_token(0x51);
+    const found = try poll_tokens(&backend_a, &.{0x51});
+    try std.testing.expect(found.events[0].?.get_flags().canceled);
+    try backend_a.finish_token(0x51);
+    try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
+}
+
+fn rejected_socket_submission_does_not_bind() !void {
+    var backend_a = try windows.IocpBackend.init_with_config(gpa, .{ .max_ops = 1 });
+    defer backend_a.deinit();
+    var backend_b = try windows.IocpBackend.init(gpa);
+    defer backend_b.deinit();
+    var filler = try open_socket_pair();
+    defer filler.close();
+    var target = try open_socket_pair();
+    defer target.close();
+    defer _ = WSACleanup();
+
+    var buffer: [8]u8 = @splat(0);
+    try backend_a.submit_socket_recv(&filler.peer, &buffer, 0x61);
+    try std.testing.expectError(
+        error.AlreadyExists,
+        backend_a.submit_socket_recv(&target.client, &buffer, 0x61),
+    );
+    try std.testing.expectError(
+        error.AlreadyExists,
+        backend_a.submit_socket_send(&target.client, "x", 0x61),
+    );
+    try std.testing.expectError(
+        error.QueueFull,
+        backend_a.submit_socket_recv(&target.client, &buffer, 0x62),
+    );
+    try std.testing.expectError(
+        error.QueueFull,
+        backend_a.submit_socket_send(&target.client, "x", 0x63),
+    );
+    try std.testing.expectEqual(@as(u32, 1), backend_a.active_count());
+
+    try backend_b.bind_socket(&target.client);
+    try backend_a.cancel_token(0x61);
+    const found = try poll_tokens(&backend_a, &.{0x61});
+    try std.testing.expect(found.events[0].?.get_flags().canceled);
+    try backend_a.finish_token(0x61);
+    try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
+
+    var recv_buffer: [4]u8 = @splat(0);
+    try backend_b.submit_socket_recv(&target.peer, &recv_buffer, 0x64);
+    try backend_b.submit_socket_send(&target.client, "ok", 0x65);
+    const round_trip = try poll_tokens(&backend_b, &.{ 0x64, 0x65 });
+    try std.testing.expectEqualStrings("ok", recv_buffer[0..2]);
+    try std.testing.expectEqual(@as(i32, 2), round_trip.events[0].?.result_code);
+    try backend_b.finish_token(0x64);
+    try backend_b.finish_token(0x65);
+    try std.testing.expectEqual(@as(u32, 0), backend_b.active_count());
+}
+
+fn old_wrapper_invalid_after_close() !void {
+    var backend_a = try windows.IocpBackend.init(gpa);
+    defer backend_a.deinit();
+    var backend_b = try windows.IocpBackend.init(gpa);
+    defer backend_b.deinit();
+
+    var nonce: u32 = 0;
+    var current = try open_pipe_pair(&nonce);
+    defer current.close();
+    try backend_a.bind_handle(&current.server);
+    try pipe_round_trip(&backend_a, &current, 0x71);
+    const watched_raw = current.server.raw();
+    try current.server.close();
+    try current.client.close();
+    try std.testing.expect(!current.server.is_valid());
+    try std.testing.expect(!current.client.is_valid());
+
+    var reused = false;
+    var attempts: usize = 0;
+    while (attempts < 64 and !reused) : (attempts += 1) {
+        var next = try open_pipe_pair(&nonce);
+        defer next.close();
+        if (next.server.raw() == watched_raw) {
+            reused = true;
+            try backend_b.bind_handle(&next.server);
+            try std.testing.expectError(error.InvalidArgument, backend_a.bind_handle(&current.server));
+            try std.testing.expectError(error.InvalidArgument, backend_b.bind_handle(&current.server));
+            try pipe_round_trip(&backend_b, &next, 0x73);
+        }
+    }
+    try std.testing.expect(reused);
+}
+
 test "Platform IOCP binding: handle bound by another backend is rejected" {
     if (comptime is_windows_target) try foreign_pipe_binding_fails();
 }
@@ -289,4 +404,16 @@ test "Platform IOCP binding: same port with a different key is rejected" {
 
 test "Platform IOCP binding: deterministic raw handle reuse binds fresh and does I/O" {
     if (comptime is_windows_target) try deterministic_handle_reuse_binds_fresh();
+}
+
+test "Platform IOCP binding: rejected pipe submissions do not bind a wrapper" {
+    if (comptime is_windows_target) try rejected_pipe_submission_does_not_bind();
+}
+
+test "Platform IOCP binding: rejected socket submissions do not bind a wrapper" {
+    if (comptime is_windows_target) try rejected_socket_submission_does_not_bind();
+}
+
+test "Platform IOCP binding: wrapper is invalid after close and reuse needs a fresh wrapper" {
+    if (comptime is_windows_target) try old_wrapper_invalid_after_close();
 }

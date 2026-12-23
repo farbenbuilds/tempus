@@ -26,17 +26,21 @@ pub const max_registrations_limit: u32 = if (@sizeOf(usize) >= 8) 1 << 24 else 1
 pub const BackendConfig = struct {
     max_registrations: u32 = 1024,
     event_batch_max: u32 = 64,
-    /// Test-only fault injection for transactional filter update rollback tests.
+    /// Test-only fault injection for add and rollback failures.
     test_fail_filter_bits: u8 = 0,
+    /// Test-only mask of filter deletions that fail.
+    test_fail_remove_bits: u8 = 0,
+    /// Test-only count of delete attempts allowed before removal faults apply.
+    test_fail_remove_after: u8 = 0,
 
     pub fn validate(self: BackendConfig) errors.Error!void {
         if (self.max_registrations == 0 or self.max_registrations > max_registrations_limit) {
             return error.InvalidArgument;
         }
         if (self.event_batch_max == 0) return error.InvalidArgument;
-        if ((self.test_fail_filter_bits & ~(read_filter_bit | write_filter_bit)) != 0) {
-            return error.InvalidArgument;
-        }
+        const filter_mask = read_filter_bit | write_filter_bit;
+        if ((self.test_fail_filter_bits & ~filter_mask) != 0) return error.InvalidArgument;
+        if ((self.test_fail_remove_bits & ~filter_mask) != 0) return error.InvalidArgument;
     }
 };
 
@@ -81,34 +85,53 @@ pub fn filter_bits(interest: contract.Interest) u8 {
     return bits;
 }
 
-pub fn encode_udata(index: u32, generation: u32) usize {
-    if (@sizeOf(usize) >= 8) {
-        return @intCast(contract.UserData.encode(@intCast(index), generation, .oneshot));
-    }
-    const masked: u32 = generation & 0x1fff;
-    const gen: u32 = if (masked == 0) 1 else masked;
-    return @intCast((gen << 19) | ((index & 0x1ffff) << 2) | 2);
+pub fn encode_udata(index: u32, generation: u32) errors.Error!usize {
+    if (comptime @sizeOf(usize) < 8) return error.NotSupported;
+    return @intCast(contract.UserData.encode(@intCast(index), generation, .oneshot));
 }
 
 pub fn decode_udata(raw: usize) ?Decoded {
-    if (@sizeOf(usize) >= 8) {
-        const decoded = contract.UserData.decode(@as(u64, @intCast(raw))) orelse return null;
-        if (decoded.tag != .oneshot) return null;
-        return .{ .index = decoded.index, .generation = decoded.generation };
-    }
-    const packed32: u32 = @intCast(raw);
-    if ((packed32 & 3) != 2) return null;
-    return .{
-        .index = (packed32 >> 2) & 0x1ffff,
-        .generation = (packed32 >> 19) & 0x1fff,
-    };
+    if (comptime @sizeOf(usize) < 8) return null;
+    const decoded = contract.UserData.decode(@as(u64, @intCast(raw))) orelse return null;
+    if (decoded.tag != .oneshot) return null;
+    return .{ .index = decoded.index, .generation = decoded.generation };
 }
 
 pub fn generation_matches(slot_generation: u32, decoded_generation: u32) bool {
-    if (@sizeOf(usize) >= 8) return slot_generation == decoded_generation;
-    const masked: u32 = slot_generation & 0x1fff;
-    const gen: u32 = if (masked == 0) 1 else masked;
-    return gen == decoded_generation;
+    if (comptime @sizeOf(usize) < 8) return false;
+    return slot_generation == decoded_generation;
+}
+
+pub fn merge_event(existing: *contract.ReadyEvent, incoming: contract.ReadyEvent) bool {
+    if (existing.token != incoming.token) return false;
+    const combined = existing.get_interest();
+    const next_interest = incoming.get_interest();
+    var merged: contract.Interest = combined;
+    if (next_interest.readable) merged.readable = true;
+    if (next_interest.writable) merged.writable = true;
+    if (next_interest.error_event) merged.error_event = true;
+    if (next_interest.hangup) merged.hangup = true;
+    if (next_interest.rdhup) merged.rdhup = true;
+    existing.set_interest(merged);
+    if (incoming.result_code != 0) existing.result_code = incoming.result_code;
+    return true;
+}
+
+pub fn translate_slot(slot: *const HotSlot, raw: Change) ?contract.ReadyEvent {
+    var interest: contract.Interest = .{};
+    if (raw.filter == c.EVFILT.READ) interest.readable = true;
+    if (raw.filter == c.EVFILT.WRITE) interest.writable = true;
+    const flags = raw.flags;
+    if ((flags & c.EV.EOF) != 0) {
+        interest.hangup = true;
+        interest.rdhup = true;
+    }
+    var event: contract.ReadyEvent = .{ .token = slot.token, .result_code = 0 };
+    if ((flags & c.EV.ERROR) != 0) {
+        if (raw.data > 0) event.result_code = -@as(i32, @intCast(raw.data));
+    }
+    event.set_interest(interest);
+    return event;
 }
 
 pub fn make_change(
@@ -172,11 +195,6 @@ pub fn delete_filter(kq_fd: posix.Fd, fd: i32, filter: ChangeFilter) errors.Erro
     return error.Interrupted;
 }
 
-pub fn remove_filter_bits(kq_fd: posix.Fd, fd: i32, bits: u8) errors.Error!void {
-    if ((bits & read_filter_bit) != 0) try delete_filter(kq_fd, fd, c.EVFILT.READ);
-    if ((bits & write_filter_bit) != 0) try delete_filter(kq_fd, fd, c.EVFILT.WRITE);
-}
-
 pub fn add_filter(
     kq_fd: posix.Fd,
     fd: i32,
@@ -188,6 +206,98 @@ pub fn add_filter(
     if (interest.oneshot) flags |= c.EV.ONESHOT;
     const changes = [1]Change{make_change(@intCast(fd), filter, flags, 0, udata)};
     try apply_changes(kq_fd, changes[0..]);
+}
+
+pub fn add_filter_bit(
+    kq_fd: posix.Fd,
+    config: *const BackendConfig,
+    fd: i32,
+    interest: contract.Interest,
+    bit: u8,
+    udata: usize,
+) errors.Error!void {
+    if (bit == read_filter_bit) {
+        if ((config.test_fail_filter_bits & read_filter_bit) != 0) return error.Os;
+        try add_filter(kq_fd, fd, c.EVFILT.READ, interest, udata);
+    } else if (bit == write_filter_bit) {
+        if ((config.test_fail_filter_bits & write_filter_bit) != 0) return error.Os;
+        try add_filter(kq_fd, fd, c.EVFILT.WRITE, interest, udata);
+    } else {
+        return error.InvalidArgument;
+    }
+}
+
+pub fn add_slot_bits(
+    kq_fd: posix.Fd,
+    config: *const BackendConfig,
+    slot: *HotSlot,
+    interest: contract.Interest,
+    bits: u8,
+    udata: usize,
+) errors.Error!void {
+    var first_error: ?errors.Error = null;
+    if ((bits & read_filter_bit) != 0) {
+        if (add_filter_bit(kq_fd, config, slot.fd, interest, read_filter_bit, udata)) |_| {
+            slot.filters |= read_filter_bit;
+        } else |err| {
+            first_error = first_error orelse err;
+        }
+    }
+    if ((bits & write_filter_bit) != 0) {
+        if (add_filter_bit(kq_fd, config, slot.fd, interest, write_filter_bit, udata)) |_| {
+            slot.filters |= write_filter_bit;
+        } else |err| {
+            first_error = first_error orelse err;
+        }
+    }
+    if (first_error) |err| return err;
+}
+
+fn delete_filter_bit(
+    kq_fd: posix.Fd,
+    config: *BackendConfig,
+    fd: i32,
+    bit: u8,
+) errors.Error!void {
+    if ((config.test_fail_remove_bits & bit) != 0) {
+        if (config.test_fail_remove_after > 0) {
+            config.test_fail_remove_after -= 1;
+        } else {
+            return error.Os;
+        }
+    }
+    if (bit == read_filter_bit) {
+        try delete_filter(kq_fd, fd, c.EVFILT.READ);
+    } else if (bit == write_filter_bit) {
+        try delete_filter(kq_fd, fd, c.EVFILT.WRITE);
+    } else {
+        return error.InvalidArgument;
+    }
+}
+
+pub fn remove_slot_bits(
+    kq_fd: posix.Fd,
+    config: *BackendConfig,
+    slot: *HotSlot,
+    bits: u8,
+) errors.Error!void {
+    const selected = bits & slot.filters;
+    var first_error: ?errors.Error = null;
+    if ((selected & read_filter_bit) != 0) {
+        if (delete_filter_bit(kq_fd, config, slot.fd, read_filter_bit)) |_| {
+            slot.filters &= ~read_filter_bit;
+        } else |err| {
+            first_error = first_error orelse err;
+        }
+    }
+    if ((selected & write_filter_bit) != 0) {
+        if (delete_filter_bit(kq_fd, config, slot.fd, write_filter_bit)) |_| {
+            slot.filters &= ~write_filter_bit;
+        } else |err| {
+            first_error = first_error orelse err;
+        }
+    }
+    if (first_error) |err| return err;
 }
 
 pub fn wait_raw(
