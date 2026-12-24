@@ -194,6 +194,23 @@ test "Root surface: re-exports timer scheduler types with explicit aliases" {
     try std.testing.expect(tempus.TimerHeap == tempus.timer.TimerHeap);
 }
 
+test "Root surface: re-exports work request types with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "work"));
+    try std.testing.expect(@hasDecl(tempus, "Work"));
+    try std.testing.expect(@hasDecl(tempus, "WorkFn"));
+    try std.testing.expect(@hasDecl(tempus, "WorkCallback"));
+    try std.testing.expect(@hasDecl(tempus, "WorkState"));
+    try std.testing.expect(@hasDecl(tempus, "WorkCancelOutcome"));
+
+    try std.testing.expect(tempus.Work == tempus.work.Work);
+    try std.testing.expect(tempus.WorkFn == tempus.work.WorkFn);
+    try std.testing.expect(tempus.WorkCallback == tempus.work.Callback);
+    try std.testing.expect(tempus.WorkState == tempus.work.State);
+    try std.testing.expect(tempus.WorkCancelOutcome == tempus.work.CancelOutcome);
+    try std.testing.expect(tempus.WorkState == tempus.RequestState);
+    try std.testing.expect(tempus.WorkCancelOutcome == tempus.RequestCancelOutcome);
+}
+
 test "Root surface: re-exports loop types with explicit aliases" {
     try std.testing.expect(@hasDecl(tempus, "loop"));
     try std.testing.expect(@hasDecl(tempus, "LoopType"));
