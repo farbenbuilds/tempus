@@ -1,8 +1,8 @@
 //! tempus public module entry point.
 //!
 //! Exposes the error taxonomy, raw OS code storage, result types, the
-//! handle, request, and timer lifecycle state machines, the completion queue,
-//! the eight-phase loop core, and the platform contract and POSIX layer.
+//! handle, request, work, and timer lifecycle state machines, the completion
+//! queue, the eight-phase loop core, and the platform contract and POSIX layer.
 
 pub const completion = @import("completion.zig");
 pub const errors = @import("error.zig");
@@ -11,6 +11,7 @@ pub const loop = @import("loop.zig");
 pub const platform = @import("platform.zig");
 pub const request = @import("request.zig");
 pub const timer = @import("timer.zig");
+pub const work = @import("work.zig");
 
 pub const Interest = platform.contract.Interest;
 pub const ReadyEvent = platform.contract.ReadyEvent;
@@ -78,3 +79,9 @@ pub const TimerArmTransition = timer.ArmTransition;
 pub const TimerFireTransition = timer.FireTransition;
 pub const TimerDisarmTransition = timer.DisarmTransition;
 pub const TimerHeap = timer.TimerHeap;
+
+pub const Work = work.Work;
+pub const WorkFn = work.WorkFn;
+pub const WorkCallback = work.Callback;
+pub const WorkState = work.State;
+pub const WorkCancelOutcome = work.CancelOutcome;

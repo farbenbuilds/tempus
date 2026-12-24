@@ -31,4 +31,5 @@ test {
     _ = @import("platform-test/posix_test.zig");
     _ = @import("request-test/lifecycle_test.zig");
     _ = @import("timer-test/timer_test.zig");
+    _ = @import("work-test/work_test.zig");
 }
