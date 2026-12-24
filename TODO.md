@@ -1,12 +1,14 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-Status: M0, M1, M2, and M3 complete. The build graph, public error surface, core loop,
+Status: M0, M1, M2, M3, and M4 complete. The build graph, public error surface, core loop,
 handles, requests, completion queue, timer min-heap, shared POSIX layer, Linux
 epoll/eventfd fallback, Linux io_uring backend with runtime capability probes and
-auto-fallback selector, BSD/macOS kqueue backend, and Windows IOCP backend with
-loop-to-platform close-drain contract, deterministic tests, live Linux/Windows tests,
-and cross-target compile checks exist. M4 and later runtime layers remain planned.
-No examples or released API exist. Every item below is a target, not a claim.
+auto-fallback selector, BSD/macOS kqueue backend, Windows IOCP backend with
+loop-to-platform close-drain contract, caller-supplied std.Io executor, generic work
+requests, bounded concurrency, deterministic tests, live Linux/Windows and OS-backend
+executor wake tests, and cross-target compile checks exist. M5 and later runtime layers
+remain planned. No examples or released API exist. Every unchecked item below is a
+target, not a claim.
 This roadmap tracks both building tempus and replacing libxev inside farbenbuilds/uWebZockets.
 
 ## Non-Negotiable Rules for Every Milestone
@@ -224,12 +226,23 @@ deterministic gate/seed replay yields identical ordering in Debug and ReleaseSaf
 **Gate:** zero Tempus per-request allocations, bounded concurrent slots and queue depth, exactly-once
 callback and no loop-thread blocking; external executor parity via M13.
 
-- [ ] src/executor.zig - caller std.Io binding, explicit limit, backpressure, posting, cross wake.
-- [ ] src/work.zig - generic work request, caller result storage, Busy/Canceled, loop callback.
-- [ ] tests/executor-test/executor_test.zig - prove inline task deferral, slots, posting, shutdown.
-- [ ] tests/concurrency-test/inline_test.zig - pinned async smoke test asserts deferred user callback.
-- [ ] tests/concurrency-test/overload_test.zig - limited(1) gate asserts backpressure and retry.
-- [ ] tests/concurrency-test/cancellation_race_test.zig - both orderings give one terminal outcome.
+- [x] src/executor.zig - caller std.Io binding, explicit limit, backpressure, posting, cross wake.
+- [x] src/work.zig - generic work request, caller result storage, Busy/Canceled, loop callback.
+- [x] src/executor/state.zig - lifecycle, slot state, and config validation transitions.
+- [x] src/platform.zig - LinuxExecutor, KqueueExecutor, and WindowsExecutor specializations.
+- [x] tests/executor-test/executor_test.zig - prove inline task deferral, slots, posting, shutdown.
+- [x] tests/executor-test/executor_state_test.zig - prove state transitions, validation, rollback.
+- [x] tests/work-test/work_test.zig - prove work lifecycle, cancellation, close drain, callback once.
+- [x] tests/loop-test/ops_rollback_test.zig - prove submitted-request rollback and cancel publish.
+- [x] tests/concurrency-test/inline_test.zig - pinned async smoke test asserts deferred user callback.
+- [x] tests/concurrency-test/overload_test.zig - limited(1) gate asserts backpressure and retry.
+- [x] tests/concurrency-test/cancellation_race_test.zig - both orderings give one terminal outcome.
+- [x] tests/concurrency-test/cancellation_support.zig - shared cancellation race fixtures.
+- [x] tests/concurrency-test/cancellation_replay_test.zig - fixed-seed cancellation replay.
+- [x] tests/concurrency-test/live_executor_test.zig - live OS-backend executor poller wake.
+- [x] tests/support/deferred_io.zig - deterministic deferred std.Io task fixture.
+- [x] tests/support/gated_io.zig - gated std.Io fixture for overload and ordering.
+- [x] tests/check-test/root_surface_test.zig - work and executor root re-export coverage.
 
 ## M5: Observers, Async Handle, and Timer Integration
 

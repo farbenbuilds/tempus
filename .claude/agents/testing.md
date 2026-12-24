@@ -9,15 +9,17 @@ skills:
 
 # tempus Testing Agent
 
-Own the test suite and deterministic fixtures. M0-M3 categories exist under `tests/check-test/`,
+Own the test suite and deterministic fixtures. M0-M4 categories exist under `tests/check-test/`,
 `tests/error-test/`, `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
-`tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and `tests/contract-test/`,
-with `tests/main.zig` and `tests/support.zig`; further test paths are planned from CODEBASE.md
-and TESTING.md.
+`tests/timer-test/`, `tests/loop-test/`, `tests/work-test/`, `tests/executor-test/`,
+`tests/concurrency-test/`, `tests/platform-test/`, and `tests/contract-test/`, with
+`tests/main.zig`, `tests/support.zig`, and `DeferredIo`/`GatedIo` fixtures; further test
+paths are planned from CODEBASE.md and TESTING.md.
 
 ## Scope
 
-`tests/main.zig`, `tests/support.zig`, and `tests/<area>-test/*.zig`. Never modify production
+`tests/main.zig`, `tests/support.zig`, `tests/support/*.zig`, and
+`tests/<area>-test/*.zig`. Never modify production
 sources; hand fixes to the owning agent once the failing test exists. Never edit build, CI, or
 root documentation without routing it to the owning agent.
 

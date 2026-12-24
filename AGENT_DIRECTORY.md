@@ -2,8 +2,8 @@
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0, M1,
-M2, and M3 exist (`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`,
-the M1 loop modules `src/loop.zig`, `src/loop/config.zig`,
+M2, M3, and M4 exist (`build.zig`, `build.zig.zon`, `src/root.zig`,
+`src/error.zig`, the M1 loop modules `src/loop.zig`, `src/loop/config.zig`,
 `src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
 `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`,
 the M2 platform layer `src/platform.zig`, `src/platform/contract.zig`,
@@ -13,12 +13,14 @@ the M2 platform layer `src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, the M3
 kqueue and IOCP backends `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
-`src/platform/windows/sys.zig`, `tests/`, and lint/test workflows in
-`.github/workflows/`). M4+ runtime layers (executor, observers, async, streams,
-filesystem, DNS, random, process, signal) and examples remain planned; signal
-and process watchers are not implemented. Native CI runs Linux, macOS, and
-Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked only, and DragonFly is
-not compile-checked because its libc is unavailable in the verified toolchain.
+`src/platform/windows/sys.zig`, the M4 executor `src/work.zig`,
+`src/executor.zig`, and `src/executor/state.zig` with platform executor aliases,
+`tests/`, and lint/test workflows in `.github/workflows/`). M5+ runtime layers
+(observers, async, streams, filesystem, DNS, random, process, signal) and
+examples remain planned; signal and process watchers are not implemented.
+Native CI runs Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are
+compile-checked only, and DragonFly is not compile-checked because its libc is
+unavailable in the verified toolchain.
 Role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
@@ -63,13 +65,13 @@ tools only.
 
 | Agent | Area | Owned paths |
 | --- | --- | --- |
-| `loop` | Loop core, lifecycle | `src/{root,loop,loop_*,handle,request,error,completion,timer,observers,async}.zig` |
-| `executor` | Caller `std.Io`, work requests, concurrency | `src/{executor,work}.zig` |
+| `loop` | Loop core | `src/{root,loop,handle,request,error,completion,timer,observers,async}.zig`, `src/loop/*.zig` |
+| `executor` | Caller `std.Io`, work requests, concurrency | `src/{executor,work}.zig`, `src/executor/*.zig` |
 | `stream` | Stream core, TCP, UDP, pipes, TTY | `src/{stream,tcp,udp,pipe,tty}.zig` |
 | `filesystem` | Filesystem, DNS, OS entropy | `src/{fs,dns,random}.zig` |
 | `process` | Process lifecycle and signal watchers | `src/{process,signal}.zig` |
 | `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform.zig`, `src/platform/**/*.zig` |
-| `testing` | Deterministic tests and fixtures | `tests/main.zig`, `tests/support.zig`, `tests/<area>-test/` |
+| `testing` | Tests and fixtures | `tests/main.zig`, `tests/support.zig`, `tests/support/*.zig`, `tests/<area>-test/` |
 | `review` | Read-only review of any change | any changed file |
 | `release` | Build, Nix, checks, CI, Dependabot | see ownership detail below |
 | `docs` | Docs, GitHub templates, roster and client config | see ownership detail below |
@@ -97,9 +99,13 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   explicit effects, caller-owned stable storage, borrowed buffers, async close
   ordering, and no inline callbacks.
 - `executor` owns the caller-supplied `std.Io` binding and generic work
-  requests. It rejects a Tempus-owned second pool, uses explicit bounded
-  concurrency, treats `error.ConcurrencyUnavailable` as backpressure before
-  acceptance, and never relies on `std.Io.async` to offload loop work.
+  requests in `src/executor.zig`, `src/executor/state.zig`, and `src/work.zig`.
+  The platform executor aliases `LinuxExecutor`, `KqueueExecutor`, and
+  `WindowsExecutor` are defined in `src/platform.zig` (`platform` owner) and
+  re-exported in `src/root.zig` (`loop` owner). It rejects a Tempus-owned
+  second pool, uses explicit bounded concurrency, treats
+  `error.ConcurrencyUnavailable` as backpressure before acceptance, and never
+  relies on `std.Io.async` to offload loop work.
 - `stream` owns stream ordering, TCP, UDP, pipes, and TTY. It keeps write and
   accept queues bounded with `QueueFull`, one active read, explicit adoption,
   direct Linux SQEs where supported, one-shot readiness fallback without replay,
@@ -117,9 +123,9 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   SQ/CQ batches, stable target storage until the terminal target CQE, and
   distinct cancellation CQEs and callbacks.
 - `testing` owns `tests/`, including the deterministic fake backend, injected
-  clock, manual gates, bounded waits, loopback and self-owned process fixtures,
-  and cancellation, close-drain, callback-once, and boundary coverage. Tests are
-  written first and never weakened.
+  clock, manual gates, `DeferredIo`/`GatedIo` fixtures, bounded waits, loopback
+  and self-owned process fixtures, and cancellation, close-drain, callback-once,
+  and boundary coverage. Tests are written first and never weakened.
 - `review` is an independent read-only gate over async I/O contracts, status
   accuracy, security, tests, formatting, documentation, and ownership.
 - `release` owns build, Nix, checks, CI workflows, and Dependabot. The tree has
@@ -155,7 +161,7 @@ Role definitions mark unimplemented paths as planned until the corresponding fil
 
 ## Required Checks
 
-The M0-M3 build graph and runtime exist. Code changes use the verified Zig commands recorded
+The M0-M4 build graph and runtime exist. Code changes use the verified Zig commands recorded
 in [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`.
 

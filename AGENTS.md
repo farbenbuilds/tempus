@@ -3,26 +3,29 @@
 ## Project
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
-0.17.1. M0, M1, M2, and M3 are implemented: `build.zig`, `build.zig.zon`, the `tempus`
-module and static library, the public error surface in `src/root.zig` and
-`src/error.zig`, the M1 loop and lifecycle modules in `src/loop.zig`,
+0.17.1. M0, M1, M2, M3, and M4 are implemented: `build.zig`, `build.zig.zon`,
+the `tempus` module and static library, the public error surface in `src/root.zig`
+and `src/error.zig`, the M1 loop and lifecycle modules in `src/loop.zig`,
 `src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
-`src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
-`src/timer.zig`, the M2 platform layer in `src/platform.zig`,
-`src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
-`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
-`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, and the M3
-backends in `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, and `src/platform/windows/sys.zig`, with deterministic
-tests under `tests/` (`tests/platform-test/` and `tests/contract-test/` included),
-live Linux and Windows runtime coverage, native macOS kqueue test workflow, and
-lint and test workflows under `.github/workflows/`. M4+ runtime layers (executor,
-observers, async, streams, filesystem, DNS, random, process, signal) and examples
-remain planned; signal and process watchers are not implemented. BSD/macOS kqueue
-tests exist and are configured for the native macOS runner; FreeBSD/NetBSD/OpenBSD
-are compile-checked only, and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain.
+`src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`,
+and `src/timer.zig`, the M2 platform layer in `src/platform.zig`,
+`src/platform/contract.zig`, `src/platform/posix.zig`,
+`src/platform/epoll.zig`, `src/platform/io_uring.zig`,
+`src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
+`src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`, and
+`src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
+`src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
+`src/platform/windows/sys.zig`, and the M4 executor in `src/work.zig`,
+`src/executor.zig`, and `src/executor/state.zig` with loop ops rollback/cancel
+helpers and `LinuxExecutor`/`KqueueExecutor`/`WindowsExecutor` aliases. Tests
+under `tests/` include `tests/work-test/`, `tests/executor-test/`,
+`tests/concurrency-test/`, `tests/support/{deferred_io,gated_io}.zig`, and live
+OS-backend executor wake coverage, alongside platform and contract suites. Native
+CI runs Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are
+compile-checked only, and DragonFly is not compile-checked because its libc is
+unavailable in the verified toolchain. M5+ runtime layers (observers, async,
+streams, filesystem, DNS, random, process, signal) and examples remain planned;
+signal and process watchers are not implemented.
 Do not claim unimplemented behavior, platform support, or commands that do not exist.
 
 Read the linked documents before acting:

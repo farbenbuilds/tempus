@@ -14,13 +14,16 @@ tooling stays separate from the library.
   not what. Do not use emojis.
 - Test only public behavior through caller-owned state. Share test-only
   fakes through `tests/support.zig`, not the library.
-- Implemented M0-M3 categories are `tests/check-test/`, `tests/error-test/`,
+- Implemented M0-M4 categories are `tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
-  `tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and
-  `tests/contract-test/`, including `kqueue_test.zig`, `kqueue_ops_test.zig`,
+  `tests/timer-test/`, `tests/loop-test/`, `tests/work-test/`,
+  `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
+  and `tests/contract-test/`, including `kqueue_test.zig`, `kqueue_ops_test.zig`,
   `iocp_test.zig`, `iocp_ops_test.zig`, `cancel_operation_test.zig`,
-  `event_retention_test.zig`, and `platform_hardening_live_test.zig`; M4+
-  categories remain planned.
+  `event_retention_test.zig`, `ops_rollback_test.zig`, `executor_state_test.zig`,
+  `cancellation_replay_test.zig`, `live_executor_test.zig`,
+  `platform_hardening_live_test.zig`, and the `DeferredIo`/`GatedIo` fixtures
+  under `tests/support/`; M5+ categories remain planned.
 - Platform and contract tests include deterministic and live Linux cases,
   live Windows IOCP cases, and kqueue cases gated to kqueue targets; io_uring
   cases skip only when ring setup or support is unavailable. Native CI runs
@@ -125,6 +128,19 @@ and rerun. Steps:
   repeated normal `run_now` without manual `splice_batch` or extra poll for
   single and paired target/cancel events, including retained close, release, and
   raw OS error mapping without busy waiting.
+
+## Work, executor, and concurrency scenarios
+
+- `tests/work-test/work_test.zig` covers generic work requests, result and error
+  delivery, cancellation outcomes, close drain, and loop-thread callbacks.
+- `tests/executor-test/` covers executor lifecycle, slot-state transitions,
+  configuration validation, inline deferred completion, bounded slots, posting,
+  shutdown, and backpressure; `tests/loop-test/ops_rollback_test.zig` covers
+  submitted-request rollback and cancel-publish helpers.
+- `tests/concurrency-test/` covers pinned `std.Io.async` inline deferral,
+  `.limited(1)` overload backpressure and retry, cancellation races and fixed-seed
+  replay, and live OS-backend executor poller wake using the `DeferredIo` and
+  `GatedIo` fixtures.
 
 ## Determinism
 

@@ -3,8 +3,9 @@
 This is a targeted design guide for performance work in tempus. tempus has M0
 build scaffolding, M1 core loop, handle, request, completion, and timer
 modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and selection
-modules, and M3 kqueue/IOCP backends with deterministic and live platform tests;
-M4+ runtime layers remain planned, no benchmark suite exists yet, and nothing
+modules, M3 kqueue/IOCP backends, and M4 work requests, caller-supplied `std.Io`
+executor, and bounded concurrency with deterministic and live executor tests;
+M5+ runtime layers remain planned, no benchmark suite exists yet, and nothing
 here is a measured guarantee. Native CI runs Linux, macOS, and Windows tests;
 FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not compile-checked
 because its libc is unavailable in the verified toolchain. libuv is an API

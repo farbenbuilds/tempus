@@ -9,13 +9,16 @@ description: Follow tempus repository guidance in AGENTS.md.
   `CODING_CONVENTION.md`, `TESTING.md`, `PERFORMANCE.md`, and `CONTRIBUTING.md`
   before acting.
 - Use only Zig 0.17.1 std and native OS interfaces; no third-party libraries.
-  M0-M3 are implemented (build graph, error surface, loop core, and Linux,
-  kqueue, and IOCP platform layers): `src/platform.zig`,
+  M0-M4 are implemented (build graph, error surface, loop core, Linux io_uring/
+  epoll, kqueue, and Windows IOCP platforms, caller-supplied `std.Io` executor,
+  work requests, and bounded concurrency): `src/work.zig`, `src/executor.zig`,
+  `src/executor/state.zig`, `src/platform.zig`, `src/root.zig`,
   `src/platform/{contract,posix,epoll,kqueue,windows,io_uring,linux}.zig`,
   `src/platform/kqueue/types.zig`, `src/platform/windows/sys.zig`,
   `src/platform/io_uring/{sys,state,types,optional}.zig`,
-  `src/loop/{config,handles,close,ops}.zig`, and `tests/platform-test/` plus
-  `tests/contract-test/`; M4+ runtime layers remain planned.
+  `src/loop/{config,handles,close,ops}.zig`,
+  `tests/{work,executor,concurrency}-test/`, `tests/platform-test/`, and
+  `tests/contract-test/`; M5+ runtime layers remain planned.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;
   functional core; measured SIMD with scalar fallback; libuv, libxev, zio, and
   c-ares/c-ares (DNS) are design/API references only; never copy, vendor, or link.
