@@ -14,7 +14,10 @@ test {
     _ = @import("contract-test/event_retention_test.zig");
     _ = @import("contract-test/platform_hardening_live_test.zig");
     _ = @import("error-test/error_test.zig");
+    _ = @import("executor-test/executor_state_test.zig");
+    _ = @import("executor-test/executor_test.zig");
     _ = @import("handle-test/handle_test.zig");
+    _ = @import("loop-test/ops_rollback_test.zig");
     _ = @import("loop-test/phase_order_test.zig");
     _ = @import("loop-test/timer_order_test.zig");
     _ = @import("platform-test/epoll_test.zig");

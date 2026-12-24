@@ -164,6 +164,66 @@ pub fn cancel_submitted_request(
     return tr.outcome;
 }
 
+/// Removes a rejected submission before any executor task starts.
+///
+/// Returns true after resetting a submitted or queued request with no cancel.
+/// Returns false without mutating loop, handle, or request when a concurrent
+/// cancel already won. Handles bound by submission keep their pending op until
+/// the rollback succeeds.
+pub fn rollback_submitted_request(
+    comptime Loop: type,
+    loop: *Loop,
+    req: *request.Request,
+) bool {
+    var attempts: usize = 0;
+    while (attempts < request.max_cancel_cas_attempts) : (attempts += 1) {
+        const observed = req.load_control_atomic();
+        if (observed.flags.cancel_requested or observed.cancel_outcome == .accepted) return false;
+        std.debug.assert(observed.state == .submitted or observed.state == .queued);
+        std.debug.assert(!observed.flags.in_completion_queue);
+        std.debug.assert(observed.cancel_outcome == .none);
+        std.debug.assert(req.next == null);
+        if (req.cmpxchg_control_atomic(observed, .{}) != null) continue;
+        std.debug.assert(loop.pending_requests > 0);
+        if (req.handle) |h| {
+            loop.handle_finish_op(h) catch {
+                std.debug.assert(false);
+            };
+        }
+        loop.pending_requests -= 1;
+        req.hot.sequence = 0;
+        return true;
+    }
+    std.debug.assert(false);
+    return false;
+}
+
+/// Posts a previously accepted cancel as the terminal completion.
+///
+/// The accepted cancel already stored the completing control state, so this
+/// only records the result, queues the request, and wakes the poller.
+pub fn publish_canceled_request(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    req: *request.Request,
+    result: errors.Result,
+) errors.Error!void {
+    const ctrl = req.load_control_atomic();
+    std.debug.assert(ctrl.state == .completing);
+    std.debug.assert(ctrl.flags.cancel_requested);
+    std.debug.assert(ctrl.flags.result_ready);
+    std.debug.assert(ctrl.cancel_outcome == .accepted);
+    std.debug.assert(!ctrl.flags.in_completion_queue);
+    const previous_result = req.result;
+    req.result = result;
+    loop.completions.push(io, req) catch |err| {
+        req.result = previous_result;
+        return err;
+    };
+    loop.backend.wake();
+}
+
 pub fn post_completion(
     comptime Loop: type,
     loop: *Loop,

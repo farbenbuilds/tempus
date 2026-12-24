@@ -2,6 +2,7 @@
 
 const builtin = @import("builtin");
 const loop = @import("loop.zig");
+const executor = @import("executor.zig");
 
 pub const contract = @import("platform/contract.zig");
 pub const io_uring_state = @import("platform/io_uring/state.zig");
@@ -25,3 +26,6 @@ pub const linux = if (is_linux) @import("platform/linux.zig") else void;
 pub const LinuxLoop = if (is_linux) loop.LoopType(linux.Backend, posix.MonotonicClock) else void;
 pub const KqueueLoop = if (is_kqueue) loop.LoopType(kqueue.Backend, posix.MonotonicClock) else void;
 pub const WindowsLoop = if (is_windows) loop.LoopType(windows.Backend, windows.MonotonicClock) else void;
+pub const LinuxExecutor = if (is_linux) executor.ExecutorType(LinuxLoop) else void;
+pub const KqueueExecutor = if (is_kqueue) executor.ExecutorType(KqueueLoop) else void;
+pub const WindowsExecutor = if (is_windows) executor.ExecutorType(WindowsLoop) else void;

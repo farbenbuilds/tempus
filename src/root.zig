@@ -2,10 +2,12 @@
 //!
 //! Exposes the error taxonomy, raw OS code storage, result types, the
 //! handle, request, work, and timer lifecycle state machines, the completion
-//! queue, the eight-phase loop core, and the platform contract and POSIX layer.
+//! queue, the eight-phase loop core, the caller-supplied std.Io executor, and
+//! the platform contract and POSIX layer.
 
 pub const completion = @import("completion.zig");
 pub const errors = @import("error.zig");
+pub const executor = @import("executor.zig");
 pub const handle = @import("handle.zig");
 pub const loop = @import("loop.zig");
 pub const platform = @import("platform.zig");
@@ -33,6 +35,14 @@ pub const LoopType = loop.LoopType;
 pub const LinuxLoop = platform.LinuxLoop;
 pub const KqueueLoop = platform.KqueueLoop;
 pub const WindowsLoop = platform.WindowsLoop;
+pub const LinuxExecutor = platform.LinuxExecutor;
+pub const KqueueExecutor = platform.KqueueExecutor;
+pub const WindowsExecutor = platform.WindowsExecutor;
+
+pub const ExecutorType = executor.ExecutorType;
+pub const ExecutorConfig = executor.Config;
+pub const ExecutorLifecycle = executor.Lifecycle;
+pub const ExecutorSlotState = executor.SlotState;
 
 pub const CompletionBatch = completion.Batch;
 pub const CompletionQueue = completion.CompletionQueue;

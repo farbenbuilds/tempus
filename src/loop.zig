@@ -10,7 +10,7 @@ const timer = @import("timer.zig");
 const loop_config = @import("loop/config.zig");
 const loop_handles = @import("loop/handles.zig");
 const loop_close = @import("loop/close.zig");
-const loop_ops = @import("loop/ops.zig");
+pub const ops = @import("loop/ops.zig");
 pub const Phase = loop_config.Phase;
 
 pub const PhaseHook = loop_config.PhaseHook;
@@ -42,7 +42,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
     }
     return struct {
         const Self = @This();
-        const OpDriver = loop_ops.Driver(Backend);
+        const OpDriver = ops.Driver(Backend);
         const BackendConfig = if (@hasDecl(Backend, "Config") and @hasDecl(Backend, "init_with_config"))
             Backend.Config
         else
@@ -400,7 +400,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
 
         /// Thread-safe cancellation; an accepted cancel defers its callback to a later turn.
         pub fn cancel_request(self: *Self, io: std.Io, req: *request.Request) errors.Error!request.CancelOutcome {
-            return loop_ops.cancel_submitted_request(Self, self, io, req);
+            return ops.cancel_submitted_request(Self, self, io, req);
         }
 
         /// Posts a finished request and wakes the poller; never calls user code inline.
@@ -410,7 +410,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             req: *request.Request,
             result: errors.Result,
         ) errors.Error!void {
-            return loop_ops.post_completion(Self, self, io, req, result);
+            return ops.post_completion(Self, self, io, req, result);
         }
 
         fn observe_phase(self: *Self, phase: Phase) void {
@@ -487,7 +487,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         }
 
         fn process_events(self: *Self, io: std.Io, events: []const Backend.Event) errors.Error!void {
-            return loop_ops.process_events(Self, Backend.Event, self, io, events);
+            return ops.process_events(Self, Backend.Event, self, io, events);
         }
 
         fn run_timers(self: *Self) errors.Error!void {

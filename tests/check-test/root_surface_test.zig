@@ -259,6 +259,43 @@ test "Root surface: re-exports loop types with explicit aliases" {
     }
 }
 
+test "Root surface: re-exports executor types with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "executor"));
+    try std.testing.expect(@hasDecl(tempus, "ExecutorType"));
+    try std.testing.expect(@hasDecl(tempus, "ExecutorConfig"));
+    try std.testing.expect(@hasDecl(tempus, "ExecutorLifecycle"));
+    try std.testing.expect(@hasDecl(tempus, "ExecutorSlotState"));
+    try std.testing.expect(@hasDecl(tempus, "LinuxExecutor"));
+    try std.testing.expect(@hasDecl(tempus, "KqueueExecutor"));
+    try std.testing.expect(@hasDecl(tempus, "WindowsExecutor"));
+
+    try std.testing.expect(tempus.ExecutorType == tempus.executor.ExecutorType);
+    try std.testing.expect(tempus.ExecutorConfig == tempus.executor.Config);
+    try std.testing.expect(tempus.ExecutorLifecycle == tempus.executor.Lifecycle);
+    try std.testing.expect(tempus.ExecutorSlotState == tempus.executor.SlotState);
+    try std.testing.expect(tempus.LinuxExecutor == tempus.platform.LinuxExecutor);
+    try std.testing.expect(tempus.KqueueExecutor == tempus.platform.KqueueExecutor);
+    try std.testing.expect(tempus.WindowsExecutor == tempus.platform.WindowsExecutor);
+    if (comptime builtin.target.os.tag == .linux) {
+        try std.testing.expect(tempus.LinuxExecutor != void);
+        try std.testing.expect(tempus.LinuxExecutor == tempus.ExecutorType(tempus.LinuxLoop));
+    } else {
+        try std.testing.expect(tempus.LinuxExecutor == void);
+    }
+    if (comptime tempus.platform.is_kqueue) {
+        try std.testing.expect(tempus.KqueueExecutor != void);
+        try std.testing.expect(tempus.KqueueExecutor == tempus.ExecutorType(tempus.KqueueLoop));
+    } else {
+        try std.testing.expect(tempus.KqueueExecutor == void);
+    }
+    if (comptime tempus.platform.is_windows) {
+        try std.testing.expect(tempus.WindowsExecutor != void);
+        try std.testing.expect(tempus.WindowsExecutor == tempus.ExecutorType(tempus.WindowsLoop));
+    } else {
+        try std.testing.expect(tempus.WindowsExecutor == void);
+    }
+}
+
 test "Root surface: re-exports platform contract with explicit aliases" {
     try std.testing.expect(@hasDecl(tempus, "platform"));
     try std.testing.expect(@hasDecl(tempus, "Interest"));

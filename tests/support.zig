@@ -1,5 +1,7 @@
 const std = @import("std");
 
+pub const DeferredIo = @import("support/deferred_io.zig").DeferredIo;
+
 /// Deterministic monotonic clock seam in nanoseconds.
 pub const Clock = struct {
     now_ns: u64 = 0,
@@ -231,6 +233,46 @@ pub const FakeBackend = struct {
 
     pub fn clear(self: *FakeBackend) void {
         self.len = 0;
+    }
+};
+
+/// Fake backend that blocks the posting worker in wake until released.
+pub const GatedWakeBackend = struct {
+    pub const Event = FakeEvent;
+    pub const capacity = FakeBackend.capacity;
+
+    inner: FakeBackend = .{},
+    wake_entered: ?*FutexGate = null,
+    wake_release: ?*ManualGate = null,
+    wake_io: ?std.Io = null,
+
+    pub fn init(allocator: std.mem.Allocator) error{OutOfMemory}!@This() {
+        _ = allocator;
+        return .{};
+    }
+
+    pub fn deinit(self: *@This()) void {
+        self.inner.deinit();
+    }
+
+    pub fn poll_event_limit(_: *const @This()) u32 {
+        return capacity;
+    }
+
+    pub fn poll(self: *@This(), timeout_ns: ?u64) error{OutOfMemory}![]const Event {
+        return self.inner.poll(timeout_ns);
+    }
+
+    pub fn wake(self: *@This()) void {
+        self.inner.wake();
+        if (self.wake_entered) |gate| gate.open(self.wake_io.?);
+        if (self.wake_release) |gate| {
+            var attempts: usize = 0;
+            while (!gate.is_open() and attempts < 20_000_000) : (attempts += 1) {
+                std.Thread.yield() catch {};
+            }
+            std.debug.assert(gate.is_open());
+        }
     }
 };
 
