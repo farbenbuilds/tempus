@@ -68,16 +68,17 @@ https://lalinsky.github.io/zio/.
 
 Each entry names the matching upstream files for a path in
 [CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
-position. M0-M3 paths exist: the build graph and error surface, loop
+position. M0-M4 paths exist: the build graph and error surface, loop
 helpers (`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
-`src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the
-platform layer (`src/platform.zig`, `src/platform/contract.zig`,
+`src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the M4
+executor modules (`src/work.zig`, `src/executor.zig`, `src/executor/state.zig`),
+the platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`,
 `src/platform/linux.zig`, `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
-`src/platform/windows/sys.zig`); M4+ paths remain planned.
+`src/platform/windows/sys.zig`); M5+ paths remain planned.
 
 ### Build, public surface, and errors
 
@@ -164,14 +165,15 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 
 ### Executor and blocking work
 
-- `src/executor.zig`
+- `src/executor.zig` (with `src/executor/state.zig`)
   libuv: `src/threadpool.c`, `src/thread-common.c`, `src/unix/thread.c`,
   `src/win/thread.c`, `docs/src/threadpool.rst`; libxev: `src/ThreadPool.zig`,
   loop `Options.thread_pool` in `src/loop.zig`, blocking fallback in
   `src/backend/epoll.zig`/`src/backend/kqueue.zig`; zio: `src/ev/thread_pool.zig`,
   `src/ev/blocking.zig`, `src/runtime.zig` (`ThreadRole`), `src/blocking_task.zig`.
-  Tempus: rejects all three owned pools and environment sizing; binds
-  caller-supplied `std.Io` (typically `std.Io.Threaded`), uses
+  Tempus: implemented in `src/executor.zig` with state helpers in
+  `src/executor/state.zig`; rejects all three owned pools and environment sizing;
+  binds caller-supplied `std.Io` (typically `std.Io.Threaded`), uses
   `std.Io.concurrent` with explicit `concurrent_limit`, treats
   `error.ConcurrencyUnavailable` as pre-acceptance backpressure, never relies on
   `std.Io.async` to offload blocking loop work, and never creates a second pool.
@@ -180,9 +182,9 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   `docs/src/threadpool.rst`; libxev: `src/ThreadPool.zig` (`Task`, `Batch`,
   `schedule`); zio: `src/ev/completion.zig` (`Work`), `src/ev/thread_pool.zig`,
   `src/ev/loop.zig` work completion.
-  Tempus: generic caller-owned work request on the caller executor with
-  loop-thread callback, `Busy`/`Canceled` rules, shutdown drain, and no
-  worker-side user callback.
+  Tempus: implemented in `src/work.zig`; generic caller-owned work request on
+  the caller executor with loop-thread callback, `Busy`/`Canceled` rules,
+  shutdown drain, and no worker-side user callback.
 
 ### Streams and networking
 
@@ -376,7 +378,10 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   explicit cancellation callback ordering, retained event batches with atomic
   completion reservation, transactional kqueue updates with fault retention, and
   explicit IOCP binding validation including pre-bind rejected submissions and
-  wrapper lifetime coverage. Native CI is configured to run
+  wrapper lifetime coverage. M4 adds `tests/work-test/`, `tests/executor-test/`,
+  and `tests/concurrency-test/`, the `DeferredIo`/`GatedIo` fixtures under
+  `tests/support/`, inline/overload/cancellation replay coverage, and live
+  executor poller wake. Native CI is configured to run
   Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and
   DragonFly is not compile-checked because its libc is unavailable in the verified
   toolchain.
@@ -384,8 +389,9 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,
   `src/dns/test.zig`, `examples/`.
-  Tempus: area-named test directories under `tests/<area>-test/`; deterministic
-  fake backend and clock, loopbacks/pipes/self-owned processes only,
+  Tempus: area-named test directories under `tests/<area>-test/`, including
+  `tests/work-test/`, `tests/executor-test/`, and `tests/concurrency-test/`;
+  deterministic fake backend and clock, loopbacks/pipes/self-owned processes only,
   boundary/error/cancel/close coverage, and no wall-clock or external network
   dependence.
 
@@ -545,13 +551,13 @@ platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 
 ## Using This Map for a Change
 
-1. Find the planned tempus path in the [CODEBASE.md](CODEBASE.md) layout table and
+1. Find the matching tempus path in the [CODEBASE.md](CODEBASE.md) layout table and
    open its entry here.
 2. Read cited files at the pinned commit in each relevant reference; use the
    snapshots above, not unpinned branches.
 3. Separate semantic requirements from implementation tactics; record tempus
    differences in CODEBASE or this document instead of copying upstream code.
-4. Write the deterministic failing test first under the planned `tests/<area>-test/`
+4. Write the deterministic failing test first under the matching `tests/<area>-test/`
    path, then make the minimal original Zig change and rerun Debug and ReleaseSafe.
 5. Update pins and comparison rows only in a scoped documentation change; never
    add a reference repository as a dependency.

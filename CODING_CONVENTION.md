@@ -268,7 +268,7 @@ scenarios.
 
 ## 11. Verification
 
-The M0, M1, M2, and M3 tree provides the verified Zig gate. The repository includes
+The M0-M4 tree provides the verified Zig gate. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for Tempus-authored files (only the three named upstream
 `SKILL.md` exemptions in `.pre-commit-config.yaml` are excluded; imported
@@ -333,4 +333,4 @@ pub fn completion_budget(pending_len: usize, max_len: usize) usize {
 ```
 
 The example is illustrative; production code uses the named types and state
-machines planned in `CODEBASE.md`.
+machines defined in `CODEBASE.md`.

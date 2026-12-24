@@ -26,17 +26,19 @@ Once a private channel is established, include:
 
 The repository contains documentation, the license, Nix development shells, the
 M0 build graph and public error surface (`src/root.zig`, `src/error.zig`), the M1
-loop and lifecycle layer (`src/loop.zig`, `src/loop_*.zig`, `src/handle.zig`,
-`src/request.zig`, `src/completion.zig`, and `src/timer.zig`), and the M2 POSIX
-and Linux platform layer (`src/platform.zig` and `src/platform/*.zig`) with
-deterministic and live Linux tests. No BSD, macOS, or Windows backend, executor,
-observers, async, streams, filesystem, DNS, random, process, signal, package, or
-release exists yet. This policy applies to the library and tooling as they are
-added.
+loop and lifecycle layer (`src/loop.zig`, `src/loop/*.zig`, `src/handle.zig`,
+`src/request.zig`, `src/completion.zig`, and `src/timer.zig`), the M2 POSIX and
+Linux platform layer (`src/platform.zig` and `src/platform/*.zig`), the M3
+kqueue and Windows IOCP backends, and the M4 executor and work layer
+(`src/executor.zig`, `src/executor/state.zig`, `src/work.zig`) with deterministic
+and live tests including executor poller wake on OS backends. M5+ runtime layers
+(observers, async, streams, filesystem, DNS, random, process, signal), examples,
+packaging, and release do not exist yet. This policy applies to the library and
+tooling as they are added.
 
 ## Scope
 
-Security-relevant areas when implementation lands include:
+Security-relevant areas include:
 
 - Memory safety and data races: handle and request lifetimes, caller-owned
   storage, borrowed buffers, completion queue handoff, atomics and memory
@@ -60,8 +62,10 @@ Security-relevant areas when implementation lands include:
   back only on unavailable, blocked, or unsupported baseline probes, resource
   and unexpected errors propagate, and an explicitly forced ring fails typed
   when unavailable.
-- Filesystem, DNS, random, and work requests: path handling, address result
-  capacity, temporary OS allocation release, and entropy source correctness.
+- Filesystem, DNS, and random requests (planned) plus work requests
+  (implemented): path handling, address result capacity, temporary OS allocation
+  release, entropy source correctness, and bounded work admission and
+  cancellation.
 - Concurrency policy: callbacks executing off the loop thread or while internal
   locks are held; misuse of `std.Io.async` to offload blocking loop work;
   unbounded `std.Io.concurrent` submissions or missing

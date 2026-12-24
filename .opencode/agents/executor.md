@@ -1,5 +1,5 @@
 ---
-description: "Planned caller-supplied std.Io integration, generic work requests, and bounded concurrency."
+description: "Caller-supplied std.Io integration, generic work requests, and bounded concurrency."
 mode: subagent
 temperature: 0.1
 ---
@@ -7,11 +7,13 @@ temperature: 0.1
 # tempus Executor Agent
 
 Own the caller-supplied `std.Io` integration, bounded concurrency, backpressure, and generic work
-requests. These modules are planned; no runtime source exists yet.
+requests. These modules are implemented in `src/executor.zig`, `src/executor/state.zig`, and
+`src/work.zig`.
 
 ## Scope
 
-`src/executor.zig` and `src/work.zig`. Tests belong to the `testing` agent; hand test changes
+`src/executor.zig`, `src/executor/state.zig`, and `src/work.zig`. Tests belong to the `testing`
+agent; hand test changes
 there instead of editing `tests/`. Never edit loop core, platform modules, streams, filesystem,
 process/signal, build, or CI files.
 

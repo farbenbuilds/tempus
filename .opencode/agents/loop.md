@@ -7,10 +7,12 @@ temperature: 0.1
 # tempus Loop Agent
 
 Own the event-loop core: lifecycle, handles, requests, errors, completions, timers, observers, and
-async notification. M0-M3 loop modules exist (`src/root.zig`, `src/error.zig`,
-`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
-`src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
-`src/timer.zig`); observers and async remain planned ownership boundaries from CODEBASE.md.
+async notification. M0-M4 loop modules exist (`src/root.zig`, `src/error.zig`,
+`src/loop.zig` with `pub const ops`, `src/loop/config.zig`, `src/loop/handles.zig`,
+`src/loop/close.zig`, `src/loop/ops.zig` with rollback and cancel-publish helpers,
+`src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`);
+`src/root.zig` also re-exports Work and Executor types; observers and async remain planned
+ownership boundaries from CODEBASE.md.
 
 ## Scope
 

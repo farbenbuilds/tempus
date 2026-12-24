@@ -12,8 +12,8 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
-The repository has M0, M1, M2, and M3. It contains the license, architecture and
-policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
+The repository has M0, M1, M2, M3, and M4. It contains the license, architecture
+and policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
 repository attributes and ignores, `.pre-commit-config.yaml`,
 `.github/FUNDING.yml`, `.github/workflows/lint.yml`,
 `.github/workflows/test.yml`, `build.zig`, `build.zig.zon`, `src/root.zig`,
@@ -26,15 +26,19 @@ M2 platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`), the M3 backends
 (`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, `src/platform/windows/sys.zig`), and tests under
+`src/platform/windows.zig`, `src/platform/windows/sys.zig`), the M4 executor
+(`src/work.zig`, `src/executor.zig`, `src/executor/state.zig`) with platform
+executor aliases in `src/platform.zig` and `src/root.zig`, and tests under
 `tests/` (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
-`tests/loop-test/`, `tests/platform-test/`, `tests/contract-test/`) with
-`tests/main.zig` and `tests/support.zig`. M4+ runtime layers (executor, observers,
-async, streams, filesystem, DNS, random, process, signal) and examples remain
-planned; signal and process watchers are not implemented. Native CI runs Linux,
-macOS, and Windows tests; BSD/macOS kqueue tests run on the native macOS runner,
-while FreeBSD/NetBSD/OpenBSD are compile-checked only and DragonFly is not
+`tests/loop-test/`, `tests/work-test/`, `tests/executor-test/`,
+`tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`) with
+`tests/main.zig`, `tests/support.zig`, and `DeferredIo`/`GatedIo` fixtures under
+`tests/support/`. M5+ runtime layers (observers, async, streams, filesystem,
+DNS, random, process, signal) and examples remain planned; signal and process
+watchers are not implemented. Native CI runs Linux, macOS, and Windows tests;
+BSD/macOS kqueue tests run on the native macOS runner, while
+FreeBSD/NetBSD/OpenBSD are compile-checked only and DragonFly is not
 compile-checked because its libc is unavailable in the verified toolchain.
 
 ## Local Setup
@@ -86,7 +90,7 @@ Also review the change for:
 
 ## Build and Check Interface
 
-The following commands are verified for the current M0-M3 tree:
+The following commands are verified for the current M0-M4 tree:
 
 ```sh
 zig build          # module and static library build

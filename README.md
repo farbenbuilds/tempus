@@ -33,10 +33,10 @@ references for backend organization and completion-oriented design.
 
 ## Status
 
-M0, M1, M2, and M3 are complete. The repository contains the architecture and policy
-documents, the MIT license, Nix development shells pinned to Zig 0.17.1, and
+M0, M1, M2, M3, and M4 are complete. The repository contains the architecture and
+policy documents, the MIT license, Nix development shells pinned to Zig 0.17.1, and
 `.pre-commit-config.yaml`, plus the build scaffolding, core runtime, Linux platform
-layer, and M3 kqueue/IOCP backends:
+layer, M3 kqueue/IOCP backends, and M4 executor:
 
 - `build.zig` and `build.zig.zon` with no third-party dependencies,
 - the `tempus` module and static library,
@@ -52,17 +52,24 @@ layer, and M3 kqueue/IOCP backends:
   `src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`,
 - M3 backends: `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
   `src/platform/windows.zig`, and `src/platform/windows/sys.zig`,
+- M4 executor: `src/work.zig`, `src/executor.zig`, and
+  `src/executor/state.zig`, with `LinuxExecutor`, `KqueueExecutor`, and
+  `WindowsExecutor` platform aliases and loop ops rollback and cancel-publish
+  helpers,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
-  `tests/timer-test/`, `tests/loop-test/`, `tests/platform-test/`, and
-  `tests/contract-test/`) with `tests/main.zig` and `tests/support.zig`, including
-  live kqueue and IOCP suites, explicit operation cancellation with distinct
-  target and cancel callbacks, retained ready-event batches with atomic completion
-  reservation, transactional kqueue updates, and explicit IOCP binding validation.
+  `tests/timer-test/`, `tests/loop-test/`, `tests/work-test/`,
+  `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
+  and `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`, and
+  `DeferredIo`/`GatedIo` fixtures under `tests/support/`, including live kqueue
+  and IOCP suites, explicit operation cancellation with distinct target and
+  cancel callbacks, retained ready-event batches with atomic completion
+  reservation, transactional kqueue updates, explicit IOCP binding validation,
+  and live executor poller-wake tests on OS backends.
 
-M4+ runtime layers (the caller `std.Io` executor, observers, async, streams such as
-TCP, UDP, pipes, and TTY, filesystem, DNS, random, process, signal), benchmarks,
-and examples are still planned; there are no examples or released API yet. Signal
+M5+ runtime layers (observers, async, streams such as TCP, UDP, pipes, and TTY,
+filesystem, DNS, random, process, signal), benchmarks, and examples are still
+planned; there are no examples or released API yet. Signal
 and process watchers are not implemented. GitHub Actions workflows in
 `.github/workflows/` run formatting, native tests on `ubuntu-latest`,
 `macos-15-intel`, and `windows-latest`, and cross-target type checks including
@@ -121,9 +128,9 @@ are omitted.
 | DNS and work | getaddrinfo, getnameinfo, random, generic work requests |
 | Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
 
-Only the loop, handle/request lifecycle, timer, completion, and platform backend
-modules exist today; signal and process watchers, observers, async, streams,
-filesystem, DNS, random, and executor/work layers remain planned.
+The loop, lifecycle, timer, completion, work request, executor, and platform
+modules exist today; observers, async, streams, filesystem, DNS, random, process,
+and signal remain planned.
 
 Lean means no C ABI, no C callbacks, no libuv thread or synchronization
 wrappers, no buffer or queue containers, and no allocator helpers. Those
@@ -286,7 +293,7 @@ are in [TESTING.md](TESTING.md).
 - [CODEBASE.md](CODEBASE.md): architecture, ownership, loop and executor flow,
   source layout, platform backends, and compatibility notes.
 - [COUNTERPARTS.md](COUNTERPARTS.md): pinned libuv, libxev, lalinsky/zio, and
-  c-ares/c-ares snapshots, planned source counterparts, and behavioral differences.
+  c-ares/c-ares snapshots, source counterparts (implemented and planned), and behavioral differences.
 - [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md): agent roster, ownership map,
   handoff workflow, and per-client subagent definitions.
 - [CODING_CONVENTION.md](CODING_CONVENTION.md): Linux kernel and TigerBeetle

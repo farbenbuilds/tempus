@@ -7,29 +7,35 @@ architecture baseline for that work.
 
 ## Current State
 
-M0, M1, M2, and M3 are implemented: `build.zig`, `build.zig.zon` with no
+M0, M1, M2, M3, and M4 are implemented: `build.zig`, `build.zig.zon` with no
 dependencies, the `tempus` module and static library, `src/root.zig`,
 `src/error.zig`, the M1 loop and lifecycle modules in `src/loop.zig`,
 `src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
-`src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and
-`src/timer.zig`, the M2 platform layer in `src/platform.zig`,
-`src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
-`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
-`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, and the M3
-backends in `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, and `src/platform/windows/sys.zig`. Deterministic
-tests live under `tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
-`tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
-`tests/loop-test/`, `tests/platform-test/`, and `tests/contract-test/` with
-`tests/main.zig` and `tests/support.zig`. Native CI runs Linux, macOS, and
-Windows tests; FreeBSD, NetBSD, and OpenBSD are compile-checked only, and
-DragonFly is not compile-checked because its libc is unavailable in the verified
-toolchain. M4+ runtime layers (executor/work, observers, async, streams,
-filesystem, DNS, random, process, signal), SIMD and benchmarks (M13), and
-examples remain planned; signal and process watchers are not implemented. Lint
-and test workflows live in `.github/workflows/`. Module names, APIs, and runtime
-flows below are planned unless noted as implemented.
+`src/loop/ops.zig` (rollback and cancel-publish helpers), `src/handle.zig`,
+`src/request.zig`, `src/completion.zig`, and `src/timer.zig`, the M2 platform
+layer in `src/platform.zig`, `src/platform/contract.zig`,
+`src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
+`src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
+`src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`, and
+`src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
+`src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
+`src/platform/windows/sys.zig`, and the M4 executor work in `src/work.zig`,
+`src/executor.zig`, `src/executor/state.zig`, plus `LinuxExecutor`,
+`KqueueExecutor`, and `WindowsExecutor` aliases in `src/platform.zig` and
+`src/root.zig`. Tests live under `tests/check-test/`, `tests/error-test/`,
+`tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
+`tests/timer-test/`, `tests/loop-test/`, `tests/work-test/`,
+`tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
+`tests/contract-test/`, `tests/support/{deferred_io,gated_io}.zig`, with
+`tests/main.zig` and `tests/support.zig`; live executor poller-wake tests run on
+OS backends. Native CI runs Linux, macOS, and Windows tests; FreeBSD, NetBSD, and
+OpenBSD are compile-checked only, and DragonFly is not compile-checked because
+its libc is unavailable in the verified toolchain. M5+ runtime layers
+(observers, async, streams, filesystem, DNS, random, process, signal), SIMD and
+benchmarks (M13), and examples remain planned; signal and process watchers are
+not implemented. Lint and test workflows live in `.github/workflows/`. M0-M4
+modules, APIs, and flows are implemented unless labeled planned; M5+ flows are
+planned.
 
 ## Reference Model
 
@@ -299,34 +305,36 @@ helpers (`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`), the M3 backends
 (`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, `src/platform/windows/sys.zig`), `tests/main.zig`,
-and `tests/support.zig` exist from M0-M3. Implemented test categories
-are `tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
+`src/platform/windows.zig`, `src/platform/windows/sys.zig`), the M4 executor
+modules (`src/executor.zig`, `src/executor/state.zig`, `src/work.zig`), and
+`tests/main.zig`, `tests/support.zig` exist from M0-M4. Implemented test
+categories are `tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
-`tests/loop-test/`, `tests/platform-test/`, and `tests/contract-test/`. The
-planned files below define ownership and dependency direction for M4+ and later
-implementation. The last column cites primary upstream files as read-only
-comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths,
-behavioral contrasts, and deliberate differences for every row. Short aliases:
-`uv` = libuv, `xev` = libxev, `zio` = zio.
+`tests/loop-test/`, `tests/work-test/`, `tests/executor-test/`,
+`tests/concurrency-test/`, `tests/platform-test/`, and `tests/contract-test/`.
+The planned files below define ownership and dependency direction for M5+ and
+later implementation. The last column cites primary upstream files as
+read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
+paths, behavioral contrasts, and deliberate differences for every row. Short
+aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-### Implemented (M0-M3)
+### Implemented (M0-M4)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
 | `build.zig`, `build.zig.zon` | Module, checks, tests; no deps | uv CMakeLists.txt; xev/zio build.zig |
-| `src/root.zig` | Public entry and re-exports | uv include/uv.h; xev main.zig; zio ev/root.zig |
+| `src/root.zig` | Public entry, re-exports, executor aliases | uv include/uv.h; xev main.zig; zio ev/root.zig |
 | `src/error.zig` | Errors, raw OS code, mapping | uv uv/errno.h; xev backend; zio os/posix.zig |
 | `src/loop.zig` | Lifecycle, phases, time, alive, retained events | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
 | `src/loop/config.zig` | Phases, config, poll timeout | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
 | `src/loop/handles.zig` | Handle walk list | uv uv-common.c; xev watchers |
 | `src/loop/close.zig` | Close queue draining | uv unix/core.c; xev loop.zig |
-| `src/loop/ops.zig` | Op driver, explicit cancel, retained events | xev backend/*.zig; zio ev/completion.zig |
+| `src/loop/ops.zig` | Op driver, cancel, rollback/publish, retained | xev backend/*.zig; zio ev/completion.zig |
 | `src/handle.zig` | State, ref/unref, close order | uv uv-common.c; xev watchers; zio completions |
 | `src/request.zig` | State machine, links, cancel | uv include/uv.h; xev backend; zio ev/completion.zig |
 | `src/completion.zig` | FIFO splice, callback batch | uv unix/core.c; xev queue.zig; zio ev/loop.zig |
 | `src/timer.zig` | Heap, rearm, poll timeout | uv timer.c; xev watcher/timer.zig; zio ev/loop.zig |
-| `src/platform.zig` | Platform exports and selection | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
+| `src/platform.zig` | Platform exports, selection, aliases | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/contract.zig` | Shared events, selection policy | uv uv.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
 | `src/platform/epoll.zig` | Epoll and eventfd fallback | uv unix/linux.c; xev epoll.zig; zio linux/epoll.zig |
@@ -340,15 +348,16 @@ behavioral contrasts, and deliberate differences for every row. Short aliases:
 | `src/platform/kqueue/types.zig` | kqueue config, slots, udata, helpers | uv unix/kqueue.c; xev kqueue.zig |
 | `src/platform/windows.zig` | IOCP overlapped, bind, wake, cancel | uv win/core.c; xev iocp.zig; zio iocp.zig |
 | `src/platform/windows/sys.zig` | Win32 declarations, wrappers, clock | uv win/winsock.c; xev windows.zig |
-| `tests/main.zig`, `tests/support.zig` | Test harness and fake ops | uv test/run-tests.c; xev tests; zio ev/tests.zig |
-| `tests/<area>-test/` | Unit, contract, cancel, retention | uv test/test-*.c; xev inline tests; zio ev/test/*.zig |
+| `src/executor.zig` | Caller `std.Io`, slots, posting | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
+| `src/executor/state.zig` | Lifecycle and slot states | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
+| `src/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
+| `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
+| `tests/<area>-test/` | Unit, contract, work, executor | uv test/test-*.c; xev inline tests; zio ev/test/*.zig |
 
-### Planned (M4+)
+### Planned (M5+)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
-| `src/executor.zig` | Caller `std.Io` concurrency | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
-| `src/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
 | `src/observers.zig` | Idle, prepare, check, poll | uv unix/loop-watcher.c; xev stream; zio none |
 | `src/async.zig` | Thread-safe send, coalescing | uv unix/async.c; xev watcher/async.zig; zio completion.zig |
 | `src/stream.zig` | One read, bounded queues | uv unix/stream.c; xev watcher/stream.zig; zio net.zig |
@@ -547,10 +556,11 @@ layers:
 - Core logic tests use a deterministic clock seam and a fake backend to prove
   phase ordering, timer deadlines, alive rules, and drain budgets without
   wall-clock dependence.
-- Executor and completion tests exercise caller-supplied `std.Io`, bounded
-  concurrency, `ConcurrencyUnavailable` backpressure, cross-thread posting,
-  cancellation races, close draining, and exactly-once callback delivery under
-  Debug and ReleaseSafe.
+- Executor and completion tests in `tests/work-test/`, `tests/executor-test/`,
+  `tests/concurrency-test/`, and `tests/loop-test/` exercise caller-supplied
+  `std.Io`, bounded concurrency, `ConcurrencyUnavailable` backpressure,
+  cross-thread posting, cancellation races, close draining, and exactly-once
+  callback delivery under Debug and ReleaseSafe.
 - Backend tests use loops, pipes, and ephemeral loopback sockets only. They send
   no external network traffic and do not depend on host locale.
 - Contract tests compare handle close, request cancellation, buffer borrowing,
@@ -568,8 +578,9 @@ Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 M0 build scaffolding, M1 core loop, handle, request, completion, and timer
 modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and
-backend-selection modules, and M3 kqueue and IOCP backends are complete
-(steps 1-2); steps 3-5 remain planned. Each step follows the test-first
+backend-selection modules, M3 kqueue and IOCP backends, and M4 caller-supplied
+`std.Io` executor, work requests, and bounded concurrency are complete
+(steps 1-3); steps 4-5 remain planned. Each step follows the test-first
 red-green loop in [TESTING.md](TESTING.md): specify a deterministic failing
 test for the intended reason, make the minimal change, then refactor and rerun.
 
