@@ -1,6 +1,7 @@
 const std = @import("std");
 
 pub const DeferredIo = @import("support/deferred_io.zig").DeferredIo;
+pub const GatedIo = @import("support/gated_io.zig").GatedIo;
 
 /// Deterministic monotonic clock seam in nanoseconds.
 pub const Clock = struct {

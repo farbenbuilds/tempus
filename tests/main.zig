@@ -8,6 +8,11 @@ test {
     _ = @import("check-test/root_surface_test.zig");
     _ = @import("check-test/support_test.zig");
     _ = @import("completion-test/completion_test.zig");
+    _ = @import("concurrency-test/cancellation_race_test.zig");
+    _ = @import("concurrency-test/cancellation_replay_test.zig");
+    _ = @import("concurrency-test/inline_test.zig");
+    _ = @import("concurrency-test/live_executor_test.zig");
+    _ = @import("concurrency-test/overload_test.zig");
     _ = @import("contract-test/cancel_operation_test.zig");
     _ = @import("contract-test/close_drain_test.zig");
     _ = @import("contract-test/completion_reservation_test.zig");
