@@ -23,11 +23,9 @@ red-green process see [TESTING.md](TESTING.md); for setup and current checks see
   separate from the library.
 - Follow `zig fmt`: four-space indentation and standard brace placement.
 - Keep lines at 120 characters or fewer in Tempus-authored files.
-- Keep every Tempus-authored file at 600 lines or fewer. Split a file rather
-  than exceed the limit. Faithfully imported tachyon content under
-  `.agents/skills/` stays unchanged; the `max-file-lines` hook in
-  `.pre-commit-config.yaml` exempts only the three named upstream `SKILL.md`
-  files.
+- Keep non-documentation text files at 600 lines or fewer. Split code along responsibility boundaries.
+  Documentation (`.md`, `.markdown`, `.rst`, `.adoc`, `.txt`) has no line-count limit. Use descriptive
+  headings and links to keep long guides navigable. Preserve imported upstream skills byte-for-byte.
 - Use `snake_case` for files, functions, and variables.
 - Use `PascalCase` for types, type-level constants, and error names.
 - Do not use emojis in Tempus-authored source, docs, branches, commits, or
@@ -292,9 +290,8 @@ scenarios.
 
 The M0-M5 tree provides the verified Zig baseline. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
-the 600-line limit for Tempus-authored files (only the three named upstream
-`SKILL.md` exemptions in `.pre-commit-config.yaml` are excluded; imported
-tachyon `.agents/skills/` content stays unchanged), `zig fmt --check` on `.zig`
+the 600-line limit for non-documentation text files,
+`zig fmt --check` on `.zig`
 files, and `nix flake check --no-build` on flake changes. Install them with
 `direnv exec . pre-commit install` and run all hooks with
 `pre-commit run --all-files`. Also review links, the 120-column limit for

@@ -15,6 +15,15 @@ API and behavior reference only, just like libuv, libxev, and zio. Adopted
 behavior is original Zig that satisfies [CODEBASE.md](CODEBASE.md),
 [CODING_CONVENTION.md](CODING_CONVENTION.md), and [PERFORMANCE.md](PERFORMANCE.md).
 
+## Navigating the comparisons
+
+1. Identify the [milestone](TODO.md#upstream-counterparts-by-milestone) and check the
+   [pinned revisions](#reference-snapshots) before comparing behavior.
+2. For a specific file, use the [source map](#source-layout-counterparts). For an unfamiliar library,
+   start with the [entry points](#reading-entry-points).
+3. Check the [behavioral differences](#behavioral-comparisons) against the
+   [tempus contracts](CODEBASE.md#finding-a-contract) before proposing a change.
+
 ## Reference Snapshots
 
 Paths are relative to each repository root at the pinned commit. Refresh pins

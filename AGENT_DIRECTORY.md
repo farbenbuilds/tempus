@@ -194,8 +194,8 @@ pre-commit run --all-files
 git status --short
 ```
 
-Also review relative links, balanced code fences, the 120-column and 600-line
-limits (except verbatim upstream skills), no emoji, JSON and TOML syntax,
+Also review relative links, balanced code fences, the 120-column limit,
+the 600-line cap for non-documentation files, no emoji, JSON and TOML syntax,
 symlink and skill parity, absent hooks and plugins, clean scope, and no generated
 output or secrets. Run `graphify update .` after documentation changes and verify
 the local graphify query path.

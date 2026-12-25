@@ -23,9 +23,11 @@ directories.
 
 ## Rules
 
-Match code terminology exactly. No emojis in documentation. Keep Tempus-authored files at 600
-lines or fewer and lines at 120 columns or fewer. Use tables for rosters, matrices, and
-references; cross-link related documents; keep `AGENT_DIRECTORY.md` as the source of truth for
+Match code terminology exactly. No emojis. Keep lines within 120 columns. Documentation has
+no line-count limit. The 600-line cap still applies to other text files as defined in AGENTS.md.
+Explain the goal and tradeoffs before listing tasks. Give long documents a linked overview.
+Use tables for rosters, matrices and references. Cross-link related documents.
+Keep `AGENT_DIRECTORY.md` as the source of truth for
 agents and ensure every role definition stays consistent across Agy, Claude Code, Codex, and
 OpenCode. Verify relative links, anchors, and code fences. Update docs in the same change as
 code or configuration that alters behavior, planned structure, or client configuration. Never

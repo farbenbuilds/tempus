@@ -9,9 +9,8 @@ tooling stays separate from the library.
 
 - Put tests in `tests/<area>-test/*.zig` and import each file from
   `tests/main.zig`, Tachyon-style. Library sources contain no test blocks.
-- Keep every Tempus-authored file at or under 600 lines, except verbatim
-  upstream skills under `.agents/skills/`. Use short comments that explain why,
-  not what. Do not use emojis.
+- Keep test and fixture code within 600 lines per file. Documentation is exempt from the file
+  length limit. Keep comments focused on why a test matters. Do not use emojis.
 - Test only public behavior through caller-owned state. Share test-only
   fakes through `tests/support.zig`, not the library.
 - M0-M4 categories are `tests/check-test/`, `tests/error-test/`,
