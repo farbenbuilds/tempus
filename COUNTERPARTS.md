@@ -87,6 +87,12 @@ the platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   `build.zig.zon`; zio: `build.zig`, `build.zig.zon`, `check.sh`.
   Tempus: Zig 0.17.1 module/library with check, test, and target override steps,
   zero dependencies, and no C library, C header, pkg-config, or man-page surface.
+- `include/tempus.h`, `src/c_api.zig`
+  Future M15 only and policy-gated: no C ABI, header, or shim exists now or is
+  authorized until an explicit policy change amends the no-C-ABI rule. Counterparts:
+  libuv `include/uv.h`, `docs/src/api.rst`; libxev `src/c_api.zig`, `include/xev.h`;
+  zio has no C API path listed in this map. Planning reference only; do not implement
+  or expose these paths under the current policy.
 - `src/root.zig`
   libuv: `include/uv.h`, `src/uv-common.c`, `docs/src/api.rst`; libxev:
   `src/main.zig`, `src/api.zig`, `src/dynamic.zig`, `src/c_api.zig`; zio:

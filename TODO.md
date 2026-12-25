@@ -19,7 +19,8 @@ This roadmap tracks both building tempus and replacing libxev inside farbenbuild
   source. Development tools stay separate.
 - Linux prefers io_uring through the Zig standard library, with epoll and eventfd as the fallback.
   Backend OS selection is compile-time; setup and opcode probes run once per loop at init. No C ABI,
-  C callbacks, C headers, liburing, environment configuration, or Tempus-owned second thread pool.
+  C callbacks, or C headers exist now; the future M15 C facade requires an explicit policy change
+  first. No liburing, environment configuration, or Tempus-owned second thread pool.
 - Follow CODEBASE.md for module boundaries and source paths, CODING_CONVENTION.md for style and
   safety, TESTING.md for tests, PERFORMANCE.md for layout and SIMD, and CONTRIBUTING.md for process.
 - Tests first for every implementation, feature, bug fix, or optimization: write the smallest
@@ -69,7 +70,8 @@ lalinsky/zio; its verified entry points are listed in COUNTERPARTS.md.
 | M12 | unix/process.c, signal.c, win/process.c, win/signal.c | watcher/process.zig | process.zig, signal.zig |
 | M13 | test/benchmark-*.c, docs/metrics.rst | bench/*.zig, queue.zig, heap.zig | ev/queue.zig, ev/heap.zig, ev/test/ |
 | M14 | test/runner.c, .github/, SUPPORTED_PLATFORMS.md | build.zig, .github/ | build.zig, check.sh, .github/ |
-| M15 | docs/design.rst | src/main.zig, watcher/, backend/ | ev/root.zig, ev/loop.zig, ev/completion.zig |
+| M15 | include/uv.h, docs/src/api.rst | src/c_api.zig, include/xev.h | not listed |
+| M16 | docs/design.rst | src/main.zig, watcher/, backend/ | ev/root.zig, ev/loop.zig, ev/completion.zig |
 
 ## Global Measurable Performance Parity Gate (Evaluated After Correctness)
 
@@ -150,7 +152,7 @@ loops/pipes/ephemeral loopback only in tests.
 **Gate:** correctness only: at most one blocking poll per iteration, no busy wait, bounded ready-event
 processing, exactly-once safe cancellation and close, no inline callback, and selection/fallback proven
 by tests. Benchmarks, including forced-epoll comparison, are deferred to M13; uWebZockets parity is
-deferred to M15.
+deferred to M16.
 
 - [x] src/platform/posix.zig - shared POSIX descriptors, sockets, paths, clock, errors, syscall ops.
 - [x] src/platform/linux.zig - fallback epoll register/update, eventfd wake, readiness, cancel, close.
@@ -340,7 +342,7 @@ borrowed until callback and validated before submission; OS internal allocations
 typed capacity errors; raw OS errors preserved; cancellation Busy/Canceled rules; shutdown drains work.
 **Gate:** zero per-request allocation in Tempus, bounded concurrency and queue depth, no blocking syscall
 on loop thread, one backend plan per request before submit, no replay, no temp allocation leak; FS parity
-via M13/M15.
+via M13/M16.
 
 - [ ] src/fs.zig - supported file read/write via ring, borrowed buffers, capacity, terminal CQE.
 - [ ] src/fs.zig - unsupported FS operations planned before submit on bounded std.Io executor, no replay.
@@ -361,7 +363,7 @@ sendfile progress explicit; bounded buffers and capacities; unsupported targets 
 fs_event callbacks delivered on the loop thread in completion phase, never from a worker; close drain
 cancels watchers; no external data or host-specific locale assumptions in tests.
 **Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls,
-one backend plan per request before submit, no replay; FS extended parity via M13/M15.
+one backend plan per request before submit, no replay; FS extended parity via M13/M16.
 
 - [ ] src/fs.zig - readlink, realpath, copyfile, sendfile, fs_event with capability checks and no replay.
 - [ ] tests/fs-test/fs_tree_test.zig - prove readlink, realpath, copy progress, capacities, cancel.
@@ -383,7 +385,7 @@ dependence.
 pinned `bc91829cce983a35ec01f5dbc05465858a3df469` (v1.34.9, 2026-10-20) as a design and API reference
 only; never copy, vendor, or link it. Verified entry points are in [COUNTERPARTS.md](COUNTERPARTS.md).
 **Gate:** zero Tempus per-request allocation, bounded concurrent DNS slots, no loop blocking, no OS
-allocation retained at callback; DNS/random parity via M13/M15 where applicable.
+allocation retained at callback; DNS/random parity via M13/M16 where applicable.
 
 - [ ] src/dns.zig - getaddrinfo/getnameinfo, bounded slots, capacity checks, early storage release.
 - [ ] src/random.zig - native entropy requests, caller buffers, cancel policy, raw OS errors.
@@ -403,7 +405,7 @@ exists; callbacks only on loop thread in completion phase; close/stop drains wat
 only self-owned child processes and signal self-owned watchers; no external or destructive operations;
 NotSupported where absent.
 **Gate:** bounded child/watcher structures, zero per-request Tempus allocation, no callback from
-handler/worker, no loop blocking; process/signal parity via M13/M15 where applicable.
+handler/worker, no loop blocking; process/signal parity via M13/M16 where applicable.
 
 - [ ] src/process.zig - spawn, exit notice, kill, handle adoption, cancel, drain, typed errors.
 - [ ] src/signal.zig - POSIX watchers, console equivalents, fallback, stop/cancel drain, delivery.
@@ -461,7 +463,46 @@ actual runtime evidence; no unverified command documented.
 - [ ] tests/stress-test/cancellation_close_stress_test.zig - seeded cancel/close race invariants.
 - [ ] tests/contract-test/platform_parity_test.zig - cross-backend close/cancel/buffer/error parity.
 
-## M15: Replace libxev in farbenbuilds/uWebZockets
+## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
+
+**Prerequisite:** an explicit future policy change amending AGENTS.md, CODEBASE.md,
+CODING_CONVENTION.md, CONTRIBUTING.md, README.md, TESTING.md, COUNTERPARTS.md, and
+AGENT_DIRECTORY.md must approve a C facade before implementation, including the planned paths and
+ownership. No C ABI, C header, C callback shim, or libuv/libxev compatibility ABI exists now or is
+authorized by this roadmap entry; never reproduce `uv_*` or libxev ABI.
+
+**Test first (red):** C11 compile/link/run tests under `tests/c-api-test/` fail because
+`include/tempus.h` and `src/c_api.zig` exports are absent; they must fail for missing facade behavior,
+not C11 setup.
+**Failure evidence:** opaque storage size or alignment mismatch, public size, callback result,
+status, or ABI version mismatch, inline callback, duplicate accepted-request or close callback,
+wrong loop affinity, callback after close, or raw OS code lost.
+**Depends on:** M1-M14 passing, especially loop ownership, accepted-request and close callback
+exactly once, cancellation and close drain, caller-owned storage, typed errors, and M14 packaging.
+**Acceptance:** `include/tempus.h` is strict C11 and `src/c_api.zig` exports a versioned stable C ABI
+over the Zig API. Handles, requests, and loop state use caller-owned opaque storage with exported
+size and alignment. Public sizes use `size_t`, callback byte results use `ptrdiff_t`, pointers use
+native pointer types, and status, error, and ABI fields use fixed-width integer types (tachyon-style,
+no platform `long` ABI fields). Accepted-request and close callbacks carry caller context, run
+exactly once and only on the loop thread, never inline from submit, cancel, or close, and keep
+caller-owned opaque storage and borrowed buffers valid through cancellation until the callback
+returns. Documented observer and timer callbacks may repeat on the loop thread, never inline. Loop
+affinity matches the Zig loop, with only documented async send and cancel crossing threads. Close
+is asynchronous and ordered after pending work settles before its callback. Typed error categories
+and raw OS codes stay separate. ABI version and struct size checks reject mismatches, and facade
+behavior is parity-checked against the Zig API and backend contracts on supported targets. Packaging
+exports the header, static library, and versioned ABI metadata with zero third-party dependencies.
+**Gate:** C11 conformance, compile/link/run and ABI layout/version tests, no inline or duplicate
+accepted-request or close callbacks, repeated observer callbacks allowed, no opaque-storage leak on
+close, and zero third-party dependencies; no C ABI lands before the prerequisite policy change and
+CODEBASE path/ownership updates are approved.
+
+- [ ] include/tempus.h - C11 header, ABI version, opaque storage size/align, native sizes/pointers, fixed-width status.
+- [ ] src/c_api.zig - export C ABI; typed/raw errors, once-per-request/close callbacks, observer repeat, async close.
+- [ ] tests/c-api-test/c_api_test.c - C11 tests for layout, ABI version, errors, once request/close, observer repeat.
+- [ ] build.zig - package header, static library, and versioned ABI metadata with C11 test step, no third-party deps.
+
+## M16: Replace libxev in farbenbuilds/uWebZockets
 
 Baseline: local uWebZockets commit `9abc1db545adff494124b9435d9a17204cfe79bd` pins farbenbuilds/libxev
 `a8090ddf385af40c05c1d24c202646eaeed23ec8` in `build.zig.zon`. This milestone is the ultimate gate.
@@ -478,8 +519,9 @@ the unchanged libxev shim; migration tests must fail for missing adapter behavio
 **Failure evidence:** facade names/types/errors/buffers/run modes missing, callback rearm wrong,
 cancel target or cancel callback double/missing, close before settlement, epoll/kqueue ordering
 mismatch, IOCP cancel record lost, or any libxev import/symbol remaining.
-**Depends on:** M1-M14 passing, especially loop/backend close and cancellation contracts, M4
-caller-supplied std.Io integration, M13 measured parity gates, and M14 cross-platform matrix.
+**Depends on:** M1-M14 passing, independent of optional M15 C facade; especially loop/backend close
+and cancellation contracts, M4 caller-supplied std.Io integration, M13 measured parity gates, and
+M14 cross-platform matrix.
 **Acceptance:** facade coverage includes Loop, Completion, CallbackAction, ReadBuffer, WriteBuffer,
 ThreadPool, RunMode, Async, File, Timer, TCP, UDP, SocketFd, all error aliases, and cancel_callback.
 All error aliases, buffer types, CallbackAction rearm/disarm, target/cancel callback ordering, epoll
