@@ -354,10 +354,11 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
 | `tests/<area>-test/` | Unit, contract, work, executor | uv test/test-*.c; xev inline tests; zio ev/test/*.zig |
 
-### Planned (M5+)
+### Planned (M5+; M15 C facade is policy-gated only)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
+| `include/tempus.h`, `src/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
 | `src/observers.zig` | Idle, prepare, check, poll | uv unix/loop-watcher.c; xev stream; zio none |
 | `src/async.zig` | Thread-safe send, coalescing | uv unix/async.c; xev watcher/async.zig; zio completion.zig |
 | `src/stream.zig` | One read, bounded queues | uv unix/stream.c; xev watcher/stream.zig; zio net.zig |
