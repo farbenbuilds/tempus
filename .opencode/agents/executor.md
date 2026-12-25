@@ -17,6 +17,9 @@ agent; hand test changes
 there instead of editing `tests/`. Never edit loop core, platform modules, streams, filesystem,
 process/signal, build, or CI files.
 
+For M16, evaluate bounded free-index reuse in the existing executor. Preserve worker release,
+rollback and generation safety. Coordinate completion publication with loop.
+
 ## Rules
 
 Bind a caller-supplied `std.Io` executor, typically `std.Io.Threaded`, and never create a second

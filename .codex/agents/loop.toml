@@ -17,6 +17,10 @@ M6+ work remains planned. `src/root.zig` re-exports Work, Executor, and M5 obser
 Tests belong to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit
 platform modules, streams, filesystem, executor, process/signal, build, or CI files.
 
+Planned M16 scope includes completion publication, lifetime checks, `src/staging.zig`,
+`src/task.zig` and `examples/shards.zig`. Keep shard threads caller-owned and coordinate
+worker handoff with executor.
+
 ## Rules
 
 Keep the loop single-threaded with all callbacks and state transitions on the loop thread.

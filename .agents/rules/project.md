@@ -5,6 +5,10 @@ description: Follow tempus repository guidance in AGENTS.md.
 
 ## tempus project guidance
 
+M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
+caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.
+See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
+
 - Read `AGENTS.md`, `CODEBASE.md`, `COUNTERPARTS.md`, `AGENT_DIRECTORY.md`,
   `CODING_CONVENTION.md`, `TESTING.md`, `PERFORMANCE.md`, and `CONTRIBUTING.md`
   before acting.

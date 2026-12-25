@@ -246,6 +246,11 @@ scenarios. These rules apply as tests and implementation are added:
 - Run both Debug and ReleaseSafe suites before review.
 - Never weaken an assertion, bound, or test to make a change pass.
 
+For M16 slices, link the relevant [roadmap task](TODO.md), identify the owner in
+[AGENT_DIRECTORY.md](AGENT_DIRECTORY.md) and report deterministic failures and applicable
+[baseline comparisons](PERFORMANCE.md). Record retained baselines too. Keep M17 migration changes
+in farbenbuilds/uWebZockets.
+
 ## Dependency Policy
 
 - tempus is pure Zig 0.17.1 using only the Zig standard library and native OS

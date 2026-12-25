@@ -87,6 +87,10 @@ for the native macOS runner, while FreeBSD/NetBSD/OpenBSD remain compile-only an
 DragonFly is not compile-checked because its libc is unavailable in the verified
 toolchain. See [CONTRIBUTING.md](CONTRIBUTING.md) for check commands.
 
+M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
+caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.
+See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
+
 ## Design Goals
 
 - Minimal: one loop model, one request lifecycle, and one completion path.

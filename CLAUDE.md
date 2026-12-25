@@ -6,6 +6,8 @@ rules; when the two disagree, `AGENTS.md` wins.
 
 @AGENTS.md
 
+See `TODO.md` for M16 and M17 gates and `AGENT_DIRECTORY.md` for ownership.
+
 ## Claude Code Notes
 
 - Project skills live in the canonical `.agents/skills/` tree and are exposed to

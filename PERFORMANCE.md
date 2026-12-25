@@ -133,6 +133,16 @@ address or endpoint comparison. Do not add SIMD where I/O latency dominates.
   throughput, p99 latency, CPU time, syscall counts, and memory footprint under
   identical workloads. No speed claim is made before recorded results.
 
+## M16 candidate comparisons
+
+Apply M13 after correctness. Compare the mutex and slot scan with intrusive MPSC and free-index candidates
+at matched producer counts, slot occupancy and batch budgets. Report throughput, tail latency, contention,
+slot probes, wake calls, memory per node and slot, and allocation counts. Keep the baseline if gains do
+not justify complexity. Verify guard elision and frame layout with actual sizes, including alignment.
+Measure staging and shard ping-pong under saturation and idle recovery. Separate caller setup and std.Io
+costs from Tempus hot paths. Allocator names alone cannot establish allocation behavior.
+M17 owns the external uWebZockets parity gate.
+
 ## Verification
 
 Documentation-only checks are `git diff --check`,

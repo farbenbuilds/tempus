@@ -17,6 +17,10 @@ unavailable in the verified toolchain. Treat role scopes as ownership from
 `CODEBASE.md`, mark unimplemented or policy-gated work as planned, and never
 claim unverified CI results or unimplemented behavior.
 
+M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
+caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.
+See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
+
 ## Procedure
 
 1. `architect` reads the request, relevant instructions, and specialist

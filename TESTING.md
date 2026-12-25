@@ -177,6 +177,25 @@ and rerun. Steps:
   final-sender wake to a blocked loop, fixed-gate concurrent send linearization,
   close contention, abort state restoration, and atomic close-progress snapshots.
 
+## Planned M16 scenarios
+
+Use deterministic gates before bounded stress. Exercise Debug and ReleaseSafe on available backends.
+Record skips and compile-only targets separately. Stress counts depend on host resources.
+
+- Pause a producer between exchange and link. Check bounded return, eventual wake, FIFO publication,
+  reservation rollback, adjacent target/cancel completions, snapshot limits and immediate callback reuse.
+  Track unique IDs across many producers and one consumer for losses, duplicates and stale accesses.
+- Count slot probes independently of timing. Race worker return with submission and cover inline dispatch,
+  generation rollover, cancellation and rejected dispatch. Recover every slot exactly once.
+- Test guard predicates on valid storage for relocation, duplicate submit and premature loop or handle
+  teardown across timers, observers, Poll, Async and Work. Never dereference freed storage to test a guard.
+- Stage more Work than available slots. Check FIFO admission even when workers finish in reverse order,
+  full rejection, no idle spin, withdrawal and drain. Verify borrowed buffers survive accepted cancellation.
+- Drive Timer to Work to Async to Timer. Inject rejection, failure and cancellation at each boundary.
+  Count one terminal task outcome after cleanup and no inline request callback.
+- Force SPSC wraparound, full rings, concurrent sleep entry, coalesced sends, Busy, QueueFull and Closing.
+  Check bounded ping-pong, partial startup rollback, final drain and join without lost or duplicated messages.
+
 ## Determinism
 
 - Prefer caller-supplied `std.Io` and `std.Io.Threaded` to a second pool; do not
