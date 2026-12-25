@@ -8,12 +8,12 @@ body:
         ## Bug Report
         Thank you for reporting an issue in **tempus**.
 
-        tempus has M0, M1, M2, M3, and M4 implemented, including the build graph,
+        tempus has M0, M1, M2, M3, M4, and M5 complete, including the build graph,
         error surface, loop core, Linux POSIX/epoll/io_uring platform layer,
         kqueue and IOCP backends, caller-supplied std.Io executor, work requests,
-        bounded concurrency, deterministic tests, and native Linux, Windows, and
-        configured macOS kqueue tests. M5+ runtime layers and examples are still
-        planned.
+        bounded concurrency, observers/async with poll rearm and typed send, and
+        deterministic plus configured Linux, Windows, and macOS kqueue tests. M6+
+        runtime layers and examples are still planned.
         This form also covers defects in documentation, repository tooling, and
         the development environment.
 

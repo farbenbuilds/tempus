@@ -10,6 +10,13 @@ const timer = @import("timer.zig");
 const loop_config = @import("loop/config.zig");
 const loop_handles = @import("loop/handles.zig");
 const loop_close = @import("loop/close.zig");
+const loop_drive = @import("loop/drive.zig");
+const snapshot = @import("loop/snapshot.zig");
+const observers_driver = @import("loop/observers_driver.zig");
+const async_driver = @import("loop/async_driver.zig");
+const observers = @import("observers.zig");
+const async_mod = @import("async.zig");
+const contract = @import("platform/contract.zig");
 pub const ops = @import("loop/ops.zig");
 pub const Phase = loop_config.Phase;
 
@@ -52,6 +59,9 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         clock: Clock,
         config: Config,
         handle_hot: []handle.HotRecord = &.{},
+        handle_ptrs: []?*handle.Handle = &.{},
+        poll_registry: observers.PollRegistry(OpDriver.Fd) = .{},
+        observer_batch: []snapshot.Entry = &.{},
         timer_heap: timer.TimerHeap = .{},
         completions: completion.CompletionQueue = .{},
         ops: OpDriver = .{},
@@ -61,6 +71,11 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         deferred_len: u32 = 0,
         close: loop_close.Queue = .{},
         now_ns: u64 = 0,
+        iteration_id: u64 = 0,
+        idle_cursor: u32 = 0,
+        prepare_cursor: u32 = 0,
+        check_cursor: u32 = 0,
+        async_cursor: u32 = 0,
         request_sequence_next: u64 = 1,
         alive_handles: u32 = 0,
         pending_requests: u32 = 0,
@@ -125,6 +140,17 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             for (self.handle_hot, 0..) |*hot, index| {
                 hot.* = .{ .index = @intCast(index), .generation = handle.SlotId.invalid_generation };
             }
+            self.handle_ptrs = try gpa.alloc(?*handle.Handle, hot_capacity);
+            errdefer gpa.free(self.handle_ptrs);
+            @memset(self.handle_ptrs, null);
+            try self.poll_registry.init_in_place(gpa, config.handle_capacity_max);
+            errdefer self.poll_registry.deinit(gpa);
+            const observer_batch_len = @max(
+                @max(config.idle_batch_max, config.prepare_batch_max),
+                @max(config.check_batch_max, config.async_batch_max),
+            );
+            self.observer_batch = try gpa.alloc(snapshot.Entry, @intCast(observer_batch_len));
+            errdefer gpa.free(self.observer_batch);
             try self.timer_heap.init_in_place(gpa, config.timer_capacity_max);
             errdefer self.timer_heap.deinit(gpa);
             try self.completions.init_in_place(config.completion_capacity_max);
@@ -148,11 +174,15 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             std.debug.assert(!self.iterating and self.alive_handles == 0 and self.pending_requests == 0);
             std.debug.assert(self.close.is_empty() and self.walk_head == null and self.timer_heap.is_empty());
             std.debug.assert(self.loop_ref_count == 0 and self.ops.active_count() == 0 and self.deferred_len == 0);
+            for (self.handle_ptrs) |pointer| std.debug.assert(pointer == null);
             gpa.free(self.deferred_events);
             gpa.free(self.close_batch);
             gpa.free(self.timer_batch);
             self.timer_heap.deinit(gpa);
             self.ops.deinit(gpa);
+            gpa.free(self.observer_batch);
+            self.poll_registry.deinit(gpa);
+            gpa.free(self.handle_ptrs);
             gpa.free(self.handle_hot);
             self.backend.deinit();
         }
@@ -236,6 +266,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
                 if (adopted and h.release_callback == null) return error.InvalidArgument;
                 h.slot = slot;
                 loop_handles.link(&self.walk_head, h);
+                self.handle_ptrs[index] = h;
                 self.apply_handle_transition(h, tr);
                 std.debug.assert(h.slot.is_valid() and self.handle_hot[index].slot_id().eql(slot));
                 return;
@@ -282,7 +313,21 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
 
         /// Requests asynchronous close; the close callback runs only in phase eight.
         pub fn close_handle(self: *Self, h: *handle.Handle) errors.Error!void {
-            const hot = try self.validated_hot(h);
+            var hot = try self.validated_hot(h);
+            switch (hot.get_state()) {
+                .closing, .closed => return error.Closing,
+                .unused => return error.InvalidArgument,
+                .idle, .active => {},
+            }
+            if (h.kind == .poll) {
+                try observers_driver.prepare_close(Self, self, h);
+                hot = try self.validated_hot(h);
+            }
+            if (h.kind == .async) {
+                const a: *async_mod.Async = @fieldParentPtr("handle", h);
+                try async_driver.prepare_close(Self, self, a);
+                hot = try self.validated_hot(h);
+            }
             const tr = try handle.transition_request_close(hot.*);
             self.apply_handle_transition(h, tr);
             if (h.kind == .timer) _ = self.timer_heap.disarm_handle(h);
@@ -324,6 +369,82 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             std.debug.assert(t.is_armed() and t.sequence == sequence);
             self.apply_handle_transition(&t.handle, tr.handle_transition);
             std.debug.assert(t.repeat_ns == repeat_ns);
+        }
+
+        fn observer_start(self: *Self, h: *handle.Handle, kind: handle.HandleKind) errors.Error!void {
+            const hot = try self.validated_hot(h);
+            if (hot.get_kind() != kind) return error.InvalidArgument;
+            self.apply_handle_transition(h, try handle.transition_activate(hot.*));
+        }
+
+        fn observer_stop(self: *Self, h: *handle.Handle, kind: handle.HandleKind) errors.Error!void {
+            const hot = try self.validated_hot(h);
+            if (hot.get_kind() != kind) return error.InvalidArgument;
+            self.apply_handle_transition(h, try handle.transition_deactivate(hot.*));
+        }
+
+        pub fn idle_start(self: *Self, w: *observers.Idle) errors.Error!void {
+            return self.observer_start(&w.handle, .idle);
+        }
+
+        pub fn idle_stop(self: *Self, w: *observers.Idle) errors.Error!void {
+            return self.observer_stop(&w.handle, .idle);
+        }
+
+        pub fn prepare_start(self: *Self, w: *observers.Prepare) errors.Error!void {
+            return self.observer_start(&w.handle, .prepare);
+        }
+
+        pub fn prepare_stop(self: *Self, w: *observers.Prepare) errors.Error!void {
+            return self.observer_stop(&w.handle, .prepare);
+        }
+
+        pub fn check_start(self: *Self, w: *observers.Check) errors.Error!void {
+            return self.observer_start(&w.handle, .check);
+        }
+
+        pub fn check_stop(self: *Self, w: *observers.Check) errors.Error!void {
+            return self.observer_stop(&w.handle, .check);
+        }
+
+        pub fn poll_start(
+            self: *Self,
+            p: *observers.Poll,
+            fd: OpDriver.Fd,
+            interest: contract.Interest,
+        ) errors.Error!void {
+            return observers_driver.poll_start(Self, self, p, fd, interest);
+        }
+
+        pub fn poll_stop(self: *Self, p: *observers.Poll) errors.Error!void {
+            return observers_driver.poll_stop(Self, self, p);
+        }
+
+        /// Initializes, registers, and activates an async handle in one step.
+        pub fn async_init(
+            self: *Self,
+            a: *async_mod.Async,
+            callback: async_mod.Callback,
+            close_callback: handle.CloseCallback,
+            userdata: ?*anyopaque,
+        ) errors.Error!void {
+            a.init_in_place(callback, close_callback, userdata);
+            try self.register_handle(&a.handle, false);
+            try async_driver.start(Self, self, a);
+        }
+
+        pub fn async_start(self: *Self, a: *async_mod.Async) errors.Error!void {
+            return async_driver.start(Self, self, a);
+        }
+
+        pub fn async_stop(self: *Self, a: *async_mod.Async) errors.Error!void {
+            return async_driver.stop(Self, self, a);
+        }
+
+        /// Thread-safe async send delegated to the handle's published wake hook.
+        pub fn async_send(self: *Self, a: *async_mod.Async) errors.Error!void {
+            _ = self;
+            return a.send();
         }
 
         /// Stops a timer and deactivates its handle, including timers popped into the batch.
@@ -413,10 +534,6 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             return ops.post_completion(Self, self, io, req, result);
         }
 
-        fn observe_phase(self: *Self, phase: Phase) void {
-            if (self.config.phase_hook) |hook| hook(self.config.phase_hook_context, phase);
-        }
-
         /// Performs one nonblocking eight-phase iteration with a zero poll timeout.
         pub fn run_now(self: *Self, io: std.Io) errors.Error!void {
             if (self.iterating) return error.Busy;
@@ -443,155 +560,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         }
 
         fn iterate(self: *Self, io: std.Io, run_now_mode: bool) errors.Error!void {
-            std.debug.assert(self.iterating);
-            self.observe_phase(.update_time);
-            self.update_time();
-            self.observe_phase(.timers);
-            try self.run_timers();
-            self.observe_phase(.idle);
-            self.observe_phase(.prepare);
-            // M1 only observes idle, prepare, and check; M5 populates their handles.
-            self.observe_phase(.poll);
-            const had_pending_cancels = self.ops.has_pending_cancels();
-            try self.ops.retry_cancels(Self, self);
-            if (self.deferred_len == 0) {
-                const has_in_flight_cancels = if (comptime @hasDecl(Backend, "pending_cancel_count"))
-                    self.backend.pending_cancel_count() > 0
-                else
-                    false;
-                const timeout_ns: ?u64 = if (had_pending_cancels or self.ops.has_pending_cancels())
-                    0
-                else
-                    derive_poll_timeout_ns(
-                        run_now_mode,
-                        self.stop_requested,
-                        !self.completions.is_empty(io),
-                        !self.close.is_empty() and !has_in_flight_cancels,
-                        self.timer_heap.next_timeout_ns(self.now_ns),
-                    );
-                const event_slice: []const Backend.Event = try self.backend.poll(timeout_ns);
-                std.debug.assert(event_slice.len <= self.config.poll_event_batch_max);
-                try self.process_events(io, event_slice);
-            }
-            self.observe_phase(.completions);
-            try self.run_completions(io);
-            // Retry retained events only after completions free capacity; never poll over them.
-            if (self.deferred_len > 0) {
-                const retained = self.deferred_events[0..self.deferred_len];
-                try self.process_events(io, retained);
-                try self.run_completions(io);
-            }
-            self.observe_phase(.check);
-            self.observe_phase(.close);
-            try self.run_closes();
-        }
-
-        fn process_events(self: *Self, io: std.Io, events: []const Backend.Event) errors.Error!void {
-            return ops.process_events(Self, Backend.Event, self, io, events);
-        }
-
-        fn run_timers(self: *Self) errors.Error!void {
-            const batch_max = self.config.timer_batch_max;
-            var count: u32 = 0;
-            while (count < batch_max) : (count += 1) {
-                const t = self.timer_heap.pop_due(self.now_ns) orelse break;
-                self.timer_batch[count] = t;
-            }
-            // Snapshot first so a saturating rearm cannot refire in this phase.
-            var index: u32 = 0;
-            while (index < count) : (index += 1) {
-                try self.fire_timer(self.timer_batch[index]);
-            }
-        }
-
-        fn fire_timer(self: *Self, t: *timer.Timer) errors.Error!void {
-            const hot = self.validated_hot(&t.handle) catch return;
-            if (hot.get_state() != .active) return;
-            // Re-armed by an earlier callback in this batch: fire at its new deadline.
-            if (t.is_armed()) return;
-            std.debug.assert(hot.get_kind() == .timer);
-            const sequence = self.timer_heap.sequence_next;
-            const fire = try timer.transition_fire(hot.*, t.deadline_ns, t.repeat_ns, sequence);
-            if (fire.next_deadline_ns) |next_deadline_ns| {
-                std.debug.assert(fire.effects.has(.heap_rearm));
-                // The popped slot guarantees capacity, so this rearm cannot fail.
-                try self.timer_heap.arm(t, next_deadline_ns, t.repeat_ns);
-                std.debug.assert(t.sequence == sequence);
-            } else {
-                std.debug.assert(fire.handle_transition != null);
-                self.apply_handle_transition(&t.handle, fire.handle_transition.?);
-            }
-            if (t.callback) |callback| callback(t);
-        }
-
-        fn run_completions(self: *Self, io: std.Io) errors.Error!void {
-            var batch = self.completions.splice_batch(io, self.config.completion_batch_max);
-            std.debug.assert(batch.count() <= self.config.completion_batch_max);
-            while (batch.pop()) |req| {
-                try self.deliver_completion(req);
-            }
-        }
-
-        fn deliver_completion(self: *Self, req: *request.Request) errors.Error!void {
-            const bound_handle = req.handle;
-            const entered = try request.transition_enter_callback(snapshot_request(req));
-            req.store_control_atomic(entered.hot.get_control());
-            if (req.callback) |callback| callback(req);
-            const finished = try request.transition_finish_callback(snapshot_request(req));
-            req.hot.generation = finished.hot.generation;
-            req.hot.sequence = 0;
-            req.store_control_atomic(finished.hot.get_control());
-            std.debug.assert(self.pending_requests > 0);
-            self.pending_requests -= 1;
-            if (bound_handle) |h| {
-                const hot = try self.validated_hot(h);
-                const tr = try handle.transition_finish_op(hot.*);
-                self.apply_handle_transition(h, tr);
-            }
-        }
-
-        fn run_closes(self: *Self) errors.Error!void {
-            if (comptime @hasDecl(Backend, "pending_cancel_count")) {
-                if (self.backend.pending_cancel_count() > 0) return;
-            }
-
-            const count = self.close.pop_batch(self.close_batch);
-            std.debug.assert(count <= self.config.close_batch_max);
-            var index: u32 = 0;
-            while (index < count) : (index += 1) {
-                try self.complete_close(self.close_batch[index]);
-            }
-        }
-
-        fn complete_close(self: *Self, h: *handle.Handle) errors.Error!void {
-            const slot = h.slot;
-            std.debug.assert(slot.is_valid());
-            const index: usize = @intCast(slot.index);
-            std.debug.assert(index < self.handle_hot.len);
-            const hot = &self.handle_hot[index];
-            std.debug.assert(hot.generation == slot.generation);
-            const flags = hot.get_flags();
-            const release_callback = h.release_callback;
-            const close_callback = h.close_callback;
-            std.debug.assert(hot.get_state() == .closing and hot.pending_ops == 0);
-            std.debug.assert(!flags.adopted or flags.descriptor_released);
-            loop_handles.unlink(&self.walk_head, h);
-            const tr = try handle.transition_complete_close(hot.*);
-            std.debug.assert(tr.alive_delta == -1);
-            std.debug.assert(tr.effects.has(.release_slot));
-            std.debug.assert(tr.effects.has(.invoke_close_callback));
-            std.debug.assert(!tr.effects.has(.release_descriptor));
-            self.apply_alive_delta(tr.alive_delta);
-            hot.* = .{
-                .index = slot.index,
-                .generation = handle.SlotId.next_generation(slot.generation),
-            };
-            h.slot = .invalid;
-            // The release hook may only close the owned descriptor; the close callback may free h.
-            if (flags.adopted) {
-                if (release_callback) |callback| callback(h);
-            }
-            if (close_callback) |callback| callback(h);
+            return loop_drive.iterate(Self, self, io, run_now_mode);
         }
     };
 }

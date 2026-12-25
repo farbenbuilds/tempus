@@ -268,7 +268,7 @@ scenarios.
 
 ## 11. Verification
 
-The M0-M4 tree provides the verified Zig gate. The repository includes
+The M0-M5 tree provides the verified Zig baseline. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for Tempus-authored files (only the three named upstream
 `SKILL.md` exemptions in `.pre-commit-config.yaml` are excluded; imported

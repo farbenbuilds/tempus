@@ -1,26 +1,30 @@
 # tempus - Agent Directory
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
-canonical rule set; this document assigns scopes and describes handoffs. M0, M1,
-M2, M3, and M4 exist (`build.zig`, `build.zig.zon`, `src/root.zig`,
-`src/error.zig`, the M1 loop modules `src/loop.zig`, `src/loop/config.zig`,
-`src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
-`src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`,
-the M2 platform layer `src/platform.zig`, `src/platform/contract.zig`,
-`src/platform/posix.zig`, `src/platform/epoll.zig`,
-`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
-`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, the M3
-kqueue and IOCP backends `src/platform/kqueue.zig`,
-`src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
-`src/platform/windows/sys.zig`, the M4 executor `src/work.zig`,
-`src/executor.zig`, and `src/executor/state.zig` with platform executor aliases,
-`tests/`, and lint/test workflows in `.github/workflows/`). M5+ runtime layers
-(observers, async, streams, filesystem, DNS, random, process, signal) and
-examples remain planned; signal and process watchers are not implemented.
-Native CI runs Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are
-compile-checked only, and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain.
+canonical rule set; this document assigns scopes and describes handoffs. M0
+through M5 are complete. Existing paths include `build.zig`, `build.zig.zon`,
+`src/root.zig`, `src/error.zig`, the M1 loop modules `src/loop.zig`,
+`src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
+`src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`,
+and `src/timer.zig`, the M5 modules `src/observers.zig`, `src/async.zig`, and
+loop drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
+`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
+`src/loop/async_driver.zig`, the M2 platform layer `src/platform.zig`,
+`src/platform/contract.zig`, `src/platform/posix.zig`,
+`src/platform/epoll.zig`, `src/platform/io_uring.zig`,
+`src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
+`src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`, and
+`src/platform/linux.zig`, the M3 kqueue and IOCP backends
+`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
+`src/platform/windows.zig`, and `src/platform/windows/sys.zig`, the M4 executor
+`src/work.zig`, `src/executor.zig`, and `src/executor/state.zig` with platform
+executor aliases, tests including observer/async suites and fixtures, and
+lint/test workflows in `.github/workflows/`. M6+ runtime layers (streams,
+filesystem, DNS, random, process, signal) and examples remain planned; signal
+and process watchers are not implemented. CI workflows are configured for Linux,
+macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked only, and
+DragonFly is not compile-checked because its libc is unavailable in the verified
+toolchain.
 Role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
@@ -94,10 +98,13 @@ documentation change; imported upstream skills stay byte-for-byte identical.
 ## Specialization Notes
 
 - `loop` owns the public root surface, loop lifecycle, handles, requests,
-  errors, completion delivery, timers, observers, and async notification. It
-  enforces the single loop thread, eight-phase order, pure transitions plus
-  explicit effects, caller-owned stable storage, borrowed buffers, async close
-  ordering, and no inline callbacks.
+  errors, completion delivery, timers, observers, and async notification,
+  including `src/loop/drive.zig`, `src/loop/snapshot.zig`,
+  `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
+  `src/loop/async_driver.zig`. It enforces the single loop thread, eight-phase
+  order, pure transitions plus explicit effects, bounded fair snapshots,
+  caller-owned stable storage, borrowed buffers, async close ordering, typed
+  async send outcomes, and no inline callbacks.
 - `executor` owns the caller-supplied `std.Io` binding and generic work
   requests in `src/executor.zig`, `src/executor/state.zig`, and `src/work.zig`.
   The platform executor aliases `LinuxExecutor`, `KqueueExecutor`, and
@@ -121,11 +128,15 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   backends. It uses compile-time dispatch, per-loop Linux ring setup and opcode
   probes with typed forced selection and documented epoll fallback, bounded
   SQ/CQ batches, stable target storage until the terminal target CQE, and
-  distinct cancellation CQEs and callbacks.
+  distinct cancellation CQEs and callbacks. M5 descriptor poll uses persistent
+  epoll/kqueue registration, one-shot io_uring rearm, and returns
+  `error.NotSupported` on Windows IOCP.
 - `testing` owns `tests/`, including the deterministic fake backend, injected
-  clock, manual gates, `DeferredIo`/`GatedIo` fixtures, bounded waits, loopback
-  and self-owned process fixtures, and cancellation, close-drain, callback-once,
-  and boundary coverage. Tests are written first and never weakened.
+  clock, manual gates, `DeferredIo`/`GatedIo`/`FakeObserverBackend`/
+  `BlockingWakeBackend` fixtures, bounded waits, loopback and self-owned process
+  fixtures, and cancellation, close-drain, callback-once, observer phase/poll,
+  poll rearm rollback, async coalescing/typed send/close, and boundary coverage.
+  Tests are written first and never weakened.
 - `review` is an independent read-only gate over async I/O contracts, status
   accuracy, security, tests, formatting, documentation, and ownership.
 - `release` owns build, Nix, checks, CI workflows, and Dependabot. The tree has
@@ -137,7 +148,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
 - `architect`, `developer`, `reviewer`, and `integrator` are the workflow
   roles. `architect`, `reviewer`, and `review` never edit files.
 
-Role definitions mark unimplemented paths as planned until the corresponding files land.
+Role definitions mark unimplemented paths and policy-gated future paths as
+planned until the corresponding approval and files land.
 
 ## Delivery Rules
 
@@ -161,9 +173,11 @@ Role definitions mark unimplemented paths as planned until the corresponding fil
 
 ## Required Checks
 
-The M0-M4 build graph and runtime exist. Code changes use the verified Zig commands recorded
-in [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
-`zig build check -Dtarget=<target>`.
+The M0-M5 build graph and runtime exist, with M5 verified locally in Debug and
+ReleaseSafe. Code changes use the verified Zig commands recorded in
+[CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
+`zig build check -Dtarget=<target>`. Do not assert CI results that were not
+observed.
 
 Documentation and agent tooling changes use:
 

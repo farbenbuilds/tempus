@@ -18,8 +18,17 @@ pub const OpState = enum(u8) {
 };
 
 pub const Token = struct {
+    /// Observer poll tokens own bit 63; operation tokens never set it.
+    pub const observer_namespace_flag: u64 = 1 << 63;
+
+    pub const generation_max: u32 = 0x7fff_ffff;
+
     pub fn encode(index: u32, generation: u32) u64 {
-        return (@as(u64, generation) << 32) | @as(u64, index);
+        const masked = generation & generation_max;
+        std.debug.assert(masked != 0);
+        const token = (@as(u64, masked) << 32) | @as(u64, index);
+        std.debug.assert((token & observer_namespace_flag) == 0);
+        return token;
     }
 
     pub const Decoded = struct {
@@ -98,6 +107,7 @@ pub const Table = struct {
     }
 
     pub fn resolve(self: *Table, token: u64) ?*Slot {
+        if ((token & Token.observer_namespace_flag) != 0) return null;
         const decoded = Token.decode(token);
         if (decoded.index >= self.slots.len) return null;
         const slot = &self.slots[decoded.index];
@@ -122,7 +132,7 @@ pub const Table = struct {
 };
 
 fn next_generation(current: u32) u32 {
-    const next = current +% 1;
+    const next = (current +% 1) & Token.generation_max;
     return if (next == 0) 1 else next;
 }
 
@@ -497,6 +507,7 @@ pub fn Driver(comptime Backend: type) type {
             io: std.Io,
             event: Backend.Event,
         ) errors.Error!void {
+            if ((event.token & Token.observer_namespace_flag) != 0) return;
             const decoded = Token.decode(event.token);
             const slot = self.table.resolve(event.token) orelse return;
             if (slot.state != .active and slot.state != .cancel_pending and

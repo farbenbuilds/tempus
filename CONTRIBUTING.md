@@ -12,9 +12,9 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
-The repository has M0, M1, M2, M3, and M4. It contains the license, architecture
-and policy documents, Nix development shells pinned to Zig 0.17.1, `.envrc`,
-repository attributes and ignores, `.pre-commit-config.yaml`,
+The repository has M0, M1, M2, M3, M4, and M5 complete. It contains the license,
+architecture and policy documents, Nix development shells pinned to Zig 0.17.1,
+`.envrc`, repository attributes and ignores, `.pre-commit-config.yaml`,
 `.github/FUNDING.yml`, `.github/workflows/lint.yml`,
 `.github/workflows/test.yml`, `build.zig`, `build.zig.zon`, `src/root.zig`,
 `src/error.zig`, the M1 modules (`src/loop.zig`, `src/loop/config.zig`,
@@ -28,18 +28,23 @@ M2 platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 (`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`), the M4 executor
 (`src/work.zig`, `src/executor.zig`, `src/executor/state.zig`) with platform
-executor aliases in `src/platform.zig` and `src/root.zig`, and tests under
-`tests/` (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
+executor aliases in `src/platform.zig` and `src/root.zig`, and the M5
+observer/async modules (`src/observers.zig`, `src/async.zig`) with loop phase
+drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
+`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
+`src/loop/async_driver.zig`. Tests live under `tests/`
+(`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
-`tests/loop-test/`, `tests/work-test/`, `tests/executor-test/`,
-`tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`) with
-`tests/main.zig`, `tests/support.zig`, and `DeferredIo`/`GatedIo` fixtures under
-`tests/support/`. M5+ runtime layers (observers, async, streams, filesystem,
-DNS, random, process, signal) and examples remain planned; signal and process
-watchers are not implemented. Native CI runs Linux, macOS, and Windows tests;
-BSD/macOS kqueue tests run on the native macOS runner, while
-FreeBSD/NetBSD/OpenBSD are compile-checked only and DragonFly is not
-compile-checked because its libc is unavailable in the verified toolchain.
+`tests/loop-test/`, `tests/observers-test/`, `tests/async-test/`,
+`tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`,
+`tests/platform-test/`, `tests/contract-test/`) with `tests/main.zig`,
+`tests/support.zig`, and `DeferredIo`/`GatedIo`/`FakeObserverBackend`/
+`BlockingWakeBackend` fixtures under `tests/support/`. M6+ runtime layers
+(streams, filesystem, DNS, random, process, signal) and examples remain planned;
+signal and process watchers are not implemented. CI workflows are configured for
+Linux, macOS, and Windows tests and kqueue cases gated to the native macOS
+runner, while FreeBSD/NetBSD/OpenBSD are compile-checked only and DragonFly is
+not compile-checked because its libc is unavailable in the verified toolchain.
 
 ## Local Setup
 
@@ -90,7 +95,7 @@ Also review the change for:
 
 ## Build and Check Interface
 
-The following commands are verified for the current M0-M4 tree:
+The following commands are the repository check interface:
 
 ```sh
 zig build          # module and static library build
@@ -118,9 +123,10 @@ Build rules:
   `zig build check -Dtarget=x86_64-macos`,
   `zig build check -Dtarget=x86_64-freebsd`,
   `zig build check -Dtarget=x86_64-netbsd`, or
-  `zig build check -Dtarget=x86_64-openbsd`. Native CI runs `zig build test`
-  on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`; DragonFly is not
-  compile-checked because its libc is unavailable in the verified toolchain.
+  `zig build check -Dtarget=x86_64-openbsd`. CI workflows are configured to run
+  `zig build test` on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`;
+  DragonFly is not compile-checked because its libc is unavailable in the
+  verified toolchain.
   The native macOS job allows up to 60 minutes for runner queue capacity; the
   Linux and Windows native jobs keep 15-minute timeouts.
 - No project uses a different Zig version globally for repository work.
@@ -234,7 +240,9 @@ scenarios. These rules apply as tests and implementation are added:
 - Preserve loop-thread completion and cancellation/lifetime semantics: a handle
   stays valid until its terminal state is observed.
 - Exercise success, typed error, cancellation, close-drain, and callback
-  exactly-once paths for changed code.
+  exactly-once paths for changed code; repeatable observer callbacks are allowed.
+  M5 local Debug and ReleaseSafe suites and checks pass; do not claim CI results
+  that were not observed.
 - Run both Debug and ReleaseSafe suites before review.
 - Never weaken an assertion, bound, or test to make a change pass.
 

@@ -14,7 +14,7 @@ tooling stays separate from the library.
   not what. Do not use emojis.
 - Test only public behavior through caller-owned state. Share test-only
   fakes through `tests/support.zig`, not the library.
-- Implemented M0-M4 categories are `tests/check-test/`, `tests/error-test/`,
+- M0-M4 categories are `tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/work-test/`,
   `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
@@ -23,13 +23,19 @@ tooling stays separate from the library.
   `event_retention_test.zig`, `ops_rollback_test.zig`, `executor_state_test.zig`,
   `cancellation_replay_test.zig`, `live_executor_test.zig`,
   `platform_hardening_live_test.zig`, and the `DeferredIo`/`GatedIo` fixtures
-  under `tests/support/`; M5+ categories remain planned.
+  under `tests/support/`. M5 adds `tests/observers-test/observers_test.zig`,
+  `tests/observers-test/observers_oneshot_test.zig`,
+  `tests/observers-test/observers_rearm_test.zig`,
+  `tests/observers-test/observers_platform_test.zig`,
+  `tests/async-test/async_test.zig`, `tests/async-test/async_race_test.zig`,
+  and the `FakeObserverBackend`/`BlockingWakeBackend` fixtures under
+  `tests/support/`; M6+ categories remain planned.
 - Platform and contract tests include deterministic and live Linux cases,
   live Windows IOCP cases, and kqueue cases gated to kqueue targets; io_uring
-  cases skip only when ring setup or support is unavailable. Native CI runs
-  `zig build test` on Linux, macOS, and Windows; FreeBSD, NetBSD, and OpenBSD
-  are compile-checked only, and DragonFly is not compile-checked because its
-  libc is unavailable in the verified toolchain.
+  cases skip only when ring setup or support is unavailable. CI workflows are
+  configured for `zig build test` on Linux, macOS, and Windows; FreeBSD, NetBSD,
+  and OpenBSD are compile-checked only, and DragonFly is not compile-checked
+  because its libc is unavailable in the verified toolchain.
 
 ## Red-green loop
 
@@ -142,6 +148,35 @@ and rerun. Steps:
   replay, and live OS-backend executor poller wake using the `DeferredIo` and
   `GatedIo` fixtures.
 
+## Observer, async, and timer scenarios
+
+- `tests/observers-test/observers_test.zig` covers idle, prepare, check, and poll
+  phase order, bounded fair budgets, start/stop/close lifecycle, timer rearm order
+  with callback mutation rechecks, poll registration only while started, stale
+  token rejection, and peer close/stop mutation skipping. Linux epoll and io_uring
+  live poll readiness and close-drain cases are present.
+- `tests/observers-test/observers_oneshot_test.zig` covers one-shot poll rearm
+  after readiness, stale stop-event rejection, active idle timeout zeroing, poll
+  and operation token namespace separation, accepted cancel timeout behavior, and
+  close waiting for cancel retry before the close callback.
+- `tests/observers-test/observers_rearm_test.zig` covers one-shot rearm
+  `QueueFull` recovery through `poll_start`, persistent `update_fd` retry,
+  exhausted rearm rollback to recoverable idle or pending-op retained
+  registration, cancel-before-new-token updates, busy `poll_stop` retention, and
+  double close during one-shot cancel drain.
+- `tests/observers-test/observers_platform_test.zig` covers kqueue pipe readiness
+  and close drain, plus Windows IOCP `poll_start` returning `error.NotSupported`.
+- `tests/async-test/async_test.zig` covers send coalescing and deferral, reentrant
+  next-turn delivery, `async_batch_max` validation and fair snapshots, retained
+  pending timeout zeroing, typed `Closing`/`Busy`/`QueueFull` send outcomes,
+  stop/close rejecting sends without callbacks, peer mutation skipping, close
+  waiting for in-flight senders, and gated live wake tests for Linux epoll/io_uring,
+  kqueue, and Windows IOCP.
+- `tests/async-test/async_race_test.zig` uses `BlockingWakeBackend` and manual
+  gates for blocking-run backlog delivery, stop/close drain with in-flight senders,
+  final-sender wake to a blocked loop, fixed-gate concurrent send linearization,
+  close contention, abort state restoration, and atomic close-progress snapshots.
+
 ## Determinism
 
 - Prefer caller-supplied `std.Io` and `std.Io.Threaded` to a second pool; do not
@@ -202,7 +237,7 @@ Each failing test below must be deterministic and prove one contract.
 
 `nix develop` (default shell), `nix develop .#musl` (Linux musl shell), and
 `direnv allow` (optional `.envrc` selection) are available for the pinned Zig
-0.17.1 shell. The verified Zig checks are:
+0.17.1 shell. The Zig check interface is:
 
 ```sh
 zig fmt --check .
@@ -213,6 +248,6 @@ zig build test --summary all  # Debug and ReleaseSafe over tests/main.zig
 
 Cross-target type checks use `zig build check -Dtarget=<target>`, including
 `x86_64-netbsd`, `aarch64-netbsd`, `x86_64-openbsd`, and `aarch64-openbsd`.
-Native CI runs `zig build test --summary all` on `ubuntu-latest`,
-`macos-15-intel`, and `windows-latest`. See [CONTRIBUTING.md](CONTRIBUTING.md)
-for setup and the full check list.
+CI workflows are configured to run `zig build test --summary all` on
+`ubuntu-latest`, `macos-15-intel`, and `windows-latest`. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full check list.

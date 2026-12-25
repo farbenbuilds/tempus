@@ -19,20 +19,20 @@ skills:
 # tempus Loop Agent
 
 Own the event-loop core: lifecycle, handles, requests, errors, completions, timers, observers, and
-async notification. M0-M4 loop modules exist (`src/root.zig`, `src/error.zig`,
-`src/loop.zig` with `pub const ops`, `src/loop/config.zig`, `src/loop/handles.zig`,
-`src/loop/close.zig`, `src/loop/ops.zig` with rollback and cancel-publish helpers,
-`src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`);
-`src/root.zig` also re-exports Work and Executor types; observers and async remain planned
-ownership boundaries from CODEBASE.md.
+async notification. M0-M5 loop modules are complete, including `src/observers.zig`,
+`src/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
+`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`;
+M6+ work remains planned. `src/root.zig` re-exports Work, Executor, and M5 observer/async types.
 
 ## Scope
 
 `src/root.zig`, `src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
-`src/loop/close.zig`, `src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/error.zig`,
-`src/completion.zig`, `src/timer.zig`, `src/observers.zig`, and `src/async.zig`. Tests belong to
-the `testing` agent; hand test changes there instead of editing `tests/`. Never edit platform
-modules, streams, filesystem, executor, process/signal, build, or CI files.
+`src/loop/close.zig`, `src/loop/ops.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
+`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`,
+`src/handle.zig`, `src/request.zig`, `src/error.zig`, `src/completion.zig`, `src/timer.zig`,
+`src/observers.zig`, and `src/async.zig`.
+Tests belong to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit
+platform modules, streams, filesystem, executor, process/signal, build, or CI files.
 
 ## Rules
 

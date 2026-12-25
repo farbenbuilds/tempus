@@ -5,8 +5,12 @@ Own the test suite and deterministic fixtures. M0-M4 categories exist under `tes
 `tests/error-test/`, `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
 `tests/timer-test/`, `tests/loop-test/`, `tests/work-test/`, `tests/executor-test/`,
 `tests/concurrency-test/`, `tests/platform-test/`, and `tests/contract-test/`, with
-`tests/main.zig`, `tests/support.zig`, and `DeferredIo`/`GatedIo` fixtures; further test
-paths are planned from CODEBASE.md and TESTING.md.
+`tests/main.zig`, `tests/support.zig`, and `DeferredIo`/`GatedIo` fixtures. M5 adds
+`tests/observers-test/` (`observers_test.zig`, `observers_oneshot_test.zig`,
+`observers_rearm_test.zig`, `observers_platform_test.zig`), `tests/async-test/`
+(`async_test.zig`, `async_race_test.zig`), and `FakeObserverBackend`/`BlockingWakeBackend`
+fixtures, covering phases, poll rearm/rollback, kqueue/IOCP poll behavior, typed send, races,
+stop, and close drain. M6+ test paths are planned from CODEBASE.md and TESTING.md.
 
 ## Scope
 
@@ -22,10 +26,11 @@ Name tests `<Area>: <behavior>`, aggregate categories in `tests/main.zig`, and s
 through `tests/support.zig`. Use the deterministic fake backend, injected clock, manual gates,
 and bounded waits; never depend on wall-clock timing, external network traffic, or host locale.
 Use only loops, pipes, ephemeral loopback sockets, self-owned child processes, and self-owned
-signal watchers. Cover success, typed error, cancellation, close drain, exactly-once callback
-delivery, buffer borrowing through cancellation, queue bounds, timer order, and boundary
-arithmetic. Library sources contain no test blocks. Never weaken or delete assertions. Run Debug
-and ReleaseSafe via `zig build test`.
+signal watchers. Cover success, typed error, cancellation, close drain, exactly-once
+request/close callbacks, repeated observer callbacks, buffer borrowing through cancellation,
+queue bounds, timer order, poll rearm/rollback, typed async send, and boundary arithmetic. Library sources
+contain no test blocks. Never weaken or delete assertions. Run Debug and ReleaseSafe via
+`zig build test`.
 
 ## Workflow
 

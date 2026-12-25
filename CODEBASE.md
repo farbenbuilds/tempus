@@ -7,35 +7,14 @@ architecture baseline for that work.
 
 ## Current State
 
-M0, M1, M2, M3, and M4 are implemented: `build.zig`, `build.zig.zon` with no
-dependencies, the `tempus` module and static library, `src/root.zig`,
-`src/error.zig`, the M1 loop and lifecycle modules in `src/loop.zig`,
-`src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
-`src/loop/ops.zig` (rollback and cancel-publish helpers), `src/handle.zig`,
-`src/request.zig`, `src/completion.zig`, and `src/timer.zig`, the M2 platform
-layer in `src/platform.zig`, `src/platform/contract.zig`,
-`src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
-`src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
-`src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`, and
-`src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
-`src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
-`src/platform/windows/sys.zig`, and the M4 executor work in `src/work.zig`,
-`src/executor.zig`, `src/executor/state.zig`, plus `LinuxExecutor`,
-`KqueueExecutor`, and `WindowsExecutor` aliases in `src/platform.zig` and
-`src/root.zig`. Tests live under `tests/check-test/`, `tests/error-test/`,
-`tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
-`tests/timer-test/`, `tests/loop-test/`, `tests/work-test/`,
-`tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
-`tests/contract-test/`, `tests/support/{deferred_io,gated_io}.zig`, with
-`tests/main.zig` and `tests/support.zig`; live executor poller-wake tests run on
-OS backends. Native CI runs Linux, macOS, and Windows tests; FreeBSD, NetBSD, and
-OpenBSD are compile-checked only, and DragonFly is not compile-checked because
-its libc is unavailable in the verified toolchain. M5+ runtime layers
-(observers, async, streams, filesystem, DNS, random, process, signal), SIMD and
-benchmarks (M13), and examples remain planned; signal and process watchers are
-not implemented. Lint and test workflows live in `.github/workflows/`. M0-M4
-modules, APIs, and flows are implemented unless labeled planned; M5+ flows are
-planned.
+M0 through M5 are complete. The repository contains the build graph, public
+error surface, M1 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work,
+and M5 observer/async modules, loop phase drivers, poll rearm helpers, tests,
+and fixtures listed in the tables below. M6+ runtime layers (streams, filesystem,
+DNS, random, process, signal), SIMD/benchmarks (M13), and examples remain planned;
+signal and process watchers are not implemented. CI workflows are configured for
+Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are compile-checked
+only and DragonFly is not compile-checked because its libc is unavailable.
 
 ## Reference Model
 
@@ -125,19 +104,23 @@ One loop iteration is ordered to match libuv's observable category model:
 1. Update the cached monotonic time used by timers and time queries.
 2. Fire due timers in deadline order. Repeating timers are rearmed for a new
    deadline.
-3. Run idle handles.
-4. Run prepare handles.
-5. Poll the platform backend with a timeout derived from the next timer
-   deadline and pending state. `run_now` uses a zero timeout.
-6. Drain a bounded batch of executor completions and posted callbacks in FIFO
-   order.
-7. Run check handles.
-8. Run close callbacks for handles whose pending work has settled.
+3. Run active idle handles from a bounded fair snapshot.
+4. Run active prepare handles from a bounded fair snapshot.
+5. Poll the platform backend with a timeout derived from timers and pending state.
+   Process observer poll readiness, one-shot rearm or persistent update, and handle
+   close cancellations within bounded batches. `run_now` uses a zero timeout.
+6. Deliver async notifications from a bounded fair snapshot, then drain a bounded
+   batch of executor completions and posted callbacks in FIFO order.
+7. Run active check handles from a bounded fair snapshot.
+8. Reap async handles whose in-flight senders drained, then run close callbacks for
+   handles whose pending work has settled.
 
-Completions posted by executor tasks wake the poller, so a ready completion
-does not wait for a timer or an unrelated descriptor. The completion queue is
-spliced to a local list under its lock; callbacks execute with the lock released.
-Completions posted during callbacks remain queued for the next batch.
+Accepted-request completion and close callbacks run exactly once; observer and
+timer callbacks may repeat within configured budgets. Completions posted by
+executor tasks wake the poller, so a ready completion does not wait for a timer
+or an unrelated descriptor. The completion queue is spliced to a local list under
+its lock; callbacks execute with the lock released. Completions posted during
+callbacks remain queued for the next batch.
 
 Each category runs with a bounded budget per iteration so a busy callback stream
 cannot starve timers, check handles, or polling. The loop remains alive while at
@@ -197,6 +180,33 @@ platform provides them and bounded concurrency on the supplied `std.Io` executor
 where it does not. A watcher will report events to its handle callback on the
 loop thread, in the completion phase, never directly from a signal handler or
 executor task.
+
+### Observers, poll, and async API
+
+`Idle`, `Prepare`, `Check`, and `Poll` are caller-owned handles initialized with
+`init_in_place` or `init_in_place_with_release`, registered with
+`register_handle`, and started/stopped on the loop thread. Their callbacks run
+in idle, prepare, poll, or check order under bounded fair snapshots and may
+repeat on later turns. Poll callbacks see `last_event` (interest, flags, typed
+result), register only while started, ignore stale generation tokens, and
+automatically rearm after delivery with bounded retry/rollback in
+`src/loop/poll_rearm.zig`. Descriptor poll supports Linux epoll (persistent),
+Linux io_uring (one-shot rearm), and kqueue BSD/macOS (persistent); Windows IOCP
+returns `error.NotSupported` from `poll_start`.
+
+`loop.async_init` initializes, registers, and activates an async handle; manual
+init uses `init_in_place`, `register_handle`, and `async_start`. `Async.send` and
+`loop.async_send` are the documented cross-thread producer entry points and
+return typed errors: `error.Closing` when closing or closed, `error.Busy` when
+idle/stopping or no wake hook is published, and `error.QueueFull` when sender
+capacity is saturated. Successful sends coalesce pending wake and never run the
+callback inline. The callback runs on the loop thread in the completion phase
+once per coalesced turn and may call `send` again for a later turn. `async_stop`
+returns `error.Busy` while senders are in flight. Close rejects new sends, waits
+for all in-flight senders to drain, then runs the close callback once. Producers
+must keep the `Async` handle and loop storage alive until in-flight sends return
+and must not send after close begins or after the close callback; the caller may
+release handle memory only after that callback.
 
 ## Ownership and Lifetime
 
@@ -296,29 +306,15 @@ one active read per stream unless a documented API states otherwise.
 
 ## Source Layout
 
-`build.zig`, `build.zig.zon`, `src/root.zig`, `src/error.zig`, the M1 loop
-helpers (`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
-`src/loop/close.zig`, `src/loop/ops.zig`), `src/handle.zig`, `src/request.zig`,
-`src/completion.zig`, `src/timer.zig`, the M2 platform layer (`src/platform.zig`,
-`src/platform/contract.zig`, `src/platform/posix.zig`, `src/platform/epoll.zig`,
-`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
-`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`), the M3 backends
-(`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, `src/platform/windows/sys.zig`), the M4 executor
-modules (`src/executor.zig`, `src/executor/state.zig`, `src/work.zig`), and
-`tests/main.zig`, `tests/support.zig` exist from M0-M4. Implemented test
-categories are `tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
-`tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
-`tests/loop-test/`, `tests/work-test/`, `tests/executor-test/`,
-`tests/concurrency-test/`, `tests/platform-test/`, and `tests/contract-test/`.
-The planned files below define ownership and dependency direction for M5+ and
-later implementation. The last column cites primary upstream files as
-read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
-paths, behavioral contrasts, and deliberate differences for every row. Short
-aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
+`build.zig`, `build.zig.zon`, and the paths in the tables below exist through
+M5; policy-gated M15 C facade paths are future only. The remaining paths define
+ownership and dependency direction for M6+ and later implementation. The last
+column cites primary upstream files as read-only comparison points;
+[COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths, behavioral contrasts, and
+deliberate differences for every row. Short aliases: `uv` = libuv, `xev` =
+libxev, `zio` = zio.
 
-### Implemented (M0-M4)
+### Implemented (M0-M5)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
@@ -334,6 +330,13 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/request.zig` | State machine, links, cancel | uv include/uv.h; xev backend; zio ev/completion.zig |
 | `src/completion.zig` | FIFO splice, callback batch | uv unix/core.c; xev queue.zig; zio ev/loop.zig |
 | `src/timer.zig` | Heap, rearm, poll timeout | uv timer.c; xev watcher/timer.zig; zio ev/loop.zig |
+| `src/observers.zig` | Idle/prepare/check/poll, token registry | uv unix/poll.c; xev stream; zio ev/loop.zig |
+| `src/async.zig` | Async send/wake coalescing, close drain | uv unix/async.c; xev watcher/async.zig; zio ev/loop.zig |
+| `src/loop/drive.zig` | Eight-phase driver and close batching | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
+| `src/loop/snapshot.zig` | Bounded fair snapshots, state recheck | uv uv-common.c; xev watchers; zio ev/loop.zig |
+| `src/loop/observers_driver.zig` | Poll callbacks, rearm, drain | uv unix/poll.c; xev epoll.zig; zio ev/loop.zig |
+| `src/loop/poll_rearm.zig` | Poll rearm retry/rollback, capability | uv unix/poll.c; xev epoll.zig |
+| `src/loop/async_driver.zig` | Async phases, wake, close drain | uv unix/async.c; xev async.zig; zio completion.zig |
 | `src/platform.zig` | Platform exports, selection, aliases | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/contract.zig` | Shared events, selection policy | uv uv.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
@@ -352,15 +355,13 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/executor/state.zig` | Lifecycle and slot states | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
-| `tests/<area>-test/` | Unit, contract, work, executor | uv test/test-*.c; xev inline tests; zio ev/test/*.zig |
+| `tests/async-test/`, `tests/observers-test/` | Async/observer test suites | uv test/test-*.c; xev/zio tests |
 
-### Planned (M5+; M15 C facade is policy-gated only)
+### Planned (M6+; M15 C facade is policy-gated only)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
 | `include/tempus.h`, `src/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
-| `src/observers.zig` | Idle, prepare, check, poll | uv unix/loop-watcher.c; xev stream; zio none |
-| `src/async.zig` | Thread-safe send, coalescing | uv unix/async.c; xev watcher/async.zig; zio completion.zig |
 | `src/stream.zig` | One read, bounded queues | uv unix/stream.c; xev watcher/stream.zig; zio net.zig |
 | `src/tcp.zig`, `src/udp.zig` | TCP/UDP and endpoints | uv unix/tcp.c,udp.c; xev watcher/{tcp,udp}.zig; zio net.zig |
 | `src/pipe.zig`, `src/tty.zig` | Pipes, TTY, capabilities | uv unix/pipe.c,tty.c; xev stream Pty; zio fs.zig |
@@ -522,8 +523,8 @@ The target support matrix covers:
   target and libc support are stable.
 - RISC-V is compile-first and gains runtime gates when CI runners are available.
 
-CI workflows in `.github/workflows/` run formatting, native tests on
-`ubuntu-latest`, `macos-15-intel`, and `windows-latest`, and compile-only
+CI workflows in `.github/workflows/` are configured for formatting, native tests
+on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`, and compile-only
 cross-target type checks including macOS, FreeBSD, NetBSD, OpenBSD, and Windows.
 Runtime coverage exists for Linux and Windows IOCP; macOS kqueue tests are
 configured for the native macOS CI runner, while FreeBSD, NetBSD, and OpenBSD
@@ -579,11 +580,12 @@ Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 M0 build scaffolding, M1 core loop, handle, request, completion, and timer
 modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and
-backend-selection modules, M3 kqueue and IOCP backends, and M4 caller-supplied
-`std.Io` executor, work requests, and bounded concurrency are complete
-(steps 1-3); steps 4-5 remain planned. Each step follows the test-first
-red-green loop in [TESTING.md](TESTING.md): specify a deterministic failing
-test for the intended reason, make the minimal change, then refactor and rerun.
+backend-selection modules, M3 kqueue and IOCP backends, M4 caller-supplied
+`std.Io` executor, work requests, and bounded concurrency, and M5 observer/async
+modules, phase drivers, poll rearm helpers, and tests are complete. M6+ work in
+steps 4-5 remains planned. Each step follows the test-first red-green loop in
+[TESTING.md](TESTING.md): specify a deterministic failing test for the intended
+reason, make the minimal change, then refactor and rerun.
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
    completion queue.
@@ -592,7 +594,7 @@ test for the intended reason, make the minimal change, then refactor and rerun.
 3. Caller-supplied `std.Io` integration, bounded concurrency and
    `ConcurrencyUnavailable` backpressure, generic work requests, cancellation,
    and loop-thread completion handoff.
-4. Streams, filesystem and DNS requests, async and observers, then process,
-   signal, fs_event, and platform-specific extended operations.
+4. Streams, filesystem and DNS requests, then process, signal, fs_event, and
+   platform-specific extended operations.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
    close ordering, and documentation updates tied to verified behavior.

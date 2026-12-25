@@ -1,0 +1,305 @@
+//! Eight-phase iteration driver extracted from loop.zig.
+//!
+//! Phase order and budgets stay identical to the core loop contract; observer
+//! and async drivers plug into their phases without adding categories.
+
+const std = @import("std");
+const errors = @import("../error.zig");
+const handle = @import("../handle.zig");
+const request = @import("../request.zig");
+const timer = @import("../timer.zig");
+const loop_config = @import("config.zig");
+const loop_handles = @import("handles.zig");
+const loop_ops = @import("ops.zig");
+const observers_driver = @import("observers_driver.zig");
+const poll_rearm = @import("poll_rearm.zig");
+const async_driver = @import("async_driver.zig");
+const async_mod = @import("../async.zig");
+
+const Phase = loop_config.Phase;
+
+fn has_runnable_observers(
+    comptime Loop: type,
+    loop: *const Loop,
+) bool {
+    const capacity = loop.handle_hot.len;
+    std.debug.assert(capacity == loop.handle_ptrs.len);
+    var index: usize = 0;
+    while (index < capacity) : (index += 1) {
+        const hot = loop.handle_hot[index];
+        if (!hot.is_registered() or hot.get_state() != .active) continue;
+        switch (hot.get_kind()) {
+            .idle => return true,
+            .async => {
+                const h = loop.handle_ptrs[index] orelse continue;
+                const a: *const async_mod.Async = @fieldParentPtr("handle", h);
+                if (a.state() == .active and a.is_pending()) return true;
+            },
+            else => {},
+        }
+    }
+    return false;
+}
+
+fn observe_phase(
+    comptime Loop: type,
+    loop: *Loop,
+    phase: Phase,
+) void {
+    if (loop.config.phase_hook) |hook| hook(loop.config.phase_hook_context, phase);
+}
+
+pub fn iterate(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    run_now_mode: bool,
+) errors.Error!void {
+    const Backend = @TypeOf(loop.backend);
+    std.debug.assert(loop.iterating);
+    loop.iteration_id +%= 1;
+    observe_phase(Loop, loop, .update_time);
+    loop.update_time();
+    observe_phase(Loop, loop, .timers);
+    try run_timers(Loop, loop);
+    try run_observer_phase(Loop, .idle, loop, &loop.idle_cursor, loop.config.idle_batch_max);
+    try run_observer_phase(Loop, .prepare, loop, &loop.prepare_cursor, loop.config.prepare_batch_max);
+    observe_phase(Loop, loop, .poll);
+    var deferred_error = try poll_and_process(Loop, Backend, loop, io, run_now_mode);
+    observe_phase(Loop, loop, .completions);
+    try async_driver.run_phase(Loop, loop);
+    const retained_error = try run_retained_completions(Loop, Backend, loop, io);
+    if (deferred_error == null) deferred_error = retained_error;
+    try run_observer_phase(Loop, .check, loop, &loop.check_cursor, loop.config.check_batch_max);
+    observe_phase(Loop, loop, .close);
+    try async_driver.reap_closing(Loop, loop);
+    try run_closes(Loop, loop);
+    if (deferred_error) |err| return err;
+}
+
+fn run_observer_phase(
+    comptime Loop: type,
+    comptime kind: handle.HandleKind,
+    loop: *Loop,
+    cursor: *u32,
+    budget: u32,
+) errors.Error!void {
+    observe_phase(Loop, loop, switch (kind) {
+        .idle => .idle,
+        .prepare => .prepare,
+        .check => .check,
+        else => std.debug.assert(false),
+    });
+    try observers_driver.run_phase(Loop, kind, loop, cursor, budget);
+}
+
+fn run_retained_completions(
+    comptime Loop: type,
+    comptime Backend: type,
+    loop: *Loop,
+    io: std.Io,
+) errors.Error!?errors.Error {
+    try run_completions(Loop, loop, io);
+    if (loop.deferred_len == 0) return null;
+    const retained = loop.deferred_events[0..loop.deferred_len];
+    const observer_error = try process_events(Loop, Backend, loop, io, retained);
+    try run_completions(Loop, loop, io);
+    return observer_error;
+}
+
+fn poll_and_process(
+    comptime Loop: type,
+    comptime Backend: type,
+    loop: *Loop,
+    io: std.Io,
+    run_now_mode: bool,
+) errors.Error!?errors.Error {
+    const had_pending_cancels = loop.ops.has_pending_cancels();
+    try observers_driver.retry_cancels(Loop, loop);
+    try poll_rearm.retry_rearms(Loop, loop);
+    try loop.ops.retry_cancels(Loop, loop);
+    if (loop.deferred_len != 0) return null;
+
+    const has_in_flight_cancels = if (comptime @hasDecl(Backend, "pending_cancel_count"))
+        loop.backend.pending_cancel_count() > 0
+    else
+        false;
+    const cancel_retry = loop.poll_registry.needs_cancel_retry();
+    const rearm_pending = loop.poll_registry.needs_rearm();
+    const close_progress = cancel_retry or rearm_pending or
+        async_driver.has_closing_progress(Loop, loop);
+    // Retained completions, pending async sends, active idle handles, poll
+    // rearm retries, and close progress keep the next poll nonblocking.
+    const runnable = !loop.completions.is_empty(io) or close_progress or has_runnable_observers(Loop, loop);
+    const timeout_ns: ?u64 = if (had_pending_cancels or loop.ops.has_pending_cancels())
+        0
+    else
+        loop_config.derive_poll_timeout_ns(
+            run_now_mode,
+            loop.stop_requested,
+            runnable,
+            (!loop.close.is_empty() and !has_in_flight_cancels) or close_progress,
+            loop.timer_heap.next_timeout_ns(loop.now_ns),
+        );
+    const event_slice: []const Backend.Event = try loop.backend.poll(timeout_ns);
+    std.debug.assert(event_slice.len <= loop.config.poll_event_batch_max);
+    return try process_events(Loop, Backend, loop, io, event_slice);
+}
+
+fn process_events(
+    comptime Loop: type,
+    comptime Backend: type,
+    loop: *Loop,
+    io: std.Io,
+    events: []const Backend.Event,
+) errors.Error!?errors.Error {
+    var observer_error: ?errors.Error = null;
+    if (comptime observers_driver.events_supported(Backend)) {
+        observers_driver.process_events(Loop, loop, events) catch |err| {
+            observer_error = err;
+        };
+    }
+    try loop_ops.process_events(Loop, Backend.Event, loop, io, events);
+    return observer_error;
+}
+
+fn run_timers(
+    comptime Loop: type,
+    loop: *Loop,
+) errors.Error!void {
+    const batch_max = loop.config.timer_batch_max;
+    var count: u32 = 0;
+    while (count < batch_max) : (count += 1) {
+        const t = loop.timer_heap.pop_due(loop.now_ns) orelse break;
+        loop.timer_batch[count] = t;
+    }
+    // Snapshot due timers first: a callback that arms an earlier timer waits
+    // for the next iteration, and the batch budget keeps timers fair.
+    var index: u32 = 0;
+    while (index < count) : (index += 1) {
+        try fire_timer(Loop, loop, loop.timer_batch[index]);
+    }
+}
+
+fn fire_timer(
+    comptime Loop: type,
+    loop: *Loop,
+    t: *timer.Timer,
+) errors.Error!void {
+    const hot = loop.validated_hot(&t.handle) catch return;
+    if (hot.get_state() != .active) return;
+    if (t.is_armed()) return;
+    std.debug.assert(hot.get_kind() == .timer);
+    const sequence = loop.timer_heap.sequence_next;
+    const fire = try timer.transition_fire(hot.*, t.deadline_ns, t.repeat_ns, sequence);
+    if (fire.next_deadline_ns) |next_deadline_ns| {
+        std.debug.assert(fire.effects.has(.heap_rearm));
+        try loop.timer_heap.arm(t, next_deadline_ns, t.repeat_ns);
+        std.debug.assert(t.sequence == sequence);
+    } else {
+        std.debug.assert(fire.handle_transition != null);
+        loop.apply_handle_transition(&t.handle, fire.handle_transition.?);
+    }
+    if (t.callback) |callback| callback(t);
+}
+
+fn run_completions(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+) errors.Error!void {
+    var batch = loop.completions.splice_batch(io, loop.config.completion_batch_max);
+    std.debug.assert(batch.count() <= loop.config.completion_batch_max);
+    while (batch.pop()) |req| {
+        try deliver_completion(Loop, loop, req);
+    }
+}
+
+fn deliver_completion(
+    comptime Loop: type,
+    loop: *Loop,
+    req: *request.Request,
+) errors.Error!void {
+    const bound_handle = req.handle;
+    const entered = try request.transition_enter_callback(snapshot_request(req));
+    req.store_control_atomic(entered.hot.get_control());
+    if (req.callback) |callback| callback(req);
+    const finished = try request.transition_finish_callback(snapshot_request(req));
+    req.hot.generation = finished.hot.generation;
+    req.hot.sequence = 0;
+    req.store_control_atomic(finished.hot.get_control());
+    std.debug.assert(loop.pending_requests > 0);
+    loop.pending_requests -= 1;
+    if (bound_handle) |h| {
+        const hot = try loop.validated_hot(h);
+        const tr = try handle.transition_finish_op(hot.*);
+        loop.apply_handle_transition(h, tr);
+    }
+}
+
+fn snapshot_request(req: *request.Request) request.HotRecord {
+    const ctrl = req.load_control_atomic();
+    return .{
+        .control = @backingInt(ctrl),
+        .generation = req.hot.generation,
+        .sequence = req.hot.sequence,
+    };
+}
+
+fn run_closes(
+    comptime Loop: type,
+    loop: *Loop,
+) errors.Error!void {
+    const Backend = @TypeOf(loop.backend);
+    if (comptime @hasDecl(Backend, "pending_cancel_count")) {
+        if (loop.backend.pending_cancel_count() > 0) return;
+    }
+    if (loop.poll_registry.close_pending_count() > 0) return;
+
+    const count = loop.close.pop_batch(loop.close_batch);
+    std.debug.assert(count <= loop.config.close_batch_max);
+    var index: u32 = 0;
+    while (index < count) : (index += 1) {
+        try complete_close(Loop, loop, loop.close_batch[index]);
+    }
+}
+
+fn complete_close(
+    comptime Loop: type,
+    loop: *Loop,
+    h: *handle.Handle,
+) errors.Error!void {
+    const slot = h.slot;
+    std.debug.assert(slot.is_valid());
+    const index: usize = @intCast(slot.index);
+    std.debug.assert(index < loop.handle_hot.len);
+    const hot = &loop.handle_hot[index];
+    std.debug.assert(hot.generation == slot.generation);
+    const flags = hot.get_flags();
+    const release_callback = h.release_callback;
+    const close_callback = h.close_callback;
+    std.debug.assert(hot.get_state() == .closing and hot.pending_ops == 0);
+    std.debug.assert(!flags.adopted or flags.descriptor_released);
+    if (h.kind == .async) {
+        const async_handle: *async_mod.Async = @fieldParentPtr("handle", h);
+        async_driver.complete_close(async_handle);
+    }
+    loop_handles.unlink(&loop.walk_head, h);
+    std.debug.assert(loop.handle_ptrs[index] == h);
+    loop.handle_ptrs[index] = null;
+    const tr = try handle.transition_complete_close(hot.*);
+    std.debug.assert(tr.alive_delta == -1);
+    std.debug.assert(tr.effects.has(.release_slot));
+    std.debug.assert(tr.effects.has(.invoke_close_callback));
+    std.debug.assert(!tr.effects.has(.release_descriptor));
+    loop.apply_handle_transition(h, tr);
+    hot.* = .{
+        .index = slot.index,
+        .generation = handle.SlotId.next_generation(slot.generation),
+    };
+    h.slot = .invalid;
+    if (flags.adopted) {
+        if (release_callback) |callback| callback(h);
+    }
+    if (close_callback) |callback| callback(h);
+}

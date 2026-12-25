@@ -5,6 +5,8 @@
 //! library.
 
 test {
+    _ = @import("async-test/async_race_test.zig");
+    _ = @import("async-test/async_test.zig");
     _ = @import("check-test/root_surface_test.zig");
     _ = @import("check-test/support_test.zig");
     _ = @import("completion-test/completion_test.zig");
@@ -25,6 +27,10 @@ test {
     _ = @import("loop-test/ops_rollback_test.zig");
     _ = @import("loop-test/phase_order_test.zig");
     _ = @import("loop-test/timer_order_test.zig");
+    _ = @import("observers-test/observers_oneshot_test.zig");
+    _ = @import("observers-test/observers_platform_test.zig");
+    _ = @import("observers-test/observers_rearm_test.zig");
+    _ = @import("observers-test/observers_test.zig");
     _ = @import("platform-test/epoll_test.zig");
     _ = @import("platform-test/iocp_binding_test.zig");
     _ = @import("platform-test/iocp_ops_test.zig");

@@ -30,6 +30,7 @@ pub const Config = struct {
     poll_event_batch_max: u32 = 64,
     completion_batch_max: u32 = 32,
     check_batch_max: u32 = 32,
+    async_batch_max: u32 = 32,
     close_batch_max: u32 = 32,
     phase_hook: ?PhaseHook = null,
     phase_hook_context: ?*anyopaque = null,
@@ -41,7 +42,7 @@ pub const Config = struct {
             self.timer_batch_max == 0 or self.idle_batch_max == 0 or
             self.prepare_batch_max == 0 or self.poll_event_batch_max == 0 or
             self.completion_batch_max == 0 or self.check_batch_max == 0 or
-            self.close_batch_max == 0;
+            self.async_batch_max == 0 or self.close_batch_max == 0;
         if (zero) return error.InvalidArgument;
     }
 };
