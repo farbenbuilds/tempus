@@ -3,15 +3,15 @@
 This is a targeted design guide for performance work in tempus. tempus has M0
 build scaffolding, M1 core loop, handle, request, completion, and timer
 modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and selection
-modules, M3 kqueue/IOCP backends, and M4 work requests, caller-supplied `std.Io`
-executor, and bounded concurrency with deterministic and live executor tests;
-M5+ runtime layers remain planned, no benchmark suite exists yet, and nothing
-here is a measured guarantee. Native CI runs Linux, macOS, and Windows tests;
-FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not compile-checked
-because its libc is unavailable in the verified toolchain. libuv is an API
-semantics guide only; it is not an implementation
-template, and design choices are optimized for Zig rather than C or ABI parity.
-No source is copied, vendored, or linked.
+modules, M3 kqueue/IOCP backends, M4 work requests, caller-supplied `std.Io`
+executor, and bounded concurrency, and M5 observers, async, loop phase drivers,
+poll rearm helpers, and tests complete. M6+ runtime layers remain planned, no
+benchmark suite exists yet, and nothing here is a measured guarantee. CI
+workflows are configured for Linux, macOS, and Windows tests; FreeBSD/NetBSD/
+OpenBSD are compile-checked and DragonFly is not compile-checked because its
+libc is unavailable in the verified toolchain. libuv is an API semantics guide
+only; it is not an implementation template, and design choices are optimized for
+Zig rather than C or ABI parity. No source is copied, vendored, or linked.
 All library code is pure Zig 0.17.1 using only the Zig standard library and
 native OS interfaces. No third-party libraries are allowed, including in tests
 and examples. Development tools stay separate from the library.
@@ -34,9 +34,9 @@ loop work. Required concurrency uses `std.Io.concurrent` with
 `concurrent_limit` belongs to `std.Io.Threaded.InitOptions`, not to
 `std.Io.concurrent`; for another caller-supplied executor, Tempus enforces its
 own admission bound. Keep loop-thread completion, cancellation, and lifetime
-semantics unchanged: user callbacks run only on the loop thread on a later turn,
-once per accepted request, and buffers stay borrowed until the callback even
-after cancellation.
+semantics unchanged: accepted-request and close callbacks run exactly once on the
+loop thread on a later turn, observer and timer callbacks may repeat within
+budgets, and buffers stay borrowed until the callback even after cancellation.
 
 ## Data-Oriented Design
 
@@ -62,6 +62,13 @@ after cancellation.
   dropping or spinning. Reserve completion capacity for target and optional
   cancel callbacks under the queue lock before destructive backend work, roll it
   back on error, and commit contiguous pairs under the lock.
+- M5 observers and async use contiguous loop-owned state too: rotating phase
+  cursors snapshot bounded handle batches, recheck state before each callback,
+  and poll registrations carry generation-tagged tokens for stale-event rejection.
+  Poll rearm retries `QueueFull`/`Busy` within a bound and rolls back exhausted
+  slots; async sender accounting coalesces repeated sends into one pending wake,
+  returns typed backpressure at sender saturation, and delivers a bounded
+  completion-phase batch. Layout or throughput claims still await measurement.
 
 ## Functional State Transitions
 

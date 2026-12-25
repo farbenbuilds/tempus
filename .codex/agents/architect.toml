@@ -14,11 +14,9 @@ docs agent.
 
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
 exact paths and ownership boundaries, and wait for prerequisites. Do not invent ownership.
-The tree has M0-M4 implemented, including the loop core, platform backends,
-caller-supplied `std.Io` executor, generic work requests, and bounded
-concurrency; keep unimplemented work clearly labeled and never claim unverified
-build commands or implemented behavior. Documentation and agent updates do not
-require version bumps.
+The tree has M0-M5 complete and M6+ layers and policy-gated C facade planned;
+keep unimplemented work clearly labeled and never claim unverified CI results or
+implemented behavior. Documentation and agent updates do not require version bumps.
 
 Skills: pragmatic-functional-programming, ponytail, improve-codebase-architecture,
 untangle-codebase, codebase-design, grilling, grill-me, zig-tiger-style, graphify. Read

@@ -1,14 +1,11 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-Status: M0, M1, M2, M3, and M4 complete. The build graph, public error surface, core loop,
-handles, requests, completion queue, timer min-heap, shared POSIX layer, Linux
-epoll/eventfd fallback, Linux io_uring backend with runtime capability probes and
-auto-fallback selector, BSD/macOS kqueue backend, Windows IOCP backend with
-loop-to-platform close-drain contract, caller-supplied std.Io executor, generic work
-requests, bounded concurrency, deterministic tests, live Linux/Windows and OS-backend
-executor wake tests, and cross-target compile checks exist. M5 and later runtime layers
-remain planned. No examples or released API exist. Every unchecked item below is a
-target, not a claim.
+Status: M0, M1, M2, M3, M4, and M5 complete. The build graph, public error surface, core
+loop, handles, requests, completion, timer min-heap, POSIX layer, Linux epoll/io_uring,
+kqueue, Windows IOCP, caller-supplied std.Io executor, bounded concurrency, M5 observers/async,
+phase drivers, poll rearm, typed send/close drain, deterministic and local live tests, and
+cross-target compile checks exist. M6+ runtime layers remain planned. No examples or released
+API exist. Every unchecked item below is a target, not a claim.
 This roadmap tracks both building tempus and replacing libxev inside farbenbuilds/uWebZockets.
 
 ## Non-Negotiable Rules for Every Milestone
@@ -31,17 +28,17 @@ This roadmap tracks both building tempus and replacing libxev inside farbenbuild
   including on the loop thread; never rely on it to offload blocking loop work. Required concurrency
   uses `std.Io.concurrent` with an explicit `concurrent_limit` and handles
   `error.ConcurrencyUnavailable` as backpressure before acceptance with no callback and no loop block.
-- Preserve loop-thread completion and lifetime semantics: callbacks run only on the loop thread, never
-  inline from submit, cancel, or close, once per accepted request; handles and requests are stable
-  caller-owned addresses; buffers stay borrowed until the callback, including after cancellation.
+- Preserve loop-thread lifetime semantics: callbacks run only on loop thread, never inline from
+  submit/cancel/close; accepted-request and close callbacks run once, observer/timer callbacks may
+  repeat within budgets; stable handles/requests; buffers borrowed until callback after cancellation.
 - Bound every queue, drain batch, retry, and wait. Use typed errors with raw OS code preserved
   separately. End of stream, cancellation, timeout, and transport failure remain distinct.
 - Hot/cold data-oriented layout in loop-owned contiguous arrays with generation counters and comptime
   offset assertions. Pure state transitions from current state to next state plus explicit effects.
   Scalar oracle first for vectorized hotspots, then comptime-gated `@Vector` paths with differential
   tests before benchmarks. No architecture-specific assembly in the baseline.
-- Syntax rule: every milestone task checkbox uses the required form `- [ ] path/file.zig - feature`.
-  Planned source paths come only from CODEBASE.md; new test files live under planned `tests/<area>-test/`.
+- Syntax rule: every milestone task checkbox uses `- [ ] path/file.ext - feature`, with the actual
+  extension (`.zig`, `.c`, `.h`, etc.); source paths come only from CODEBASE.md, tests under `tests/<area>-test/`.
 - Competitor benchmarks for libxev and lalinsky/zio live in isolated external harnesses outside tempus
   and are never linked, vendored, or depended on by tempus or its test suite.
 
@@ -248,21 +245,36 @@ callback and no loop-thread blocking; external executor parity via M13.
 
 ## M5: Observers, Async Handle, and Timer Integration
 
-**Test first (red):** `tests/observers-test/observers_test.zig` and `tests/async-test/async_test.zig`
-fail because idle/prepare/check/poll handles and thread-safe async send/coalescing are absent.
-**Failure evidence:** callbacks run in the wrong phase or inline from send, wake is lost, or rearm
-double-fires.
-**Depends on:** M1 loop phases and timer; M2/M3 wake.
-**Acceptance:** idle, prepare, check, and file poll handles obey phase order and bounded budgets; async
-send is the documented thread-safe entry point with coalescing and wake integration; multiple sends
-deliver once per coalesced wake on a later loop turn; repeating timers rearm in deadline order;
-callbacks may submit/cancel/close without deadlock; descriptors registered only while work is pending.
-**Gate:** bounded callbacks per phase, no busy wait, no lost or duplicate wake; parity via M13.
+**Test first (red):** observer/async tests under `tests/observers-test/` and `tests/async-test/`
+plus `tests/support/{observer_backend,blocking_wake_backend}.zig` cover phases, budgets, poll rearm/rollback,
+kqueue live poll, Windows IOCP NotSupported, typed send, races, stop/close drain, and wake.
+**Failure evidence:** wrong-phase/inline callback, stale token, lost/duplicate wake, rearm
+double-fire, or request/close callback ordering.
+**Depends on:** M1 loop phases and timer; M2/M3 readiness and wake; M4 bounded concurrency.
+**Acceptance:** observers follow phase budgets and may repeat; poll registers only while started,
+updates persistent or one-shot registrations with bounded retry/rollback, rejects stale tokens,
+and drains close cancels; Linux epoll/kqueue are persistent, io_uring one-shot, Windows IOCP
+returns NotSupported; timers rearm in deadline order; `Async.send` returns typed Closing/Busy/
+QueueFull, coalesces wake, defers loop-thread completion callbacks, and close drains in-flight
+producers before the once-only close callback; producers keep handle/loop alive until sends return.
+**Gate:** bounded phases, no busy wait, stale/lost wake safety; local Debug/ReleaseSafe suites and
+check passed; parity via M13; CI status not asserted here.
 
-- [ ] src/observers.zig - idle/prepare/check/poll state, phase budgets, readiness and close order.
-- [ ] src/async.zig - async init, thread-safe send coalescing, wake integration, rearm, close.
-- [ ] tests/observers-test/observers_test.zig - prove phase order, budgets, rearm, poll readiness.
-- [ ] tests/async-test/async_test.zig - prove coalescing, deferral, lost wake safety, reentrant send.
+- [x] src/observers.zig - idle/prepare/check/poll state, token registry, phase budgets.
+- [x] src/async.zig - async lifecycle, typed thread-safe send, coalesced wake, close drain.
+- [x] src/loop/observers_driver.zig - poll register/update/rearm/cancel retry, stale tokens, close drain.
+- [x] src/loop/poll_rearm.zig - bounded rearm retry/rollback and backend capability helpers.
+- [x] src/loop/async_driver.zig - async start/stop, completion-phase batch, wake wiring, close drain.
+- [x] src/loop/snapshot.zig - bounded fair rotating handle snapshots with mutation rechecks.
+- [x] src/loop/drive.zig - eight-phase driver wiring timer, observer, poll, async, close phases.
+- [x] tests/observers-test/observers_test.zig - phase order, budgets, poll lifecycle, mutations.
+- [x] tests/observers-test/observers_oneshot_test.zig - one-shot rearm, stale tokens, cancel retry.
+- [x] tests/observers-test/observers_rearm_test.zig - rearm QueueFull retry/rollback, cancel races.
+- [x] tests/observers-test/observers_platform_test.zig - kqueue live poll, Windows IOCP NotSupported.
+- [x] tests/async-test/async_test.zig - coalescing, typed send, deferral, stop/close, live wake.
+- [x] tests/async-test/async_race_test.zig - blocking run/close drain and concurrent send races.
+- [x] tests/support/observer_backend.zig - deterministic persistent/one-shot poll backend fixture.
+- [x] tests/support/blocking_wake_backend.zig - deterministic blocking poll/wake fixture.
 
 ## M6: Stream Core and TCP
 
@@ -451,8 +463,9 @@ x86_64/aarch64, macOS aarch64, and Windows x86_64 where runners exist; compile m
 x86_64/aarch64/riscv64, BSD x86_64/aarch64/riscv64, macOS x86_64/aarch64, Windows x86_64/aarch64, and
 32-bit arm where toolchain and libc support are stable; RISC-V compile-first until runners exist;
 stress tests cover cancellation, close ordering, buffer borrowing, exactly-once callbacks, queue
-bounds, timer order, and boundary arithmetic; CI runs format, check, Debug/ReleaseSafe tests, target
-compile matrix, pre-commit, and artifact/package verification using only verified commands; package
+bounds, timer order, and boundary arithmetic; CI is configured for format, check,
+Debug/ReleaseSafe tests, target compile matrix, pre-commit, and artifact/package
+verification using only verified commands; package
 manifest has no third-party dependencies; release process is semantic-versioned with aligned manifest,
 tag, documentation, and changelog; development tooling remains outside the library.
 **Gate:** all suite, cross-target, stress, and M13 parity gates pass; no platform support claim beyond

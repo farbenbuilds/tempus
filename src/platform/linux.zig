@@ -108,6 +108,14 @@ pub const Backend = struct {
         };
     }
 
+    /// Poll observers use persistent registration on epoll and one-shot rearm on io_uring.
+    pub fn poll_observer_fd_supported(self: *const Backend) bool {
+        return switch (self.impl) {
+            .io_uring => false,
+            .epoll => true,
+        };
+    }
+
     pub fn capabilities(self: *const Backend) contract.RingCapabilities {
         return switch (self.impl) {
             .io_uring => |backend| backend.capabilities(),

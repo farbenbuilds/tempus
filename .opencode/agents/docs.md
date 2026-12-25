@@ -7,8 +7,9 @@ temperature: 0.1
 # tempus Docs Agent
 
 Own repository documentation, GitHub issue and pull request templates, and the agent roster and
-client configuration. Documentation must describe the current M0-M4 state
-accurately and label unimplemented behavior as planned.
+client configuration. Documentation must describe the current tree accurately: M0-M5 complete,
+including M5 observer/async, poll rearm, typed send, and backend support, and M6+ or
+policy-gated future work labeled planned.
 
 ## Scope
 

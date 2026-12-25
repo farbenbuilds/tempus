@@ -194,6 +194,40 @@ test "Root surface: re-exports timer scheduler types with explicit aliases" {
     try std.testing.expect(tempus.TimerHeap == tempus.timer.TimerHeap);
 }
 
+test "Root surface: re-exports M5 observer and async types with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "observers"));
+    try std.testing.expect(@hasDecl(tempus, "async"));
+    try std.testing.expect(@hasDecl(tempus, "Idle"));
+    try std.testing.expect(@hasDecl(tempus, "Prepare"));
+    try std.testing.expect(@hasDecl(tempus, "Check"));
+    try std.testing.expect(@hasDecl(tempus, "Poll"));
+    try std.testing.expect(@hasDecl(tempus, "PollCallback"));
+    try std.testing.expect(@hasDecl(tempus, "PollEvent"));
+    try std.testing.expect(@hasDecl(tempus, "IdleCallback"));
+    try std.testing.expect(@hasDecl(tempus, "PrepareCallback"));
+    try std.testing.expect(@hasDecl(tempus, "CheckCallback"));
+    try std.testing.expect(@hasDecl(tempus, "PollTokenFlag"));
+    try std.testing.expect(@hasDecl(tempus, "Async"));
+    try std.testing.expect(@hasDecl(tempus, "AsyncCallback"));
+    try std.testing.expect(@hasDecl(tempus, "AsyncState"));
+    try std.testing.expect(@hasDecl(tempus, "AsyncWakeFn"));
+
+    try std.testing.expect(tempus.Idle == tempus.observers.Idle);
+    try std.testing.expect(tempus.Prepare == tempus.observers.Prepare);
+    try std.testing.expect(tempus.Check == tempus.observers.Check);
+    try std.testing.expect(tempus.Poll == tempus.observers.Poll);
+    try std.testing.expect(tempus.PollCallback == tempus.observers.PollCallback);
+    try std.testing.expect(tempus.PollEvent == tempus.observers.PollEvent);
+    try std.testing.expect(tempus.IdleCallback == tempus.observers.Idle.Callback);
+    try std.testing.expect(tempus.PrepareCallback == tempus.observers.Prepare.Callback);
+    try std.testing.expect(tempus.CheckCallback == tempus.observers.Check.Callback);
+    try std.testing.expectEqual(tempus.observers.token_flag, tempus.PollTokenFlag);
+    try std.testing.expect(tempus.Async == tempus.async.Async);
+    try std.testing.expect(tempus.AsyncCallback == tempus.async.Callback);
+    try std.testing.expect(tempus.AsyncState == tempus.async.State);
+    try std.testing.expect(tempus.AsyncWakeFn == tempus.async.WakeFn);
+}
+
 test "Root surface: re-exports work request types with explicit aliases" {
     try std.testing.expect(@hasDecl(tempus, "work"));
     try std.testing.expect(@hasDecl(tempus, "Work"));

@@ -365,6 +365,11 @@ pub const IocpBackend = struct {
         return .iocp;
     }
 
+    pub fn poll_observer_fd_supported(self: *const IocpBackend) bool {
+        _ = self;
+        return false;
+    }
+
     pub fn poll_event_limit(self: *const IocpBackend) u32 {
         return self.config.event_batch_max;
     }

@@ -68,7 +68,7 @@ https://lalinsky.github.io/zio/.
 
 Each entry names the matching upstream files for a path in
 [CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
-position. M0-M4 paths exist: the build graph and error surface, loop
+position. M0-M5 paths exist: the build graph and error surface, loop
 helpers (`src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the M4
 executor modules (`src/work.zig`, `src/executor.zig`, `src/executor/state.zig`),
@@ -78,7 +78,15 @@ the platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`,
 `src/platform/linux.zig`, `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
-`src/platform/windows/sys.zig`); M5+ paths remain planned.
+`src/platform/windows/sys.zig`), and M5 observer/async source, loop drivers,
+poll rearm, and tests (`src/observers.zig`, `src/async.zig`,
+`src/loop/drive.zig`, `src/loop/snapshot.zig`,
+`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
+`src/loop/async_driver.zig`, `tests/observers-test/`, `tests/async-test/`,
+`tests/support/observer_backend.zig`, and
+`tests/support/blocking_wake_backend.zig`). M6+ paths remain planned.
+Policy-gated M15 C facade paths are documented below without changing the
+current no-C-ABI policy.
 
 ### Build, public surface, and errors
 
@@ -97,8 +105,9 @@ the platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   libuv: `include/uv.h`, `src/uv-common.c`, `docs/src/api.rst`; libxev:
   `src/main.zig`, `src/api.zig`, `src/dynamic.zig`, `src/c_api.zig`; zio:
   `src/zio.zig`, `src/io.zig`, `src/ev/root.zig`.
-  Tempus: static Zig API with explicit types; no `uv_*` C ABI, no `xev` C API,
-  and no runtime backend-vtable facade.
+  Tempus: static Zig API with explicit types, including M5 observer/async
+  re-exports; no `uv_*` C ABI, no `xev` C API, and no runtime backend-vtable
+  facade.
 - `src/error.zig`
   libuv: `include/uv.h` (`UV_ERRNO_MAP`), `include/uv/errno.h`, `src/win/error.c`,
   `docs/src/errors.rst`; libxev: per-backend `*Error` sets in `src/backend/*.zig`,
@@ -117,7 +126,18 @@ the platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   (`Loop`, `LoopState`, `run`, `poll`, timer APIs).
   Tempus: eight-phase iteration on one loop thread, bounded batch budgets, cached
   monotonic time, pure transitions plus explicit effects, compile-time platform
-  dispatch, and no callback inline from submit, cancel, or close.
+  dispatch, and no callback inline from submit, cancel, or close; M5 delegates
+  phases to `src/loop/drive.zig`.
+- `src/loop/drive.zig`, `src/loop/snapshot.zig`, `src/loop/observers_driver.zig`,
+  `src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`
+  libuv: `src/unix/core.c`, `src/unix/loop-watcher.c`, `src/unix/poll.c`,
+  `src/unix/async.c`, `src/win/core.c`, `docs/src/design.rst`; libxev:
+  `src/loop.zig`, `src/backend/epoll.zig`, `src/watcher/async.zig`; zio:
+  `src/ev/loop.zig`, `src/ev/completion.zig`.
+  Tempus: M5 eight-phase driver, bounded rotating snapshots with state rechecks,
+  idle/prepare/check callbacks, poll register/update/rearm/cancel with bounded
+  retry/rollback and generation-token filtering, and async start/stop/wake/
+  completion-phase delivery plus close sender drain.
 - `src/handle.zig`
   libuv: `include/uv.h` (`uv_handle_t`, `uv_close`, `uv_ref`, `uv_unref`),
   `src/uv-common.c`, `src/unix/core.c` (`uv__run_closing_handles`),
@@ -155,19 +175,17 @@ the platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   the earliest deadline; timers consume no descriptors.
 - `src/observers.zig`
   libuv: `src/unix/loop-watcher.c`, `src/unix/poll.c`, `src/win/loop-watcher.c`,
-  `src/win/poll.c`, `docs/src/idle.rst`, `prepare.rst`, `check.rst`, `poll.rst`;
-  libxev: `src/watcher/stream.zig` poll support and backend `PollEvent`/poll
-  operations; zio: `src/ev/completion.zig` (`NetPoll`, `PipePoll`) and backend
-  poll operations; neither libxev nor zio has idle/prepare/check categories.
-  Tempus: follows libuv's category model for idle, prepare, check, and poll
-  handles with per-phase budgets and no busy waiting.
+  `src/win/poll.c`; libxev: `src/watcher/stream.zig`; zio: `src/ev/completion.zig`.
+  Tempus: M5 idle/prepare/check/poll handles, generation-tagged poll registry,
+  phase budgets, readiness snapshots, and stop/close filtering. Descriptor poll
+  supports Linux epoll/kqueue persistent registration and io_uring one-shot
+  rearm; Windows IOCP returns `error.NotSupported`.
 - `src/async.zig`
-  libuv: `src/unix/async.c`, `src/win/async.c`, `docs/src/async.rst`; libxev:
-  `src/watcher/async.zig`, backend async notify/wake paths; zio:
-  `src/ev/completion.zig` (`Async`), `src/ev/loop.zig` (`processAsyncHandles`),
-  backend wake paths.
-  Tempus: documented thread-safe send with coalescing, wake integration, deferred
-  callbacks on a later loop turn, and no busy wait.
+  libuv: `src/unix/async.c`, `src/win/async.c`; libxev: `src/watcher/async.zig`;
+  zio: `src/ev/completion.zig` (`Async`), `src/ev/loop.zig`.
+  Tempus: M5 thread-safe typed send (`Closing`/`Busy`/`QueueFull`), atomic
+  sender count, coalesced wake, deferred completion-phase callback, stop/close
+  drain, and producer lifetime through close.
 
 ### Executor and blocking work
 
@@ -387,19 +405,22 @@ the platform layer (`src/platform.zig`, `src/platform/contract.zig`,
   wrapper lifetime coverage. M4 adds `tests/work-test/`, `tests/executor-test/`,
   and `tests/concurrency-test/`, the `DeferredIo`/`GatedIo` fixtures under
   `tests/support/`, inline/overload/cancellation replay coverage, and live
-  executor poller wake. Native CI is configured to run
-  Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and
-  DragonFly is not compile-checked because its libc is unavailable in the verified
-  toolchain.
+  executor poller wake. M5 adds `tests/observers-test/`, `tests/async-test/`,
+  `FakeObserverBackend`, and `BlockingWakeBackend` under `tests/support/`, with
+  deterministic phase, poll rearm/rollback, kqueue live poll, Windows IOCP
+  NotSupported, typed send, race, stop, close-drain, mutation, and gated live
+  wake coverage. CI workflows are configured for Linux, macOS, and Windows tests;
+  FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not compile-checked
+  because its libc is unavailable in the verified toolchain.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,
   `src/dns/test.zig`, `examples/`.
   Tempus: area-named test directories under `tests/<area>-test/`, including
-  `tests/work-test/`, `tests/executor-test/`, and `tests/concurrency-test/`;
-  deterministic fake backend and clock, loopbacks/pipes/self-owned processes only,
-  boundary/error/cancel/close coverage, and no wall-clock or external network
-  dependence.
+  `tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`,
+  `tests/observers-test/`, and `tests/async-test/`; deterministic fake backend and
+  clock, loopbacks/pipes/self-owned processes only, boundary/error/cancel/close
+  coverage, and no wall-clock or external network dependence.
 
 ## Behavioral Comparisons
 
@@ -412,7 +433,8 @@ the platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 - zio: `src/ev/loop.zig` has `run`, `stop`, `poll`, per-clock timer heaps,
   `LoopState`, and `LoopGroup`; its runtime layers coroutines and executors above.
 - tempus: eight CODEBASE phases with cached monotonic time, `run_now`, bounded
-  per-phase budgets, and loop-thread-only callbacks; no coroutines or runtime.
+  phase budgets, loop-thread-only callbacks, and M5 observer/async phase drivers;
+  no coroutines or runtime.
 
 ### Handles, requests, completions, and rearm
 
@@ -472,8 +494,11 @@ the platform layer (`src/platform.zig`, `src/platform/contract.zig`,
 - zio: per-clock timer heaps; no idle/prepare/check; poll via `NetPoll`/`PipePoll`;
   async combines backend wake and loop async processing.
 - tempus: one monotonic min-heap with stored index and allocation-free rearm, poll
-  timeout from the earliest deadline, full observer set with phase budgets, and
-  coalesced thread-safe async send.
+  timeout from the earliest deadline, M5 idle/prepare/check/poll handles with
+  bounded snapshots, generation-tagged poll tokens, persistent or one-shot rearm
+  with retry/rollback, close cancel retry, typed cross-thread async send/wake with
+  deferred bounded delivery, producer lifetime through close drain, and repeated
+  observer callbacks allowed; Windows IOCP poll returns `error.NotSupported`.
 
 ### Streams, filesystem, DNS, process, and signals
 

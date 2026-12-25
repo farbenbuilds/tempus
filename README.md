@@ -33,15 +33,16 @@ references for backend organization and completion-oriented design.
 
 ## Status
 
-M0, M1, M2, M3, and M4 are complete. The repository contains the architecture and
-policy documents, the MIT license, Nix development shells pinned to Zig 0.17.1, and
-`.pre-commit-config.yaml`, plus the build scaffolding, core runtime, Linux platform
-layer, M3 kqueue/IOCP backends, and M4 executor:
+M0, M1, M2, M3, M4, and M5 are complete. The repository contains the
+architecture and policy documents, the MIT license, Nix development shells pinned
+to Zig 0.17.1, and `.pre-commit-config.yaml`, plus the build scaffolding, core
+runtime, Linux platform layer, M3 kqueue/IOCP backends, M4 executor, and M5
+observer/async implementation:
 
 - `build.zig` and `build.zig.zon` with no third-party dependencies,
 - the `tempus` module and static library,
 - `src/root.zig` and `src/error.zig` with the error taxonomy, raw OS code
-  storage, and result outcome types,
+  storage, result outcome types, and M5 observer/async re-exports,
 - M1 core modules: `src/loop.zig`, `src/loop/config.zig`,
   `src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
   `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`,
@@ -56,28 +57,35 @@ layer, M3 kqueue/IOCP backends, and M4 executor:
   `src/executor/state.zig`, with `LinuxExecutor`, `KqueueExecutor`, and
   `WindowsExecutor` platform aliases and loop ops rollback and cancel-publish
   helpers,
+- M5 observers and async: `src/observers.zig`, `src/async.zig`, and loop phase
+  drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
+  `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
+  `src/loop/async_driver.zig`, with poll-observer capability hooks in
+  `src/platform/linux.zig` and `src/platform/windows.zig`,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
-  `tests/timer-test/`, `tests/loop-test/`, `tests/work-test/`,
-  `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
-  and `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`, and
-  `DeferredIo`/`GatedIo` fixtures under `tests/support/`, including live kqueue
-  and IOCP suites, explicit operation cancellation with distinct target and
-  cancel callbacks, retained ready-event batches with atomic completion
-  reservation, transactional kqueue updates, explicit IOCP binding validation,
-  and live executor poller-wake tests on OS backends.
+  `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
+  `tests/async-test/`, `tests/work-test/`, `tests/executor-test/`,
+  `tests/concurrency-test/`, `tests/platform-test/`, and `tests/contract-test/`)
+  with `tests/main.zig`, `tests/support.zig`, `DeferredIo`/`GatedIo`,
+  `FakeObserverBackend`, and `BlockingWakeBackend` fixtures under `tests/support/`,
+  including live kqueue and IOCP suites, explicit operation cancellation with
+  distinct target and cancel callbacks, retained ready-event batches with atomic
+  completion reservation, transactional kqueue updates, explicit IOCP binding
+  validation, live executor poller-wake tests, M5 deterministic and Linux live
+  observer/async tests, kqueue live poll readiness, Windows IOCP poll
+  `NotSupported` coverage, and gated async wake tests by target.
 
-M5+ runtime layers (observers, async, streams such as TCP, UDP, pipes, and TTY,
-filesystem, DNS, random, process, signal), benchmarks, and examples are still
-planned; there are no examples or released API yet. Signal
-and process watchers are not implemented. GitHub Actions workflows in
-`.github/workflows/` run formatting, native tests on `ubuntu-latest`,
-`macos-15-intel`, and `windows-latest`, and cross-target type checks including
-macOS, FreeBSD, NetBSD, OpenBSD, and Windows. Linux and Windows IOCP runtime
-coverage exists; macOS kqueue tests are configured for the native macOS runner,
-while FreeBSD/NetBSD/OpenBSD remain compile-only and DragonFly is not compile-checked
-because its libc is unavailable in the verified toolchain. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for verified commands.
+M6+ runtime layers (streams such as TCP, UDP, pipes, and TTY, filesystem, DNS,
+random, process, signal), benchmarks, and examples are still planned; there are
+no examples or released API yet. Signal and process watchers are not implemented.
+GitHub Actions workflows in `.github/workflows/` are configured for formatting,
+native tests on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`, and
+cross-target type checks including macOS, FreeBSD, NetBSD, OpenBSD, and Windows.
+Linux and Windows IOCP runtime coverage exists; macOS kqueue tests are configured
+for the native macOS runner, while FreeBSD/NetBSD/OpenBSD remain compile-only and
+DragonFly is not compile-checked because its libc is unavailable in the verified
+toolchain. See [CONTRIBUTING.md](CONTRIBUTING.md) for check commands.
 
 ## Design Goals
 
@@ -128,9 +136,9 @@ are omitted.
 | DNS and work | getaddrinfo, getnameinfo, random, generic work requests |
 | Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
 
-The loop, lifecycle, timer, completion, work request, executor, and platform
-modules exist today; observers, async, streams, filesystem, DNS, random, process,
-and signal remain planned.
+The loop, lifecycle, timer, completion, observer, async, work request, executor,
+and platform modules exist today; streams, filesystem, DNS, random, process, and
+signal remain planned. See below for observer, poll, and async usage rules.
 
 Lean means no C ABI, no C callbacks, no libuv thread or synchronization
 wrappers, no buffer or queue containers, and no allocator helpers. Those
@@ -146,6 +154,62 @@ environment variables.
 The loop thread is the thread that calls `run` or `run_now`. It owns polling,
 timer ordering, handle state, and all user callbacks. All callbacks run on that
 thread, including completions produced by the supplied executor.
+
+M5 adds idle, prepare, check, and poll handles with bounded rotating snapshots,
+generation-tagged poll registrations, bounded rearm retry/rollback, and close
+drain. Async handles provide thread-safe typed send with coalesced wake and
+deferred loop-thread delivery; close waits for in-flight senders. Observer and
+timer callbacks may repeat, while accepted-request and close callbacks run
+exactly once.
+
+### Observer, poll, and async API
+
+- Idle, prepare, and check: initialize with `init_in_place` (or
+  `init_in_place_with_release`), register with `loop.register_handle(&w.handle, false)`,
+  then call `loop.idle_start`/`idle_stop`, `prepare_start`/`prepare_stop`, or
+  `check_start`/`check_stop` from the loop thread. Callbacks run in their named
+  phase and may repeat on later turns within configured phase budgets.
+- Poll: initialize `Poll` the same way and call
+  `loop.poll_start(&poll, fd, .{ .readable = true })`; call `poll_start` again with
+  the same descriptor to update interest, or `poll_stop` to disarm. A different
+  descriptor returns `error.Busy`. The callback runs
+  in the poll phase with `poll.last_event` holding that delivery's interest,
+  flags, and typed result, then automatically rearms. Registrations exist only
+  while started and reject stale generation tokens; `QueueFull`/`Busy` rearm
+  retries are bounded and exhaustion rolls back to a recoverable handle state
+  without corrupting the registration.
+  Descriptor poll is supported on Linux epoll (persistent), Linux io_uring
+  (one-shot rearm), and kqueue BSD/macOS (persistent); Windows IOCP returns
+  `error.NotSupported` from `poll_start`.
+- Async: `loop.async_init(&a, callback, close_callback, userdata)` initializes,
+  registers, and starts a handle; `async_start`/`async_stop` control a registered
+  handle. Any producer thread may call `a.send()` or `loop.async_send` while the
+  handle is active. `send` returns `error.Closing` when closing or closed,
+  `error.Busy` when idle/stopping or without a wake hook, and `error.QueueFull`
+  when sender capacity is saturated; `QueueFull` is backpressure and may be
+  retried while active. Successful sends coalesce pending wake and never invoke
+  the callback inline. The callback runs once per coalesced turn on the loop
+  thread in the completion phase and may send again for a later turn. `async_stop`
+  returns `error.Busy` while senders are in flight. Close rejects new sends, waits
+  for all in-flight senders to drain (waking a blocked loop for the final
+  decrement), then runs the close callback once. Producers must keep the `Async`
+  handle and loop storage alive until in-flight sends return, must not send after
+  close begins or after the close callback, and may release handle memory only
+  after that callback.
+- All callbacks run on the loop thread. Accepted-request and close callbacks run
+  exactly once; observer, poll, and timer callbacks may repeat within budgets.
+
+```zig
+// On the loop thread:
+var poll: tempus.Poll = undefined;
+poll.init_in_place(PollCtx.on_poll, PollCtx.on_close, ctx);
+try loop.register_handle(&poll.handle, false);
+try loop.poll_start(&poll, fd, .{ .readable = true });
+
+var a: tempus.Async = undefined;
+try loop.async_init(&a, AsyncCtx.on_async, AsyncCtx.on_close, ctx);
+try a.send(); // callable from any producer thread while active
+```
 
 Operations register only while a request is pending and use the fixed backend
 selected once at loop init. On Linux, init probes io_uring setup and baseline
@@ -271,9 +335,9 @@ pre-commit run --all-files         # run every hook on the tree
 Cross-target checks use `zig build check -Dtarget=<target>`; Linux and Windows
 IOCP backends are implemented and live-tested, while BSD/macOS kqueue backends
 are implemented, compile-checked on macOS, FreeBSD, NetBSD, and OpenBSD, and
-gated to kqueue runners for runtime execution. Native CI runs `zig build test`
-on Linux, macOS, and Windows; DragonFly is not compile-checked because its libc
-is unavailable in the verified toolchain.
+gated to kqueue runners for runtime execution. CI workflows are configured for
+`zig build test` on Linux, macOS, and Windows; DragonFly is not compile-checked
+because its libc is unavailable in the verified toolchain.
 
 The hooks check staged whitespace and conflict markers, the 600-line limit for
 Tempus-authored files, `zig fmt --check` for `.zig` files, and

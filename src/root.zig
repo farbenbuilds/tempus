@@ -5,11 +5,13 @@
 //! queue, the eight-phase loop core, the caller-supplied std.Io executor, and
 //! the platform contract and POSIX layer.
 
+pub const async = @import("async.zig");
 pub const completion = @import("completion.zig");
 pub const errors = @import("error.zig");
 pub const executor = @import("executor.zig");
 pub const handle = @import("handle.zig");
 pub const loop = @import("loop.zig");
+pub const observers = @import("observers.zig");
 pub const platform = @import("platform.zig");
 pub const request = @import("request.zig");
 pub const timer = @import("timer.zig");
@@ -89,6 +91,22 @@ pub const TimerArmTransition = timer.ArmTransition;
 pub const TimerFireTransition = timer.FireTransition;
 pub const TimerDisarmTransition = timer.DisarmTransition;
 pub const TimerHeap = timer.TimerHeap;
+
+pub const Idle = observers.Idle;
+pub const Prepare = observers.Prepare;
+pub const Check = observers.Check;
+pub const Poll = observers.Poll;
+pub const PollCallback = observers.PollCallback;
+pub const PollEvent = observers.PollEvent;
+pub const IdleCallback = observers.Idle.Callback;
+pub const PrepareCallback = observers.Prepare.Callback;
+pub const CheckCallback = observers.Check.Callback;
+pub const PollTokenFlag = observers.token_flag;
+
+pub const Async = async.Async;
+pub const AsyncCallback = async.Callback;
+pub const AsyncState = async.State;
+pub const AsyncWakeFn = async.WakeFn;
 
 pub const Work = work.Work;
 pub const WorkFn = work.WorkFn;

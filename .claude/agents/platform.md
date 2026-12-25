@@ -18,7 +18,9 @@ backends exist: `src/platform.zig`, `src/platform/contract.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
 `src/platform/windows/sys.zig`; M4 adds the `LinuxExecutor`, `KqueueExecutor`, and
 `WindowsExecutor` specializations, defined in `src/platform.zig` and re-exported in
-`src/root.zig` through the `loop` owner.
+`src/root.zig` through the `loop` owner. M5 descriptor poll uses persistent registration
+on Linux epoll and kqueue, one-shot rearm on Linux io_uring, and returns
+`error.NotSupported` on Windows IOCP; kqueue and IOCP behavior have platform tests.
 
 ## Scope
 

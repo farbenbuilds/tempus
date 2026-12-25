@@ -29,10 +29,13 @@ M0 build graph and public error surface (`src/root.zig`, `src/error.zig`), the M
 loop and lifecycle layer (`src/loop.zig`, `src/loop/*.zig`, `src/handle.zig`,
 `src/request.zig`, `src/completion.zig`, and `src/timer.zig`), the M2 POSIX and
 Linux platform layer (`src/platform.zig` and `src/platform/*.zig`), the M3
-kqueue and Windows IOCP backends, and the M4 executor and work layer
-(`src/executor.zig`, `src/executor/state.zig`, `src/work.zig`) with deterministic
-and live tests including executor poller wake on OS backends. M5+ runtime layers
-(observers, async, streams, filesystem, DNS, random, process, signal), examples,
+kqueue and Windows IOCP backends, the M4 executor and work layer
+(`src/executor.zig`, `src/executor/state.zig`, `src/work.zig`), and the M5
+observer/async layer (`src/observers.zig`, `src/async.zig`,
+`src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`) with
+deterministic and local live tests including `tests/observers-test/`,
+`tests/async-test/`, `FakeObserverBackend`, and `BlockingWakeBackend`. M6+
+runtime layers (streams, filesystem, DNS, random, process, signal), examples,
 packaging, and release do not exist yet. This policy applies to the library and
 tooling as they are added.
 
@@ -70,6 +73,12 @@ Security-relevant areas include:
   locks are held; misuse of `std.Io.async` to offload blocking loop work;
   unbounded `std.Io.concurrent` submissions or missing
   `error.ConcurrencyUnavailable` backpressure.
+- Observer and async handles (M5): stale poll registration tokens, generation
+  wrap or truncation, bounded poll rearm retry/rollback, one-shot cancel retry and
+  close drain ordering, unsupported Windows IOCP descriptor poll, cross-thread
+  sender accounting, typed `Closing`/`Busy`/`QueueFull` send outcomes, coalesced
+  wake loss or duplication, producer lifetime across close, and close callbacks
+  racing in-flight senders.
 
 ## Supported Versions
 
