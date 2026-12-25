@@ -31,8 +31,8 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   writer per file. Client agent definitions live in `.agents/agents/`,
   `.claude/agents/`, `.codex/agents/`, and `.opencode/agents/`.
 - Project rules override imported skill examples.
-- No emojis. Lines at 120 characters or fewer; Tempus-authored files at 600
-  lines or fewer, except verbatim upstream skills under `.agents/skills/`.
+- Keep lines within 120 columns and omit emojis. Documentation has no line-count limit.
+  Other text files retain the 600-line cap. See AGENTS.md for extensions and imported skills.
 - No executable hooks or JS plugins. Do not launch automatic agents, subagents,
   or external uploads outside the user's explicit request. Use the canonical
   `.agents/skills/` tree and local graphify only.

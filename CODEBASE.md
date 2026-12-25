@@ -5,6 +5,16 @@ single loop thread, native readiness backends, and bounded concurrency on a
 caller-supplied `std.Io` executor for blocking operations. This document is the
 architecture baseline for that work.
 
+## Finding a contract
+
+| Question | Start here |
+| --- | --- |
+| What exists today? | [Current state](#current-state) and [implemented and planned files](#source-layout) |
+| When can a callback run? | [Loop phases](#loop-model) and [cancellation](#cancellation) |
+| When can a caller reuse storage? | [Ownership](#ownership-and-lifetime) and [buffers](#errors-results-and-buffers) |
+| Which targets differ? | [Backends](#platform-backends) and [target matrix](#target-matrix-and-architecture-goals) |
+| How is a change verified? | [Verification plan](#verification-plan) and [milestone gates](TODO.md#milestone-guide) |
+
 ## Current State
 
 M0 through M5 are complete. The repository contains the build graph, public

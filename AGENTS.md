@@ -91,9 +91,11 @@ silently choosing one.
 
 - Do not use emojis in code, documentation, comments, branches, commits, or
   reviews.
-- Keep lines at 120 characters or fewer. Keep every Tempus-authored file at 600
-  lines or fewer, except verbatim imported upstream skills under `.agents/skills/`,
-  which must stay byte-for-byte identical.
+- Keep Tempus-authored lines within 120 columns. Documentation files (`.md`, `.markdown`, `.rst`,
+  `.adoc`, `.txt`) have no line-count limit. Other text files, including source, tests and configuration,
+  stay at 600 lines or fewer. Preserve imported upstream skills byte-for-byte.
+- Organize long documents by the questions readers need answered. Explain intent, constraints and
+  evidence before file checklists. Link to the authoritative details instead of duplicating them.
 - Apply Linux kernel style and TigerBeetle safety rules from
   CODING_CONVENTION.md.
 - Project rules override imported skill examples.
@@ -243,8 +245,8 @@ pre-commit run --all-files
 git status --short
 ```
 
-Review relative links, balanced code fences, the 120-column and 600-line limits
-(except verbatim upstream skills), no emoji, clean scope, and no generated
+Review relative links, balanced code fences, the 120-column limit,
+the 600-line limit for non-documentation files, no emoji, clean scope, and no generated
 output or secrets. For agent and skill changes, verify JSON syntax, symlink and
 skill parity, absence of hooks/plugins, and the local graphify update and query
 path.

@@ -343,13 +343,10 @@ gated to kqueue runners for runtime execution. CI workflows are configured for
 `zig build test` on Linux, macOS, and Windows; DragonFly is not compile-checked
 because its libc is unavailable in the verified toolchain.
 
-The hooks check staged whitespace and conflict markers, the 600-line limit for
-Tempus-authored files, `zig fmt --check` for `.zig` files, and
-`nix flake check --no-build` when `flake.nix` or `flake.lock` changes. Every
-Tempus-authored file stays at 600 lines or fewer and 120 columns or fewer, with
-no emoji. Faithfully imported tachyon content under `.agents/skills/` is kept
-unchanged; the `max-file-lines` hook exempts only the three named upstream
-`SKILL.md` files in `.pre-commit-config.yaml`. The configuration requires
+The hooks check staged whitespace and conflict markers, the 600-line cap on non-documentation
+text files, `zig fmt --check` for Zig files and `nix flake check --no-build` for flake changes.
+Documentation has no line-count limit. Keep Tempus-authored lines within 120 columns and omit emojis.
+See [hook coverage](CONTRIBUTING.md#pre-commit-hooks) for file types. The configuration requires
 pre-commit 4.7.0 or newer.
 
 If not using Nix, install Zig 0.17.1 directly. See
@@ -357,6 +354,10 @@ If not using Nix, install Zig 0.17.1 directly. See
 are in [TESTING.md](TESTING.md).
 
 ## Documentation
+
+Start with the [milestone guide](TODO.md#milestone-guide) for current scope and the next planned work.
+For a change to an existing component, find its [source path](CODEBASE.md#source-layout),
+[owner](AGENT_DIRECTORY.md#roster) and [test workflow](TESTING.md#red-green-loop).
 
 - [CODEBASE.md](CODEBASE.md): architecture, ownership, loop and executor flow,
   source layout, platform backends, and compatibility notes.
@@ -374,7 +375,6 @@ are in [TESTING.md](TESTING.md).
   loop, deterministic scenarios, and test commands.
 - [SECURITY.md](SECURITY.md): reporting channel, scope, and contributor rules.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): community standards and enforcement.
-- [TODO.md](TODO.md): implementation roadmap and milestone status.
 
 ## License
 

@@ -86,8 +86,8 @@ git status --short
 Also review the change for:
 
 - relative documentation links that resolve inside the repository,
-- Tempus-authored files kept at 600 lines or fewer and lines kept within 120
-  columns, with no emojis in source, docs, branches, commits, or reviews,
+- Tempus-authored lines within 120 columns and non-documentation text files within 600 lines,
+- no emojis in source, docs, branches, commits, or reviews,
 - faithfully imported tachyon content under `.agents/skills/` kept unchanged,
 - no claims of implemented behavior, platform support, CI, or commands that do
   not exist in the tree,
@@ -145,12 +145,9 @@ pre-commit run --all-files         # run every hook on the tree
 The configured local hooks are:
 
 - `staged-whitespace`: `git diff --cached --check`, always run.
-- `max-file-lines`: rejects any Tempus-authored text file over 600 lines. Its
-  exclude list names only the three faithfully imported upstream skill files:
-  `.agents/skills/graphify/SKILL.md`,
-  `.agents/skills/pragmatic-functional-programming/SKILL.md`, and
-  `.agents/skills/zig-0-17/SKILL.md`; only graphify currently exceeds 600 lines,
-  and all three stay unchanged.
+- `max-file-lines` rejects text files over 600 lines except documentation. It recognizes
+  `.md`, `.markdown`, `.rst`, `.adoc` and `.txt` by extension, ignoring case. Source code, tests,
+  scripts and client configuration remain subject to the cap, including files in documentation directories.
 - `zig-fmt`: `nix develop -c zig fmt --check` on `.zig` files.
 - `nix-flake-check`: `nix flake check --no-build` when `flake.nix` or
   `flake.lock` changes.
@@ -180,7 +177,7 @@ For the current documentation tree:
 - [ ] relative links resolve and code fences are balanced
 - [ ] documentation describes only behavior and commands present today, or
       clearly labels planned behavior as planned
-- [ ] Tempus-authored line and file limits satisfied (600 lines, 120 columns),
+- [ ] 120 columns throughout Tempus-authored files, 600 lines maximum outside documentation,
       imported tachyon skills unchanged, no emoji
 - [ ] no unrelated files changed and no generated output or secrets added
 

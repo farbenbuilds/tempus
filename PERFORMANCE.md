@@ -146,9 +146,7 @@ M17 owns the external uWebZockets parity gate.
 ## Verification
 
 Documentation-only checks are `git diff --check`,
-`pre-commit run --all-files`, the 600-line and 120-column limits for
-Tempus-authored files, relative link resolution, and no emoji. Faithfully
-imported tachyon `.agents/skills/` content stays unchanged; only the three named
-upstream `SKILL.md` files are exempt from the `max-file-lines` hook in
-`.pre-commit-config.yaml`. Once implementation exists, follow the gates in
+`pre-commit run --all-files`, relative link resolution, 120 columns and no emoji.
+Documentation has no line-count limit. Keep imported skills unchanged.
+Once implementation exists, follow the gates in
 `CONTRIBUTING.md` and `TESTING.md`.

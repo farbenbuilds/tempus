@@ -11,15 +11,12 @@ repos:
         pass_filenames: false
 
       - id: max-file-lines
-        name: 600-line limit per text file
+        name: 600-line limit for non-documentation text files
         entry: >-
           awk 'FNR == 601 { print FILENAME ": exceeds 600 lines"; bad = 1 } END { exit bad }'
         language: system
         types: [text]
-        # Imported upstream skill files must stay byte-for-byte identical despite exceeding 600 lines.
-        # Of the exempted trio, graphify is 742 lines; pragmatic-functional-programming is 598 and
-        # zig-0-17 is 548, exempt only to keep the named upstream skill trio unchanged.
-        exclude: ^\.agents/skills/(graphify|pragmatic-functional-programming|zig-0-17)/SKILL\.md$
+        exclude: '(?i)\.(md|markdown|rst|adoc|txt)$'
 
       - id: zig-fmt
         name: zig fmt --check
