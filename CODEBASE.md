@@ -361,6 +361,8 @@ libxev, `zio` = zio.
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
+| `src/staging.zig`, `src/task.zig` | M16 loop-specific retry and continuation adapters | xev queue, zio completion |
+| `examples/shards.zig` | M16 caller-managed loops and Async | uv async, zio LoopGroup |
 | `include/tempus.h`, `src/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
 | `src/stream.zig` | One read, bounded queues | uv unix/stream.c; xev watcher/stream.zig; zio net.zig |
 | `src/tcp.zig`, `src/udp.zig` | TCP/UDP and endpoints | uv unix/tcp.c,udp.c; xev watcher/{tcp,udp}.zig; zio net.zig |
@@ -578,14 +580,7 @@ Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Planned Implementation Order
 
-M0 build scaffolding, M1 core loop, handle, request, completion, and timer
-modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and
-backend-selection modules, M3 kqueue and IOCP backends, M4 caller-supplied
-`std.Io` executor, work requests, and bounded concurrency, and M5 observer/async
-modules, phase drivers, poll rearm helpers, and tests are complete. M6+ work in
-steps 4-5 remains planned. Each step follows the test-first red-green loop in
-[TESTING.md](TESTING.md): specify a deterministic failing test for the intended
-reason, make the minimal change, then refactor and rerun.
+M0-M5 (steps 1-3) are complete. Follow [TESTING.md](TESTING.md) for each planned slice in [TODO.md](TODO.md).
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
    completion queue.
@@ -598,3 +593,6 @@ reason, make the minimal change, then refactor and rerun.
    platform-specific extended operations.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
    close ordering, and documentation updates tied to verified behavior.
+6. M15 remains policy-gated. M16 evaluates changes in existing completion, executor and lifecycle modules
+   plus optional adapters and a sharding example. Keep the eight phases and one owner thread per loop.
+7. M17 replaces libxev externally in farbenbuilds/uWebZockets after the roadmap gates pass.

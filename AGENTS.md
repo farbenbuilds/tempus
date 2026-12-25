@@ -38,6 +38,10 @@ planned; signal and process watchers are not implemented. Do not claim
 unimplemented behavior, unverified CI results, platform support, or commands that
 do not exist.
 
+M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
+caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.
+See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
+
 Read the linked documents before acting:
 
 - [CODEBASE.md](CODEBASE.md) - architecture, module boundaries, platform plan.

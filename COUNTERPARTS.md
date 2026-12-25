@@ -580,6 +580,10 @@ current no-C-ABI policy.
   protocols, fork helper, or dynamic loading. Unavailable platform features
   return typed `NotSupported` rather than silently emulating different semantics.
 
+M16 revisits the completion, executor and Async entries above. Compare libuv's done queue, libxev's
+queue and zio's LoopGroup for behavior only. Keep staging and task adapters specific to loop lifetimes
+and sharding in a caller example. M17 owns the pinned uWebZockets migration in [TODO.md](TODO.md).
+
 ## Using This Map for a Change
 
 1. Find the matching tempus path in the [CODEBASE.md](CODEBASE.md) layout table and

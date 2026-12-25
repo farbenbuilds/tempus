@@ -1,54 +1,30 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-Status: M0, M1, M2, M3, M4, and M5 complete. The build graph, public error surface, core
-loop, handles, requests, completion, timer min-heap, POSIX layer, Linux epoll/io_uring,
-kqueue, Windows IOCP, caller-supplied std.Io executor, bounded concurrency, M5 observers/async,
-phase drivers, poll rearm, typed send/close drain, deterministic and local live tests, and
-cross-target compile checks exist. M6+ runtime layers remain planned. No examples or released
-API exist. Every unchecked item below is a target, not a claim.
-This roadmap tracks both building tempus and replacing libxev inside farbenbuilds/uWebZockets.
+M0-M5 are complete. See [CODEBASE.md](CODEBASE.md) for implemented paths. M6 onward, examples and the
+uWebZockets migration remain planned. No released API exists.
 
 ## Non-Negotiable Rules for Every Milestone
 
-- Pure Zig 0.17.1 using only the Zig standard library and native OS interfaces. No third-party
-  libraries in the library, tests, examples, benchmarks, or fuzzers. libuv, libxev, lalinsky/zio,
-  and c-ares/c-ares (DNS) are design and API references only; never copy, vendor, or link their
-  source. Development tools stay separate.
-- Linux prefers io_uring through the Zig standard library, with epoll and eventfd as the fallback.
-  Backend OS selection is compile-time; setup and opcode probes run once per loop at init. No C ABI,
-  C callbacks, or C headers exist now; the future M15 C facade requires an explicit policy change
-  first. No liburing, environment configuration, or Tempus-owned second thread pool.
-- Follow CODEBASE.md for module boundaries and source paths, CODING_CONVENTION.md for style and
-  safety, TESTING.md for tests, PERFORMANCE.md for layout and SIMD, and CONTRIBUTING.md for process.
-- Tests first for every implementation, feature, bug fix, or optimization: write the smallest
-  deterministic failing test for the intended reason, confirm the red failure reason, make the minimal
-  change, refactor with the suite green, then rerun focused and full Debug and ReleaseSafe.
-- Prefer the caller-supplied `std.Io` executor, typically `std.Io.Threaded`, over a new pool. In the
-  pinned standard library, `std.Io.async` may execute immediately on the caller under saturation,
-  including on the loop thread; never rely on it to offload blocking loop work. Required concurrency
-  uses `std.Io.concurrent` with an explicit `concurrent_limit` and handles
-  `error.ConcurrencyUnavailable` as backpressure before acceptance with no callback and no loop block.
-- Preserve loop-thread lifetime semantics: callbacks run only on loop thread, never inline from
-  submit/cancel/close; accepted-request and close callbacks run once, observer/timer callbacks may
-  repeat within budgets; stable handles/requests; buffers borrowed until callback after cancellation.
-- Bound every queue, drain batch, retry, and wait. Use typed errors with raw OS code preserved
-  separately. End of stream, cancellation, timeout, and transport failure remain distinct.
-- Hot/cold data-oriented layout in loop-owned contiguous arrays with generation counters and comptime
-  offset assertions. Pure state transitions from current state to next state plus explicit effects.
-  Scalar oracle first for vectorized hotspots, then comptime-gated `@Vector` paths with differential
-  tests before benchmarks. No architecture-specific assembly in the baseline.
-- Syntax rule: every milestone task checkbox uses `- [ ] path/file.ext - feature`, with the actual
-  extension (`.zig`, `.c`, `.h`, etc.); source paths come only from CODEBASE.md, tests under `tests/<area>-test/`.
-- Competitor benchmarks for libxev and lalinsky/zio live in isolated external harnesses outside tempus
-  and are never linked, vendored, or depended on by tempus or its test suite.
+- Use Zig 0.17.1 std and native OS interfaces only, including tests, examples, benchmarks and fuzzers.
+  Keep development tools separate. Never copy, vendor or link reference code. Keep competitor harnesses external.
+- Select backends at comptime, probe once at init and prefer Linux io_uring with epoll/eventfd fallback.
+  No liburing or environment configuration. A C ABI, C callbacks and C headers require the M15 policy change.
+- Follow CODEBASE.md and CODING_CONVENTION.md. Use TESTING.md for deterministic red, minimal green,
+  refactor and focused/full Debug and ReleaseSafe reruns. Follow PERFORMANCE.md and CONTRIBUTING.md.
+- Use caller-supplied std.Io, typically Threaded, with bounded std.Io.concurrent and no second pool.
+  std.Io.async may run inline. Never rely on it for blocking work. Reject error.ConcurrencyUnavailable before acceptance
+  without blocking or calling back.
+- Keep stable caller storage and borrow buffers through cancellation until callback. Only the loop thread
+  delivers callbacks, never inline from submit/cancel/close. Accepted requests and closes complete once.
+  Observers and timers may repeat within budgets. Bound queues, batches, retries and waits.
+- Preserve typed errors and separate raw codes. Distinguish EOF, cancellation, timeout and transport errors.
+- Use pure transitions with explicit effects, contiguous hot/cold arrays, generations and comptime offset checks.
+  Differential-test comptime-gated vectors against scalar code before benchmarking. No baseline assembly.
+- Use `- [ ] path/file.ext - feature` with real extensions, CODEBASE.md paths and tests under `tests/<area>-test/`.
 
 ## Upstream Counterparts by Milestone
 
-[COUNTERPARTS.md](COUNTERPARTS.md) maps every path to pinned libuv,
-libxev, lalinsky/zio, and c-ares/c-ares (DNS) files and states tempus differences.
-The focus columns abbreviate paths; read full paths and contrasts there. For M11
-DNS, `c-ares/c-ares` is an additional reference just like libuv, libxev, and
-lalinsky/zio; its verified entry points are listed in COUNTERPARTS.md.
+See [COUNTERPARTS.md](COUNTERPARTS.md) for pinned paths, differences and M11's additional c-ares/c-ares reference.
 
 | Milestone | libuv focus | libxev focus | zio focus |
 | --- | --- | --- | --- |
@@ -68,7 +44,8 @@ lalinsky/zio; its verified entry points are listed in COUNTERPARTS.md.
 | M13 | test/benchmark-*.c, docs/metrics.rst | bench/*.zig, queue.zig, heap.zig | ev/queue.zig, ev/heap.zig, ev/test/ |
 | M14 | test/runner.c, .github/, SUPPORTED_PLATFORMS.md | build.zig, .github/ | build.zig, check.sh, .github/ |
 | M15 | include/uv.h, docs/src/api.rst | src/c_api.zig, include/xev.h | not listed |
-| M16 | docs/design.rst | src/main.zig, watcher/, backend/ | ev/root.zig, ev/loop.zig, ev/completion.zig |
+| M16 | queue.h, threadpool.c, async.c | queue.zig, ThreadPool.zig | ev/queue.zig, ev/completion.zig |
+| M17 | docs/design.rst | src/main.zig, watcher/, backend/ | ev/root.zig, ev/loop.zig, ev/completion.zig |
 
 ## Global Measurable Performance Parity Gate (Evaluated After Correctness)
 
@@ -149,7 +126,7 @@ loops/pipes/ephemeral loopback only in tests.
 **Gate:** correctness only: at most one blocking poll per iteration, no busy wait, bounded ready-event
 processing, exactly-once safe cancellation and close, no inline callback, and selection/fallback proven
 by tests. Benchmarks, including forced-epoll comparison, are deferred to M13; uWebZockets parity is
-deferred to M16.
+deferred to M17.
 
 - [x] src/platform/posix.zig - shared POSIX descriptors, sockets, paths, clock, errors, syscall ops.
 - [x] src/platform/linux.zig - fallback epoll register/update, eventfd wake, readiness, cancel, close.
@@ -354,7 +331,7 @@ borrowed until callback and validated before submission; OS internal allocations
 typed capacity errors; raw OS errors preserved; cancellation Busy/Canceled rules; shutdown drains work.
 **Gate:** zero per-request allocation in Tempus, bounded concurrency and queue depth, no blocking syscall
 on loop thread, one backend plan per request before submit, no replay, no temp allocation leak; FS parity
-via M13/M16.
+via M13/M17.
 
 - [ ] src/fs.zig - supported file read/write via ring, borrowed buffers, capacity, terminal CQE.
 - [ ] src/fs.zig - unsupported FS operations planned before submit on bounded std.Io executor, no replay.
@@ -375,7 +352,7 @@ sendfile progress explicit; bounded buffers and capacities; unsupported targets 
 fs_event callbacks delivered on the loop thread in completion phase, never from a worker; close drain
 cancels watchers; no external data or host-specific locale assumptions in tests.
 **Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls,
-one backend plan per request before submit, no replay; FS extended parity via M13/M16.
+one backend plan per request before submit, no replay; FS extended parity via M13/M17.
 
 - [ ] src/fs.zig - readlink, realpath, copyfile, sendfile, fs_event with capability checks and no replay.
 - [ ] tests/fs-test/fs_tree_test.zig - prove readlink, realpath, copy progress, capacities, cancel.
@@ -397,7 +374,7 @@ dependence.
 pinned `bc91829cce983a35ec01f5dbc05465858a3df469` (v1.34.9, 2026-10-20) as a design and API reference
 only; never copy, vendor, or link it. Verified entry points are in [COUNTERPARTS.md](COUNTERPARTS.md).
 **Gate:** zero Tempus per-request allocation, bounded concurrent DNS slots, no loop blocking, no OS
-allocation retained at callback; DNS/random parity via M13/M16 where applicable.
+allocation retained at callback; DNS/random parity via M13/M17 where applicable.
 
 - [ ] src/dns.zig - getaddrinfo/getnameinfo, bounded slots, capacity checks, early storage release.
 - [ ] src/random.zig - native entropy requests, caller buffers, cancel policy, raw OS errors.
@@ -417,7 +394,7 @@ exists; callbacks only on loop thread in completion phase; close/stop drains wat
 only self-owned child processes and signal self-owned watchers; no external or destructive operations;
 NotSupported where absent.
 **Gate:** bounded child/watcher structures, zero per-request Tempus allocation, no callback from
-handler/worker, no loop blocking; process/signal parity via M13/M16 where applicable.
+handler/worker, no loop blocking; process/signal parity via M13/M17 where applicable.
 
 - [ ] src/process.zig - spawn, exit notice, kill, handle adoption, cancel, drain, typed errors.
 - [ ] src/signal.zig - POSIX watchers, console equivalents, fallback, stop/cancel drain, delivery.
@@ -515,7 +492,30 @@ CODEBASE path/ownership updates are approved.
 - [ ] tests/c-api-test/c_api_test.c - C11 tests for layout, ABI version, errors, once request/close, observer repeat.
 - [ ] build.zig - package header, static library, and versioned ABI metadata with C11 test step, no third-party deps.
 
-## M16: Replace libxev in farbenbuilds/uWebZockets
+## M16: Completion and executor scaling, lifetime checks and optional loop adapters
+
+**Depends on:** M1-M5 contracts and M13-M14 measurement and stress gates. M15 remains optional.
+**Test first (red):** isolate each failure below per TESTING.md before changing its implementation.
+**Gate:** preserve acceptance, wake, cancellation and close ordering. Record M13 comparisons per PERFORMANCE.md.
+Retain existing paths when candidates fail correctness or measurement gates. Document the decision before M17.
+
+- [ ] tests/completion-test/completion_test.zig - force a stalled producer, paired commit, rollback and node reuse.
+- [ ] src/completion.zig - evaluate bounded intrusive MPSC publication against the mutex and preserve batch snapshots.
+- [ ] tests/executor-test/executor_test.zig - check bounded slot probes, exhaustion, failed dispatch and recovery.
+- [ ] src/executor.zig - evaluate O(1) free indices with safe worker returns and generation checks.
+- [ ] tests/loop-test/lifetime_test.zig - exercise moved storage, invalid reuse and early teardown safely.
+- [ ] tests/staging-test/staging_test.zig - force saturation, withdrawal, retry limits and shutdown.
+- [ ] tests/task-test/task_test.zig - cover step transitions, rejection, cancellation and close.
+- [ ] tests/concurrency-test/shards_test.zig - race publication, wake failure and shutdown under bounded load.
+
+- [ ] src/handle.zig - diagnose moves and premature teardown in Debug and ReleaseSafe across handle types.
+- [ ] src/request.zig - check pinned identity through cancellation and completion, including Work.
+- [ ] src/loop.zig - check live handles and outstanding work before teardown.
+- [ ] src/staging.zig - opt-in bounded intrusive FIFO with budgeted retry and withdrawal before acceptance.
+- [ ] src/task.zig - typed caller frame and comptime step dispatch with one deferred terminal outcome.
+- [ ] examples/shards.zig - demonstrate caller-managed loops with bounded SPSC messages and Async shutdown.
+
+## M17: Replace libxev in farbenbuilds/uWebZockets
 
 Baseline: local uWebZockets commit `9abc1db545adff494124b9435d9a17204cfe79bd` pins farbenbuilds/libxev
 `a8090ddf385af40c05c1d24c202646eaeed23ec8` in `build.zig.zon`. This milestone is the ultimate gate.
@@ -532,7 +532,7 @@ the unchanged libxev shim; migration tests must fail for missing adapter behavio
 **Failure evidence:** facade names/types/errors/buffers/run modes missing, callback rearm wrong,
 cancel target or cancel callback double/missing, close before settlement, epoll/kqueue ordering
 mismatch, IOCP cancel record lost, or any libxev import/symbol remaining.
-**Depends on:** M1-M14 passing, independent of optional M15 C facade; especially loop/backend close
+**Depends on:** M1-M14 passing and M16 decisions recorded, independent of optional M15; especially loop/backend close
 and cancellation contracts, M4 caller-supplied std.Io integration, M13 measured parity gates, and
 M14 cross-platform matrix.
 **Acceptance:** facade coverage includes Loop, Completion, CallbackAction, ReadBuffer, WriteBuffer,

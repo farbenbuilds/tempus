@@ -24,6 +24,9 @@ stop, and close drain. M6+ test paths are planned from CODEBASE.md and TESTING.m
 sources; hand fixes to the owning agent once the failing test exists. Never edit build, CI, or
 root documentation without routing it to the owning agent.
 
+M16 coverage includes stalled publication, slot returns, lifetime checks, FIFO admission,
+task cancellation and bounded shard wake races. Follow TESTING.md for deterministic cases.
+
 ## Rules
 
 Write the smallest deterministic failing test for the intended reason before implementation.

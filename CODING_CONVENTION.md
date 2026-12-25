@@ -140,6 +140,28 @@ red-green process see [TESTING.md](TESTING.md); for setup and current checks see
 - Zero-initialize sensitive result fields where required, but do not add broad
   hidden clearing to hot paths without a documented reason.
 
+### Planned M16 ownership rules
+
+- Keep intrusive links private to their queue. For an MPSC candidate, document the publication order,
+  acquire/release synchronization, sentinel lifetime and final producer access before reclaiming a node.
+  A producer paused between head exchange and linking can stall the consumer. Return within budget and
+  arrange a wake after linking. A swap alone proves neither progress nor contiguous paired publication.
+- Executor workers currently release slots. A loop-owned index list needs a synchronized bounded return path
+  that preserves capacity visibility. Include dispatch rollback and inline completion. Never overlay live
+  atomic state with free links or assume a fixed index width fits.
+- Debug and ReleaseSafe guards may check address and lifecycle while storage is valid. Pin at the first
+  stable binding, allow legal reuse and preserve typed rejections. A canary cannot validate freed memory.
+  Compile guard storage and checks out of ReleaseFast and ReleaseSmall.
+- Staging owns a separate caller link until withdrawal or acceptance. Retry from Prepare or Check only
+  on a progress signal within budget. Stop at QueueFull or ConcurrencyUnavailable, report permanent
+  rejection to the owner and detach on shutdown. No request callback is due before acceptance.
+- Use a caller-owned Task(Context, StepEnum) frame with typed completion adapters and comptime dispatch.
+  Timer and Async are handles. Reuse union storage only after the previous operation and close obligations
+  settle. Avoid runtime vtables, coroutine stacks and protocol dependencies.
+- In the sharding example each caller thread drives its own loop. Transfer messages through fixed caller
+  storage, never live handles. Publish before Async.send and retain a retry or shutdown path for queued
+  data on send failure. A sleep flag alone races with poll entry. Leave affinity and thread setup to callers.
+
 ## 6. Error Handling
 
 - Use explicit Zig error sets. Public functions state their error type.

@@ -95,6 +95,13 @@ tools only.
 `.opencode/agents/`. Do not edit `.agents/skills/` contents under a normal
 documentation change; imported upstream skills stay byte-for-byte identical.
 
+### Planned M16 ownership
+
+- `loop` owns completion publication, lifecycle checks, `src/staging.zig`, `src/task.zig` and
+  `examples/shards.zig`. Coordinate worker publication with `executor`, which owns slot return and Work.
+- `testing` owns deterministic adapter and lifetime cases and bounded concurrency stress under `tests/`.
+  Review M13 evidence before replacing existing paths. M17 changes belong in farbenbuilds/uWebZockets.
+
 ## Specialization Notes
 
 - `loop` owns the public root surface, loop lifecycle, handles, requests,
