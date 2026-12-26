@@ -6,9 +6,9 @@
 //! and torn-down descriptors never reach a callback.
 
 const std = @import("std");
-const errors = @import("error.zig");
-const handle = @import("handle.zig");
-const contract = @import("platform/contract.zig");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
+const contract = @import("../platform/contract.zig");
 
 pub const token_flag: u64 = 1 << 63;
 

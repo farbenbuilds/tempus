@@ -4,17 +4,17 @@
 //! and async drivers plug into their phases without adding categories.
 
 const std = @import("std");
-const errors = @import("../error.zig");
-const handle = @import("../handle.zig");
-const request = @import("../request.zig");
-const timer = @import("../timer.zig");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
+const request = @import("../core/request.zig");
+const timer = @import("timer.zig");
 const loop_config = @import("config.zig");
 const loop_handles = @import("handles.zig");
 const loop_ops = @import("ops.zig");
 const observers_driver = @import("observers_driver.zig");
 const poll_rearm = @import("poll_rearm.zig");
 const async_driver = @import("async_driver.zig");
-const async_mod = @import("../async.zig");
+const async_mod = @import("async.zig");
 
 const Phase = loop_config.Phase;
 

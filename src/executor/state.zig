@@ -5,7 +5,7 @@
 //! gates without threads or wall-clock timing.
 
 const std = @import("std");
-const errors = @import("../error.zig");
+const errors = @import("../core/error.zig");
 
 /// Executor lifecycle states.
 pub const Lifecycle = enum(u8) {

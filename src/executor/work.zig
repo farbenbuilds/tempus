@@ -6,9 +6,9 @@
 //! thread runs the user callback during completion delivery.
 
 const std = @import("std");
-const errors = @import("error.zig");
-const handle = @import("handle.zig");
-const request = @import("request.zig");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
+const request = @import("../core/request.zig");
 
 /// Lifecycle states shared with the embedded request single source of truth.
 pub const State = request.State;

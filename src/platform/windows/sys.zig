@@ -4,7 +4,7 @@
 //! third-party library is used. HANDLE and SOCKET wrappers stay distinct types.
 
 const std = @import("std");
-const errors = @import("../../error.zig");
+const errors = @import("../../core/error.zig");
 const contract = @import("../contract.zig");
 
 pub const windows = std.os.windows;

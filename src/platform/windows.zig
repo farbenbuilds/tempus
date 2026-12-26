@@ -5,7 +5,7 @@
 //! slot and caller buffer remain live until the completion record arrives.
 
 const std = @import("std");
-const errors = @import("../error.zig");
+const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const sys = @import("windows/sys.zig");
 

@@ -4,7 +4,7 @@
 //! small and the backend file remains under the repository file-size limit.
 
 const std = @import("std");
-const errors = @import("../../error.zig");
+const errors = @import("../../core/error.zig");
 const contract = @import("../contract.zig");
 const posix = @import("../posix.zig");
 

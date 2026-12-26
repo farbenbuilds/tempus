@@ -6,7 +6,8 @@ planned; no runtime source exists yet.
 
 ## Scope
 
-`src/stream.zig`, `src/tcp.zig`, `src/udp.zig`, `src/pipe.zig`, and `src/tty.zig`. Tests belong
+`src/stream/stream.zig`, `src/network/tcp.zig`, `src/network/udp.zig`,
+`src/stream/pipe.zig`, and `src/stream/tty.zig`. Tests belong
 to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit loop
 core, platform modules, filesystem, executor, process/signal, build, or CI files.
 

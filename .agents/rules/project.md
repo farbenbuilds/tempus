@@ -16,7 +16,7 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   M0-M5 are complete (build graph, error surface, loop core, Linux io_uring/
   epoll, kqueue, and Windows IOCP platforms, caller-supplied `std.Io` executor,
   work requests, bounded concurrency, and observers/async with poll rearm and
-  typed send): `src/observers.zig`, `src/async.zig`,
+  typed send): `src/loop/observers.zig`, `src/loop/async.zig`,
   `src/loop/{config,handles,close,ops,drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
   `tests/{work,executor,concurrency,observers,async}-test/`, `tests/platform-test/`,
   `tests/contract-test/`, and fixtures under `tests/support/`; M6+ runtime layers

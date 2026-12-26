@@ -5,7 +5,7 @@
 //! missing-baseline rings; resource and unexpected failures propagate.
 
 const std = @import("std");
-const errors = @import("../error.zig");
+const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const epoll = @import("epoll.zig");
 const io_uring = @import("io_uring.zig");

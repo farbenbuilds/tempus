@@ -4,7 +4,7 @@ Codex custom agents in `.codex/agents/` mirror the specialists in
 `.opencode/agents/`, `.claude/agents/`, and `.agents/agents/` and add the four
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
 map remains in `AGENT_DIRECTORY.md`. tempus has M0, M1, M2, M3, M4, and M5
-complete, including `src/observers.zig`, `src/async.zig`,
+complete, including `src/loop/observers.zig`, `src/loop/async.zig`,
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
 `tests/observers-test/`, `tests/async-test/`, `FakeObserverBackend`, and
 `BlockingWakeBackend`. M5 descriptor poll uses persistent Linux epoll/kqueue,

@@ -7,7 +7,7 @@
 //! already applied to the kernel.
 
 const std = @import("std");
-const errors = @import("../error.zig");
+const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const posix = @import("posix.zig");
 

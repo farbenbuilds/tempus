@@ -9,8 +9,8 @@
 //! drops notifications or misreports the actual lifecycle state.
 
 const std = @import("std");
-const errors = @import("error.zig");
-const handle = @import("handle.zig");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
 
 pub const Callback = *const fn (*Async) void;
 

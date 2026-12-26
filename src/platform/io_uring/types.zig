@@ -1,7 +1,7 @@
 //! Pure io_uring state types shared by the state machine and platform backends.
 
 const std = @import("std");
-const errors = @import("../../error.zig");
+const errors = @import("../../core/error.zig");
 const contract = @import("../contract.zig");
 
 const Err = errors.Error;

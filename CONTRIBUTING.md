@@ -17,19 +17,19 @@ architecture and policy documents, Nix development shells pinned to Zig 0.17.1,
 `.envrc`, repository attributes and ignores, `.pre-commit-config.yaml`,
 `.github/FUNDING.yml`, `.github/workflows/lint.yml`,
 `.github/workflows/test.yml`, `build.zig`, `build.zig.zon`, `src/root.zig`,
-`src/error.zig`, the M1 modules (`src/loop.zig`, `src/loop/config.zig`,
+`src/core/error.zig`, the M1 modules (`src/loop/loop.zig`, `src/loop/config.zig`,
 `src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
-`src/handle.zig`, `src/request.zig`, `src/completion.zig`, `src/timer.zig`), the
-M2 platform layer (`src/platform.zig`, `src/platform/contract.zig`,
+`src/core/handle.zig`, `src/core/request.zig`, `src/core/completion.zig`, `src/loop/timer.zig`), the
+M2 platform layer (`src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`), the M3 backends
 (`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`), the M4 executor
-(`src/work.zig`, `src/executor.zig`, `src/executor/state.zig`) with platform
-executor aliases in `src/platform.zig` and `src/root.zig`, and the M5
-observer/async modules (`src/observers.zig`, `src/async.zig`) with loop phase
+(`src/executor/work.zig`, `src/executor/executor.zig`, `src/executor/state.zig`) with platform
+executor aliases in `src/platform/platform.zig` and `src/root.zig`, and the M5
+observer/async modules (`src/loop/observers.zig`, `src/loop/async.zig`) with loop phase
 drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
 `src/loop/async_driver.zig`. Tests live under `tests/`
@@ -41,7 +41,10 @@ drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `tests/support.zig`, and `DeferredIo`/`GatedIo`/`FakeObserverBackend`/
 `BlockingWakeBackend` fixtures under `tests/support/`. M6+ runtime layers
 (streams, filesystem, DNS, random, process, signal) and examples remain planned;
-signal and process watchers are not implemented. CI workflows are configured for
+planned source paths are grouped under `src/stream/`, `src/network/`,
+`src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16
+loop adapters under `src/loop/` and no stub files yet. Signal and process
+watchers are not implemented. CI workflows are configured for
 Linux, macOS, and Windows tests and kqueue cases gated to the native macOS
 runner, while FreeBSD/NetBSD/OpenBSD are compile-checked only and DragonFly is
 not compile-checked because its libc is unavailable in the verified toolchain.
@@ -109,6 +112,7 @@ Build rules:
 
 - `build.zig` builds the `tempus` module and library with Zig 0.17.1.
 - `tests/main.zig` aggregates category tests under `tests/<area>-test/`.
+- `tests/check-test/layout_test.zig` checks the grouped source layout.
 - Library sources contain no test blocks; tests and fixtures live under
   `tests/`.
 - Every implementation, feature, or bug fix specifies a deterministic failing

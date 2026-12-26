@@ -19,23 +19,23 @@ skills:
 # tempus Loop Agent
 
 Own the event-loop core: lifecycle, handles, requests, errors, completions, timers, observers, and
-async notification. M0-M5 loop modules are complete, including `src/observers.zig`,
-`src/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
+async notification. M0-M5 loop modules are complete, including `src/loop/observers.zig`,
+`src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`;
 M6+ work remains planned. `src/root.zig` re-exports Work, Executor, and M5 observer/async types.
 
 ## Scope
 
-`src/root.zig`, `src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
+`src/root.zig`, `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`,
-`src/handle.zig`, `src/request.zig`, `src/error.zig`, `src/completion.zig`, `src/timer.zig`,
-`src/observers.zig`, and `src/async.zig`.
+`src/core/handle.zig`, `src/core/request.zig`, `src/core/error.zig`, `src/core/completion.zig`, `src/loop/timer.zig`,
+`src/loop/observers.zig`, and `src/loop/async.zig`.
 Tests belong to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit
 platform modules, streams, filesystem, executor, process/signal, build, or CI files.
 
-Planned M16 scope includes completion publication, lifetime checks, `src/staging.zig`,
-`src/task.zig` and `examples/shards.zig`. Keep shard threads caller-owned and coordinate
+Planned M16 scope includes completion publication, lifetime checks, `src/loop/staging.zig`,
+`src/loop/task.zig` and `examples/shards.zig`. Keep shard threads caller-owned and coordinate
 worker handoff with executor.
 
 ## Rules

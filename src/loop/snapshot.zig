@@ -6,8 +6,8 @@
 //! before its callback runs.
 
 const std = @import("std");
-const handle = @import("../handle.zig");
-const async_mod = @import("../async.zig");
+const handle = @import("../core/handle.zig");
+const async_mod = @import("async.zig");
 
 pub const Entry = struct {
     handle: *handle.Handle,

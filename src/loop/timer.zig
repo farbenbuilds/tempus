@@ -6,8 +6,8 @@
 //! explicit effect set, and never invoke callbacks.
 
 const std = @import("std");
-const errors = @import("error.zig");
-const handle = @import("handle.zig");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
 
 /// Sentinel heap index for a timer that is not armed.
 pub const no_index: u32 = std.math.maxInt(u32);

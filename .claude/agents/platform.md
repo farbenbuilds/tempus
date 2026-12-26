@@ -10,21 +10,21 @@ skills:
 # tempus Platform Agent
 
 Own the platform backend layer behind the shared compile-time contract. Platform
-backends exist: `src/platform.zig`, `src/platform/contract.zig`,
+backends exist: `src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`,
 `src/platform/linux.zig`, `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
 `src/platform/windows/sys.zig`; M4 adds the `LinuxExecutor`, `KqueueExecutor`, and
-`WindowsExecutor` specializations, defined in `src/platform.zig` and re-exported in
+`WindowsExecutor` specializations, defined in `src/platform/platform.zig` and re-exported in
 `src/root.zig` through the `loop` owner. M5 descriptor poll uses persistent registration
 on Linux epoll and kqueue, one-shot rearm on Linux io_uring, and returns
 `error.NotSupported` on Windows IOCP; kqueue and IOCP behavior have platform tests.
 
 ## Scope
 
-`src/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
+`src/platform/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
 `src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,

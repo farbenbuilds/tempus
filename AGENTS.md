@@ -5,38 +5,42 @@
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 0.17.1. M0, M1, M2, M3, M4, and M5 are complete. Implemented paths include
 `build.zig`, `build.zig.zon`, the `tempus` module and static library, the public
-error surface in `src/root.zig` and `src/error.zig`, the M1 loop and lifecycle
-modules in `src/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
-`src/loop/close.zig`, `src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`,
-`src/completion.zig`, and `src/timer.zig`, the M5 observer/async modules in
-`src/observers.zig` and `src/async.zig` with loop phase drivers
+error surface in `src/root.zig` and `src/core/error.zig`, the M1 loop and lifecycle
+modules in `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
+`src/loop/close.zig`, `src/loop/ops.zig`, `src/core/handle.zig`, `src/core/request.zig`,
+`src/core/completion.zig`, and `src/loop/timer.zig`, the M5 observer/async modules in
+`src/loop/observers.zig` and `src/loop/async.zig` with loop phase drivers
 `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
-`src/loop/async_driver.zig`, the M2 platform layer in `src/platform.zig`,
+`src/loop/async_driver.zig`, the M2 platform layer in `src/platform/platform.zig`,
 `src/platform/contract.zig`, `src/platform/posix.zig`,
 `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`, and
 `src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
-`src/platform/windows/sys.zig`, and the M4 executor in `src/work.zig`,
-`src/executor.zig`, and `src/executor/state.zig` with loop ops rollback/cancel
+`src/platform/windows/sys.zig`, and the M4 executor in `src/executor/work.zig`,
+`src/executor/executor.zig`, and `src/executor/state.zig` with loop ops rollback/cancel
 helpers and `LinuxExecutor`/`KqueueExecutor`/`WindowsExecutor` aliases. M5
 supports persistent descriptor poll on Linux epoll and kqueue, one-shot rearm on
 Linux io_uring, and returns `error.NotSupported` for Windows IOCP poll;
 `Async.send` is thread-safe and returns typed `Closing`/`Busy`/`QueueFull`
 outcomes, with close waiting for in-flight senders before its once-only callback.
-Tests under `tests/` include `tests/observers-test/`, `tests/async-test/`,
-`tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`, fixtures
+Tests under `tests/` include `tests/check-test/layout_test.zig`,
+`tests/observers-test/`, `tests/async-test/`, `tests/work-test/`,
+`tests/executor-test/`, `tests/concurrency-test/`, fixtures
 `tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend}.zig`,
-and platform, contract, and live OS-backend wake suites. CI workflows are
+and platform, contract, and live OS-backend wake suites. Planned paths are
+grouped under `src/stream/`, `src/network/`, `src/filesystem/`, `src/process/`,
+`src/random/`, and `src/c_api/`, with M16 adapters under `src/loop/`; no empty
+stub files exist. CI workflows are
 configured for Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are
 compile-checked only, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain. M6+ runtime layers (streams, filesystem,
 DNS, random, process, signal), SIMD/benchmarks (M13), and examples remain
 planned; signal and process watchers are not implemented. Do not claim
-unimplemented behavior, unverified CI results, platform support, or commands that
-do not exist.
+unimplemented behavior, unverified CI results, platform support, or commands
+that do not exist.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
 caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.

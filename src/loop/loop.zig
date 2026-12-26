@@ -2,22 +2,22 @@
 //!
 //! Compiled per backend and clock at comptime with no runtime vtable; callbacks never run inline.
 const std = @import("std");
-const errors = @import("error.zig");
-const handle = @import("handle.zig");
-const request = @import("request.zig");
-const completion = @import("completion.zig");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
+const request = @import("../core/request.zig");
+const completion = @import("../core/completion.zig");
 const timer = @import("timer.zig");
-const loop_config = @import("loop/config.zig");
-const loop_handles = @import("loop/handles.zig");
-const loop_close = @import("loop/close.zig");
-const loop_drive = @import("loop/drive.zig");
-const snapshot = @import("loop/snapshot.zig");
-const observers_driver = @import("loop/observers_driver.zig");
-const async_driver = @import("loop/async_driver.zig");
+const loop_config = @import("config.zig");
+const loop_handles = @import("handles.zig");
+const loop_close = @import("close.zig");
+const loop_drive = @import("drive.zig");
+const snapshot = @import("snapshot.zig");
+const observers_driver = @import("observers_driver.zig");
+const async_driver = @import("async_driver.zig");
 const observers = @import("observers.zig");
 const async_mod = @import("async.zig");
-const contract = @import("platform/contract.zig");
-pub const ops = @import("loop/ops.zig");
+const contract = @import("../platform/contract.zig");
+pub const ops = @import("ops.zig");
 pub const Phase = loop_config.Phase;
 
 pub const PhaseHook = loop_config.PhaseHook;

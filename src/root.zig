@@ -5,17 +5,17 @@
 //! queue, the eight-phase loop core, the caller-supplied std.Io executor, and
 //! the platform contract and POSIX layer.
 
-pub const async = @import("async.zig");
-pub const completion = @import("completion.zig");
-pub const errors = @import("error.zig");
-pub const executor = @import("executor.zig");
-pub const handle = @import("handle.zig");
-pub const loop = @import("loop.zig");
-pub const observers = @import("observers.zig");
-pub const platform = @import("platform.zig");
-pub const request = @import("request.zig");
-pub const timer = @import("timer.zig");
-pub const work = @import("work.zig");
+pub const async = @import("loop/async.zig");
+pub const completion = @import("core/completion.zig");
+pub const errors = @import("core/error.zig");
+pub const executor = @import("executor/executor.zig");
+pub const handle = @import("core/handle.zig");
+pub const loop = @import("loop/loop.zig");
+pub const observers = @import("loop/observers.zig");
+pub const platform = @import("platform/platform.zig");
+pub const request = @import("core/request.zig");
+pub const timer = @import("loop/timer.zig");
+pub const work = @import("executor/work.zig");
 
 pub const Interest = platform.contract.Interest;
 pub const ReadyEvent = platform.contract.ReadyEvent;
