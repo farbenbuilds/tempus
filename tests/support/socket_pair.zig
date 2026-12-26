@@ -7,7 +7,7 @@ const posix = platform.posix;
 
 pub const wait_timeout_ns: u64 = 10 * std.time.ns_per_s;
 
-/// Connected nonblocking loopback pair for readiness stream tests.
+/// Connected nonblocking ephemeral pair for stream readiness tests.
 pub const Pair = struct {
     client: tempus.TcpSocket,
     peer: tempus.TcpSocket,
@@ -71,8 +71,9 @@ fn send_until_blocked(fd: posix.Fd, bytes: []const u8, max_attempts: usize) !boo
     return false;
 }
 
-/// Fills a client socket until even a one-byte send would block, so macOS
-/// partial send-buffer room cannot let a later small write bypass readiness.
+/// Fills a client socket until even a one-byte send would block. Local
+/// socketpair backpressure stays full until the peer reads instead of clearing
+/// through TCP acknowledgements before a readiness write is submitted.
 pub fn fill_client_send_buffer(fd: posix.Fd) !void {
     const bulk: [4096]u8 = @splat('x');
     const tail: [1]u8 = .{'x'};
@@ -158,6 +159,33 @@ pub fn expect_fd_closed(fd: posix.Fd) !void {
         return error.LeakedDescriptor;
     }
     return error.UnexpectedFdState;
+}
+
+/// Connected nonblocking anonymous local stream pair for deterministic POSIX
+/// readiness backpressure fixtures. It creates no filesystem socket name.
+pub fn open_backpressure() !Pair {
+    if (comptime platform.is_posix) {
+        if (comptime @TypeOf(std.posix.system.socketpair) == void) return error.NotSupported;
+        var raw: [2]std.posix.fd_t = undefined;
+        const rc = sys_rc(std.posix.system.socketpair(
+            std.posix.AF.UNIX,
+            std.posix.SOCK.STREAM,
+            0,
+            &raw,
+        ));
+        const errno = std.posix.errno(rc);
+        if (errno != .SUCCESS) return posix.map_errno(errno);
+        std.debug.assert(rc >= 0);
+        const first: posix.Fd = .{ .value = @intCast(raw[0]) };
+        const second: posix.Fd = .{ .value = @intCast(raw[1]) };
+        errdefer closeQuiet(first);
+        errdefer closeQuiet(second);
+        const client = try tempus.TcpSocket.from_raw(@intCast(first.value));
+        const peer = try tempus.TcpSocket.from_raw(@intCast(second.value));
+        return .{ .client = client, .peer = peer };
+    } else {
+        return error.NotSupported;
+    }
 }
 
 pub fn open() !Pair {

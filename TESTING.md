@@ -39,7 +39,14 @@ tooling stays separate from the library.
   accepted cancel, close drain, adoption, typed raw errors, reentrant callbacks,
   per-kind ring capability gaps, pre-acceptance readiness fallback without
   replay or staged SQEs, shared-waiter rearm/teardown rollback, and token
-  namespace isolation with stale/forged token rejection. Platform socket tests
+  namespace isolation with stale/forged token rejection. Deterministic POSIX
+  send-backpressure fixtures use an anonymous local `AF_UNIX` stream socket pair
+  with no filesystem name, so send backpressure cannot clear through TCP
+  acknowledgements before submit; readiness fixtures that do not depend on
+  blocked sends keep using `socket_pair.open()` loopback pairs, and actual TCP
+  tests use an ephemeral loopback listener. Fixture setup closes both endpoints
+  and drains loop state on failure before and after adoption, and sends suppress
+  SIGPIPE on Linux and BSD/Darwin. Platform socket tests
   prove accepted-socket `SO_NOSIGPIPE`/`MSG_NOSIGNAL` safety and raw setup errno;
   Windows IOCP stream tests cover pre-bind validation leaving wrappers unbound,
   canceled accept slot/socket retention, and close drain. Local Linux Debug and
@@ -220,10 +227,15 @@ and rerun. Steps:
   `tests/tcp-test/stream_fallback_test.zig` proves per-kind capability gaps and
   accept fallback through the deterministic `FakeStreamBackend` and connected
   `socket_pair.zig`, with no replay and exactly one completion even after stale
-  readiness injection. `tests/tcp-test/stream_teardown_test.zig` proves finish
+  readiness injection, the local backpressure pair stays blocked until peer
+  drain, plus repeated blocked readiness attempts that stay pending and rearm
+  until the peer drains before one cumulative progress completion.
+  `tests/tcp-test/stream_teardown_test.zig` proves finish
   and rearm failures propagate and roll back for retry, close retries shared
   wait cleanup before ordering callbacks, synthetic readiness cancellation
-  reports no raw OS code, and token/generation reuse stays isolated.
+  reports no raw OS code, setup failure before and after adoption closes both
+  endpoints and drains loop state without leaks, and token/generation reuse
+  stays isolated.
   `tests/tcp-test/token_routing_test.zig` proves observer, core
   operation, direct stream-slot, and stream-wait tokens use disjoint namespace
   bits and generation masks; forged namespace combinations and stale

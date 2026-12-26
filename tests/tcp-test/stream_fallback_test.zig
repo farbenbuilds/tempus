@@ -30,6 +30,15 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
     }
 }
 
+fn closeAdoptedStream(stream: *FakeStream, loop: *FakeLoop, started: bool) void {
+    if (started or stream.core.handle.slot.is_valid()) {
+        stream.close() catch {};
+        pump(loop, 8) catch {};
+    } else {
+        stream.core.transport.close(&stream.core);
+    }
+}
+
 const WriteCtx = struct {
     calls: usize = 0,
     result: ?Result = null,
@@ -49,7 +58,7 @@ const WriteCtx = struct {
 
 test "Stream fallback: per-kind capability gap falls back to readiness without replay" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
-    var pair = try socket_pair.open();
+    var pair = try socket_pair.open_backpressure();
     defer pair.close();
     try socket_pair.fill_client_send_buffer(pair.client.fd);
     const client_fd = pair.client.fd;
@@ -62,18 +71,19 @@ test "Stream fallback: per-kind capability gap falls back to readiness without r
     };
     try initLoop(&loop, &clock, backend);
     var stream: FakeStream = undefined;
+    var stream_initialized = false;
+    var stream_started = false;
     defer {
-        if (loop.alive() or loop.stream_ops.active_count() != 0) {
-            stream.close() catch {};
-            pump(&loop, 8) catch {};
-        }
+        if (stream_initialized) closeAdoptedStream(&stream, &loop, stream_started);
         loop.deinit(gpa);
     }
 
     var ctx: WriteCtx = .{};
     try stream.init_adopted_in_place(&loop, io, pair.client, .{}, WriteCtx.onClose, &ctx);
+    stream_initialized = true;
     pair.client = .invalid;
     try stream.start(false);
+    stream_started = true;
 
     var req: FakeStream.WriteRequest = undefined;
     req.init_in_place(WriteCtx.onWrite, &ctx);
@@ -111,6 +121,115 @@ test "Stream fallback: per-kind capability gap falls back to readiness without r
     try std.testing.expectEqualStrings(payload, &received);
 
     // A stale readiness token after teardown must not produce another callback.
+    try loop.backend.inject(wait_token, .{ .writable = true });
+    try pump(&loop, 2);
+    try std.testing.expectEqual(@as(usize, 1), ctx.calls);
+
+    try stream.close();
+    try pump(&loop, 4);
+    try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
+}
+
+test "Stream fallback: anonymous backpressure pair stays blocked until peer drain" {
+    if (comptime !platform.is_posix) return error.SkipZigTest;
+    var pair = try socket_pair.open_backpressure();
+    defer pair.close();
+    try socket_pair.fill_client_send_buffer(pair.client.fd);
+
+    var scratch: [1]u8 = @splat(0);
+    switch (try pair.client.send_now(&scratch)) {
+        .would_block => {},
+        else => return error.ExpectedWouldBlock,
+    }
+    try socket_pair.drain_peer(pair.peer.fd);
+    const writable = try socket_pair.wait_fd(
+        io,
+        pair.client.fd,
+        std.posix.POLL.OUT,
+        socket_pair.wait_timeout_ns,
+    );
+    try std.testing.expect((writable & std.posix.POLL.OUT) != 0);
+    switch (try pair.client.send_now(&scratch)) {
+        .progress => |amount| try std.testing.expectEqual(@as(usize, 1), amount),
+        else => return error.ExpectedSendProgress,
+    }
+}
+
+test "Stream fallback: repeated blocked writes wait until peer drains then progress" {
+    if (comptime !platform.is_posix) return error.SkipZigTest;
+    var pair = try socket_pair.open_backpressure();
+    defer pair.close();
+    try socket_pair.fill_client_send_buffer(pair.client.fd);
+    const client_fd = pair.client.fd;
+
+    var clock: support.Clock = .{};
+    var loop: FakeLoop = undefined;
+    const backend = FakeBackend{
+        .direct_ops = .{ true, true, false, true },
+        .legacy_supports_direct = true,
+    };
+    try initLoop(&loop, &clock, backend);
+    var stream: FakeStream = undefined;
+    var stream_initialized = false;
+    var stream_started = false;
+    defer {
+        if (stream_initialized) closeAdoptedStream(&stream, &loop, stream_started);
+        loop.deinit(gpa);
+    }
+
+    var ctx: WriteCtx = .{};
+    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, WriteCtx.onClose, &ctx);
+    stream_initialized = true;
+    pair.client = .invalid;
+    try stream.start(false);
+    stream_started = true;
+
+    var req: FakeStream.WriteRequest = undefined;
+    req.init_in_place(WriteCtx.onWrite, &ctx);
+    const payload = "ping";
+    try stream.write(&req, payload);
+    try std.testing.expectEqual(@as(u32, 1), loop.backend.watch_calls);
+    const wait_token = loop.backend.last_watch_token;
+    const initial = loop.backend.interest_for(wait_token) orelse
+        return error.ExpectedWaitRegistration;
+    try std.testing.expect(initial.writable);
+
+    var attempt: usize = 0;
+    while (attempt < 4) : (attempt += 1) {
+        try loop.backend.inject(wait_token, .{ .writable = true });
+        try pump(&loop, 2);
+        try std.testing.expectEqual(@as(usize, 0), ctx.calls);
+        try std.testing.expectEqual(@as(u32, 1), loop.backend.active_registrations);
+        const interest = loop.backend.interest_for(wait_token) orelse
+            return error.ExpectedWaitRegistration;
+        try std.testing.expect(interest.writable);
+    }
+    try std.testing.expect(loop.backend.rearm_calls >= 4);
+
+    try socket_pair.drain_peer(pair.peer.fd);
+    const writable = try socket_pair.wait_fd(
+        io,
+        client_fd,
+        std.posix.POLL.OUT,
+        socket_pair.wait_timeout_ns,
+    );
+    try std.testing.expect((writable & std.posix.POLL.OUT) != 0);
+    try loop.backend.inject(wait_token, .{ .writable = true });
+    try pump(&loop, 4);
+
+    try std.testing.expectEqual(@as(usize, 1), ctx.calls);
+    const result = ctx.result orelse return error.ExpectedWriteCompletion;
+    switch (result) {
+        .progress => |progress| try std.testing.expectEqual(@as(u64, 4), progress.amount),
+        .failure => return error.ExpectedWriteProgress,
+    }
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.direct_submit_calls);
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.active_registrations);
+
+    var received: [4]u8 = @splat(0);
+    try socket_pair.read_exact(io, pair.peer.fd, &received, socket_pair.wait_timeout_ns);
+    try std.testing.expectEqualStrings(payload, &received);
+
     try loop.backend.inject(wait_token, .{ .writable = true });
     try pump(&loop, 2);
     try std.testing.expectEqual(@as(usize, 1), ctx.calls);
