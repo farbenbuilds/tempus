@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const errors = @import("../error.zig");
+const errors = @import("../core/error.zig");
 
 pub const is_posix: bool = switch (builtin.target.os.tag) {
     .linux, .macos, .freebsd, .netbsd, .openbsd, .dragonfly, .illumos, .haiku => true,

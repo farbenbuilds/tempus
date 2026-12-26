@@ -10,12 +10,12 @@ skills:
 # tempus Executor Agent
 
 Own the caller-supplied `std.Io` integration, bounded concurrency, backpressure, and generic work
-requests. These modules are implemented in `src/executor.zig`, `src/executor/state.zig`, and
-`src/work.zig`.
+requests. These modules are implemented in `src/executor/executor.zig`, `src/executor/state.zig`, and
+`src/executor/work.zig`.
 
 ## Scope
 
-`src/executor.zig`, `src/executor/state.zig`, and `src/work.zig`. Tests belong to the `testing`
+`src/executor/executor.zig`, `src/executor/state.zig`, and `src/executor/work.zig`. Tests belong to the `testing`
 agent; hand test changes
 there instead of editing `tests/`. Never edit loop core, platform modules, streams, filesystem,
 process/signal, build, or CI files.

@@ -14,7 +14,7 @@ exists yet.
 
 ## Scope
 
-`src/fs.zig`, `src/dns.zig`, and `src/random.zig`. Tests belong to the `testing` agent; hand
+`src/filesystem/fs.zig`, `src/network/dns.zig`, and `src/random/random.zig`. Tests belong to the `testing` agent; hand
 test changes there instead of editing `tests/`. Never edit loop core, platform modules, streams,
 executor, process/signal, build, or CI files.
 

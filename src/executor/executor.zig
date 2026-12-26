@@ -5,10 +5,10 @@
 //! post completion to the loop queue, and never invoke user callbacks.
 
 const std = @import("std");
-const errors = @import("error.zig");
+const errors = @import("../core/error.zig");
 const work_mod = @import("work.zig");
-const loop_ops = @import("loop/ops.zig");
-const state = @import("executor/state.zig");
+const loop_ops = @import("../loop/ops.zig");
+const state = @import("state.zig");
 
 pub const Lifecycle = state.Lifecycle;
 pub const SlotState = state.SlotState;

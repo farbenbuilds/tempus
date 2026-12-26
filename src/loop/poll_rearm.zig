@@ -1,9 +1,9 @@
 //! Poll rearm retry, rollback, and backend capability helpers.
 
 const std = @import("std");
-const errors = @import("../error.zig");
-const handle = @import("../handle.zig");
-const observers = @import("../observers.zig");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
+const observers = @import("observers.zig");
 const contract = @import("../platform/contract.zig");
 const loop_ops = @import("ops.zig");
 

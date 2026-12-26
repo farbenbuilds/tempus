@@ -3,13 +3,13 @@
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0
 through M5 are complete. Existing paths include `build.zig`, `build.zig.zon`,
-`src/root.zig`, `src/error.zig`, the M1 loop modules `src/loop.zig`,
+`src/root.zig`, `src/core/error.zig`, the M1 loop modules `src/loop/loop.zig`,
 `src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
-`src/loop/ops.zig`, `src/handle.zig`, `src/request.zig`, `src/completion.zig`,
-and `src/timer.zig`, the M5 modules `src/observers.zig`, `src/async.zig`, and
+`src/loop/ops.zig`, `src/core/handle.zig`, `src/core/request.zig`, `src/core/completion.zig`,
+and `src/loop/timer.zig`, the M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and
 loop drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
-`src/loop/async_driver.zig`, the M2 platform layer `src/platform.zig`,
+`src/loop/async_driver.zig`, the M2 platform layer `src/platform/platform.zig`,
 `src/platform/contract.zig`, `src/platform/posix.zig`,
 `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
@@ -17,14 +17,16 @@ loop drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/platform/linux.zig`, the M3 kqueue and IOCP backends
 `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, and `src/platform/windows/sys.zig`, the M4 executor
-`src/work.zig`, `src/executor.zig`, and `src/executor/state.zig` with platform
+`src/executor/work.zig`, `src/executor/executor.zig`, and `src/executor/state.zig` with platform
 executor aliases, tests including observer/async suites and fixtures, and
 lint/test workflows in `.github/workflows/`. M6+ runtime layers (streams,
 filesystem, DNS, random, process, signal) and examples remain planned; signal
-and process watchers are not implemented. CI workflows are configured for Linux,
-macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked only, and
-DragonFly is not compile-checked because its libc is unavailable in the verified
-toolchain.
+and process watchers are not implemented. Planned paths are grouped under
+`src/stream/`, `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`,
+and `src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist
+yet. CI workflows are configured for Linux, macOS, and Windows tests;
+FreeBSD/NetBSD/OpenBSD are compile-checked only, and DragonFly is not
+compile-checked because its libc is unavailable in the verified toolchain.
 Role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
@@ -69,12 +71,12 @@ tools only.
 
 | Agent | Area | Owned paths |
 | --- | --- | --- |
-| `loop` | Loop core | `src/{root,loop,handle,request,error,completion,timer,observers,async}.zig`, `src/loop/*.zig` |
-| `executor` | Caller `std.Io`, work requests, concurrency | `src/{executor,work}.zig`, `src/executor/*.zig` |
-| `stream` | Stream core, TCP, UDP, pipes, TTY | `src/{stream,tcp,udp,pipe,tty}.zig` |
-| `filesystem` | Filesystem, DNS, OS entropy | `src/{fs,dns,random}.zig` |
-| `process` | Process lifecycle and signal watchers | `src/{process,signal}.zig` |
-| `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform.zig`, `src/platform/**/*.zig` |
+| `loop` | Loop core | `src/root.zig`, `src/core/*.zig`, `src/loop/*.zig` |
+| `executor` | Caller `std.Io`, work requests, concurrency | `src/executor/*.zig` |
+| `stream` | Stream core, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/{tcp,udp}.zig` |
+| `filesystem` | Filesystem, DNS, OS entropy | `src/filesystem/*.zig`, `src/network/dns.zig`, `src/random/*.zig` |
+| `process` | Process lifecycle and signal watchers | `src/process/*.zig` |
+| `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform/*.zig`, `src/platform/**/*.zig` |
 | `testing` | Tests and fixtures | `tests/main.zig`, `tests/support.zig`, `tests/support/*.zig`, `tests/<area>-test/` |
 | `review` | Read-only review of any change | any changed file |
 | `release` | Build, Nix, checks, CI, Dependabot | see ownership detail below |
@@ -97,53 +99,61 @@ documentation change; imported upstream skills stay byte-for-byte identical.
 
 ### Planned M16 ownership
 
-- `loop` owns completion publication, lifecycle checks, `src/staging.zig`, `src/task.zig` and
+- `loop` owns completion publication, lifecycle checks, `src/loop/staging.zig`, `src/loop/task.zig` and
   `examples/shards.zig`. Coordinate worker publication with `executor`, which owns slot return and Work.
 - `testing` owns deterministic adapter and lifetime cases and bounded concurrency stress under `tests/`.
   Review M13 evidence before replacing existing paths. M17 changes belong in farbenbuilds/uWebZockets.
 
 ## Specialization Notes
 
-- `loop` owns the public root surface, loop lifecycle, handles, requests,
-  errors, completion delivery, timers, observers, and async notification,
-  including `src/loop/drive.zig`, `src/loop/snapshot.zig`,
+- `loop` owns the public root surface in `src/root.zig`, core lifecycle and
+  error modules in `src/core/{error,handle,request,completion}.zig`, loop
+  lifecycle, timers, observers, and async notification in `src/loop/*.zig`,
+  including `src/loop/loop.zig`, `src/loop/timer.zig`, `src/loop/observers.zig`,
+  `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
   `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
   `src/loop/async_driver.zig`. It enforces the single loop thread, eight-phase
   order, pure transitions plus explicit effects, bounded fair snapshots,
   caller-owned stable storage, borrowed buffers, async close ordering, typed
   async send outcomes, and no inline callbacks.
 - `executor` owns the caller-supplied `std.Io` binding and generic work
-  requests in `src/executor.zig`, `src/executor/state.zig`, and `src/work.zig`.
-  The platform executor aliases `LinuxExecutor`, `KqueueExecutor`, and
-  `WindowsExecutor` are defined in `src/platform.zig` (`platform` owner) and
-  re-exported in `src/root.zig` (`loop` owner). It rejects a Tempus-owned
-  second pool, uses explicit bounded concurrency, treats
-  `error.ConcurrencyUnavailable` as backpressure before acceptance, and never
-  relies on `std.Io.async` to offload loop work.
-- `stream` owns stream ordering, TCP, UDP, pipes, and TTY. It keeps write and
-  accept queues bounded with `QueueFull`, one active read, explicit adoption,
-  direct Linux SQEs where supported, one-shot readiness fallback without replay,
-  and `NotSupported` where platform behavior cannot be emulated.
+  requests in `src/executor/executor.zig`, `src/executor/state.zig`, and
+  `src/executor/work.zig`. The platform executor aliases `LinuxExecutor`,
+  `KqueueExecutor`, and `WindowsExecutor` are defined in
+  `src/platform/platform.zig` (`platform` owner) and re-exported in
+  `src/root.zig` (`loop` owner). It rejects a Tempus-owned second pool, uses
+  explicit bounded concurrency, treats `error.ConcurrencyUnavailable` as
+  backpressure before acceptance, and never relies on `std.Io.async` to offload
+  loop work.
+- `stream` owns stream ordering, TCP, UDP, pipes, and TTY in
+  `src/stream/{stream,pipe,tty}.zig` and `src/network/{tcp,udp}.zig`. It keeps
+  write and accept queues bounded with `QueueFull`, one active read, explicit
+  adoption, direct Linux SQEs where supported, one-shot readiness fallback
+  without replay, and `NotSupported` where platform behavior cannot be emulated.
 - `filesystem` owns filesystem requests, fs_poll, fs_event, DNS, and random
-  entropy. Unsupported file operations are classified before submit onto
-  bounded caller concurrency with no replay; OS internal storage is released
-  before callbacks; paths, buffers, results, and capacities are caller-owned.
-- `process` owns process lifecycle and signal watchers. Callbacks run only on
-  the loop thread in the completion phase, never from a signal handler or
-  worker, and tests use only self-owned children and signals.
+  entropy in `src/filesystem/fs.zig`, `src/network/dns.zig`, and
+  `src/random/random.zig`. Unsupported file operations are classified before
+  submit onto bounded caller concurrency with no replay; OS internal storage is
+  released before callbacks; paths, buffers, results, and capacities are
+  caller-owned.
+- `process` owns process lifecycle and signal watchers in
+  `src/process/{process,signal}.zig`. Callbacks run only on the loop thread in
+  the completion phase, never from a signal handler or worker, and tests use
+  only self-owned children and signals.
 - `platform` owns the shared POSIX layer and Linux, kqueue, and Windows
-  backends. It uses compile-time dispatch, per-loop Linux ring setup and opcode
-  probes with typed forced selection and documented epoll fallback, bounded
-  SQ/CQ batches, stable target storage until the terminal target CQE, and
-  distinct cancellation CQEs and callbacks. M5 descriptor poll uses persistent
-  epoll/kqueue registration, one-shot io_uring rearm, and returns
-  `error.NotSupported` on Windows IOCP.
+  backends in `src/platform/platform.zig` and `src/platform/**/*.zig`. It uses
+  compile-time dispatch, per-loop Linux ring setup and opcode probes with typed
+  forced selection and documented epoll fallback, bounded SQ/CQ batches, stable
+  target storage until the terminal target CQE, and distinct cancellation CQEs
+  and callbacks. M5 descriptor poll uses persistent epoll/kqueue registration,
+  one-shot io_uring rearm, and returns `error.NotSupported` on Windows IOCP.
 - `testing` owns `tests/`, including the deterministic fake backend, injected
   clock, manual gates, `DeferredIo`/`GatedIo`/`FakeObserverBackend`/
   `BlockingWakeBackend` fixtures, bounded waits, loopback and self-owned process
-  fixtures, and cancellation, close-drain, callback-once, observer phase/poll,
-  poll rearm rollback, async coalescing/typed send/close, and boundary coverage.
-  Tests are written first and never weakened.
+  fixtures, the `tests/check-test/layout_test.zig` source layout check, and
+  cancellation, close-drain, callback-once, observer phase/poll, poll rearm
+  rollback, async coalescing/typed send/close, and boundary coverage. Tests are
+  written first and never weakened.
 - `review` is an independent read-only gate over async I/O contracts, status
   accuracy, security, tests, formatting, documentation, and ownership.
 - `release` owns build, Nix, checks, CI workflows, and Dependabot. The tree has

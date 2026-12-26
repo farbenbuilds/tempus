@@ -1,9 +1,9 @@
 //! Loop-side async handle lifecycle, close drain, and completion-phase delivery.
 
 const std = @import("std");
-const errors = @import("../error.zig");
-const handle = @import("../handle.zig");
-const async_mod = @import("../async.zig");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
+const async_mod = @import("async.zig");
 const snapshot = @import("snapshot.zig");
 
 fn Wake(comptime Loop: type) type {

@@ -4,7 +4,7 @@
 //! phase-8 descriptor release stay on the loop thread.
 
 const std = @import("std");
-const handle = @import("../handle.zig");
+const handle = @import("../core/handle.zig");
 
 pub const Queue = struct {
     head: ?*handle.Handle = null,

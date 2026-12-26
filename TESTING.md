@@ -28,7 +28,12 @@ tooling stays separate from the library.
   `tests/observers-test/observers_platform_test.zig`,
   `tests/async-test/async_test.zig`, `tests/async-test/async_race_test.zig`,
   and the `FakeObserverBackend`/`BlockingWakeBackend` fixtures under
-  `tests/support/`; M6+ categories remain planned.
+  `tests/support/`; M6+ categories remain planned. `tests/check-test/layout_test.zig`
+  keeps the grouped source layout (`src/core/`, `src/loop/`, `src/executor/`,
+  and `src/platform/`) and removed flattened paths verified. It and
+  `tests/check-test/root_surface_test.zig` read repository paths from the
+  process working directory; `build.zig` pins test runs to the repository root
+  with `setCwd`, so direct runs must match.
 - Platform and contract tests include deterministic and live Linux cases,
   live Windows IOCP cases, and kqueue cases gated to kqueue targets; io_uring
   cases skip only when ring setup or support is unavailable. CI workflows are

@@ -7,6 +7,7 @@
 test {
     _ = @import("async-test/async_race_test.zig");
     _ = @import("async-test/async_test.zig");
+    _ = @import("check-test/layout_test.zig");
     _ = @import("check-test/root_surface_test.zig");
     _ = @import("check-test/support_test.zig");
     _ = @import("completion-test/completion_test.zig");

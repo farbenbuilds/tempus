@@ -129,7 +129,7 @@ third-party dependency appears in the manifest; library sources contain no test 
 
 - [x] build.zig - define Zig 0.17.1 module/library, check/test/override steps; zon has no dependencies.
 - [x] src/root.zig - expose public entry point and planned re-exports with explicit types.
-- [x] src/error.zig - define error taxonomy, raw OS code result storage, nonallocating map hooks.
+- [x] src/core/error.zig - define error taxonomy, raw OS code result storage, nonallocating map hooks.
 - [x] tests/main.zig - aggregate every category test file Tachyon-style for Debug and ReleaseSafe.
 - [x] tests/support.zig - deterministic fake backend, injected clock, manual gates, bounded waits.
 - [x] tests/check-test/root_surface_test.zig - prove module surface, no deps, no library test blocks.
@@ -156,11 +156,11 @@ external libxev/zio parity measured in M13.
 
 ### File tasks for M1
 
-- [x] src/loop.zig - implement lifecycle, phase order, time cache, effects, alive and ref/unref rules.
-- [x] src/handle.zig - implement base state, ref/active flags, adoption, close drain and ordering.
-- [x] src/request.zig - iterative state machine, embedded links, one active submission, cancel state.
-- [x] src/completion.zig - locked bounded FIFO splice, lock release before callbacks, next batch.
-- [x] src/timer.zig - loop min-heap with stored index, one-shot/repeat rearm, disarm, timeout derive.
+- [x] src/loop/loop.zig - implement lifecycle, phase order, time cache, effects, alive and ref/unref rules.
+- [x] src/core/handle.zig - implement base state, ref/active flags, adoption, close drain and ordering.
+- [x] src/core/request.zig - iterative state machine, embedded links, one active submission, cancel state.
+- [x] src/core/completion.zig - locked bounded FIFO splice, lock release before callbacks, next batch.
+- [x] src/loop/timer.zig - loop min-heap with stored index, one-shot/repeat rearm, disarm, timeout derive.
 - [x] tests/loop-test/phase_order_test.zig - prove phase order, budgets, alive, stop, deferral.
 - [x] tests/loop-test/timer_order_test.zig - prove deadline order, rearm, stop, boundary clock values.
 - [x] tests/request-test/lifecycle_test.zig - prove state progression, links, reuse, generation checks.
@@ -289,10 +289,10 @@ callback and no loop-thread blocking; external executor parity via M13.
 
 ### File tasks for M4
 
-- [x] src/executor.zig - caller std.Io binding, explicit limit, backpressure, posting, cross wake.
-- [x] src/work.zig - generic work request, caller result storage, Busy/Canceled, loop callback.
+- [x] src/executor/executor.zig - caller std.Io binding, explicit limit, backpressure, posting, cross wake.
+- [x] src/executor/work.zig - generic work request, caller result storage, Busy/Canceled, loop callback.
 - [x] src/executor/state.zig - lifecycle, slot state, and config validation transitions.
-- [x] src/platform.zig - LinuxExecutor, KqueueExecutor, and WindowsExecutor specializations.
+- [x] src/platform/platform.zig - LinuxExecutor, KqueueExecutor, and WindowsExecutor specializations.
 - [x] tests/executor-test/executor_test.zig - prove inline task deferral, slots, posting, shutdown.
 - [x] tests/executor-test/executor_state_test.zig - prove state transitions, validation, rollback.
 - [x] tests/work-test/work_test.zig - prove work lifecycle, cancellation, close drain, callback once.
@@ -332,8 +332,8 @@ check passed; parity via M13; CI status not asserted here.
 
 ### File tasks for M5
 
-- [x] src/observers.zig - idle/prepare/check/poll state, token registry, phase budgets.
-- [x] src/async.zig - async lifecycle, typed thread-safe send, coalesced wake, close drain.
+- [x] src/loop/observers.zig - idle/prepare/check/poll state, token registry, phase budgets.
+- [x] src/loop/async.zig - async lifecycle, typed thread-safe send, coalesced wake, close drain.
 - [x] src/loop/observers_driver.zig - poll register/update/rearm/cancel retry, stale tokens, close drain.
 - [x] src/loop/poll_rearm.zig - bounded rearm retry/rollback and backend capability helpers.
 - [x] src/loop/async_driver.zig - async start/stop, completion-phase batch, wake wiring, close drain.
@@ -373,10 +373,10 @@ supported sockets with one-shot fallback and no replay, callback on loop thread 
 
 ### File tasks for M6
 
-- [ ] src/stream.zig - stream state, one read, bounded queues, shutdown, drain, cancellation.
-- [ ] src/tcp.zig - listen/accept/connect/read/write/shutdown, adoption, typed errors, raw code.
-- [ ] src/tcp.zig - direct SQE accept/connect/send/receive on supported sockets, stable storage.
-- [ ] src/tcp.zig - one-shot readiness fallback where direct SQE or socket support is absent.
+- [ ] src/stream/stream.zig - stream state, one read, bounded queues, shutdown, drain, cancellation.
+- [ ] src/network/tcp.zig - listen/accept/connect/read/write/shutdown, adoption, typed errors, raw code.
+- [ ] src/network/tcp.zig - direct SQE accept/connect/send/receive on supported sockets, stable storage.
+- [ ] src/network/tcp.zig - one-shot readiness fallback where direct SQE or socket support is absent.
 - [ ] tests/stream-test/stream_test.zig - prove QueueFull, one read, shutdown, buffer lifetime.
 - [ ] tests/tcp-test/tcp_test.zig - prove loopback ops, EOF, cancel, close drain, reentrant calls.
 
@@ -402,9 +402,9 @@ supported sockets with one-shot fallback, no replay, no over-read of caller buff
 
 ### File tasks for M7
 
-- [ ] src/udp.zig - bind/send/receive, address conversion, state, cancel/close, platform options.
-- [ ] src/udp.zig - direct SQE send/receive on supported sockets, caller endpoint storage.
-- [ ] src/udp.zig - one-shot readiness fallback where direct SQE is unsupported, no replay.
+- [ ] src/network/udp.zig - bind/send/receive, address conversion, state, cancel/close, platform options.
+- [ ] src/network/udp.zig - direct SQE send/receive on supported sockets, caller endpoint storage.
+- [ ] src/network/udp.zig - one-shot readiness fallback where direct SQE is unsupported, no replay.
 - [ ] tests/udp-test/udp_test.zig - loopback exchange, boundary datagrams, cancel, close, errors.
 
 ## M8: Pipes and TTY
@@ -429,8 +429,8 @@ M13.
 
 ### File tasks for M8
 
-- [ ] src/pipe.zig - Unix/anonymous pipe adoption, read/write, shutdown, drain, named pipe hooks.
-- [ ] src/tty.zig - terminal/console operations with capability checks and NotSupported results.
+- [ ] src/stream/pipe.zig - Unix/anonymous pipe adoption, read/write, shutdown, drain, named pipe hooks.
+- [ ] src/stream/tty.zig - terminal/console operations with capability checks and NotSupported results.
 - [ ] tests/pipe-test/pipe_test.zig - prove EOF, QueueFull, cancel, close, descriptor adoption.
 - [ ] tests/tty-test/tty_test.zig - prove available TTY behavior and NotSupported without emulation.
 
@@ -460,9 +460,9 @@ via M13/M17.
 
 ### File tasks for M9
 
-- [ ] src/fs.zig - supported file read/write via ring, borrowed buffers, capacity, terminal CQE.
-- [ ] src/fs.zig - unsupported FS operations planned before submit on bounded std.Io executor, no replay.
-- [ ] src/fs.zig - baseline open/close/stat/metadata requests, fs_poll, paths, typed errors.
+- [ ] src/filesystem/fs.zig - supported file read/write via ring, borrowed buffers, capacity, terminal CQE.
+- [ ] src/filesystem/fs.zig - unsupported FS operations planned before submit on bounded std.Io executor, no replay.
+- [ ] src/filesystem/fs.zig - baseline open/close/stat/metadata requests, fs_poll, paths, typed errors.
 - [ ] tests/fs-test/fs_test.zig - prove all baseline ops, errors, capacity, cancel, close, raw code.
 - [ ] tests/fs-test/fs_poll_test.zig - prove readiness, update, cancel, close, no inline callback.
 
@@ -489,7 +489,7 @@ one backend plan per request before submit, no replay; FS extended parity via M1
 
 ### File tasks for M10
 
-- [ ] src/fs.zig - readlink, realpath, copyfile, sendfile, fs_event with capability checks and no replay.
+- [ ] src/filesystem/fs.zig - readlink, realpath, copyfile, sendfile, fs_event with capability checks and no replay.
 - [ ] tests/fs-test/fs_tree_test.zig - prove readlink, realpath, copy progress, capacities, cancel.
 - [ ] tests/fs-test/fs_event_test.zig - prove delivery, rearm, cancel, drain, NotSupported path.
 
@@ -520,8 +520,8 @@ allocation retained at callback; DNS/random parity via M13/M17 where applicable.
 
 ### File tasks for M11
 
-- [ ] src/dns.zig - getaddrinfo/getnameinfo, bounded slots, capacity checks, early storage release.
-- [ ] src/random.zig - native entropy requests, caller buffers, cancel policy, raw OS errors.
+- [ ] src/network/dns.zig - getaddrinfo/getnameinfo, bounded slots, capacity checks, early storage release.
+- [ ] src/random/random.zig - native entropy requests, caller buffers, cancel policy, raw OS errors.
 - [ ] tests/dns-test/dns_test.zig - numeric/loopback seams, capacity, cancel, close, no loop block.
 - [ ] tests/random-test/random_test.zig - entropy fill, boundary/zero lengths, errors, buffer life.
 
@@ -548,8 +548,8 @@ handler/worker, no loop blocking; process/signal parity via M13/M17 where applic
 
 ### File tasks for M12
 
-- [ ] src/process.zig - spawn, exit notice, kill, handle adoption, cancel, drain, typed errors.
-- [ ] src/signal.zig - POSIX watchers, console equivalents, fallback, stop/cancel drain, delivery.
+- [ ] src/process/process.zig - spawn, exit notice, kill, handle adoption, cancel, drain, typed errors.
+- [ ] src/process/signal.zig - POSIX watchers, console equivalents, fallback, stop/cancel drain, delivery.
 - [ ] tests/process-test/process_test.zig - self-owned spawn, exit, kill, cancel, close, mapping.
 - [ ] tests/signal-test/signal_test.zig - arm/rearm/stop/order/cancel/drain, no external signals.
 
@@ -581,8 +581,8 @@ keeps the scalar path.
 
 ### File tasks for M13
 
-- [ ] src/stream.zig - scalar oracle and gated vector scan, framing, validation, copy with tails.
-- [ ] src/udp.zig - scalar-oracle address/endpoint compare behind comptime ISA checks.
+- [ ] src/stream/stream.zig - scalar oracle and gated vector scan, framing, validation, copy with tails.
+- [ ] src/network/udp.zig - scalar-oracle address/endpoint compare behind comptime ISA checks.
 - [ ] tests/simd-test/differential_test.zig - fixed seeds, boundaries, alignments, no-overread.
 - [ ] tests/perf-test/perf_gate_test.zig - zero per-request alloc, batch/queue/syscall invariants.
 - [ ] tests/perf-test/linux_backend_test.zig - forced epoll vs ring, fixed seeds, recorded parity.
@@ -635,14 +635,14 @@ authorized by this roadmap entry; never reproduce `uv_*` or libxev ABI.
 exactly once, cancellation and close drain, caller-owned storage, typed errors, and M14 packaging.
 
 **Test first (red):** C11 compile/link/run tests under `tests/c-api-test/` fail because
-`include/tempus.h` and `src/c_api.zig` exports are absent; they must fail for missing facade behavior,
+`include/tempus.h` and `src/c_api/c_api.zig` exports are absent; they must fail for missing facade behavior,
 not C11 setup.
 
 **Failure evidence:** opaque storage size or alignment mismatch, public size, callback result,
 status, or ABI version mismatch, inline callback, duplicate accepted-request or close callback,
 wrong loop affinity, callback after close, or raw OS code lost.
 
-**Acceptance:** `include/tempus.h` is strict C11 and `src/c_api.zig` exports a versioned stable C ABI
+**Acceptance:** `include/tempus.h` is strict C11 and `src/c_api/c_api.zig` exports a versioned stable C ABI
 over the Zig API. Handles, requests, and loop state use caller-owned opaque storage with exported
 size and alignment. Public sizes use `size_t`, callback byte results use `ptrdiff_t`, pointers use
 native pointer types, and status, error, and ABI fields use fixed-width integer types (tachyon-style,
@@ -664,7 +664,7 @@ CODEBASE path/ownership updates are approved.
 ### File tasks for M15
 
 - [ ] include/tempus.h - C11 header, ABI version, opaque storage size/align, native sizes/pointers, fixed-width status.
-- [ ] src/c_api.zig - export C ABI; typed/raw errors, once-per-request/close callbacks, observer repeat, async close.
+- [ ] src/c_api/c_api.zig - export ABI; typed/raw errors, once-per-request/close callback, observer repeat, async close.
 - [ ] tests/c-api-test/c_api_test.c - C11 tests for layout, ABI version, errors, once request/close, observer repeat.
 - [ ] build.zig - package header, static library, and versioned ABI metadata with C11 test step, no third-party deps.
 
@@ -701,7 +701,7 @@ producer and no callback recycles a node that a producer can still touch. Compar
 and throughput with the mutex under the same load.
 
 - [ ] tests/completion-test/completion_test.zig - force a stalled producer, paired commit, rollback and node reuse.
-- [ ] src/completion.zig - evaluate bounded intrusive MPSC publication against the mutex and preserve batch snapshots.
+- [ ] src/core/completion.zig - evaluate bounded intrusive MPSC publication against the mutex and keep batch snapshots.
 
 ### Executor slot reuse
 
@@ -713,7 +713,7 @@ Force dispatch rejection and a concurrent worker return. Each slot must become a
 once with the correct generation. Exhaustion must still reject before acceptance without a callback.
 
 - [ ] tests/executor-test/executor_test.zig - check bounded slot probes, exhaustion, failed dispatch and recovery.
-- [ ] src/executor.zig - evaluate O(1) free indices with safe worker returns and generation checks.
+- [ ] src/executor/executor.zig - evaluate O(1) free indices with safe worker returns and generation checks.
 
 ### Lifetime diagnostics
 
@@ -725,9 +725,9 @@ Exercise invalid moves and early teardown alongside valid resubmission after com
 existing typed errors. Check that guard fields and checks disappear in ReleaseFast and ReleaseSmall.
 
 - [ ] tests/loop-test/lifetime_test.zig - exercise moved storage, invalid reuse and early teardown safely.
-- [ ] src/handle.zig - diagnose moves and premature teardown in Debug and ReleaseSafe across handle types.
-- [ ] src/request.zig - check pinned identity through cancellation and completion, including Work.
-- [ ] src/loop.zig - check live handles and outstanding work before teardown.
+- [ ] src/core/handle.zig - diagnose moves and premature teardown in Debug and ReleaseSafe across handle types.
+- [ ] src/core/request.zig - check pinned identity through cancellation and completion, including Work.
+- [ ] src/loop/loop.zig - check live handles and outstanding work before teardown.
 
 ### Bounded retry before acceptance
 
@@ -740,7 +740,7 @@ Stop retries on renewed pressure and resume on progress within a phase budget. A
 queue must leave ownership with the caller.
 
 - [ ] tests/staging-test/staging_test.zig - force saturation, withdrawal, retry limits and shutdown.
-- [ ] src/staging.zig - opt-in bounded intrusive FIFO with budgeted retry and withdrawal before acceptance.
+- [ ] src/loop/staging.zig - opt-in bounded intrusive FIFO with budgeted retry and withdrawal before acceptance.
 
 ### Typed continuations
 
@@ -752,7 +752,7 @@ Drive Timer to Work to Async to Timer. Inject rejection, cancellation and failur
 Deliver one deferred terminal task outcome after outstanding callbacks and closes settle.
 
 - [ ] tests/task-test/task_test.zig - cover step transitions, rejection, cancellation and close.
-- [ ] src/task.zig - typed caller frame and comptime step dispatch with one deferred terminal outcome.
+- [ ] src/loop/task.zig - typed caller frame and comptime step dispatch with one deferred terminal outcome.
 
 ### Caller-managed loop shards
 

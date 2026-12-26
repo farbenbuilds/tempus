@@ -316,13 +316,17 @@ one active read per stream unless a documented API states otherwise.
 
 ## Source Layout
 
-`build.zig`, `build.zig.zon`, and the paths in the tables below exist through
-M5; policy-gated M15 C facade paths are future only. The remaining paths define
-ownership and dependency direction for M6+ and later implementation. The last
-column cites primary upstream files as read-only comparison points;
-[COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths, behavioral contrasts, and
-deliberate differences for every row. Short aliases: `uv` = libuv, `xev` =
-libxev, `zio` = zio.
+`build.zig`, `build.zig.zon`, and the implemented paths in the tables below
+exist through M5, organized into subsystem directories (`core/`, `loop/`,
+`executor/`, `platform/`) while `src/root.zig` stays the stable public entry.
+The planned paths define ownership and dependency direction for M6+ and later
+implementation under `src/stream/`, `src/network/`, `src/filesystem/`,
+`src/process/`, `src/random/`, `src/c_api/`, and `src/loop/` adapters; these
+planned paths have no empty stub files. Policy-gated M15 C facade paths are
+future only. The last column cites primary upstream files as read-only
+comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths,
+behavioral contrasts, and deliberate differences for every row. Short aliases:
+`uv` = libuv, `xev` = libxev, `zio` = zio.
 
 ### Implemented (M0-M5)
 
@@ -330,24 +334,24 @@ libxev, `zio` = zio.
 | --- | --- | --- |
 | `build.zig`, `build.zig.zon` | Module, checks, tests; no deps | uv CMakeLists.txt; xev/zio build.zig |
 | `src/root.zig` | Public entry, re-exports, executor aliases | uv include/uv.h; xev main.zig; zio ev/root.zig |
-| `src/error.zig` | Errors, raw OS code, mapping | uv uv/errno.h; xev backend; zio os/posix.zig |
-| `src/loop.zig` | Lifecycle, phases, time, alive, retained events | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
+| `src/core/error.zig` | Errors, raw OS code, mapping | uv uv/errno.h; xev backend; zio os/posix.zig |
+| `src/loop/loop.zig` | Lifecycle, phase, time, alive, retained events | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
 | `src/loop/config.zig` | Phases, config, poll timeout | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
 | `src/loop/handles.zig` | Handle walk list | uv uv-common.c; xev watchers |
 | `src/loop/close.zig` | Close queue draining | uv unix/core.c; xev loop.zig |
 | `src/loop/ops.zig` | Op driver, cancel, rollback/publish, retained | xev backend/*.zig; zio ev/completion.zig |
-| `src/handle.zig` | State, ref/unref, close order | uv uv-common.c; xev watchers; zio completions |
-| `src/request.zig` | State machine, links, cancel | uv include/uv.h; xev backend; zio ev/completion.zig |
-| `src/completion.zig` | FIFO splice, callback batch | uv unix/core.c; xev queue.zig; zio ev/loop.zig |
-| `src/timer.zig` | Heap, rearm, poll timeout | uv timer.c; xev watcher/timer.zig; zio ev/loop.zig |
-| `src/observers.zig` | Idle/prepare/check/poll, token registry | uv unix/poll.c; xev stream; zio ev/loop.zig |
-| `src/async.zig` | Async send/wake coalescing, close drain | uv unix/async.c; xev watcher/async.zig; zio ev/loop.zig |
+| `src/core/handle.zig` | State, ref/unref, close order | uv uv-common.c; xev watchers; zio completions |
+| `src/core/request.zig` | State machine, links, cancel | uv include/uv.h; xev backend; zio ev/completion.zig |
+| `src/core/completion.zig` | FIFO splice, callback batch | uv unix/core.c; xev queue.zig; zio ev/loop.zig |
+| `src/loop/timer.zig` | Heap, rearm, poll timeout | uv timer.c; xev watcher/timer.zig; zio ev/loop.zig |
+| `src/loop/observers.zig` | Idle/prepare/check/poll, token registry | uv unix/poll.c; xev stream; zio ev/loop.zig |
+| `src/loop/async.zig` | Async send/wake merge, close drain | uv unix/async.c; xev watcher/async.zig; zio ev/loop.zig |
 | `src/loop/drive.zig` | Eight-phase driver and close batching | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
 | `src/loop/snapshot.zig` | Bounded fair snapshots, state recheck | uv uv-common.c; xev watchers; zio ev/loop.zig |
 | `src/loop/observers_driver.zig` | Poll callbacks, rearm, drain | uv unix/poll.c; xev epoll.zig; zio ev/loop.zig |
 | `src/loop/poll_rearm.zig` | Poll rearm retry/rollback, capability | uv unix/poll.c; xev epoll.zig |
 | `src/loop/async_driver.zig` | Async phases, wake, close drain | uv unix/async.c; xev async.zig; zio completion.zig |
-| `src/platform.zig` | Platform exports, selection, aliases | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
+| `src/platform/platform.zig` | Platform export/select/alias | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/contract.zig` | Shared events, selection policy | uv uv.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
 | `src/platform/epoll.zig` | Epoll and eventfd fallback | uv unix/linux.c; xev epoll.zig; zio linux/epoll.zig |
@@ -361,27 +365,29 @@ libxev, `zio` = zio.
 | `src/platform/kqueue/types.zig` | kqueue config, slots, udata, helpers | uv unix/kqueue.c; xev kqueue.zig |
 | `src/platform/windows.zig` | IOCP overlapped, bind, wake, cancel | uv win/core.c; xev iocp.zig; zio iocp.zig |
 | `src/platform/windows/sys.zig` | Win32 declarations, wrappers, clock | uv win/winsock.c; xev windows.zig |
-| `src/executor.zig` | Caller `std.Io`, slots, posting | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
+| `src/executor/executor.zig` | `std.Io`, slots, posting | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/executor/state.zig` | Lifecycle and slot states | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
-| `src/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
+| `src/executor/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
+| `tests/check-test/layout_test.zig` | Grouped source layout check | tempus repository layout |
 | `tests/async-test/`, `tests/observers-test/` | Async/observer test suites | uv test/test-*.c; xev/zio tests |
 
 ### Planned (M6+; M15 C facade is policy-gated only)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
-| `src/staging.zig`, `src/task.zig` | M16 loop-specific retry and continuation adapters | xev queue, zio completion |
+| `src/loop/staging.zig`, `src/loop/task.zig` | M16 loop retry and continuation adapters | xev queue, zio completion |
 | `examples/shards.zig` | M16 caller-managed loops and Async | uv async, zio LoopGroup |
-| `include/tempus.h`, `src/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
-| `src/stream.zig` | One read, bounded queues | uv unix/stream.c; xev watcher/stream.zig; zio net.zig |
-| `src/tcp.zig`, `src/udp.zig` | TCP/UDP and endpoints | uv unix/tcp.c,udp.c; xev watcher/{tcp,udp}.zig; zio net.zig |
-| `src/pipe.zig`, `src/tty.zig` | Pipes, TTY, capabilities | uv unix/pipe.c,tty.c; xev stream Pty; zio fs.zig |
-| `src/fs.zig` | FS ops, fs_poll, fs_event | uv unix/fs.c,fs-poll.c; xev watcher/file.zig; zio fs.zig |
-| `src/dns.zig` | getaddrinfo/getnameinfo | uv unix/getaddrinfo.c; xev none; zio dns/; c-ares |
-| `src/random.zig` | OS entropy to caller buffer | uv random.c; xev none; zio random.zig |
-| `src/process.zig` | Spawn, exit, kill, adoption | uv unix/process.c; xev watcher/process.zig; zio process.zig |
-| `src/signal.zig` | Signal watchers, drain | uv unix/signal.c; xev none; zio signal.zig |
+| `include/tempus.h`, `src/c_api/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
+| `src/stream/stream.zig` | One read, bounded queues | uv unix/stream.c; xev watcher/stream.zig; zio net.zig |
+| `src/network/tcp.zig` | TCP streams and endpoints | uv unix/tcp.c; xev watcher/tcp.zig; zio net.zig |
+| `src/network/udp.zig` | UDP datagrams and endpoints | uv unix/udp.c; xev watcher/udp.zig; zio net.zig |
+| `src/stream/pipe.zig`, `src/stream/tty.zig` | Pipes, TTY, limits | uv unix/pipe.c,tty.c; xev stream Pty; zio fs.zig |
+| `src/filesystem/fs.zig` | FS ops, fs_poll, fs_event | uv unix/fs.c,fs-poll.c; xev watcher/file.zig; zio fs.zig |
+| `src/network/dns.zig` | getaddrinfo/getnameinfo | uv unix/getaddrinfo.c; xev none; zio dns/; c-ares |
+| `src/random/random.zig` | OS entropy to caller buffer | uv random.c; xev none; zio random.zig |
+| `src/process/process.zig` | Spawn, exit, kill, adopt | uv unix/process.c; xev watcher/process.zig; zio process.zig |
+| `src/process/signal.zig` | Signal watchers, drain | uv unix/signal.c; xev none; zio signal.zig |
 
 Platform modules are imported only by the shared layer through comptime
 selection. Core modules do not branch on individual operating systems unless

@@ -4,8 +4,8 @@
 //! same ready-event and user-data encoding without platform-specific structs.
 
 const std = @import("std");
-const errors = @import("../error.zig");
-const loop = @import("../loop.zig");
+const errors = @import("../core/error.zig");
+const loop = @import("../loop/loop.zig");
 
 /// Poll interest bits stored in one byte for kernel and backend registration.
 pub const Interest = packed struct(u8) {

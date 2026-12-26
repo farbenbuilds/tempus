@@ -3,7 +3,7 @@
 //! per-operation submission never allocates, and completions flow through RingState.
 
 const std = @import("std");
-const errors = @import("../error.zig");
+const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const posix = @import("posix.zig");
 const io_uring_state = @import("io_uring/state.zig");

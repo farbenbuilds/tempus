@@ -25,13 +25,13 @@ Once a private channel is established, include:
 ## Current State
 
 The repository contains documentation, the license, Nix development shells, the
-M0 build graph and public error surface (`src/root.zig`, `src/error.zig`), the M1
-loop and lifecycle layer (`src/loop.zig`, `src/loop/*.zig`, `src/handle.zig`,
-`src/request.zig`, `src/completion.zig`, and `src/timer.zig`), the M2 POSIX and
-Linux platform layer (`src/platform.zig` and `src/platform/*.zig`), the M3
+M0 build graph and public error surface (`src/root.zig`, `src/core/error.zig`), the M1
+loop and lifecycle layer (`src/loop/loop.zig`, `src/loop/*.zig`, `src/core/handle.zig`,
+`src/core/request.zig`, `src/core/completion.zig`, and `src/loop/timer.zig`), the M2 POSIX and
+Linux platform layer (`src/platform/platform.zig` and `src/platform/*.zig`), the M3
 kqueue and Windows IOCP backends, the M4 executor and work layer
-(`src/executor.zig`, `src/executor/state.zig`, `src/work.zig`), and the M5
-observer/async layer (`src/observers.zig`, `src/async.zig`,
+(`src/executor/executor.zig`, `src/executor/state.zig`, `src/executor/work.zig`), and the M5
+observer/async layer (`src/loop/observers.zig`, `src/loop/async.zig`,
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`) with
 deterministic and local live tests including `tests/observers-test/`,
 `tests/async-test/`, `FakeObserverBackend`, and `BlockingWakeBackend`. M6+

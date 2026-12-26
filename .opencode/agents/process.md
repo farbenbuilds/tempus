@@ -11,7 +11,7 @@ exists yet.
 
 ## Scope
 
-`src/process.zig` and `src/signal.zig`. Tests belong to the `testing` agent; hand test changes
+`src/process/process.zig` and `src/process/signal.zig`. Tests belong to the `testing` agent; hand test changes
 there instead of editing `tests/`. Never edit loop core, platform modules, streams, filesystem,
 executor, build, or CI files.
 

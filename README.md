@@ -41,23 +41,23 @@ observer/async implementation:
 
 - `build.zig` and `build.zig.zon` with no third-party dependencies,
 - the `tempus` module and static library,
-- `src/root.zig` and `src/error.zig` with the error taxonomy, raw OS code
+- `src/root.zig` and `src/core/error.zig` with the error taxonomy, raw OS code
   storage, result outcome types, and M5 observer/async re-exports,
-- M1 core modules: `src/loop.zig`, `src/loop/config.zig`,
+- M1 core modules: `src/loop/loop.zig`, `src/loop/config.zig`,
   `src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
-  `src/handle.zig`, `src/request.zig`, `src/completion.zig`, and `src/timer.zig`,
-- M2 platform layer: `src/platform.zig`, `src/platform/contract.zig`,
+  `src/core/handle.zig`, `src/core/request.zig`, `src/core/completion.zig`, and `src/loop/timer.zig`,
+- M2 platform layer: `src/platform/platform.zig`, `src/platform/contract.zig`,
   `src/platform/posix.zig`, `src/platform/epoll.zig`,
   `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
   `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
   `src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`,
 - M3 backends: `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
   `src/platform/windows.zig`, and `src/platform/windows/sys.zig`,
-- M4 executor: `src/work.zig`, `src/executor.zig`, and
+- M4 executor: `src/executor/work.zig`, `src/executor/executor.zig`, and
   `src/executor/state.zig`, with `LinuxExecutor`, `KqueueExecutor`, and
   `WindowsExecutor` platform aliases and loop ops rollback and cancel-publish
   helpers,
-- M5 observers and async: `src/observers.zig`, `src/async.zig`, and loop phase
+- M5 observers and async: `src/loop/observers.zig`, `src/loop/async.zig`, and loop phase
   drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
   `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
   `src/loop/async_driver.zig`, with poll-observer capability hooks in
@@ -78,7 +78,10 @@ observer/async implementation:
 
 M6+ runtime layers (streams such as TCP, UDP, pipes, and TTY, filesystem, DNS,
 random, process, signal), benchmarks, and examples are still planned; there are
-no examples or released API yet. Signal and process watchers are not implemented.
+no examples or released API yet. Planned source paths are grouped under
+`src/stream/`, `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`,
+and `src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist
+yet. Signal and process watchers are not implemented.
 GitHub Actions workflows in `.github/workflows/` are configured for formatting,
 native tests on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`, and
 cross-target type checks including macOS, FreeBSD, NetBSD, OpenBSD, and Windows.

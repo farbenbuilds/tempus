@@ -1,7 +1,7 @@
 //! Intrusive registered-handle walk list helpers.
 
 const std = @import("std");
-const handle = @import("../handle.zig");
+const handle = @import("../core/handle.zig");
 
 /// Links a newly registered handle at the head of the loop walk list.
 pub fn link(walk_head: *?*handle.Handle, h: *handle.Handle) void {
