@@ -4,8 +4,9 @@ This is a targeted design guide for performance work in tempus. tempus has M0
 build scaffolding, M1 core loop, handle, request, completion, and timer
 modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and selection
 modules, M3 kqueue/IOCP backends, M4 work requests, caller-supplied `std.Io`
-executor, and bounded concurrency, and M5 observers, async, loop phase drivers,
-poll rearm helpers, and tests complete. M6+ runtime layers remain planned, no
+executor, and bounded concurrency, M5 observers, async, loop phase drivers,
+poll rearm helpers, and tests, and the M6 generic stream core complete. TCP,
+UDP, pipes/TTY, and other runtime layers remain planned, no
 benchmark suite exists yet, and nothing here is a measured guarantee. CI
 workflows are configured for Linux, macOS, and Windows tests; FreeBSD/NetBSD/
 OpenBSD are compile-checked and DragonFly is not compile-checked because its

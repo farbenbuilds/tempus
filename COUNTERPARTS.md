@@ -77,8 +77,11 @@ https://lalinsky.github.io/zio/.
 
 Each entry names the matching upstream files for a path in
 [CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
-position. M0-M5 paths exist: the build graph and error surface, loop
-helpers (`src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
+position. M0-M5 paths exist, plus the M6 generic stream core
+`src/stream/stream.zig`, request types in `src/stream/requests.zig`, and
+admission helpers in `src/stream/admission.zig`: the build
+graph and error surface, loop helpers
+(`src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the M4
 executor modules (`src/executor/work.zig`, `src/executor/executor.zig`, `src/executor/state.zig`),
 the platform layer (`src/platform/platform.zig`, `src/platform/contract.zig`,
@@ -93,8 +96,10 @@ poll rearm, and tests (`src/loop/observers.zig`, `src/loop/async.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
 `src/loop/async_driver.zig`, `tests/observers-test/`, `tests/async-test/`,
 `tests/support/observer_backend.zig`, and
-`tests/support/blocking_wake_backend.zig`). M6+ paths remain planned.
-Policy-gated M15 C facade paths are documented below without changing the
+`tests/support/blocking_wake_backend.zig`), plus `tests/stream-test/stream_test.zig`,
+`tests/stream-test/cancel_race_test.zig`, `tests/stream-test/write_progress_test.zig`,
+and `tests/support/{stream_transport,stream_fixture}.zig`. TCP and other M6+
+paths remain planned. Policy-gated M15 C facade paths are documented below without changing the
 current no-C-ABI policy.
 
 ### Build, public surface, and errors
@@ -227,9 +232,17 @@ current no-C-ABI policy.
   (`Closeable`, `Readable`, `Writeable`, `GenericStream`), `src/queue.zig`; zio:
   `src/net.zig`, `src/ev/completion.zig` `Net*` operations, `src/ev/loop.zig`
   streaming/sendfile paths, `src/io.zig` (`std.Io` streams).
-  Tempus: bounded write and accept queues with `QueueFull` without data loss, one
-  active read per stream, buffers borrowed through callback and cancellation,
-  and close drain.
+  Tempus: implemented generic core with comptime transport hooks, one active
+  read, caller-configured bounded FIFO write queues with `QueueFull`; partial
+  writes retain the FIFO head, resubmit only the unsent suffix, reject zero
+  progress without spinning, and deliver one deferred callback with cumulative
+  progress or the terminal failure while retaining the accepted prefix amount
+  and raw error; shutdown queues behind all accepted writes, borrowed buffers
+  stay live through callback and cancellation, `Busy`/`Canceled` cancellation,
+  and asynchronous close drain. Request types live in `src/stream/requests.zig`
+  and race-aware admission in `src/stream/admission.zig`.
+  TCP direct-SQE and readiness drivers, UDP, pipe, and TTY adapters remain
+  planned.
 - `src/network/tcp.zig`
   libuv: `src/unix/tcp.c`, `src/win/tcp.c`, `src/inet.c`, `docs/src/tcp.rst`;
   libxev: `src/watcher/tcp.zig` and backend accept/connect/send/recv operations;

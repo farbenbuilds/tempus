@@ -3,14 +3,14 @@
 Codex custom agents in `.codex/agents/` mirror the specialists in
 `.opencode/agents/`, `.claude/agents/`, and `.agents/agents/` and add the four
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
-map remains in `AGENT_DIRECTORY.md`. tempus has M0, M1, M2, M3, M4, and M5
-complete, including `src/loop/observers.zig`, `src/loop/async.zig`,
+map remains in `AGENT_DIRECTORY.md`. tempus has M0, M1, M2, M3, M4, and M5 complete and the M6 generic stream
+core implemented, including `src/stream/stream.zig`, `src/loop/observers.zig`, `src/loop/async.zig`,
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
 `tests/observers-test/`, `tests/async-test/`, `FakeObserverBackend`, and
 `BlockingWakeBackend`. M5 descriptor poll uses persistent Linux epoll/kqueue,
 one-shot Linux io_uring rearm, and returns `error.NotSupported` on Windows IOCP;
-`Async.send` returns typed `Closing`/`Busy`/`QueueFull` outcomes. Signal and
-process watchers and other M6+ runtime layers remain planned. CI workflows are
+`Async.send` returns typed `Closing`/`Busy`/`QueueFull` outcomes. TCP, UDP,
+pipes/TTY, signal and process watchers, and other remaining runtime layers stay planned. CI workflows are
 configured for Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are
 compile-checked, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain. Treat role scopes as ownership from

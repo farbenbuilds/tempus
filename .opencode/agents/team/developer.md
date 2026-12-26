@@ -15,7 +15,8 @@ complete change, and report paths and checks.
 
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
 exact paths and ownership boundaries, and wait for prerequisites. The tree has
-M0-M5 complete and M6+ layers and policy-gated C facade planned; do not present
+M0-M5 complete, the M6 generic stream core implemented, and remaining M6+
+layers and policy-gated C facade planned; do not present
 unimplemented behavior or unverified CI results as shipped. Documentation and
 agent updates do not require version bumps.
 

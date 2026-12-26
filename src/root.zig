@@ -14,6 +14,7 @@ pub const loop = @import("loop/loop.zig");
 pub const observers = @import("loop/observers.zig");
 pub const platform = @import("platform/platform.zig");
 pub const request = @import("core/request.zig");
+pub const stream = @import("stream/stream.zig");
 pub const timer = @import("loop/timer.zig");
 pub const work = @import("executor/work.zig");
 
@@ -69,6 +70,7 @@ pub const HandleEffectSet = handle.EffectSet;
 pub const HandleTransition = handle.Transition;
 pub const HandleCloseCallback = handle.CloseCallback;
 pub const HandleReleaseCallback = handle.ReleaseCallback;
+pub const HandlePrepareCloseCallback = handle.PrepareCloseCallback;
 
 pub const Request = request.Request;
 pub const RequestState = request.State;
@@ -81,6 +83,11 @@ pub const RequestEffectSet = request.EffectSet;
 pub const RequestTransition = request.Transition;
 pub const RequestCancelTransition = request.CancelTransition;
 pub const RequestCallback = request.Callback;
+
+pub const StreamCancelDisposition = stream.CancelDisposition;
+pub const StreamConfig = stream.Config;
+pub const StreamState = stream.State;
+pub const StreamType = stream.StreamType;
 
 pub const Timer = timer.Timer;
 pub const TimerCallback = timer.Callback;

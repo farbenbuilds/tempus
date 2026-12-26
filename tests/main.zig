@@ -45,6 +45,9 @@ test {
     _ = @import("platform-test/io_uring_test.zig");
     _ = @import("platform-test/posix_test.zig");
     _ = @import("request-test/lifecycle_test.zig");
+    _ = @import("stream-test/cancel_race_test.zig");
+    _ = @import("stream-test/stream_test.zig");
+    _ = @import("stream-test/write_progress_test.zig");
     _ = @import("timer-test/timer_test.zig");
     _ = @import("work-test/work_test.zig");
 }

@@ -157,6 +157,9 @@ pub const CloseCallback = *const fn (*Handle) void;
 /// Phase-8 descriptor release hook invoked strictly before the close callback.
 pub const ReleaseCallback = *const fn (*Handle) void;
 
+/// Loop-thread close preparation hook invoked before handle close transitions.
+pub const PrepareCloseCallback = *const fn (*Handle) errors.Error!void;
+
 /// Caller-owned handle with a stable address while registered.
 ///
 /// The loop owns walk_prev, walk_next, and close_next while the handle is
@@ -166,6 +169,7 @@ pub const Handle = struct {
     kind: HandleKind = .none,
     close_callback: ?CloseCallback = null,
     release_callback: ?ReleaseCallback = null,
+    prepare_close: ?PrepareCloseCallback = null,
     userdata: ?*anyopaque = null,
     walk_prev: ?*Handle = null,
     walk_next: ?*Handle = null,
@@ -183,6 +187,7 @@ pub const Handle = struct {
             .kind = kind,
             .close_callback = close_callback,
             .release_callback = null,
+            .prepare_close = null,
             .userdata = userdata,
             .walk_prev = null,
             .walk_next = null,
@@ -206,6 +211,12 @@ pub const Handle = struct {
     pub fn set_release_callback(self: *Handle, callback: ?ReleaseCallback) errors.Error!void {
         if (self.slot.is_valid()) return error.Busy;
         self.release_callback = callback;
+    }
+
+    /// Registers stream-like close preparation once before registration.
+    pub fn set_prepare_close(self: *Handle, callback: ?PrepareCloseCallback) errors.Error!void {
+        if (self.slot.is_valid()) return error.Busy;
+        self.prepare_close = callback;
     }
 };
 

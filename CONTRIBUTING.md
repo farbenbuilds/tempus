@@ -12,7 +12,8 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
-The repository has M0, M1, M2, M3, M4, and M5 complete. It contains the license,
+The repository has M0, M1, M2, M3, M4, and M5 complete and the M6 generic stream
+core implemented. It contains the license,
 architecture and policy documents, Nix development shells pinned to Zig 0.17.1,
 `.envrc`, repository attributes and ignores, `.pre-commit-config.yaml`,
 `.github/FUNDING.yml`, `.github/workflows/lint.yml`,
@@ -32,19 +33,22 @@ executor aliases in `src/platform/platform.zig` and `src/root.zig`, and the M5
 observer/async modules (`src/loop/observers.zig`, `src/loop/async.zig`) with loop phase
 drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
-`src/loop/async_driver.zig`. Tests live under `tests/`
+`src/loop/async_driver.zig`, and the M6 generic stream core
+`src/stream/stream.zig` with request types in `src/stream/requests.zig` and
+race-aware admission in `src/stream/admission.zig`. Tests live under `tests/`
 (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
 `tests/loop-test/`, `tests/observers-test/`, `tests/async-test/`,
-`tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`,
-`tests/platform-test/`, `tests/contract-test/`) with `tests/main.zig`,
-`tests/support.zig`, and `DeferredIo`/`GatedIo`/`FakeObserverBackend`/
-`BlockingWakeBackend` fixtures under `tests/support/`. M6+ runtime layers
-(streams, filesystem, DNS, random, process, signal) and examples remain planned;
-planned source paths are grouped under `src/stream/`, `src/network/`,
-`src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16
-loop adapters under `src/loop/` and no stub files yet. Signal and process
-watchers are not implemented. CI workflows are configured for
+`tests/stream-test/`, `tests/work-test/`, `tests/executor-test/`,
+`tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`)
+with `tests/main.zig`, `tests/support.zig`, and
+`DeferredIo`/`GatedIo`/`FakeObserverBackend`/`BlockingWakeBackend`/
+`FakeStreamTransport` fixtures under `tests/support/`. TCP, UDP, pipe, TTY,
+filesystem, DNS, random, process, and signal layers and examples remain planned;
+remaining source paths are grouped under `src/network/`, `src/filesystem/`,
+`src/process/`, `src/random/`, `src/c_api/`, and remaining stream drivers under
+`src/stream/`, with M16 loop adapters under `src/loop/` and no stub files yet.
+Signal and process watchers are not implemented. CI workflows are configured for
 Linux, macOS, and Windows tests and kqueue cases gated to the native macOS
 runner, while FreeBSD/NetBSD/OpenBSD are compile-checked only and DragonFly is
 not compile-checked because its libc is unavailable in the verified toolchain.

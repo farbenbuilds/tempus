@@ -32,12 +32,13 @@ Linux platform layer (`src/platform/platform.zig` and `src/platform/*.zig`), the
 kqueue and Windows IOCP backends, the M4 executor and work layer
 (`src/executor/executor.zig`, `src/executor/state.zig`, `src/executor/work.zig`), and the M5
 observer/async layer (`src/loop/observers.zig`, `src/loop/async.zig`,
-`src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`) with
-deterministic and local live tests including `tests/observers-test/`,
-`tests/async-test/`, `FakeObserverBackend`, and `BlockingWakeBackend`. M6+
-runtime layers (streams, filesystem, DNS, random, process, signal), examples,
-packaging, and release do not exist yet. This policy applies to the library and
-tooling as they are added.
+`src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`) and
+the M6 generic stream core (`src/stream/{stream,requests,admission}.zig`) with
+deterministic and local live tests including `tests/observers-test/`, `tests/async-test/`,
+`tests/stream-test/`, fixtures `FakeObserverBackend`, `BlockingWakeBackend`,
+and `FakeStreamTransport`. TCP, UDP, pipes/TTY, filesystem, DNS, random,
+process, and signal runtime layers, examples, packaging, and release do not
+exist yet. This policy applies to the library and tooling as they are added.
 
 ## Scope
 

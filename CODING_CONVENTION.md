@@ -288,7 +288,7 @@ scenarios.
 
 ## 11. Verification
 
-The M0-M5 tree provides the verified Zig baseline. The repository includes
+The M0-M5 tree and M6 generic stream core provide the verified Zig baseline. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`

@@ -2,7 +2,8 @@
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0
-through M5 are complete. Existing paths include `build.zig`, `build.zig.zon`,
+through M5 are complete and the M6 generic stream core is implemented. Existing
+paths include `build.zig`, `build.zig.zon`,
 `src/root.zig`, `src/core/error.zig`, the M1 loop modules `src/loop/loop.zig`,
 `src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
 `src/loop/ops.zig`, `src/core/handle.zig`, `src/core/request.zig`, `src/core/completion.zig`,
@@ -18,13 +19,16 @@ loop drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, and `src/platform/windows/sys.zig`, the M4 executor
 `src/executor/work.zig`, `src/executor/executor.zig`, and `src/executor/state.zig` with platform
-executor aliases, tests including observer/async suites and fixtures, and
-lint/test workflows in `.github/workflows/`. M6+ runtime layers (streams,
-filesystem, DNS, random, process, signal) and examples remain planned; signal
-and process watchers are not implemented. Planned paths are grouped under
-`src/stream/`, `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`,
-and `src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist
-yet. CI workflows are configured for Linux, macOS, and Windows tests;
+executor aliases, the M6 generic stream core `src/stream/stream.zig` with request
+types in `src/stream/requests.zig` and admission in `src/stream/admission.zig`,
+tests including observer/async/stream suites
+and fixtures, and lint/test workflows in
+`.github/workflows/`. TCP, UDP, pipes/TTY, filesystem, DNS, random, process, and
+signal layers and examples remain planned; signal and process watchers are not
+implemented. Remaining planned paths are grouped under `src/network/`,
+`src/filesystem/`, `src/process/`, `src/random/`, `src/c_api/`, and remaining
+drivers under `src/stream/`, with M16 loop adapters under `src/loop/`; no stub
+files exist yet. CI workflows are configured for Linux, macOS, and Windows tests;
 FreeBSD/NetBSD/OpenBSD are compile-checked only, and DragonFly is not
 compile-checked because its libc is unavailable in the verified toolchain.
 Role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
@@ -126,10 +130,16 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   backpressure before acceptance, and never relies on `std.Io.async` to offload
   loop work.
 - `stream` owns stream ordering, TCP, UDP, pipes, and TTY in
-  `src/stream/{stream,pipe,tty}.zig` and `src/network/{tcp,udp}.zig`. It keeps
-  write and accept queues bounded with `QueueFull`, one active read, explicit
-  adoption, direct Linux SQEs where supported, one-shot readiness fallback
-  without replay, and `NotSupported` where platform behavior cannot be emulated.
+  `src/stream/{stream,requests,admission,pipe,tty}.zig` and
+  `src/network/{tcp,udp}.zig`. The generic
+  core in `src/stream/stream.zig` is implemented with comptime transport hooks,
+  one active read, bounded FIFO write queues with `QueueFull`, partial writes
+  that retain the FIFO head and resubmit only the unsent suffix with cumulative
+  terminal progress, shutdown ordering, `Busy`/`Canceled` cancellation, and
+  asynchronous close drain. Write request types live in `src/stream/requests.zig`.
+  TCP, UDP, pipe, and TTY adapters remain planned; they must keep direct
+  Linux SQEs where supported, one-shot readiness fallback without replay, and
+  `NotSupported` where platform behavior cannot be emulated.
 - `filesystem` owns filesystem requests, fs_poll, fs_event, DNS, and random
   entropy in `src/filesystem/fs.zig`, `src/network/dns.zig`, and
   `src/random/random.zig`. Unsupported file operations are classified before
@@ -149,11 +159,11 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   one-shot io_uring rearm, and returns `error.NotSupported` on Windows IOCP.
 - `testing` owns `tests/`, including the deterministic fake backend, injected
   clock, manual gates, `DeferredIo`/`GatedIo`/`FakeObserverBackend`/
-  `BlockingWakeBackend` fixtures, bounded waits, loopback and self-owned process
-  fixtures, the `tests/check-test/layout_test.zig` source layout check, and
-  cancellation, close-drain, callback-once, observer phase/poll, poll rearm
-  rollback, async coalescing/typed send/close, and boundary coverage. Tests are
-  written first and never weakened.
+  `BlockingWakeBackend`/`FakeStreamTransport` fixtures, bounded waits, loopback
+  and self-owned process fixtures, the `tests/check-test/layout_test.zig` source
+  layout check, and stream core, cancellation, close-drain, callback-once,
+  observer phase/poll, poll rearm rollback, async coalescing/typed send/close,
+  and boundary coverage. Tests are written first and never weakened.
 - `review` is an independent read-only gate over async I/O contracts, status
   accuracy, security, tests, formatting, documentation, and ownership.
 - `release` owns build, Nix, checks, CI workflows, and Dependabot. The tree has
@@ -190,8 +200,9 @@ planned until the corresponding approval and files land.
 
 ## Required Checks
 
-The M0-M5 build graph and runtime exist, with M5 verified locally in Debug and
-ReleaseSafe. Code changes use the verified Zig commands recorded in
+The M0-M5 build graph and runtime exist with the M6 generic stream core,
+verified locally in Debug and ReleaseSafe. Remaining M6+ slices, including TCP,
+are planned. Code changes use the verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not
 observed.

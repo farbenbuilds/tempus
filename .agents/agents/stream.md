@@ -1,6 +1,6 @@
 ---
 name: stream
-description: "Planned stream core, TCP, UDP, pipes, and TTY behavior."
+description: "Generic stream core plus planned TCP, UDP, pipes, and TTY behavior."
 mainAgent: true
 subagent: true
 model: inherit
@@ -18,13 +18,15 @@ skills:
 
 # tempus Stream Agent
 
-Own the stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. These modules are
-planned; no runtime source exists yet.
+Own the stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. The generic core
+in `src/stream/stream.zig` is implemented with comptime transport hooks; TCP, UDP, pipes, and
+TTY adapters remain planned.
 
 ## Scope
 
-`src/stream/stream.zig`, `src/network/tcp.zig`, `src/network/udp.zig`,
-`src/stream/pipe.zig`, and `src/stream/tty.zig`. Tests belong
+`src/stream/stream.zig`, `src/stream/requests.zig`, `src/stream/admission.zig`,
+`src/network/tcp.zig`, `src/network/udp.zig`, `src/stream/pipe.zig`, and
+`src/stream/tty.zig`. Tests belong
 to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit loop
 core, platform modules, filesystem, executor, process/signal, build, or CI files.
 

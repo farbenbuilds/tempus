@@ -4,6 +4,8 @@ pub const DeferredIo = @import("support/deferred_io.zig").DeferredIo;
 pub const GatedIo = @import("support/gated_io.zig").GatedIo;
 pub const BlockingWakeBackend = @import("support/blocking_wake_backend.zig").BlockingWakeBackend;
 pub const FakeObserverBackend = @import("support/observer_backend.zig").FakeObserverBackend;
+pub const FakeStreamTransport = @import("support/stream_transport.zig").FakeStreamTransport;
+pub const stream_fixture = @import("support/stream_fixture.zig");
 
 /// Deterministic monotonic clock seam in nanoseconds.
 pub const Clock = struct {

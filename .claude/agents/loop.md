@@ -12,8 +12,10 @@ skills:
 Own the event-loop core: lifecycle, handles, requests, errors, completions, timers, observers, and
 async notification. M0-M5 loop modules are complete, including `src/loop/observers.zig`,
 `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
-`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`;
-M6+ work remains planned. `src/root.zig` re-exports Work, Executor, and M5 observer/async types.
+`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`.
+The M6 generic stream core is implemented in `src/stream/stream.zig`; TCP and
+remaining M6+ work stay planned. `src/root.zig` re-exports Work, Executor, M5
+observer/async, and stream core types.
 
 ## Scope
 

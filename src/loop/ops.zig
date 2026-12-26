@@ -208,6 +208,46 @@ pub fn rollback_submitted_request(
     return false;
 }
 
+pub const RollbackOutcome = enum { rolled_back, completion_owned, busy, not_in_flight };
+
+/// Removes a rejected request before a transport owns it.
+///
+/// Covers submitted, queued, or active requests after a failed start hook.
+/// Reports whether a concurrent cancel or completion owns the request, or
+/// whether bounded CAS contention prevented rollback without mutating it.
+pub fn rollback_started_request(
+    comptime Loop: type,
+    loop: *Loop,
+    req: *request.Request,
+) RollbackOutcome {
+    var attempts: usize = 0;
+    while (attempts < request.max_cancel_cas_attempts) : (attempts += 1) {
+        const observed = req.load_control_atomic();
+        if (observed.flags.cancel_requested or observed.cancel_outcome == .accepted) {
+            return .completion_owned;
+        }
+        switch (observed.state) {
+            .submitted, .queued, .active => {},
+            .completing, .callback => return .completion_owned,
+            .idle => return .not_in_flight,
+        }
+        std.debug.assert(!observed.flags.in_completion_queue);
+        std.debug.assert(observed.cancel_outcome == .none);
+        std.debug.assert(req.next == null);
+        if (req.cmpxchg_control_atomic(observed, .{}) != null) continue;
+        std.debug.assert(loop.pending_requests > 0);
+        if (req.handle) |h| {
+            loop.handle_finish_op(h) catch {
+                std.debug.assert(false);
+            };
+        }
+        loop.pending_requests -= 1;
+        req.hot.sequence = 0;
+        return .rolled_back;
+    }
+    return .busy;
+}
+
 /// Posts a previously accepted cancel as the terminal completion.
 ///
 /// The accepted cancel already stored the completing control state, so this

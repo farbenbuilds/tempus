@@ -35,7 +35,8 @@ docs agent.
 
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
 exact paths and ownership boundaries, and wait for prerequisites. Do not invent ownership.
-The tree has M0-M5 complete and M6+ layers and policy-gated C facade planned;
+The tree has M0-M5 complete, the M6 generic stream core implemented, and remaining
+M6+ layers and policy-gated C facade planned;
 keep unimplemented work clearly labeled and never claim unverified CI results or
 implemented behavior. Documentation and agent updates do not require version bumps.
 

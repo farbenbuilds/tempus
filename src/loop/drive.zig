@@ -93,6 +93,67 @@ fn run_observer_phase(
     try observers_driver.run_phase(Loop, kind, loop, cursor, budget);
 }
 
+/// Posts a completion, retaining the completing request in bounded loop
+/// storage when the completion queue is full. The retained FIFO drains before
+/// the next poll, so an accepted completion is never lost or resubmitted.
+pub fn post_completion_or_retain(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    req: *request.Request,
+    result: errors.Result,
+) errors.Error!void {
+    const before = req.load_control_atomic();
+    const next = try req.try_post_completion_atomic();
+    const previous_result = req.result;
+    req.result = result;
+    loop.completions.push(io, req) catch |err| switch (err) {
+        error.QueueFull => {
+            const index: usize = @intCast(loop.retained_completion_len);
+            std.debug.assert(index < loop.retained_completions.len);
+            loop.retained_completions[index] = req;
+            loop.retained_completion_len += 1;
+            return;
+        },
+        else => {
+            req.result = previous_result;
+            std.debug.assert(req.cmpxchg_control_atomic(next, before) == null);
+            return err;
+        },
+    };
+    loop.backend.wake();
+}
+
+/// Moves retained completions into the completion queue in FIFO order while
+/// capacity is available. Returns how many entries entered the queue.
+fn flush_retained_completions(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+) errors.Error!u32 {
+    var posted: u32 = 0;
+    var push_error: ?errors.Error = null;
+    while (posted < loop.retained_completion_len) : (posted += 1) {
+        const req = loop.retained_completions[@intCast(posted)];
+        loop.completions.push(io, req) catch |err| {
+            if (err != error.QueueFull) push_error = err;
+            break;
+        };
+    }
+    if (posted > 0) {
+        const remaining = loop.retained_completion_len - posted;
+        var index: u32 = 0;
+        while (index < remaining) : (index += 1) {
+            const source: usize = @intCast(posted + index);
+            const destination: usize = @intCast(index);
+            loop.retained_completions[destination] = loop.retained_completions[source];
+        }
+        loop.retained_completion_len = remaining;
+    }
+    if (push_error) |err| return err;
+    return posted;
+}
+
 fn run_retained_completions(
     comptime Loop: type,
     comptime Backend: type,
@@ -100,6 +161,8 @@ fn run_retained_completions(
     io: std.Io,
 ) errors.Error!?errors.Error {
     try run_completions(Loop, loop, io);
+    const posted = try flush_retained_completions(Loop, loop, io);
+    if (posted > 0) try run_completions(Loop, loop, io);
     if (loop.deferred_len == 0) return null;
     const retained = loop.deferred_events[0..loop.deferred_len];
     const observer_error = try process_events(Loop, Backend, loop, io, retained);
@@ -118,7 +181,7 @@ fn poll_and_process(
     try observers_driver.retry_cancels(Loop, loop);
     try poll_rearm.retry_rearms(Loop, loop);
     try loop.ops.retry_cancels(Loop, loop);
-    if (loop.deferred_len != 0) return null;
+    if (loop.deferred_len != 0 or loop.retained_completion_len != 0) return null;
 
     const has_in_flight_cancels = if (comptime @hasDecl(Backend, "pending_cancel_count"))
         loop.backend.pending_cancel_count() > 0
@@ -128,9 +191,10 @@ fn poll_and_process(
     const rearm_pending = loop.poll_registry.needs_rearm();
     const close_progress = cancel_retry or rearm_pending or
         async_driver.has_closing_progress(Loop, loop);
-    // Retained completions, pending async sends, active idle handles, poll
-    // rearm retries, and close progress keep the next poll nonblocking.
-    const runnable = !loop.completions.is_empty(io) or close_progress or has_runnable_observers(Loop, loop);
+    // Retained completions and events, pending async sends, active idle handles,
+    // poll rearm retries, and close progress keep the next poll nonblocking.
+    const runnable = !loop.completions.is_empty(io) or loop.retained_completion_len != 0 or
+        close_progress or has_runnable_observers(Loop, loop);
     const timeout_ns: ?u64 = if (had_pending_cancels or loop.ops.has_pending_cancels())
         0
     else
