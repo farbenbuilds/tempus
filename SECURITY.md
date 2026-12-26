@@ -33,12 +33,17 @@ kqueue and Windows IOCP backends, the M4 executor and work layer
 (`src/executor/executor.zig`, `src/executor/state.zig`, `src/executor/work.zig`), and the M5
 observer/async layer (`src/loop/observers.zig`, `src/loop/async.zig`,
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`) and
-the M6 generic stream core (`src/stream/{stream,requests,admission}.zig`) with
-deterministic and local live tests including `tests/observers-test/`, `tests/async-test/`,
-`tests/stream-test/`, fixtures `FakeObserverBackend`, `BlockingWakeBackend`,
-and `FakeStreamTransport`. TCP, UDP, pipes/TTY, filesystem, DNS, random,
-process, and signal runtime layers, examples, packaging, and release do not
-exist yet. This policy applies to the library and tooling as they are added.
+the M6 generic stream core (`src/stream/{stream,requests,admission}.zig`), loop
+socket driver (`src/loop/stream_driver*.zig`), platform socket helpers
+(`src/platform/{socket,posix_net,windows/net}.zig`), and TCP
+(`src/network/tcp*.zig`) with deterministic and local live tests including
+`tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,
+`tests/tcp-test/`, fixtures `FakeObserverBackend`, `BlockingWakeBackend`,
+`FakeStreamTransport`, `FakeStreamBackend`, and `socket_pair.zig`. Local Linux
+Debug and ReleaseSafe runs verify these paths; kqueue and Windows IOCP stream
+tests are gated to native targets and CI results are not asserted here. UDP,
+pipes/TTY, filesystem, DNS, random, process, and signal runtime layers, examples,
+packaging, and release do not exist yet. This policy applies to the library and tooling as they are added.
 
 ## Scope
 
@@ -58,14 +63,25 @@ Security-relevant areas include:
   terminal target CQE.
 - Loop and queue bounds: integer overflow in lengths and timeouts, unbounded
   queues, starved timers or checks, panic from untrusted input, and busy waiting.
-- Platform boundaries: io_uring setup/opcode probing, SQ/CQ memory, registered
-  files and buffers, multishot accept/recv, epoll, kqueue, and IOCP error
-  mapping, Win32 handle and Winsock socket ownership, descriptor inheritance,
-  signal and process event handling, and path or address conversion. Selection
-  is once per loop at init with no live switch or replay; auto selection falls
-  back only on unavailable, blocked, or unsupported baseline probes, resource
-  and unexpected errors propagate, and an explicitly forced ring fails typed
-  when unavailable.
+- Platform boundaries: io_uring setup/opcode probing, separate ring core and
+  per-kind socket capabilities with pre-acceptance readiness fallback and no
+  replay or staged SQE, SQ/CQ memory, registered files and buffers, multishot
+  accept/recv, epoll, kqueue, and IOCP error mapping, Win32 handle and Winsock
+  socket ownership, descriptor inheritance, signal and process event handling,
+  and path or address conversion. Selection is once per loop at init with no
+  live switch or replay; auto selection falls back only on unavailable, blocked,
+  or missing ring core probes, resource and unexpected errors propagate, and an
+  explicitly forced ring fails typed when unavailable.
+- TCP and stream driver: disjoint observer/operation/stream token namespaces and
+  generation isolation, stale or forged token rejection, bounded stream slots and
+  shared waiters, accepted-socket SIGPIPE suppression (`SO_NOSIGPIPE` where
+  available and `MSG_NOSIGNAL` send paths), optional raw setup errno, Windows
+  pre-bind validation and extension probing leaving rejected wrappers unbound and
+  rebindable, slot/accepted-socket retention through cancellation until the
+  matching IOCP packet, late partial write progress after accepted cancel
+  settling once with the accepted prefix retained, and known limits: IPv4 only,
+  no Windows readiness stream fallback, 32-bit kqueue `NotSupported`, and opt-in
+  multishot/registered buffers disabled by default.
 - Filesystem, DNS, and random requests (planned) plus work requests
   (implemented): path handling, address result capacity, temporary OS allocation
   release, entropy source correctness, and bounded work admission and

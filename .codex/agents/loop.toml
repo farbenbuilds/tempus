@@ -5,17 +5,22 @@ Own the event-loop core: lifecycle, handles, requests, errors, completions, time
 async notification. M0-M5 loop modules are complete, including `src/loop/observers.zig`,
 `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`.
-The M6 generic stream core is implemented in `src/stream/stream.zig`; TCP and
-remaining M6+ work stay planned. `src/root.zig` re-exports Work, Executor, M5
-observer/async, and stream core types.
+The M6 generic stream core and TCP are implemented in `src/stream/stream.zig` and
+`src/network/tcp.zig`, driven by loop-owned `src/loop/stream_driver.zig` and
+`src/loop/stream_driver_types.zig`; UDP and later work stay planned. Local Linux
+Debug and ReleaseSafe checks cover the stream core and loopback TCP; kqueue and
+Windows IOCP stream suites are gated to native targets and CI results are not
+asserted. `src/root.zig` re-exports Work, Executor, M5 observer/async, stream
+core, and TCP types.
 
 ## Scope
 
 `src/root.zig`, `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`,
-`src/core/handle.zig`, `src/core/request.zig`, `src/core/error.zig`, `src/core/completion.zig`, `src/loop/timer.zig`,
-`src/loop/observers.zig`, and `src/loop/async.zig`.
+`src/loop/stream_driver.zig`, `src/loop/stream_driver_types.zig`,
+`src/core/handle.zig`, `src/core/request.zig`, `src/core/error.zig`, `src/core/completion.zig`,
+`src/loop/timer.zig`, `src/loop/observers.zig`, and `src/loop/async.zig`.
 Tests belong to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit
 platform modules, streams, filesystem, executor, process/signal, build, or CI files.
 
@@ -30,9 +35,12 @@ Preserve the eight-phase order, cached monotonic time, bounded per-phase budgets
 alive rules, asynchronous close ordering, and exactly-once callbacks with no inline invocation
 from submit, cancel, or close. Use caller-owned stable handles and requests and borrowed
 buffers; keep pure transitions plus explicit effects, intrusive links, invariant assertions,
-typed errors with preserved raw OS codes, and bounded queues and waits. No per-request Tempus
-allocations, no runtime vtables, and no utility wrappers already in Zig std. Follow CODEBASE.md,
-CODING_CONVENTION.md, and PERFORMANCE.md.
+typed errors with preserved raw OS codes, and bounded queues and waits. Keep observer, core
+operation, and stream tokens in disjoint namespaces with isolated generations and a separate
+stream wait flag; reject stale and forged tokens. The stream driver selects direct or readiness
+mode before acceptance and never replays a request or stages an SQE for an unsupported kind.
+No per-request Tempus allocations, no runtime vtables, and no utility wrappers already in Zig
+std. Follow CODEBASE.md, CODING_CONVENTION.md, and PERFORMANCE.md.
 
 ## Workflow
 

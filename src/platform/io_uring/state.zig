@@ -525,9 +525,11 @@ pub const RingState = struct {
         if (slot.generation != decoded.generation) return .ignore;
 
         const token = slot.token;
+        const discard = slot.get_flags().discard_completion;
         types.clear_slot(slot);
         std.debug.assert(self.in_flight_oneshot > 0);
         self.in_flight_oneshot -= 1;
+        if (discard) return .ignore;
 
         var event: Event = .{ .token = token, .result_code = res };
         event.set_flags(.{ .canceled = res == ec });

@@ -3,19 +3,31 @@
 Codex custom agents in `.codex/agents/` mirror the specialists in
 `.opencode/agents/`, `.claude/agents/`, and `.agents/agents/` and add the four
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
-map remains in `AGENT_DIRECTORY.md`. tempus has M0, M1, M2, M3, M4, and M5 complete and the M6 generic stream
-core implemented, including `src/stream/stream.zig`, `src/loop/observers.zig`, `src/loop/async.zig`,
+map remains in `AGENT_DIRECTORY.md`. tempus has M0-M5 complete and the M6
+generic stream core and TCP implemented, including `src/stream/stream.zig`,
+`src/network/tcp*.zig`, `src/loop/stream_driver*.zig`, `src/loop/observers.zig`,
+`src/loop/async.zig`,
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
-`tests/observers-test/`, `tests/async-test/`, `FakeObserverBackend`, and
-`BlockingWakeBackend`. M5 descriptor poll uses persistent Linux epoll/kqueue,
-one-shot Linux io_uring rearm, and returns `error.NotSupported` on Windows IOCP;
-`Async.send` returns typed `Closing`/`Busy`/`QueueFull` outcomes. TCP, UDP,
-pipes/TTY, signal and process watchers, and other remaining runtime layers stay planned. CI workflows are
-configured for Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are
-compile-checked, and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain. Treat role scopes as ownership from
-`CODEBASE.md`, mark unimplemented or policy-gated work as planned, and never
-claim unverified CI results or unimplemented behavior.
+`tests/observers-test/`, `tests/stream-test/`, `tests/tcp-test/`,
+`tests/async-test/`, `FakeObserverBackend`, `BlockingWakeBackend`,
+`FakeStreamTransport`, `FakeStreamBackend`, and `socket_pair.zig`. M5 descriptor
+poll uses persistent Linux epoll/kqueue, one-shot Linux io_uring rearm, and
+returns `error.NotSupported` on Windows IOCP; `Async.send` returns typed
+`Closing`/`Busy`/`QueueFull` outcomes. M6 TCP uses per-kind ring capabilities
+separate from ring core with pre-acceptance fallback and no replay, disjoint
+observer/operation/stream token namespaces, late partial cancel progress settling
+once with the accepted prefix retained, accepted-socket SIGPIPE suppression, and
+Windows pre-bind validation. Limits are IPv4 only, fixed queue/slot bounds, no
+Windows readiness stream fallback, 32-bit kqueue `NotSupported`, and opt-in
+multishot/registered buffers disabled. Local Linux Debug and ReleaseSafe checks
+verify the stream core and loopback TCP; kqueue and Windows IOCP stream suites
+are gated to native targets. UDP, pipes/TTY, signal and process watchers, and
+other remaining runtime layers stay planned. CI workflows are configured for
+Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are compile-checked,
+and DragonFly is not compile-checked because its libc is unavailable in the
+verified toolchain. Treat role scopes as ownership from `CODEBASE.md`, mark
+unimplemented or policy-gated work as planned, and never claim unverified CI
+results or unimplemented behavior.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
 caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.

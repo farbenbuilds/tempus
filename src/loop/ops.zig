@@ -8,6 +8,7 @@ const std = @import("std");
 const errors = @import("../core/error.zig");
 const handle = @import("../core/handle.zig");
 const request = @import("../core/request.zig");
+const contract = @import("../platform/contract.zig");
 
 pub const OpState = enum(u8) {
     unused = 0,
@@ -19,15 +20,15 @@ pub const OpState = enum(u8) {
 
 pub const Token = struct {
     /// Observer poll tokens own bit 63; operation tokens never set it.
-    pub const observer_namespace_flag: u64 = 1 << 63;
-
-    pub const generation_max: u32 = 0x7fff_ffff;
+    pub const observer_namespace_flag: u64 = contract.TokenNamespace.observer_flag;
+    pub const generation_max: u32 = contract.TokenNamespace.generation_max;
+    pub const stream_namespace_flag: u64 = contract.TokenNamespace.stream_flag;
 
     pub fn encode(index: u32, generation: u32) u64 {
         const masked = generation & generation_max;
         std.debug.assert(masked != 0);
-        const token = (@as(u64, masked) << 32) | @as(u64, index);
-        std.debug.assert((token & observer_namespace_flag) == 0);
+        const token = contract.TokenNamespace.encode(0, index, masked);
+        std.debug.assert((token & contract.TokenNamespace.namespace_mask) == 0);
         return token;
     }
 
@@ -36,11 +37,9 @@ pub const Token = struct {
         generation: u32,
     };
 
-    pub fn decode(raw: u64) Decoded {
-        return .{
-            .index = @truncate(raw),
-            .generation = @truncate(raw >> 32),
-        };
+    pub fn decode(raw: u64) ?Decoded {
+        const decoded = contract.TokenNamespace.decode(0, raw) orelse return null;
+        return .{ .index = decoded.index, .generation = decoded.generation };
     }
 };
 
@@ -94,7 +93,8 @@ pub const Table = struct {
     pub fn commit(self: *Table, r: Reservation, req: *request.Request, h: *handle.Handle) void {
         const slot = &self.slots[r.index];
         std.debug.assert(slot.state == .reserved);
-        std.debug.assert(slot.generation == Token.decode(r.token).generation);
+        const decoded = Token.decode(r.token).?;
+        std.debug.assert(slot.generation == decoded.generation);
         slot.request = req;
         slot.handle = h;
         slot.state = .active;
@@ -107,8 +107,7 @@ pub const Table = struct {
     }
 
     pub fn resolve(self: *Table, token: u64) ?*Slot {
-        if ((token & Token.observer_namespace_flag) != 0) return null;
-        const decoded = Token.decode(token);
+        const decoded = Token.decode(token) orelse return null;
         if (decoded.index >= self.slots.len) return null;
         const slot = &self.slots[decoded.index];
         if (slot.state == .unused or slot.state == .reserved) return null;
@@ -547,8 +546,7 @@ pub fn Driver(comptime Backend: type) type {
             io: std.Io,
             event: Backend.Event,
         ) errors.Error!void {
-            if ((event.token & Token.observer_namespace_flag) != 0) return;
-            const decoded = Token.decode(event.token);
+            const decoded = Token.decode(event.token) orelse return;
             const slot = self.table.resolve(event.token) orelse return;
             if (slot.state != .active and slot.state != .cancel_pending and
                 slot.state != .cancel_requested) return;
@@ -563,10 +561,14 @@ pub fn Driver(comptime Backend: type) type {
             const reservation = try loop.completions.reserve(io, required);
             const canceled = event.get_flags().canceled;
             const result: errors.Result = Backend.event_result(&loop.backend, event);
-            Backend.finish_token(&loop.backend, event.token) catch |err| {
-                loop.completions.rollback(io, reservation);
-                return err;
-            };
+            const finish_result = Backend.finish_token(&loop.backend, event.token);
+            if (finish_result) |_| {} else |err| {
+                // Canceled registrations were already removed by the backend.
+                if (err != error.InvalidArgument or !canceled) {
+                    loop.completions.rollback(io, reservation);
+                    return err;
+                }
+            }
             self.table.clear(index);
             store_completion(req, target_tr, result);
             if (cancel_req) |cr| {

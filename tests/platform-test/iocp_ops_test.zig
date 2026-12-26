@@ -526,3 +526,7 @@ test "Platform IOCP ops: loop explicit cancel delivers both callbacks before rel
 test "Platform IOCP ops: loop retains unprocessed packet across QueueFull retry" {
     if (comptime is_windows_target) try loop_retains_unprocessed_iocp_packet();
 }
+
+test {
+    _ = @import("iocp_stream_test.zig");
+}

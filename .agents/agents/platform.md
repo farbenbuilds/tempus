@@ -1,6 +1,6 @@
 ---
 name: platform
-description: "Shared POSIX, Linux io_uring/epoll, kqueue, and Windows IOCP backends."
+description: "Shared POSIX, socket helpers, Linux io_uring/epoll, kqueue, and Windows IOCP backends."
 mainAgent: true
 subagent: true
 model: inherit
@@ -20,26 +20,34 @@ skills:
 
 Own the platform backend layer behind the shared compile-time contract. Platform
 backends exist: `src/platform/platform.zig`, `src/platform/contract.zig`,
-`src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
+`src/platform/posix.zig`, `src/platform/posix_net.zig`, `src/platform/socket.zig`,
+`src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`,
 `src/platform/linux.zig`, `src/platform/kqueue.zig`,
-`src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
-`src/platform/windows/sys.zig`; M4 adds the `LinuxExecutor`, `KqueueExecutor`, and
-`WindowsExecutor` specializations, defined in `src/platform/platform.zig` and re-exported in
-`src/root.zig` through the `loop` owner. M5 descriptor poll uses persistent registration
-on Linux epoll and kqueue, one-shot rearm on Linux io_uring, and returns
-`error.NotSupported` on Windows IOCP; kqueue and IOCP behavior have platform tests.
+`src/platform/kqueue/types.zig`, `src/platform/windows.zig`,
+`src/platform/windows/sys.zig`, and `src/platform/windows/net.zig`; M4 adds the
+`LinuxExecutor`, `KqueueExecutor`, and `WindowsExecutor` specializations, defined
+in `src/platform/platform.zig` and re-exported in `src/root.zig` through the
+`loop` owner. M5 descriptor poll uses persistent registration on Linux epoll and
+kqueue, one-shot rearm on Linux io_uring, and returns `error.NotSupported` on
+Windows IOCP. M6 adds shared token namespaces, per-kind ring socket capabilities
+separate from ring core, Linux socket readiness fallback, POSIX accepted-socket
+SIGPIPE suppression, and Windows AcceptEx/ConnectEx submission with pre-bind
+validation. Local Linux Debug and ReleaseSafe checks cover the stream core and
+TCP; kqueue and Windows IOCP stream suites are gated to native targets and CI
+results are not asserted.
 
 ## Scope
 
 `src/platform/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
-`src/platform/epoll.zig`, `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
+`src/platform/posix_net.zig`, `src/platform/socket.zig`, `src/platform/epoll.zig`,
+`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,
 `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, and `src/platform/windows/sys.zig`. Tests belong to the
-`testing` agent;
+`src/platform/windows.zig`, `src/platform/windows/sys.zig`, and
+`src/platform/windows/net.zig`. Tests belong to the `testing` agent;
 hand test changes there instead of editing `tests/`. Never edit loop core, streams, filesystem,
 executor, process/signal, build, or CI files.
 
@@ -47,17 +55,25 @@ executor, process/signal, build, or CI files.
 
 Use compile-time platform dispatch, never runtime vtables or C ABI, and preserve raw OS codes
 separately from typed errors. On Linux use Zig 0.17.1 `std.os.linux.IoUring` without liburing or
-third-party wrappers; probe ring setup and baseline opcodes once per loop at init, allow a typed
-forced override, and auto-fall back to epoll/eventfd only for unavailable, blocked, or
-unsupported baseline cases while propagating resource and unexpected errors. Never switch
-backends live, replay work, or assume a kernel version. Keep SQ/CQ batches bounded and fairly
-drained, apply backpressure, keep storage stable until the terminal target CQE, keep
-cancellation CQEs distinct, and never invoke callbacks directly from CQE handling. Keep
-registered files/buffers and multishot accept/recv opt-in and capability-gated. kqueue supplies
-filters and `EVFILT_USER` wake; IOCP supplies overlapped completion,
-`PostQueuedCompletionStatus` wake, `CancelIoEx` matching record, and distinct HANDLE/SOCKET
-wrappers. `contract.validate_full_backend` checks the shared registration, ops, and
-cancellation surface at comptime. Unavailable features return `NotSupported`.
+third-party wrappers; probe ring setup and ring core opcodes once per loop at init, allow a typed
+forced override, and auto-fall back to epoll/eventfd only for unavailable, blocked, or missing
+ring core cases while propagating resource and unexpected errors. Keep ring core capabilities
+separate from per-kind accept/connect/send/recv capabilities, select direct or readiness mode
+before acceptance, and never switch backends live, replay work, or stage an SQE for an
+unsupported kind. Never assume a kernel version. Keep SQ/CQ batches bounded and fairly drained,
+apply backpressure, keep storage stable until the terminal target CQE, keep cancellation CQEs
+distinct, and never invoke callbacks directly from CQE handling. Keep registered files/buffers
+and multishot accept/recv opt-in and capability-gated. Share observer, operation, and stream
+token namespace bits with isolated generations and a stream wait flag. Accepted POSIX sockets
+set nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available; sends suppress SIGPIPE with
+`MSG_NOSIGNAL` where available and setup failures keep raw errno. kqueue supplies filters and
+`EVFILT_USER` wake; IOCP supplies overlapped completion, `PostQueuedCompletionStatus` wake,
+`CancelIoEx` matching record, and distinct HANDLE/SOCKET wrappers. Windows TCP validates
+accept state/address length and probes AcceptEx/ConnectEx before binding so pre-bind rejections
+leave wrappers unbound and rebindable; post-bind OS submission failure retains association
+after slot rollback, and Windows has no readiness stream fallback (`NotSupported`).
+`contract.validate_full_backend` checks the shared registration, ops, and cancellation surface
+at comptime. Unavailable features return `NotSupported`.
 
 ## Workflow
 

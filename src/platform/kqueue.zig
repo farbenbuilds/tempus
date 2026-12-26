@@ -10,6 +10,7 @@ const std = @import("std");
 const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const posix = @import("posix.zig");
+const socket_mod = @import("socket.zig");
 
 const c = std.c;
 const Err = errors.Error;
@@ -509,6 +510,19 @@ pub const KqueueBackend = struct {
         return error.NotSupported;
     }
 
+    pub fn rearm_token(
+        self: *KqueueBackend,
+        token: u64,
+        interest: contract.Interest,
+    ) errors.Error!void {
+        for (self.slots, 0..) |slot, index| {
+            if (slot.state != slot_registered or slot.token != token) continue;
+            const id: RegistrationId = .{ .index = @intCast(index), .generation = slot.generation };
+            return self.update_fd(id, interest);
+        }
+        return error.InvalidArgument;
+    }
+
     pub fn cancel_token(self: *KqueueBackend, token: u64) errors.Error!void {
         for (self.slots, 0..) |slot, index| {
             if (slot.state != slot_registered or slot.token != token) continue;
@@ -523,15 +537,47 @@ pub const KqueueBackend = struct {
         for (self.slots, 0..) |slot, index| {
             if (slot.state != slot_registered or slot.token != token) continue;
             const id: RegistrationId = .{ .index = @intCast(index), .generation = slot.generation };
-            try self.unregister_fd(id);
-            return;
+            return self.unregister_fd(id);
         }
-        // A canceled registration already cleared its slot before poll delivered Canceled.
+        // Canceled registrations were cleared before poll delivered Canceled.
+        return error.InvalidArgument;
     }
 
     pub fn event_result(self: *const KqueueBackend, event: Event) errors.Result {
         _ = self;
         return types.event_result(event);
+    }
+
+    pub const stream_supports_direct = types.stream_always_false;
+    pub const stream_submit_accept = types.stream_unsupported_accept;
+    pub const stream_submit_connect = types.stream_unsupported_connect;
+    pub const stream_submit_send = types.stream_unsupported_io;
+    pub const stream_submit_recv = types.stream_unsupported_io;
+
+    pub fn stream_watch(
+        self: *KqueueBackend,
+        sock: *socket_mod.Socket,
+        interest: contract.Interest,
+        token: u64,
+    ) errors.Error!void {
+        if (!sock.is_valid()) return error.InvalidArgument;
+        return self.watch_fd(sock.fd, interest, token);
+    }
+
+    pub fn stream_rearm(
+        self: *KqueueBackend,
+        token: u64,
+        interest: contract.Interest,
+    ) errors.Error!void {
+        return self.rearm_token(token, interest);
+    }
+
+    pub fn stream_cancel(self: *KqueueBackend, token: u64) errors.Error!void {
+        return self.cancel_token(token);
+    }
+
+    pub fn stream_finish(self: *KqueueBackend, token: u64) errors.Error!void {
+        return self.finish_token(token);
     }
 };
 

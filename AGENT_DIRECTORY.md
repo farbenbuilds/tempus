@@ -1,37 +1,43 @@
 # tempus - Agent Directory
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
-canonical rule set; this document assigns scopes and describes handoffs. M0
-through M5 are complete and the M6 generic stream core is implemented. Existing
-paths include `build.zig`, `build.zig.zon`,
-`src/root.zig`, `src/core/error.zig`, the M1 loop modules `src/loop/loop.zig`,
-`src/loop/config.zig`, `src/loop/handles.zig`, `src/loop/close.zig`,
-`src/loop/ops.zig`, `src/core/handle.zig`, `src/core/request.zig`, `src/core/completion.zig`,
-and `src/loop/timer.zig`, the M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and
-loop drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
-`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
-`src/loop/async_driver.zig`, the M2 platform layer `src/platform/platform.zig`,
-`src/platform/contract.zig`, `src/platform/posix.zig`,
-`src/platform/epoll.zig`, `src/platform/io_uring.zig`,
-`src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
-`src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`, and
-`src/platform/linux.zig`, the M3 kqueue and IOCP backends
-`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, and `src/platform/windows/sys.zig`, the M4 executor
-`src/executor/work.zig`, `src/executor/executor.zig`, and `src/executor/state.zig` with platform
-executor aliases, the M6 generic stream core `src/stream/stream.zig` with request
-types in `src/stream/requests.zig` and admission in `src/stream/admission.zig`,
-tests including observer/async/stream suites
-and fixtures, and lint/test workflows in
-`.github/workflows/`. TCP, UDP, pipes/TTY, filesystem, DNS, random, process, and
-signal layers and examples remain planned; signal and process watchers are not
-implemented. Remaining planned paths are grouped under `src/network/`,
-`src/filesystem/`, `src/process/`, `src/random/`, `src/c_api/`, and remaining
-drivers under `src/stream/`, with M16 loop adapters under `src/loop/`; no stub
-files exist yet. CI workflows are configured for Linux, macOS, and Windows tests;
-FreeBSD/NetBSD/OpenBSD are compile-checked only, and DragonFly is not
-compile-checked because its libc is unavailable in the verified toolchain.
-Role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
+canonical rule set; this document assigns scopes and describes handoffs. M0-M5
+are complete and the M6 generic stream core and TCP are implemented. Local Linux
+Debug and ReleaseSafe checks cover the stream core, deterministic
+capability/fallback/token and teardown cases, and loopback TCP on io_uring and
+forced epoll; kqueue and Windows IOCP stream tests are gated to native targets
+and CI results are not asserted here. Existing paths include `build.zig`,
+`build.zig.zon`, `src/root.zig`, `src/core/error.zig`, the M1 loop modules
+`src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
+`src/loop/close.zig`, `src/loop/ops.zig`, `src/core/handle.zig`,
+`src/core/request.zig`, `src/core/completion.zig`, and `src/loop/timer.zig`, the
+M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and loop drivers
+`src/loop/drive.zig`, `src/loop/snapshot.zig`, `src/loop/observers_driver.zig`,
+`src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`, the M2 platform layer
+`src/platform/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
+`src/platform/socket.zig`, `src/platform/posix_net.zig`, `src/platform/epoll.zig`,
+`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
+`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
+`src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, the M3 kqueue
+and IOCP backends `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
+`src/platform/windows.zig`, `src/platform/windows/sys.zig`, and
+`src/platform/windows/net.zig`, the M4 executor `src/executor/work.zig`,
+`src/executor/executor.zig`, and `src/executor/state.zig` with platform executor
+aliases, the M6 generic stream core `src/stream/stream.zig` with request types in
+`src/stream/requests.zig`, admission in `src/stream/admission.zig`, loop socket
+driver in `src/loop/stream_driver.zig` and `src/loop/stream_driver_types.zig`, and
+TCP in `src/network/tcp.zig` with `tcp_listener.zig`, `tcp_transport.zig`, and
+`tcp_requests.zig`, tests including `tests/tcp-test/`, platform socket/IOCP
+stream tests, `tests/support/{fake_stream_backend,socket_pair}.zig`, and
+lint/test workflows in `.github/workflows/`. UDP, pipes/TTY, filesystem, DNS,
+random, process, and signal layers and examples remain planned; signal and
+process watchers are not implemented. Remaining planned paths are grouped under
+`src/network/`, `src/filesystem/`, `src/process/`, `src/random/`, `src/c_api/`,
+and remaining drivers under `src/stream/`, with M16 loop adapters under
+`src/loop/`; no stub files exist yet. CI workflows are configured for Linux,
+macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked only, and
+DragonFly is not compile-checked because its libc is unavailable in the verified
+toolchain. Role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
 
@@ -77,7 +83,7 @@ tools only.
 | --- | --- | --- |
 | `loop` | Loop core | `src/root.zig`, `src/core/*.zig`, `src/loop/*.zig` |
 | `executor` | Caller `std.Io`, work requests, concurrency | `src/executor/*.zig` |
-| `stream` | Stream core, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/{tcp,udp}.zig` |
+| `stream` | Stream core, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/tcp*.zig`, `src/network/udp.zig` |
 | `filesystem` | Filesystem, DNS, OS entropy | `src/filesystem/*.zig`, `src/network/dns.zig`, `src/random/*.zig` |
 | `process` | Process lifecycle and signal watchers | `src/process/*.zig` |
 | `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform/*.zig`, `src/platform/**/*.zig` |
@@ -115,11 +121,13 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   lifecycle, timers, observers, and async notification in `src/loop/*.zig`,
   including `src/loop/loop.zig`, `src/loop/timer.zig`, `src/loop/observers.zig`,
   `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
-  `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
-  `src/loop/async_driver.zig`. It enforces the single loop thread, eight-phase
-  order, pure transitions plus explicit effects, bounded fair snapshots,
-  caller-owned stable storage, borrowed buffers, async close ordering, typed
-  async send outcomes, and no inline callbacks.
+  `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
+  `src/loop/async_driver.zig`, `src/loop/stream_driver.zig`, and
+  `src/loop/stream_driver_types.zig`. It enforces the single loop thread,
+  eight-phase order, pure transitions plus explicit effects, bounded fair
+  snapshots, caller-owned stable storage, borrowed buffers, async close ordering,
+  typed async send outcomes, disjoint observer/operation/stream token namespaces
+  with isolated generations and a stream wait flag, and no inline callbacks.
 - `executor` owns the caller-supplied `std.Io` binding and generic work
   requests in `src/executor/executor.zig`, `src/executor/state.zig`, and
   `src/executor/work.zig`. The platform executor aliases `LinuxExecutor`,
@@ -131,15 +139,27 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   loop work.
 - `stream` owns stream ordering, TCP, UDP, pipes, and TTY in
   `src/stream/{stream,requests,admission,pipe,tty}.zig` and
-  `src/network/{tcp,udp}.zig`. The generic
-  core in `src/stream/stream.zig` is implemented with comptime transport hooks,
-  one active read, bounded FIFO write queues with `QueueFull`, partial writes
-  that retain the FIFO head and resubmit only the unsent suffix with cumulative
-  terminal progress, shutdown ordering, `Busy`/`Canceled` cancellation, and
-  asynchronous close drain. Write request types live in `src/stream/requests.zig`.
-  TCP, UDP, pipe, and TTY adapters remain planned; they must keep direct
-  Linux SQEs where supported, one-shot readiness fallback without replay, and
-  `NotSupported` where platform behavior cannot be emulated.
+  `src/network/tcp*.zig` and `src/network/udp.zig`. The generic core in
+  `src/stream/stream.zig` is implemented with comptime transport hooks, one
+  active read, bounded FIFO write queues with `QueueFull`, partial writes that
+  retain the FIFO head and resubmit only the unsent suffix with cumulative
+  terminal progress, late partial progress after accepted cancel settling once
+  as `Canceled` with the accepted prefix retained and no fabricated OS code when
+  none was reported, shutdown ordering,
+  `Busy`/`Canceled` cancellation, and asynchronous close drain. Explicit
+  `loop.cancel_operation` preserves backend raw OS codes. Write request
+  types live in `src/stream/requests.zig`. TCP listen, accept, connect, read,
+  write, shutdown, adoption, bounded accept queues, caller-owned stable
+  accept/connect requests, typed raw errors, and asynchronous close drain live in
+  `src/network/tcp.zig`, `tcp_listener.zig`, `tcp_transport.zig`, and
+  `tcp_requests.zig`, driven by loop-owned `src/loop/stream_driver*.zig`.
+  Direct Linux SQEs are chosen per operation kind before acceptance; readiness
+  fallback uses the selected backend with no replay, and Windows IOCP uses
+  overlapped AcceptEx/ConnectEx with pre-bind validation. Accepted POSIX sockets
+  suppress SIGPIPE through `SO_NOSIGPIPE` where available and send paths use
+  `MSG_NOSIGNAL` where available. UDP, pipe, and TTY adapters remain planned;
+  they must keep direct Linux SQEs where supported, one-shot readiness fallback
+  without replay, and `NotSupported` where platform behavior cannot be emulated.
 - `filesystem` owns filesystem requests, fs_poll, fs_event, DNS, and random
   entropy in `src/filesystem/fs.zig`, `src/network/dns.zig`, and
   `src/random/random.zig`. Unsupported file operations are classified before
@@ -150,18 +170,33 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `src/process/{process,signal}.zig`. Callbacks run only on the loop thread in
   the completion phase, never from a signal handler or worker, and tests use
   only self-owned children and signals.
-- `platform` owns the shared POSIX layer and Linux, kqueue, and Windows
-  backends in `src/platform/platform.zig` and `src/platform/**/*.zig`. It uses
-  compile-time dispatch, per-loop Linux ring setup and opcode probes with typed
-  forced selection and documented epoll fallback, bounded SQ/CQ batches, stable
-  target storage until the terminal target CQE, and distinct cancellation CQEs
-  and callbacks. M5 descriptor poll uses persistent epoll/kqueue registration,
+- `platform` owns the shared POSIX layer, socket helpers, and Linux, kqueue, and
+  Windows backends in `src/platform/platform.zig`, `src/platform/**/*.zig`,
+  `src/platform/socket.zig`, `src/platform/posix_net.zig`, and
+  `src/platform/windows/net.zig`. It uses compile-time dispatch, per-loop Linux
+  ring setup and opcode probes with typed forced selection and documented epoll
+  fallback, bounded SQ/CQ batches, stable target storage until the terminal
+  target CQE, and distinct cancellation CQEs and callbacks. Ring core
+  capabilities (poll_add, timeout, async_cancel, read/write) are separate from
+  per-kind accept/connect/send/recv support; unsupported kinds report
+  `NotSupported` without staging an SQE or replay, and select readiness before
+  acceptance. Shared observer, operation, and stream tokens keep disjoint
+  namespace bits and generation masks. Windows stream submission validates
+  arguments and probes AcceptEx/ConnectEx before binding, leaving pre-bind
+  rejections unbound and rebindable while retaining post-bind wrapper
+  association after slot rollback. Accepted POSIX sockets set nonblocking,
+  CLOEXEC, and `SO_NOSIGPIPE` where available with raw errno preserved on setup
+  failures. M5 descriptor poll uses persistent epoll/kqueue registration,
   one-shot io_uring rearm, and returns `error.NotSupported` on Windows IOCP.
 - `testing` owns `tests/`, including the deterministic fake backend, injected
   clock, manual gates, `DeferredIo`/`GatedIo`/`FakeObserverBackend`/
-  `BlockingWakeBackend`/`FakeStreamTransport` fixtures, bounded waits, loopback
-  and self-owned process fixtures, the `tests/check-test/layout_test.zig` source
-  layout check, and stream core, cancellation, close-drain, callback-once,
+  `BlockingWakeBackend`/`FakeStreamTransport`/`FakeStreamBackend` fixtures,
+  `socket_pair.zig`, bounded waits, loopback and self-owned process fixtures, the
+  `tests/check-test/layout_test.zig` source and TCP test/helper layout check, and
+  stream core, TCP loopback, capability/fallback/no-replay, token isolation,
+  teardown/rearm rollback, synthetic no-OS-code and late partial cancellation,
+  close-drain, accepted-socket adoption/SIGPIPE suppression, Windows pre-bind
+  validation, callback-once,
   observer phase/poll, poll rearm rollback, async coalescing/typed send/close,
   and boundary coverage. Tests are written first and never weakened.
 - `review` is an independent read-only gate over async I/O contracts, status
@@ -200,8 +235,11 @@ planned until the corresponding approval and files land.
 
 ## Required Checks
 
-The M0-M5 build graph and runtime exist with the M6 generic stream core,
-verified locally in Debug and ReleaseSafe. Remaining M6+ slices, including TCP,
+The M0-M6 build graph and implementation paths exist, including the generic
+stream core and TCP. Local Linux Debug and ReleaseSafe checks cover the stream
+core, deterministic capability/fallback/token and teardown cases, and loopback
+TCP on io_uring and forced epoll; kqueue and Windows IOCP stream tests are gated
+to native targets, and CI results are not asserted here. Remaining M7+ slices
 are planned. Code changes use the verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not

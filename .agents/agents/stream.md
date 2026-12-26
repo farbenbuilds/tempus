@@ -1,6 +1,6 @@
 ---
 name: stream
-description: "Generic stream core plus planned TCP, UDP, pipes, and TTY behavior."
+description: "Generic stream core and TCP plus planned UDP, pipes, and TTY behavior."
 mainAgent: true
 subagent: true
 model: inherit
@@ -19,16 +19,32 @@ skills:
 # tempus Stream Agent
 
 Own the stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. The generic core
-in `src/stream/stream.zig` is implemented with comptime transport hooks; TCP, UDP, pipes, and
-TTY adapters remain planned.
+in `src/stream/stream.zig` is implemented with comptime transport hooks; TCP in
+`src/network/tcp*.zig` is implemented over loop-owned `src/loop/stream_driver*.zig`.
+Linux exposes ring core capabilities separately from per-kind accept/connect/send/recv
+capabilities and selects direct io_uring SQEs or pre-acceptance readiness fallback with
+no replay or staged SQE. Epoll/kqueue use one-shot readiness with nonblocking syscalls,
+EAGAIN rearm, and `SO_ERROR` connect checks; Windows uses overlapped AcceptEx/ConnectEx
+with pre-bind validation. Accepted cancellation suppresses suffix resubmission and late
+partial write progress settles once as `Canceled` while retaining the accepted prefix.
+Accepted POSIX sockets set nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available and
+sends use `MSG_NOSIGNAL` where available. Limits are IPv4 endpoints only, fixed queue/slot
+bounds returning `QueueFull`, no Windows readiness stream fallback (`NotSupported`),
+32-bit kqueue `NotSupported`, and opt-in multishot/registered buffers disabled. UDP,
+pipe, and TTY adapters remain planned. Local Linux Debug and ReleaseSafe checks cover
+the stream core and loopback TCP; kqueue and Windows IOCP stream suites are gated to
+native targets and CI results are not asserted.
 
 ## Scope
 
 `src/stream/stream.zig`, `src/stream/requests.zig`, `src/stream/admission.zig`,
-`src/network/tcp.zig`, `src/network/udp.zig`, `src/stream/pipe.zig`, and
-`src/stream/tty.zig`. Tests belong
-to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit loop
-core, platform modules, filesystem, executor, process/signal, build, or CI files.
+`src/network/tcp.zig`, `src/network/tcp_listener.zig`, `src/network/tcp_transport.zig`,
+`src/network/tcp_requests.zig`, `src/network/udp.zig`, `src/stream/pipe.zig`, and
+`src/stream/tty.zig`. Coordinate protocol-facing changes with loop-owned
+`src/loop/stream_driver.zig` and `src/loop/stream_driver_types.zig`, and hand platform
+contract changes to the platform owner. Tests belong to the `testing` agent; hand test
+changes there instead of editing `tests/`. Never edit loop core, platform modules,
+filesystem, executor, process/signal, build, or CI files.
 
 ## Rules
 
@@ -36,10 +52,16 @@ Keep write and accept queues bounded and return `QueueFull` without dropping dat
 active read per stream unless a documented API states otherwise, keep buffers borrowed through
 callback and cancellation, and drain descriptors once on close after backend references end.
 Keep end of stream, cancellation, timeout, and transport failure distinct with typed errors and
-preserved raw OS codes. On Linux use direct `std.os.linux.IoUring` SQEs for supported sockets
-and one-shot readiness fallback elsewhere with no replay. Unavailable TTY or platform options
-return `NotSupported` instead of silent emulation; tests use only loops, pipes, and ephemeral
-loopback sockets with no external traffic.
+preserved raw OS codes. On Linux query per-kind socket capabilities separately from ring core,
+use direct `std.os.linux.IoUring` SQEs when supported, and select one-shot readiness fallback
+before acceptance with no replay or staged SQE. Keep observer, operation, and stream tokens in
+disjoint namespaces with isolated generations and a stream wait flag. Accepted cancel stops
+suffix resubmission; late partial write progress settles once as `Canceled` and retains the
+accepted prefix. Accepted POSIX sockets suppress SIGPIPE via `SO_NOSIGPIPE` where available and
+sends use `MSG_NOSIGNAL` where available. Windows TCP validates accept state/address length and
+extension probes before binding and keeps slots/accepted sockets until completion packets.
+Unavailable TTY or platform options return `NotSupported` instead of silent emulation; tests use
+only loops, pipes, and ephemeral loopback sockets with no external traffic.
 
 ## Workflow
 

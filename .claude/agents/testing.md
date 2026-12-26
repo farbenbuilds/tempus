@@ -19,9 +19,17 @@ Own the test suite and deterministic fixtures. M0-M4 categories exist under `tes
 (`async_test.zig`, `async_race_test.zig`), and `FakeObserverBackend`/`BlockingWakeBackend`
 fixtures, covering phases, poll rearm/rollback, kqueue/IOCP poll behavior, typed send, races,
 stop, and close drain. M6 adds `tests/stream-test/` (`stream_test.zig`,
-`cancel_race_test.zig`, `write_progress_test.zig`) with `FakeStreamTransport`
-and stream fixtures; TCP and remaining M6+ test paths are planned from
-CODEBASE.md and TESTING.md.
+`cancel_race_test.zig`, `write_progress_test.zig`) with `FakeStreamTransport`, plus
+`tests/tcp-test/` (`tcp_test.zig`, `tcp_refusal_test.zig`, `stream_capability_test.zig`,
+`stream_fallback_test.zig`, `stream_teardown_test.zig`, `token_routing_test.zig`) with `FakeStreamBackend` and
+`socket_pair.zig`, and platform `socket_test.zig`/`iocp_stream_test.zig`. Coverage includes
+ring per-kind capability gaps, pre-acceptance readiness fallback without replay or staged
+SQEs, token namespace isolation and stale/forged rejection, rearm/finish teardown rollback,
+late partial write progress after accepted cancel, accepted-socket SIGPIPE suppression and
+raw setup errno, and Windows pre-bind validation/cancel/close drain. Local Linux Debug and
+ReleaseSafe runs verify Linux and deterministic suites; kqueue and Windows IOCP stream
+tests are gated to native targets and CI results are not asserted. Remaining M6+ test paths
+are planned from CODEBASE.md and TESTING.md.
 
 ## Scope
 
@@ -42,9 +50,12 @@ and bounded waits; never depend on wall-clock timing, external network traffic, 
 Use only loops, pipes, ephemeral loopback sockets, self-owned child processes, and self-owned
 signal watchers. Cover success, typed error, cancellation, close drain, exactly-once
 request/close callbacks, repeated observer callbacks, buffer borrowing through cancellation,
-queue bounds, timer order, poll rearm/rollback, typed async send, and boundary arithmetic. Library sources
-contain no test blocks. Never weaken or delete assertions. Run Debug and ReleaseSafe via
-`zig build test`.
+late partial progress after accepted cancel retaining the prefix, queue bounds, timer order,
+poll rearm/rollback, typed async send, per-kind ring capability fallback without replay,
+token namespace isolation with stale/forged rejection, accepted-socket SIGPIPE suppression,
+Windows pre-bind validation, and boundary arithmetic. Library sources contain no test blocks.
+Never weaken or delete assertions. Run Debug and ReleaseSafe via `zig build test`, and keep
+the source plus TCP test/helper layout checked in `tests/check-test/layout_test.zig`.
 
 ## Workflow
 

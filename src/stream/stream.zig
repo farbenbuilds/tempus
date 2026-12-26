@@ -7,13 +7,11 @@
 //! callbacks run on the loop thread after submit returns, never inline. Callers
 //! keep handles, requests, and borrowed buffers stable and unmodified until the
 //! terminal callback returns, including after cancellation and close drain.
-//! Transport hooks: start/cancel read, write, and shutdown plus close. `cancel_*`
-//! `.accepted` promises a later `complete_*` (possibly inside the hook, which
-//! only queues a deferred completion); progress may still arrive, and a canceled
-//! write stops resubmitting its suffix until the single terminal completion.
-//! Write completions report incremental suffix progress; the core retains bytes,
-//! rejects zero progress, and delivers one deferred callback with cumulative
-//! success or terminal failure and prefix progress. Shutdown starts after writes settle.
+//! Transport hooks: start/cancel read, write, and shutdown plus close. Accepted
+//! cancels promise a later `complete_*`; a canceled write never resubmits, and
+//! partial progress settles as terminal `Canceled` retaining the prefix. Write
+//! completions reject zero progress and deliver one deferred callback with
+//! cumulative success or failure and prefix progress; shutdown follows writes.
 
 const std = @import("std");
 const errors = @import("../core/error.zig");
@@ -326,7 +324,7 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
 
         /// Loop-thread transport completion; callbacks stay deferred. Progress is
         /// incremental for `req.buffer`; partial success resubmits only the unsent
-        /// suffix until cancellation is accepted. Buffers stay borrowed until callback.
+        /// suffix unless cancellation was accepted, which settles it terminal.
         pub fn complete_write(self: *Self, req: *WriteRequest, result: errors.Result) errors.Error!void {
             if (self.write_active != req) return error.InvalidArgument;
             if (req.request.load_control_atomic().state != .active) return error.InvalidArgument;
@@ -347,7 +345,12 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
                     const offset: usize = @intCast(next_written);
                     req.written_bytes = next_written;
                     req.buffer = req.submitted_buffer[offset..];
-                    if (self.write_cancel_accepted) return;
+                    if (self.write_cancel_accepted) {
+                        const canceled = failure_result(error.Canceled);
+                        try self.loop.post_completion_or_retain(self.io, &req.request, canceled);
+                        req.buffer = req.submitted_buffer;
+                        return;
+                    }
                     self.resubmit_write_suffix(req);
                 },
                 .failure => {

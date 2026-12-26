@@ -24,6 +24,7 @@ pub const Config = struct {
     timer_capacity_max: u32 = 64,
     completion_capacity_max: u32 = 64,
     op_capacity_max: u32 = 64,
+    stream_op_capacity_max: u32 = 64,
     timer_batch_max: u32 = 32,
     idle_batch_max: u32 = 32,
     prepare_batch_max: u32 = 32,
@@ -39,7 +40,7 @@ pub const Config = struct {
     pub fn validate(self: Config) errors.Error!void {
         const zero = self.handle_capacity_max == 0 or self.timer_capacity_max == 0 or
             self.completion_capacity_max == 0 or self.op_capacity_max == 0 or
-            self.timer_batch_max == 0 or self.idle_batch_max == 0 or
+            self.stream_op_capacity_max == 0 or self.timer_batch_max == 0 or self.idle_batch_max == 0 or
             self.prepare_batch_max == 0 or self.poll_event_batch_max == 0 or
             self.completion_batch_max == 0 or self.check_batch_max == 0 or
             self.async_batch_max == 0 or self.close_batch_max == 0;

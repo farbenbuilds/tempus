@@ -132,7 +132,8 @@ fn linux_sys_result(rc: usize) errors.Error!void {
 }
 
 // Darwin has no MSG_NOSIGNAL; suppress SIGPIPE per socket instead.
-fn set_nosigpipe(fd: Fd) errors.Error!void {
+pub fn set_nosigpipe_failure(fd: Fd) errors.Error!?errors.Failure {
+    if (!fd.is_valid()) return error.InvalidArgument;
     if (comptime @hasDecl(std.posix.SO, "NOSIGPIPE")) {
         var enable: c_int = 1;
         const opt = std.posix.SO.NOSIGPIPE;
@@ -142,8 +143,48 @@ fn set_nosigpipe(fd: Fd) errors.Error!void {
             sys_rc(std.posix.system.setsockopt(fd.value, std.posix.SOL.SOCKET, opt, @ptrCast(bytes), len))
         else
             sys_rc(std.posix.system.setsockopt(fd.value, std.posix.SOL.SOCKET, opt, bytes, len));
-        return check_success(rc);
+        const errno = std.posix.errno(rc);
+        if (errno != .SUCCESS) return failure_from_errno(errno);
     }
+    return null;
+}
+
+pub fn set_nonblocking_failure(fd: Fd) errors.Error!?errors.Failure {
+    if (!fd.is_valid()) return error.InvalidArgument;
+    const flags_rc = fcntl_call(fd, std.posix.F.GETFL, 0);
+    const flags_errno = std.posix.errno(flags_rc);
+    if (flags_errno != .SUCCESS) return failure_from_errno(flags_errno);
+    std.debug.assert(flags_rc >= 0);
+    const flags: usize = @intCast(flags_rc);
+    const nonblock: usize = @as(usize, 1) << @bitOffsetOf(std.posix.O, "NONBLOCK");
+    const rc = fcntl_call(fd, std.posix.F.SETFL, flags | nonblock);
+    const errno = std.posix.errno(rc);
+    if (errno != .SUCCESS) return failure_from_errno(errno);
+    return null;
+}
+
+pub fn set_cloexec_failure(fd: Fd) errors.Error!?errors.Failure {
+    if (!fd.is_valid()) return error.InvalidArgument;
+    const flags_rc = fcntl_call(fd, std.posix.F.GETFD, 0);
+    const flags_errno = std.posix.errno(flags_rc);
+    if (flags_errno != .SUCCESS) return failure_from_errno(flags_errno);
+    std.debug.assert(flags_rc >= 0);
+    const flags: usize = @intCast(flags_rc);
+    const cloexec: usize = @intCast(std.posix.FD_CLOEXEC);
+    const rc = fcntl_call(fd, std.posix.F.SETFD, flags | cloexec);
+    const errno = std.posix.errno(rc);
+    if (errno != .SUCCESS) return failure_from_errno(errno);
+    return null;
+}
+
+/// Applies the adopted/created socket invariant in one place; callers close
+/// newly created descriptors on the first failure.
+pub fn configure_socket_failure(fd: Fd) errors.Error!?errors.Failure {
+    if (!fd.is_valid()) return error.InvalidArgument;
+    if (try set_nonblocking_failure(fd)) |failure| return failure;
+    if (try set_cloexec_failure(fd)) |failure| return failure;
+    if (try set_nosigpipe_failure(fd)) |failure| return failure;
+    return null;
 }
 
 pub const PosixRuntime = struct {
@@ -181,25 +222,11 @@ pub const PosixRuntime = struct {
     };
 
     pub fn set_nonblocking(fd: Fd) errors.Error!void {
-        if (!fd.is_valid()) return error.InvalidArgument;
-        const flags_rc = fcntl_call(fd, std.posix.F.GETFL, 0);
-        const flags_errno = std.posix.errno(flags_rc);
-        if (flags_errno != .SUCCESS) return map_errno(flags_errno);
-        std.debug.assert(flags_rc >= 0);
-        const flags: usize = @intCast(flags_rc);
-        const nonblock: usize = @as(usize, 1) << @bitOffsetOf(std.posix.O, "NONBLOCK");
-        return check_success(fcntl_call(fd, std.posix.F.SETFL, flags | nonblock));
+        if (try set_nonblocking_failure(fd)) |failure| return failure.kind;
     }
 
     pub fn set_cloexec(fd: Fd) errors.Error!void {
-        if (!fd.is_valid()) return error.InvalidArgument;
-        const flags_rc = fcntl_call(fd, std.posix.F.GETFD, 0);
-        const flags_errno = std.posix.errno(flags_rc);
-        if (flags_errno != .SUCCESS) return map_errno(flags_errno);
-        std.debug.assert(flags_rc >= 0);
-        const flags: usize = @intCast(flags_rc);
-        const cloexec: usize = @intCast(std.posix.FD_CLOEXEC);
-        return check_success(fcntl_call(fd, std.posix.F.SETFD, flags | cloexec));
+        if (try set_cloexec_failure(fd)) |failure| return failure.kind;
     }
 
     pub fn close_fd(fd: Fd) errors.Error!void {
@@ -262,9 +289,7 @@ pub const PosixRuntime = struct {
         const fd: Fd = .{ .value = @intCast(rc) };
         errdefer close_fd(fd) catch {};
 
-        try set_nonblocking(fd);
-        try set_cloexec(fd);
-        try set_nosigpipe(fd);
+        if (try configure_socket_failure(fd)) |failure| return failure.kind;
         return fd;
     }
 
@@ -282,6 +307,7 @@ pub const PosixRuntime = struct {
 
     pub fn listen(fd: Fd, backlog: u32) errors.Error!void {
         if (!fd.is_valid()) return error.InvalidArgument;
+        if (backlog > std.math.maxInt(i32)) return error.InvalidArgument;
         const rc = sys_rc(std.posix.system.listen(fd.value, @intCast(backlog)));
         return check_success(rc);
     }
@@ -307,9 +333,7 @@ pub const PosixRuntime = struct {
         // Partial setup failures close the accepted descriptor.
         errdefer close_fd(peer) catch {};
 
-        try set_nonblocking(peer);
-        try set_cloexec(peer);
-        try set_nosigpipe(peer);
+        if (try configure_socket_failure(peer)) |failure| return failure.kind;
         return peer;
     }
 

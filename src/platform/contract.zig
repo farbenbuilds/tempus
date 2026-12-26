@@ -71,6 +71,27 @@ comptime {
     std.debug.assert(@offsetOf(ReadyEvent, "result_code") == 12);
 }
 
+/// Portable IPv4 endpoint with host-order port and address bits.
+pub const Endpoint = struct {
+    port: u16 = 0,
+    addr: u32 = loopback_addr,
+
+    pub const loopback_addr: u32 = 0x7f00_0001;
+    pub const any_addr: u32 = 0;
+
+    pub fn loopback(port: u16) Endpoint {
+        return .{ .port = port, .addr = loopback_addr };
+    }
+
+    pub fn any(port: u16) Endpoint {
+        return .{ .port = port, .addr = any_addr };
+    }
+
+    pub fn eql(a: Endpoint, b: Endpoint) bool {
+        return a.port == b.port and a.addr == b.addr;
+    }
+};
+
 /// Compile-time selected polling backend family.
 pub const BackendKind = enum(u8) {
     io_uring = 0,
@@ -116,8 +137,22 @@ pub const RingCapabilities = packed struct(u16) {
         break :blk @backingInt(baseline);
     };
 
+    pub const ring_core_mask: u16 = blk: {
+        const core: @This() = .{
+            .poll_add = true,
+            .timeout = true,
+            .async_cancel = true,
+            .read_write = true,
+        };
+        break :blk @backingInt(core);
+    };
+
     pub fn has_baseline(self: RingCapabilities) bool {
         return (@backingInt(self) & baseline_mask) == baseline_mask;
+    }
+
+    pub fn has_ring_core(self: RingCapabilities) bool {
+        return (@backingInt(self) & ring_core_mask) == ring_core_mask;
     }
 };
 
@@ -145,13 +180,13 @@ pub fn decide_linux_backend(
     return switch (preference) {
         .force_epoll => .epoll,
         .auto => switch (setup_status) {
-            .ready => if (capabilities.has_baseline()) .io_uring else .epoll,
+            .ready => if (capabilities.has_ring_core()) .io_uring else .epoll,
             .unavailable, .blocked, .missing_baseline => .epoll,
             .resource_exhausted => error.OutOfMemory,
             .unexpected => error.Os,
         },
         .force_io_uring => switch (setup_status) {
-            .ready => if (capabilities.has_baseline()) .io_uring else error.NotSupported,
+            .ready => if (capabilities.has_ring_core()) .io_uring else error.NotSupported,
             .unavailable, .missing_baseline => error.NotSupported,
             .blocked => error.AccessDenied,
             .resource_exhausted => error.OutOfMemory,
@@ -159,6 +194,71 @@ pub fn decide_linux_backend(
         },
     };
 }
+
+/// 64-bit loop token namespaces shared by operation, observer, and stream drivers.
+///
+/// Bits 63 and 62 select the driver namespace, bits 61..32 hold the generation,
+/// and bits 31..0 hold the slot index. The stream wait flag splits its index
+/// space inside the low word. Every encoding and decoder uses this layout.
+pub const TokenNamespace = struct {
+    pub const observer_flag: u64 = 1 << 63;
+    pub const stream_flag: u64 = 1 << 62;
+    pub const namespace_mask: u64 = observer_flag | stream_flag;
+    pub const wait_flag: u64 = 1 << 31;
+    pub const generation_shift: u6 = 32;
+    pub const generation_max: u32 = 0x3fff_ffff;
+    pub const index_mask: u64 = 0xffff_ffff;
+
+    pub const Decoded = struct {
+        index: u32,
+        generation: u32,
+    };
+
+    pub fn encode(namespace_flag: u64, index: u32, generation: u32) u64 {
+        std.debug.assert(namespace_flag == 0 or namespace_flag == observer_flag or
+            namespace_flag == stream_flag);
+        std.debug.assert(generation != 0);
+        std.debug.assert(generation <= generation_max);
+        return namespace_flag | (@as(u64, generation) << generation_shift) | @as(u64, index);
+    }
+
+    pub fn decode(namespace_flag: u64, raw: u64) ?Decoded {
+        std.debug.assert(namespace_flag == 0 or namespace_flag == observer_flag or
+            namespace_flag == stream_flag);
+        if ((raw & namespace_mask) != namespace_flag) return null;
+        const generation: u32 = @truncate((raw >> generation_shift) & generation_max);
+        if (generation == 0) return null;
+        return .{ .index = @truncate(raw & index_mask), .generation = generation };
+    }
+
+    pub fn namespaceBits(raw: u64) u64 {
+        return raw & namespace_mask;
+    }
+};
+
+comptime {
+    const generation_bits: u64 = @as(u64, TokenNamespace.generation_max) <<
+        TokenNamespace.generation_shift;
+    std.debug.assert(TokenNamespace.observer_flag == 0x8000_0000_0000_0000);
+    std.debug.assert(TokenNamespace.stream_flag == 0x4000_0000_0000_0000);
+    std.debug.assert(TokenNamespace.namespace_mask == 0xc000_0000_0000_0000);
+    std.debug.assert(TokenNamespace.wait_flag == 0x0000_0000_8000_0000);
+    std.debug.assert(TokenNamespace.generation_max == 0x3fff_ffff);
+    std.debug.assert((generation_bits & TokenNamespace.namespace_mask) == 0);
+    std.debug.assert((generation_bits & TokenNamespace.index_mask) == 0);
+    std.debug.assert((TokenNamespace.wait_flag & TokenNamespace.namespace_mask) == 0);
+    std.debug.assert((TokenNamespace.wait_flag & TokenNamespace.index_mask) ==
+        TokenNamespace.wait_flag);
+    std.debug.assert(TokenNamespace.observer_flag != TokenNamespace.stream_flag);
+}
+
+/// Socket operation kinds used to query per-kind direct backend capabilities.
+pub const StreamOp = enum(u8) {
+    accept = 0,
+    connect = 1,
+    send = 2,
+    recv = 3,
+};
 
 /// Kernel user-data tag stored in the top byte of a completion token.
 pub const UserDataTag = enum(u8) {

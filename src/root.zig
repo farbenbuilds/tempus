@@ -15,6 +15,7 @@ pub const observers = @import("loop/observers.zig");
 pub const platform = @import("platform/platform.zig");
 pub const request = @import("core/request.zig");
 pub const stream = @import("stream/stream.zig");
+pub const tcp = @import("network/tcp.zig");
 pub const timer = @import("loop/timer.zig");
 pub const work = @import("executor/work.zig");
 
@@ -88,6 +89,15 @@ pub const StreamCancelDisposition = stream.CancelDisposition;
 pub const StreamConfig = stream.Config;
 pub const StreamState = stream.State;
 pub const StreamType = stream.StreamType;
+
+pub const TcpConfig = tcp.Config;
+pub const TcpEndpoint = tcp.Endpoint;
+pub const TcpSocket = tcp.Socket;
+pub const TcpStreamType = tcp.StreamType;
+pub const TcpListenerType = tcp.ListenerType;
+pub const TcpListenerState = tcp.ListenerState;
+pub const TcpAcceptRequest = tcp.AcceptRequest;
+pub const TcpConnectRequest = tcp.ConnectRequest;
 
 pub const Timer = timer.Timer;
 pub const TimerCallback = timer.Callback;

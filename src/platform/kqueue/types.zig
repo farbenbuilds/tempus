@@ -371,3 +371,25 @@ pub fn event_result(event: contract.ReadyEvent) errors.Result {
     };
     return .{ .failure = posix.failure_from_errno(errno) };
 }
+
+pub fn stream_always_false(_: anytype) bool {
+    return false;
+}
+
+pub fn stream_unsupported_accept(_: anytype, _: anytype, _: anytype, _: u64) errors.Error!void {
+    return error.NotSupported;
+}
+
+pub fn stream_unsupported_connect(
+    _: anytype,
+    _: anytype,
+    _: anytype,
+    _: u32,
+    _: u64,
+) errors.Error!void {
+    return error.NotSupported;
+}
+
+pub fn stream_unsupported_io(_: anytype, _: anytype, _: anytype, _: u64) errors.Error!void {
+    return error.NotSupported;
+}

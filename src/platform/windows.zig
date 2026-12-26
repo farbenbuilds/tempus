@@ -8,6 +8,9 @@ const std = @import("std");
 const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const sys = @import("windows/sys.zig");
+const socket_mod = @import("socket.zig");
+
+pub const net = @import("windows/net.zig");
 
 const Err = errors.Error;
 const RegistrationId = contract.RegistrationId;
@@ -20,21 +23,28 @@ pub const BoundSocket = sys.BoundSocket;
 pub const Overlapped = sys.Overlapped;
 pub const MonotonicClock = sys.MonotonicClock;
 pub const windows = sys.windows;
+pub const AcceptState = socket_mod.AcceptState;
 
 const max_ops_limit: u32 = 1 << 20;
 const max_batch_limit: u32 = 1 << 20;
 const error_operation_aborted = sys.error_operation_aborted;
+pub const test_extension_accept_bit: u8 = 1 << 0;
+pub const test_extension_connect_bit: u8 = 1 << 1;
+const test_extension_mask: u8 = test_extension_accept_bit | test_extension_connect_bit;
 
 /// Fixed capacities for the IOCP backend; per-operation work never allocates.
 pub const BackendConfig = struct {
     max_ops: u32 = 64,
     event_batch_max: u32 = 64,
+    /// Test-only fault injection for extension lookup failures before bind.
+    test_fail_extension_bits: u8 = 0,
 
     pub fn validate(self: BackendConfig) errors.Error!void {
         if (self.max_ops == 0 or self.max_ops > max_ops_limit) return error.InvalidArgument;
         if (self.event_batch_max == 0 or self.event_batch_max > max_batch_limit) {
             return error.InvalidArgument;
         }
+        if ((self.test_fail_extension_bits & ~test_extension_mask) != 0) return error.InvalidArgument;
     }
 };
 
@@ -52,6 +62,8 @@ pub const OpKind = enum(u8) {
     handle_write = 1,
     socket_recv = 2,
     socket_send = 3,
+    socket_accept = 4,
+    socket_connect = 5,
 };
 
 /// Stable overlapped slot; OVERLAPPED is first so a packet pointer resolves to
@@ -330,7 +342,7 @@ pub const IocpBackend = struct {
                     const raw_handle: sys.windows.HANDLE = @ptrFromInt(slot.handle_value);
                     break :blk sys.handle_result(raw_handle, &slot.overlapped);
                 },
-                .socket_recv, .socket_send => blk: {
+                .socket_recv, .socket_send, .socket_accept, .socket_connect => blk: {
                     const socket = Socket.from_raw(slot.handle_value);
                     break :blk sys.socket_result(socket, &slot.overlapped);
                 },
@@ -424,6 +436,136 @@ pub const IocpBackend = struct {
     pub fn event_result(self: *const IocpBackend, event: Event) errors.Result {
         _ = self;
         return sys.event_result(event);
+    }
+
+    pub fn stream_supports_direct(_: *const IocpBackend) bool {
+        // IOCP has no descriptor readiness path; direct stream submissions
+        // probe AcceptEx/ConnectEx before associating a wrapper with the port.
+        return true;
+    }
+
+    pub fn stream_submit_accept(
+        self: *IocpBackend,
+        listener: *socket_mod.Socket,
+        state: *socket_mod.AcceptState,
+        token: u64,
+    ) errors.Error!void {
+        try socket_mod.validate_overlapped_accept(listener, state);
+        const fail_extension = (self.config.test_fail_extension_bits & test_extension_accept_bit) != 0;
+        const accept_ex = try socket_mod.probe_overlapped_accept(listener, fail_extension);
+        const slot = try self.reserve_slot(token, .socket_accept, listener.raw());
+        sys.bind_socket(self.port, &listener.bound) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+        socket_mod.submit_overlapped_accept(
+            listener,
+            state,
+            accept_ex,
+            @ptrCast(&slot.overlapped),
+        ) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+    }
+
+    pub fn stream_submit_connect(
+        self: *IocpBackend,
+        sock: *socket_mod.Socket,
+        address: *const anyopaque,
+        address_len: u32,
+        token: u64,
+    ) errors.Error!void {
+        try socket_mod.validate_overlapped_connect(sock, address_len);
+        const fail_extension = (self.config.test_fail_extension_bits & test_extension_connect_bit) != 0;
+        const connect_ex = try socket_mod.probe_overlapped_connect(sock, fail_extension);
+        const slot = try self.reserve_slot(token, .socket_connect, sock.raw());
+        socket_mod.bind_connect_ephemeral(sock) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+        sys.bind_socket(self.port, &sock.bound) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+        socket_mod.submit_overlapped_connect(
+            sock,
+            address,
+            address_len,
+            connect_ex,
+            @ptrCast(&slot.overlapped),
+        ) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+    }
+
+    pub fn stream_submit_send(
+        self: *IocpBackend,
+        sock: *socket_mod.Socket,
+        buf: []const u8,
+        token: u64,
+    ) errors.Error!void {
+        if (!sock.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        const slot = try self.reserve_slot(token, .socket_send, sock.raw());
+        sys.bind_socket(self.port, &sock.bound) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+        sys.submit_socket_send(sock.bound.socket, buf, &slot.overlapped) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+    }
+
+    pub fn stream_submit_recv(
+        self: *IocpBackend,
+        sock: *socket_mod.Socket,
+        buf: []u8,
+        token: u64,
+    ) errors.Error!void {
+        if (!sock.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        const slot = try self.reserve_slot(token, .socket_recv, sock.raw());
+        sys.bind_socket(self.port, &sock.bound) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+        sys.submit_socket_recv(sock.bound.socket, buf, &slot.overlapped) catch |err| {
+            self.rollback_slot(slot);
+            return err;
+        };
+    }
+
+    pub fn stream_watch(
+        self: *IocpBackend,
+        sock: *socket_mod.Socket,
+        interest: contract.Interest,
+        token: u64,
+    ) errors.Error!void {
+        _ = self;
+        _ = sock;
+        _ = interest;
+        _ = token;
+        return error.NotSupported;
+    }
+
+    pub fn stream_rearm(
+        self: *IocpBackend,
+        token: u64,
+        interest: contract.Interest,
+    ) errors.Error!void {
+        _ = self;
+        _ = token;
+        _ = interest;
+        return error.NotSupported;
+    }
+
+    pub fn stream_cancel(self: *IocpBackend, token: u64) errors.Error!void {
+        return self.cancel_token(token);
+    }
+
+    pub fn stream_finish(self: *IocpBackend, token: u64) errors.Error!void {
+        return self.finish_token(token);
     }
 };
 

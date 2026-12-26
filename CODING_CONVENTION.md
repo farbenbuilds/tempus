@@ -73,9 +73,11 @@ red-green process see [TESTING.md](TESTING.md); for setup and current checks see
   such as `NotSupported`; do not emulate different semantics quietly. The one
   documented init-time exception is Linux auto backend selection: when no
   backend is forced, io_uring may fall back to epoll/eventfd only for
-  unavailable, blocked, or unsupported baseline probing; resource and unexpected
+  unavailable, blocked, or missing ring core probes; resource and unexpected
   errors propagate. An explicitly forced ring fails with a typed error when
-  unavailable and does not fall back.
+  unavailable and does not fall back. Per-kind socket capability gaps are not
+  silent fallback either: the stream driver selects documented readiness before
+  acceptance without replay or a staged SQE.
 - No `catch unreachable` unless a written proof shows the branch cannot occur.
 - Do not let an assertion or panic be the only handling for recoverable OS or
   input failure.
@@ -270,6 +272,12 @@ scenarios.
 - Use only loops, pipes, and ephemeral loopback sockets in integration tests.
   Do not send external network traffic or depend on host locale.
 - Cover success, error, cancellation, and close-drain paths for changed code.
+- For TCP and stream changes, cover per-kind ring capability gaps separate from
+  ring core, pre-acceptance readiness fallback without replay or staged SQEs,
+  observer/operation/stream token namespace isolation and stale/forged tokens,
+  late partial write progress after accepted cancel retaining the prefix,
+  accepted-socket SIGPIPE suppression and raw setup errno, and Windows pre-bind
+  validation leaving wrappers unbound and rebindable.
 - For Linux backend changes, cover the io_uring completion, cancellation,
   multishot, buffer-reuse, probe, and forced-ring scenarios in
   [TESTING.md](TESTING.md). For kqueue cover EVFILT_USER wake, readiness,
@@ -288,7 +296,11 @@ scenarios.
 
 ## 11. Verification
 
-The M0-M5 tree and M6 generic stream core provide the verified Zig baseline. The repository includes
+The M0-M5 tree and M6 generic stream core and TCP provide the verified Zig
+baseline, with local Linux Debug and ReleaseSafe coverage of stream core and
+loopback TCP, deterministic capability/fallback/token/teardown cases, and
+accepted-socket SIGPIPE handling; kqueue and Windows IOCP stream tests are gated
+to native targets and CI results are not asserted. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`

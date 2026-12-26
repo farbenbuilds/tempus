@@ -15,6 +15,7 @@ const observers_driver = @import("observers_driver.zig");
 const poll_rearm = @import("poll_rearm.zig");
 const async_driver = @import("async_driver.zig");
 const async_mod = @import("async.zig");
+const stream_driver = @import("stream_driver.zig");
 
 const Phase = loop_config.Phase;
 
@@ -64,6 +65,7 @@ pub fn iterate(
     try run_timers(Loop, loop);
     try run_observer_phase(Loop, .idle, loop, &loop.idle_cursor, loop.config.idle_batch_max);
     try run_observer_phase(Loop, .prepare, loop, &loop.prepare_cursor, loop.config.prepare_batch_max);
+    try loop.stream_ops.run_ready(Loop, loop, io);
     observe_phase(Loop, loop, .poll);
     var deferred_error = try poll_and_process(Loop, Backend, loop, io, run_now_mode);
     observe_phase(Loop, loop, .completions);
@@ -165,7 +167,7 @@ fn run_retained_completions(
     if (posted > 0) try run_completions(Loop, loop, io);
     if (loop.deferred_len == 0) return null;
     const retained = loop.deferred_events[0..loop.deferred_len];
-    const observer_error = try process_events(Loop, Backend, loop, io, retained);
+    const observer_error = try process_events(Loop, Backend, loop, io, retained, false);
     try run_completions(Loop, loop, io);
     return observer_error;
 }
@@ -177,10 +179,11 @@ fn poll_and_process(
     io: std.Io,
     run_now_mode: bool,
 ) errors.Error!?errors.Error {
-    const had_pending_cancels = loop.ops.has_pending_cancels();
+    const had_pending_cancels = loop.ops.has_pending_cancels() or loop.stream_ops.has_pending_cancels();
     try observers_driver.retry_cancels(Loop, loop);
     try poll_rearm.retry_rearms(Loop, loop);
     try loop.ops.retry_cancels(Loop, loop);
+    try loop.stream_ops.retry_cancels(Loop, loop);
     if (loop.deferred_len != 0 or loop.retained_completion_len != 0) return null;
 
     const has_in_flight_cancels = if (comptime @hasDecl(Backend, "pending_cancel_count"))
@@ -195,7 +198,8 @@ fn poll_and_process(
     // poll rearm retries, and close progress keep the next poll nonblocking.
     const runnable = !loop.completions.is_empty(io) or loop.retained_completion_len != 0 or
         close_progress or has_runnable_observers(Loop, loop);
-    const timeout_ns: ?u64 = if (had_pending_cancels or loop.ops.has_pending_cancels())
+    const timeout_ns: ?u64 = if (had_pending_cancels or loop.ops.has_pending_cancels() or
+        loop.stream_ops.has_pending_cancels())
         0
     else
         loop_config.derive_poll_timeout_ns(
@@ -207,7 +211,39 @@ fn poll_and_process(
         );
     const event_slice: []const Backend.Event = try loop.backend.poll(timeout_ns);
     std.debug.assert(event_slice.len <= loop.config.poll_event_batch_max);
-    return try process_events(Loop, Backend, loop, io, event_slice);
+    return try process_events(Loop, Backend, loop, io, event_slice, true);
+}
+
+fn is_stream_event(token: u64) bool {
+    return stream_driver.decode_wait_token(token) != null or
+        stream_driver.decode_token(token) != null;
+}
+
+fn defer_pending_events(
+    comptime Loop: type,
+    comptime Event: type,
+    loop: *Loop,
+    events: []const Event,
+    stream_pending_from: ?usize,
+    ops_pending_from: ?usize,
+) void {
+    std.debug.assert(events.len <= loop.deferred_events.len);
+    var kept: u32 = 0;
+    for (events, 0..) |event, index| {
+        const keep_stream = if (stream_pending_from) |start|
+            index >= start and is_stream_event(event.token)
+        else
+            false;
+        const keep_ops = if (ops_pending_from) |start|
+            index >= start and loop_ops.Token.decode(event.token) != null
+        else
+            false;
+        if (!keep_stream and !keep_ops) continue;
+        loop.deferred_events[kept] = event;
+        kept += 1;
+    }
+    std.debug.assert(kept <= loop.deferred_events.len);
+    loop.deferred_len = kept;
 }
 
 fn process_events(
@@ -216,14 +252,28 @@ fn process_events(
     loop: *Loop,
     io: std.Io,
     events: []const Backend.Event,
+    run_observers: bool,
 ) errors.Error!?errors.Error {
     var observer_error: ?errors.Error = null;
-    if (comptime observers_driver.events_supported(Backend)) {
+    // Retained batches were already observed; replay only pending stream and op work.
+    if (run_observers and comptime observers_driver.events_supported(Backend)) {
         observers_driver.process_events(Loop, loop, events) catch |err| {
             observer_error = err;
         };
     }
-    try loop_ops.process_events(Loop, Backend.Event, loop, io, events);
+    var stream_processed: usize = 0;
+    loop.stream_ops.process_events(Loop, loop, io, events, &stream_processed) catch |err| {
+        // Stream processing stopped at the failing event. Retain only pending
+        // stream events plus unprocessed operations in original batch order.
+        defer_pending_events(Loop, Backend.Event, loop, events, stream_processed, 0);
+        return err;
+    };
+    var ops_processed: usize = 0;
+    loop.ops.process_ready(Loop, loop, io, events, &ops_processed) catch |err| {
+        defer_pending_events(Loop, Backend.Event, loop, events, null, ops_processed);
+        return err;
+    };
+    loop.deferred_len = 0;
     return observer_error;
 }
 

@@ -392,37 +392,123 @@ test "Stream: close contention exhaustion leaves stream open for retry" {
     try fx.drain();
 }
 
-test "Stream: accepted write cancellation suppresses suffix resubmission" {
-    var fx: Fixture = .{};
-    try fx.setup(.{ .write_queue_max = 2 }, false);
-    defer fx.teardown();
+const E = tempus.Error;
+const R = tempus.Result;
+fn unsupported3(_: anytype, _: anytype, _: anytype) E!void {
+    return error.NotSupported;
+}
+fn unsupported4(_: anytype, _: anytype, _: anytype, _: anytype) E!void {
+    return error.NotSupported;
+}
+fn unsupported5(_: anytype, _: anytype, _: anytype, _: anytype, _: anytype) E!void {
+    return error.NotSupported;
+}
+fn noop2(_: anytype, _: anytype) E!void {}
+const DirectBackend = struct {
+    events: [1]tempus.ReadyEvent = @splat(.{}),
+    len: usize = 0,
+    token: u64 = 0,
+    send_calls: usize = 0,
+    pub const Event = tempus.ReadyEvent;
+    pub const Fd = u32;
+    pub const Interest = tempus.Interest;
+    pub fn init(_: std.mem.Allocator) E!@This() {
+        return .{};
+    }
+    pub fn deinit(self: *@This()) void {
+        self.* = .{};
+    }
+    pub fn poll(self: *@This(), _: ?u64) E![]const Event {
+        defer self.len = 0;
+        return self.events[0..self.len];
+    }
+    pub fn wake(_: *@This()) void {}
+    pub fn event_result(_: *const @This(), event: Event) R {
+        return .{ .progress = .{ .amount = @intCast(event.result_code) } };
+    }
+    pub fn poll_event_limit(_: *const @This()) u32 {
+        return 1;
+    }
+    pub fn push(self: *@This(), event: Event) void {
+        self.events[0] = event;
+        self.len = 1;
+    }
+    pub fn stream_supports_direct(_: *const @This()) bool {
+        return true;
+    }
+    pub fn stream_submit_send(self: *@This(), _: anytype, _: []const u8, token: u64) E!void {
+        self.token = token;
+        self.send_calls += 1;
+    }
+    pub const watch_fd = unsupported4;
+    pub const submit_read = unsupported5;
+    pub const cancel_token = noop2;
+    pub const finish_token = noop2;
+    pub const stream_submit_accept = unsupported4;
+    pub const stream_submit_recv = unsupported4;
+    pub const stream_watch = unsupported4;
+    pub const stream_rearm = unsupported3;
+    pub const stream_cancel = noop2;
+    pub const stream_finish = noop2;
+    pub const stream_submit_connect = unsupported5;
+};
 
-    var tag = Tag{ .rec = &fx.rec, .code = 'w' };
-    var w: Stream.WriteRequest = undefined;
-    F.init_write(&w, &tag);
+const DirectLoop = tempus.LoopType(DirectBackend, *support.Clock);
+const DirectStream = tempus.tcp.StreamType(DirectLoop);
+
+const DirectCtx = struct {
+    calls: usize = 0,
+    close_calls: usize = 0,
+    result: ?R = null,
+    canceled: bool = false,
+    fn onWrite(req: *DirectStream.WriteRequest) void {
+        const self: *DirectCtx = @ptrCast(@alignCast(req.userdata.?));
+        self.calls += 1;
+        self.result = req.result();
+        self.canceled = req.is_canceled();
+    }
+    fn onClose(h: *tempus.Handle) void {
+        const self: *DirectCtx = @ptrCast(@alignCast(h.userdata.?));
+        self.close_calls += 1;
+    }
+};
+
+test "Stream: direct partial completion after accepted cancel settles once" {
+    const gpa = std.testing.allocator;
+    var clock = support.Clock{};
+    var loop: DirectLoop = undefined;
+    try loop.init_in_place(gpa, &clock, .{});
+    defer if (!loop.alive()) loop.deinit(gpa);
+
+    var stream: DirectStream = undefined;
+    var ctx: DirectCtx = .{};
+    var adopted_sock = try tempus.TcpSocket.create();
+    defer adopted_sock.close();
+    try stream.init_adopted_in_place(&loop, io, adopted_sock, .{}, DirectCtx.onClose, &ctx);
+    adopted_sock = .invalid;
+    try stream.start(false);
+
+    var req: DirectStream.WriteRequest = undefined;
+    req.init_in_place(DirectCtx.onWrite, &ctx);
     var buf: [4]u8 = .{ 'a', 'b', 'c', 'd' };
-    try fx.stream.write(&w, &buf);
-    fx.transport_state.cancel_write = .accepted;
-    fx.transport_state.cancel_defer_completion = true;
-    try std.testing.expectEqual(
-        tempus.RequestCancelOutcome.accepted,
-        try fx.stream.cancel(&w.request),
-    );
-    try fx.stream.complete_write(&w, .{ .progress = .{ .amount = 1 } });
-    try std.testing.expectEqual(@as(usize, 1), fx.transport_state.start_write_calls);
-    try std.testing.expectEqual(@as(usize, 0), fx.rec.write_len);
-    try std.testing.expectEqual(@as(u64, 1), w.progress().amount);
-    try std.testing.expectEqualStrings("bcd", w.buffer);
-    try fx.stream.complete_write(&w, F.failure(error.Canceled, 125));
-    try fx.loop.run_now(io);
-    try fx.rec.expect_log("w");
-    try std.testing.expect(fx.rec.write_canceled[0]);
-    _ = try F.expect_failure(fx.rec.write_results[0], error.Canceled);
-    try std.testing.expectEqual(@as(u64, 1), w.progress().amount);
-    try std.testing.expectEqual(@as(usize, 1), fx.transport_state.start_write_calls);
-    try std.testing.expectEqual(@as(u32, 0), fx.stream.pending_write_count());
-    try fx.stream.close();
-    try fx.drain();
+    try stream.write(&req, &buf);
+    try std.testing.expectEqual(@as(usize, 1), loop.backend.send_calls);
+    try std.testing.expectEqual(tempus.RequestCancelOutcome.accepted, try stream.cancel(&req.request));
+
+    loop.backend.push(.{ .token = loop.backend.token, .result_code = 1 });
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), ctx.calls);
+    try std.testing.expect(ctx.canceled);
+    const canceled = (try F.expect_failure(ctx.result.?, error.Canceled)).?;
+    try std.testing.expectEqual(tempus.RawOsCode{}, canceled.os);
+    try std.testing.expectEqual(@as(u64, 1), req.progress().amount);
+    try std.testing.expectEqual(@as(usize, 1), loop.backend.send_calls);
+    try std.testing.expectEqual(@as(u32, 0), stream.pending_write_count());
+    try std.testing.expectEqual(tempus.RequestState.idle, req.request.load_control_atomic().state);
+    try stream.close();
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
+    try std.testing.expect(!loop.alive());
 }
 
 test "Stream: queued write and shutdown cancellation report is_canceled" {

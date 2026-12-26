@@ -234,9 +234,7 @@ fn probe_multishot_recv(ring: *linux.IoUring) bool {
 
 pub fn baseline_supported(probe: linux.io_uring_probe) bool {
     return probe.is_supported(.POLL_ADD) and probe.is_supported(.TIMEOUT) and
-        probe.is_supported(.ASYNC_CANCEL) and probe.is_supported(.ACCEPT) and
-        probe.is_supported(.CONNECT) and probe.is_supported(.SEND) and
-        probe.is_supported(.RECV) and probe.is_supported(.READ) and
+        probe.is_supported(.ASYNC_CANCEL) and probe.is_supported(.READ) and
         probe.is_supported(.WRITE);
 }
 

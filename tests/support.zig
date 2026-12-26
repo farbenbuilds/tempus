@@ -432,6 +432,45 @@ pub const FakeOpsBackend = struct {
     }
 };
 
+/// Default bounded wait for real backend events in integration-style fixtures.
+pub const io_wait_timeout_ns: u64 = 10 * std.time.ns_per_s;
+
+const wait_yield_attempts: usize = 8;
+const wait_sleep_ns: u64 = std.time.ns_per_ms;
+
+fn wait_pause(io: std.Io, attempt: usize) void {
+    if (attempt < wait_yield_attempts) {
+        std.Thread.yield() catch {};
+        return;
+    }
+    const duration = std.Io.Duration.fromNanoseconds(@intCast(wait_sleep_ns));
+    io.sleep(duration, .awake) catch |err| switch (err) {
+        error.Canceled => {},
+    };
+}
+
+/// Runs nonblocking loop ticks until a predicate observes progress, including
+/// completions and close callbacks, bounded by a monotonic deadline.
+pub fn wait_for(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    context: anytype,
+    comptime predicate: fn (@TypeOf(context)) bool,
+    timeout_ns: u64,
+) !void {
+    if (comptime @TypeOf(loop) != *Loop) @compileError("wait_for loop type mismatch");
+    const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds + @as(i96, @intCast(timeout_ns));
+    var attempt: usize = 0;
+    while (true) : (attempt += 1) {
+        try loop.run_now(io);
+        if (predicate(context)) return;
+        if (!loop.alive()) return error.WaitIncomplete;
+        if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return error.WaitTimeout;
+        wait_pause(io, attempt);
+    }
+}
+
 /// Bounded phase sequence captured by a test observation hook.
 ///
 /// Phases are stored as their backing byte so support stays independent of the
@@ -462,4 +501,57 @@ pub fn phase_recorder_hook(comptime Phase: type) type {
             recorder.record(phase);
         }
     };
+}
+
+fn wait_flag_set(flag: *bool) bool {
+    return flag.*;
+}
+
+test "Support: wait_for observes immediate predicate with zero poll timeout and no handles" {
+    const tempus = @import("tempus");
+    const Loop = tempus.LoopType(FakeOpsBackend, *Clock);
+    var clock: Clock = .{};
+    const backend: FakeOpsBackend = .{ .pending_cancels = 1 };
+    var loop: Loop = undefined;
+    try loop.init_in_place_with_backend(std.testing.allocator, &clock, backend, .{});
+    defer loop.deinit(std.testing.allocator);
+    var ready = true;
+    try wait_for(Loop, &loop, std.testing.io, &ready, wait_flag_set, 0);
+    try std.testing.expectEqual(@as(?u64, 0), loop.backend.last_timeout_ns);
+    try std.testing.expectEqual(@as(usize, 1), loop.backend.polls);
+    try std.testing.expect(!loop.alive());
+}
+
+const WaitCloseContext = struct {
+    closed: bool = false,
+
+    fn onCheck(_: *@import("tempus").Check) void {}
+
+    fn onClose(h: *@import("tempus").Handle) void {
+        const self: *@This() = @ptrCast(@alignCast(h.userdata.?));
+        self.closed = true;
+    }
+};
+
+fn wait_closed(context: *WaitCloseContext) bool {
+    return context.closed;
+}
+
+test "Support: wait_for observes close-phase predicate on the same tick" {
+    const tempus = @import("tempus");
+    const Loop = tempus.LoopType(FakeBackend, *Clock);
+    var clock: Clock = .{};
+    var loop: Loop = undefined;
+    try loop.init_in_place(std.testing.allocator, &clock, .{});
+    defer loop.deinit(std.testing.allocator);
+    var context: WaitCloseContext = .{};
+    var check: tempus.Check = undefined;
+    check.init_in_place(WaitCloseContext.onCheck, WaitCloseContext.onClose, &context);
+    try loop.register_handle(&check.handle, false);
+    try loop.close_handle(&check.handle);
+    try wait_for(Loop, &loop, std.testing.io, &context, wait_closed, io_wait_timeout_ns);
+    try std.testing.expect(context.closed);
+    try std.testing.expectEqual(@as(?u64, 0), loop.backend.last_timeout_ns);
+    try std.testing.expectEqual(@as(usize, 1), loop.backend.polls);
+    try std.testing.expect(!loop.alive());
 }
