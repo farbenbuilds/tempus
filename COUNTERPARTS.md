@@ -101,7 +101,7 @@ poll rearm, and tests (`src/loop/observers.zig`, `src/loop/async.zig`,
 `tests/support/blocking_wake_backend.zig`), plus `tests/stream-test/stream_test.zig`,
 `tests/stream-test/cancel_race_test.zig`, `tests/stream-test/write_progress_test.zig`,
 `tests/support/{stream_transport,stream_fixture,fake_stream_backend,socket_pair}.zig`,
-`tests/tcp-test/{tcp,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
+`tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
 and `tests/platform-test/{socket,iocp_stream}_test.zig`. Local Linux Debug and
 ReleaseSafe runs verify the stream core, deterministic capability/fallback/token
 and teardown paths, and loopback TCP; kqueue and Windows IOCP stream suites are

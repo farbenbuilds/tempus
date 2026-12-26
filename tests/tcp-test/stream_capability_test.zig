@@ -45,6 +45,14 @@ const Probe = struct {
     }
 };
 
+fn probe_called_once(probe: *Probe) bool {
+    return probe.calls >= 1;
+}
+
+fn probe_called_twice(probe: *Probe) bool {
+    return probe.calls >= 2;
+}
+
 fn baselineCaps() contract.RingCapabilities {
     return .{
         .poll_add = true,
@@ -240,7 +248,14 @@ test "Ring capability: missing recv capability falls back to ring readiness befo
 
     const written = try posix.Runtime.write_nonblocking(pair.peer.fd, "q");
     try std.testing.expectEqual(@as(usize, 1), written.progress);
-    try pump(&loop, 64);
+    try support.wait_for(
+        RingLoop,
+        &loop,
+        io,
+        &probe,
+        probe_called_once,
+        support.io_wait_timeout_ns,
+    );
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
     switch (probe.result.?) {
         .progress => |progress| try std.testing.expectEqual(@as(u64, 1), progress.amount),
@@ -277,17 +292,7 @@ test "Ring capability: forced ring dual readiness waiters rearm on shared socket
     if (comptime !platform.is_linux) return error.SkipZigTest;
     var pair = try socket_pair.open();
     defer pair.close();
-    const fill: [4096]u8 = @splat('x');
-    var fill_attempts: usize = 0;
-    while (fill_attempts < 4096) : (fill_attempts += 1) {
-        const outcome = try posix.Runtime.send_nonblocking(pair.client.fd, &fill);
-        switch (outcome) {
-            .progress => continue,
-            .would_block => break,
-            .end_of_stream => return error.ExpectedWouldBlock,
-        }
-    }
-    try std.testing.expect(fill_attempts < 4096);
+    try socket_pair.fill_client_send_buffer(pair.client.fd);
 
     var loop: RingLoop = undefined;
     if (!try initMissingLoop(&loop, .send_recv)) return error.SkipZigTest;
@@ -323,13 +328,27 @@ test "Ring capability: forced ring dual readiness waiters rearm on shared socket
         tempus.RequestCancelOutcome.accepted,
         try stream.cancel(&read_req.request),
     );
-    try pump(&loop, 8);
+    try support.wait_for(
+        RingLoop,
+        &loop,
+        io,
+        &probe,
+        probe_called_once,
+        support.io_wait_timeout_ns,
+    );
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
     try std.testing.expectEqual(
         tempus.RequestCancelOutcome.accepted,
         try stream.cancel(&write_req.request),
     );
-    try pump(&loop, 16);
+    try support.wait_for(
+        RingLoop,
+        &loop,
+        io,
+        &probe,
+        probe_called_twice,
+        support.io_wait_timeout_ns,
+    );
     try std.testing.expectEqual(@as(usize, 2), probe.calls);
 }
 
@@ -353,6 +372,10 @@ const RingAcceptProbe = struct {
     }
 };
 
+fn ring_accept_probe_called(probe: *RingAcceptProbe) bool {
+    return probe.calls >= 1;
+}
+
 const RingConnectProbe = struct {
     calls: usize = 0,
     result: ?tempus.Result = null,
@@ -363,6 +386,10 @@ const RingConnectProbe = struct {
         self.result = req.result();
     }
 };
+
+fn ring_connect_probe_called(probe: *RingConnectProbe) bool {
+    return probe.calls >= 1;
+}
 
 test "Ring capability: successful direct accept and connect SQEs avoid readiness and replay" {
     if (comptime !platform.is_linux) return error.SkipZigTest;
@@ -404,7 +431,22 @@ test "Ring capability: successful direct accept and connect SQEs avoid readiness
     try std.testing.expectEqual(@as(usize, 1), counts.connect);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
 
-    try pump(&loop, 192);
+    try support.wait_for(
+        RingLoop,
+        &loop,
+        io,
+        &accept_probe,
+        ring_accept_probe_called,
+        support.io_wait_timeout_ns,
+    );
+    try support.wait_for(
+        RingLoop,
+        &loop,
+        io,
+        &connect_probe,
+        ring_connect_probe_called,
+        support.io_wait_timeout_ns,
+    );
     try std.testing.expectEqual(@as(usize, 1), accept_probe.calls);
     try std.testing.expectEqual(@as(usize, 1), connect_probe.calls);
     switch (accept_probe.result.?) {
@@ -452,7 +494,14 @@ test "Ring capability: successful direct send and recv SQEs avoid readiness and 
     var counts = ringOpCounts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
     try std.testing.expectEqual(@as(usize, 1), counts.send);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
-    try pump(&loop, 64);
+    try support.wait_for(
+        RingLoop,
+        &loop,
+        io,
+        &probe,
+        probe_called_once,
+        support.io_wait_timeout_ns,
+    );
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
     switch (probe.result.?) {
         .progress => |progress| try std.testing.expectEqual(@as(u64, 4), progress.amount),
@@ -478,7 +527,14 @@ test "Ring capability: successful direct send and recv SQEs avoid readiness and 
     counts = ringOpCounts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
     try std.testing.expectEqual(@as(usize, 1), counts.recv);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
-    try pump(&loop, 64);
+    try support.wait_for(
+        RingLoop,
+        &loop,
+        io,
+        &probe,
+        probe_called_twice,
+        support.io_wait_timeout_ns,
+    );
     try std.testing.expectEqual(@as(usize, 2), probe.calls);
     switch (probe.result.?) {
         .progress => |progress| try std.testing.expectEqual(@as(u64, 1), progress.amount),

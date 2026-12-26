@@ -288,7 +288,7 @@ available; sends use `MSG_NOSIGNAL` where available and setup failures preserve
 raw errno. `tests/stream-test/` uses deterministic fixtures, with
 `cancel_race_test.zig` also adopting a real socket for its direct partial-cancel
 case and asserting synthetic cancellation carries no raw OS code;
-`tests/tcp-test/{tcp,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
+`tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
 prove bounded ephemeral loopback lifecycle, capability/fallback without replay,
 token isolation, teardown rollback, synthetic and backend cancel codes,
 cancellation, close drain, and reentrant callbacks;

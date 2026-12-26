@@ -72,7 +72,7 @@ before its once-only callback.
 Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/observers-test/`, `tests/async-test/`,
 `tests/stream-test/{stream,cancel_race,write_progress}_test.zig`,
-`tests/tcp-test/{tcp,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
+`tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
 `tests/platform-test/{iocp_stream,socket}_test.zig`, `tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`, fixtures
 `tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend,stream_transport,stream_fixture}.zig`,

@@ -456,9 +456,10 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/tcp-test/`, `tests/platform-test/` | TCP and platform stream tests | uv tests; xev/zio tests |
 
 M6 TCP test files are `tests/tcp-test/tcp_test.zig`,
-`stream_capability_test.zig`, `stream_fallback_test.zig`,
-`stream_teardown_test.zig`, and `token_routing_test.zig`; `socket_test.zig` and
-`iocp_stream_test.zig` are under `tests/platform-test/`.
+`tcp_refusal_test.zig`, `stream_capability_test.zig`,
+`stream_fallback_test.zig`, `stream_teardown_test.zig`, and
+`token_routing_test.zig`; `socket_test.zig` and `iocp_stream_test.zig` are
+under `tests/platform-test/`.
 
 ### Planned (M6+; M15 C facade is policy-gated only)
 

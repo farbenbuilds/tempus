@@ -32,7 +32,7 @@ tooling stays separate from the library.
   `tests/stream-test/cancel_race_test.zig`, and
   `tests/stream-test/write_progress_test.zig` with the deterministic
   `FakeStreamTransport`/stream fixture under `tests/support/`, plus
-  `tests/tcp-test/{tcp,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
+  `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
   and `tests/support/{fake_stream_backend,socket_pair}.zig`. TCP coverage proves
   bounded ephemeral loopback listen, accept, connect, read, write, shutdown,
   EOF, bounded accept queues, cancellation including late partial progress after
@@ -230,7 +230,9 @@ and rerun. Steps:
   generations route to no owner. `tests/tcp-test/tcp_test.zig` proves loopback
   lifecycle and backend-dependent cancellation codes: epoll/kqueue readiness
   close drain leaves `OsDomain.none` value 0, io_uring preserves POSIX
-  `ECANCELED`, and IOCP preserves 995.
+  `ECANCELED`, and IOCP preserves 995. `tests/tcp-test/tcp_refusal_test.zig`
+  proves refused connects preserve typed `ConnectionRefused` with the raw OS
+  code.
   `tests/platform-test/socket_test.zig` proves accepted POSIX sockets set
   `SO_NOSIGPIPE` where available, peer-close sends become typed errors,
   `from_raw` and stream adoption configure descriptors, socket option setup

@@ -365,7 +365,9 @@ Let a TCP peer slow down or disconnect without losing queued bytes or stranding 
 deterministic fake-transport fixtures
 `tests/support/{stream_transport,stream_fixture}.zig`; TCP loopback, bounded
 accept queue, typed-error, close drain, and reentrant tests live in
-`tests/tcp-test/tcp_test.zig`, with deterministic driver coverage in
+`tests/tcp-test/tcp_test.zig`, refused-connect typed error and raw OS code
+coverage lives in `tests/tcp-test/tcp_refusal_test.zig`, and deterministic
+driver coverage lives in
 `tests/tcp-test/{stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
 and fixtures `tests/support/{fake_stream_backend,socket_pair}.zig`. Platform
 socket tests live in `tests/platform-test/socket_test.zig` and Windows stream
@@ -451,6 +453,7 @@ supported sockets with one-shot fallback and no replay, callback on loop thread 
   direct adopted-socket partial cancel progress, and synthetic cancel with no raw OS code.
 - [x] tests/stream-test/write_progress_test.zig - prove suffix retry, cumulative progress, bounded drains.
 - [x] tests/tcp-test/tcp_test.zig - prove loopback ops, EOF, cancel, close drain, reentrant calls.
+- [x] tests/tcp-test/tcp_refusal_test.zig - prove refused connect preserves typed error and raw OS code.
 - [x] tests/tcp-test/stream_capability_test.zig - prove ring per-kind gaps, no staged SQE, ring readiness fallback.
 - [x] tests/tcp-test/stream_fallback_test.zig - prove pre-acceptance fallback without replay and accept-once.
 - [x] tests/tcp-test/stream_teardown_test.zig - prove rearm/finish failure rollback and close retry ordering.

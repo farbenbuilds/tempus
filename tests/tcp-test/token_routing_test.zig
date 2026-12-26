@@ -257,6 +257,7 @@ test "Token routing: readiness stream-wait events reject forged namespace bits a
         loop.deinit(gpa);
     }
 
+    const client_fd = pair.client.fd;
     try stream.init_adopted_in_place(&loop, io, pair.client, .{}, RouteProbe.onClose, &probe);
     pair.client = .invalid;
     try stream.start(false);
@@ -272,6 +273,13 @@ test "Token routing: readiness stream-wait events reject forged namespace bits a
 
     const written = try posix.Runtime.write_nonblocking(pair.peer.fd, "z");
     try std.testing.expectEqual(@as(usize, 1), written.progress);
+    const readable = try socket_pair.wait_fd(
+        io,
+        client_fd,
+        std.posix.POLL.IN,
+        socket_pair.wait_timeout_ns,
+    );
+    try std.testing.expect((readable & std.posix.POLL.IN) != 0);
 
     try loop.backend.inject(wait_token | observer_flag, .{ .readable = true });
     try loop.backend.inject(wait_token | observer_flag | stream_flag, .{ .readable = true });

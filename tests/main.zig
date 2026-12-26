@@ -51,6 +51,7 @@ test {
     _ = @import("tcp-test/stream_capability_test.zig");
     _ = @import("tcp-test/stream_fallback_test.zig");
     _ = @import("tcp-test/stream_teardown_test.zig");
+    _ = @import("tcp-test/tcp_refusal_test.zig");
     _ = @import("tcp-test/tcp_test.zig");
     _ = @import("tcp-test/token_routing_test.zig");
     _ = @import("timer-test/timer_test.zig");

@@ -5,7 +5,6 @@ const fake = @import("../support/fake_stream_backend.zig");
 const socket_pair = @import("../support/socket_pair.zig");
 
 const platform = tempus.platform;
-const posix = platform.posix;
 const io = std.testing.io;
 const gpa = std.testing.allocator;
 
@@ -31,20 +30,6 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
         loop.update_time();
         try loop.run_now(io);
     }
-}
-
-fn fillClientSendBuffer(fd: posix.Fd) !void {
-    const fill: [4096]u8 = @splat('x');
-    var attempts: usize = 0;
-    while (attempts < 4096) : (attempts += 1) {
-        const outcome = try posix.Runtime.send_nonblocking(fd, &fill);
-        switch (outcome) {
-            .progress => continue,
-            .would_block => return,
-            .end_of_stream => return error.ExpectedWouldBlock,
-        }
-    }
-    return error.ExpectedWouldBlock;
 }
 
 fn expectFailure(result: Result, kind: tempus.Error) !void {
@@ -100,7 +85,7 @@ const DualFixture = struct {
 
     fn setupReadWrite(self: *DualFixture, probe: *Probe) !void {
         self.pair = try socket_pair.open();
-        try fillClientSendBuffer(self.pair.client.fd);
+        try socket_pair.fill_client_send_buffer(self.pair.client.fd);
         try initLoop(&self.loop, &self.clock);
         try self.stream.init_adopted_in_place(
             &self.loop,
@@ -357,7 +342,7 @@ test "Readiness teardown: close drains a stalled write and queued write before c
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var pair = try socket_pair.open();
     defer pair.close();
-    try fillClientSendBuffer(pair.client.fd);
+    try socket_pair.fill_client_send_buffer(pair.client.fd);
 
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;

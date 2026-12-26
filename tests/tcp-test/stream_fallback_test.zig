@@ -5,7 +5,6 @@ const fake = @import("../support/fake_stream_backend.zig");
 const socket_pair = @import("../support/socket_pair.zig");
 
 const platform = tempus.platform;
-const posix = platform.posix;
 const io = std.testing.io;
 const gpa = std.testing.allocator;
 
@@ -31,33 +30,6 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
     }
 }
 
-fn drainPeer(peer: posix.Fd) !void {
-    var scratch: [8192]u8 = @splat(0);
-    var attempts: usize = 0;
-    while (attempts < 4096) : (attempts += 1) {
-        const outcome = try posix.Runtime.recv_nonblocking(peer, &scratch);
-        switch (outcome) {
-            .progress => continue,
-            .would_block, .end_of_stream => return,
-        }
-    }
-    return error.ExpectedWouldBlock;
-}
-
-fn fillClientSendBuffer(fd: posix.Fd) !void {
-    const fill: [4096]u8 = @splat('x');
-    var attempts: usize = 0;
-    while (attempts < 4096) : (attempts += 1) {
-        const outcome = try posix.Runtime.send_nonblocking(fd, &fill);
-        switch (outcome) {
-            .progress => continue,
-            .would_block => return,
-            .end_of_stream => return error.ExpectedWouldBlock,
-        }
-    }
-    return error.ExpectedWouldBlock;
-}
-
 const WriteCtx = struct {
     calls: usize = 0,
     result: ?Result = null,
@@ -79,7 +51,8 @@ test "Stream fallback: per-kind capability gap falls back to readiness without r
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var pair = try socket_pair.open();
     defer pair.close();
-    try fillClientSendBuffer(pair.client.fd);
+    try socket_pair.fill_client_send_buffer(pair.client.fd);
+    const client_fd = pair.client.fd;
 
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
@@ -112,7 +85,14 @@ test "Stream fallback: per-kind capability gap falls back to readiness without r
     const wait_token = loop.backend.last_watch_token;
     try std.testing.expect(wait_token != 0);
 
-    try drainPeer(pair.peer.fd);
+    try socket_pair.drain_peer(pair.peer.fd);
+    const writable = try socket_pair.wait_fd(
+        io,
+        client_fd,
+        std.posix.POLL.OUT,
+        socket_pair.wait_timeout_ns,
+    );
+    try std.testing.expect((writable & std.posix.POLL.OUT) != 0);
     try loop.backend.inject(wait_token, .{ .writable = true });
     try pump(&loop, 4);
 
@@ -127,11 +107,7 @@ test "Stream fallback: per-kind capability gap falls back to readiness without r
     try std.testing.expect(loop.backend.finish_calls >= 1);
 
     var received: [4]u8 = @splat(0);
-    const read_outcome = try posix.Runtime.recv_nonblocking(pair.peer.fd, &received);
-    switch (read_outcome) {
-        .progress => |amount| try std.testing.expectEqual(@as(usize, 4), amount),
-        .would_block, .end_of_stream => return error.ExpectedWrittenBytes,
-    }
+    try socket_pair.read_exact(io, pair.peer.fd, &received, socket_pair.wait_timeout_ns);
     try std.testing.expectEqualStrings(payload, &received);
 
     // A stale readiness token after teardown must not produce another callback.
@@ -206,6 +182,13 @@ test "Stream fallback: accept readiness fallback accepts exactly once" {
     const outcome = try client.connect_start(endpoint);
     try std.testing.expect(outcome == .in_progress or outcome == .connected);
 
+    const readable = try socket_pair.wait_fd(
+        io,
+        listener.socket.fd,
+        std.posix.POLL.IN,
+        socket_pair.wait_timeout_ns,
+    );
+    try std.testing.expect((readable & std.posix.POLL.IN) != 0);
     try loop.backend.inject(wait_token, .{ .readable = true });
     try pump(&loop, 4);
     try std.testing.expectEqual(@as(usize, 1), ctx.calls);
@@ -257,12 +240,13 @@ test "Stream fallback: canceling ready accept in pending_complete closes accepte
     const outcome = try client.connect_start(endpoint);
     try std.testing.expect(outcome == .in_progress or outcome == .connected);
 
-    var poll_fds = [_]std.posix.pollfd{.{
-        .fd = listener.socket.fd.raw(),
-        .events = std.posix.POLL.IN,
-        .revents = 0,
-    }};
-    try std.testing.expectEqual(@as(usize, 1), try std.posix.poll(&poll_fds, 1000));
+    const readable = try socket_pair.wait_fd(
+        io,
+        listener.socket.fd,
+        std.posix.POLL.IN,
+        socket_pair.wait_timeout_ns,
+    );
+    try std.testing.expect((readable & std.posix.POLL.IN) != 0);
 
     var req: tempus.TcpAcceptRequest = undefined;
     req.init_in_place(AcceptCtx.onAccept, &ctx);
@@ -270,10 +254,15 @@ test "Stream fallback: canceling ready accept in pending_complete closes accepte
     try std.testing.expectEqual(@as(u32, 0), loop.backend.watch_calls);
     try std.testing.expectEqual(@as(u32, 0), loop.backend.active_registrations);
     var pending_accepts: usize = 0;
+    var accepted_raw: usize = 0;
     for (loop.stream_ops.slots) |slot| {
-        if (slot.state == .pending_complete) pending_accepts += 1;
+        if (slot.state == .pending_complete) {
+            pending_accepts += 1;
+            accepted_raw = slot.accepted_raw;
+        }
     }
     try std.testing.expectEqual(@as(usize, 1), pending_accepts);
+    try std.testing.expect(accepted_raw != 0);
 
     var scratch: [1]u8 = @splat(0);
     switch (try client.recv_now(&scratch)) {
@@ -285,6 +274,7 @@ test "Stream fallback: canceling ready accept in pending_complete closes accepte
         tempus.RequestCancelOutcome.accepted,
         try listener.cancel(&req.request),
     );
+    try socket_pair.expect_fd_closed(.{ .value = @intCast(accepted_raw) });
     try pump(&loop, 2);
     try std.testing.expectEqual(@as(usize, 1), ctx.calls);
     const result = ctx.result orelse return error.ExpectedAcceptCompletion;
@@ -292,9 +282,5 @@ test "Stream fallback: canceling ready accept in pending_complete closes accepte
         .failure => |failure| try std.testing.expectEqual(error.Canceled, failure.kind),
         .progress => return error.ExpectedAcceptCanceled,
     }
-    switch (try client.recv_now(&scratch)) {
-        .end_of_stream => {},
-        .would_block => return error.AcceptedDescriptorLeaked,
-        else => return error.UnexpectedClientRead,
-    }
+    try socket_pair.expect_peer_eof(io, client.fd, socket_pair.wait_timeout_ns);
 }

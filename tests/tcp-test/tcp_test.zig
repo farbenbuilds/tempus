@@ -1,5 +1,6 @@
 const std = @import("std");
 const tempus = @import("tempus");
+const support = @import("support");
 
 const platform = tempus.platform;
 const Loop = if (platform.is_linux)
@@ -47,12 +48,12 @@ fn initLoop(loop: *Loop, force_epoll: bool) !void {
     }
 }
 
-fn pump(loop: *Loop, steps: usize) !void {
-    var index: usize = 0;
-    while (index < steps) : (index += 1) {
-        loop.update_time();
-        try loop.run_now(io);
-    }
+fn wait(loop: *Loop, context: anytype, comptime predicate: fn (@TypeOf(context)) bool) !void {
+    return support.wait_for(Loop, loop, io, context, predicate, support.io_wait_timeout_ns);
+}
+
+fn handleClosed(handle: *tempus.Handle) bool {
+    return !handle.slot.is_valid();
 }
 
 fn expectFailure(result: Result, kind: tempus.Error) !tempus.Failure {
@@ -103,9 +104,12 @@ const Basic = struct {
     client_socket_valid_at_close: bool = true,
     server_socket_valid_at_close: bool = true,
     accept_took_socket: bool = false,
+    connect_calls: usize = 0,
+    shutdown_calls: usize = 0,
 
     fn onConnect(req: *ConnectRequest) void {
         const self: *Basic = @ptrCast(@alignCast(req.userdata.?));
+        self.connect_calls += 1;
         switch (req.result()) {
             .progress => {},
             .failure => |failure| self.connect_error = failure.kind,
@@ -188,6 +192,7 @@ const Basic = struct {
 
     fn onShutdown(req: *Stream.ShutdownRequest) void {
         const self: *Basic = @ptrCast(@alignCast(req.userdata.?));
+        self.shutdown_calls += 1;
         switch (req.result()) {
             .progress => {},
             .failure => |failure| self.shutdown_error = failure.kind,
@@ -210,6 +215,29 @@ const Basic = struct {
         }
     }
 };
+
+fn basicSessionReady(ctx: *Basic) bool {
+    return ctx.accept_error != null or ctx.connect_error != null or
+        (ctx.accept_took_socket and ctx.client.is_connected());
+}
+
+fn basicWriteDone(ctx: *Basic) bool {
+    return ctx.client_write_ok or ctx.connect_error != null or ctx.accept_error != null;
+}
+
+fn basicPingPongDone(ctx: *Basic) bool {
+    return ctx.client_read_result != null or ctx.accept_error != null or ctx.connect_error != null;
+}
+
+fn basicShutdownDone(ctx: *Basic) bool {
+    return (ctx.shutdown_calls >= 1 and ctx.server_read_len >= 2) or
+        ctx.accept_error != null or ctx.connect_error != null or ctx.shutdown_error != null;
+}
+
+fn basicCloseDone(ctx: *Basic) bool {
+    return ctx.listener_close_calls >= 1 and ctx.client_close_calls >= 1 and
+        ctx.server_close_calls >= 1;
+}
 
 fn basicScenario(force_epoll: bool) !void {
     var loop: Loop = undefined;
@@ -237,18 +265,18 @@ fn basicScenario(force_epoll: bool) !void {
     ctx.connect_req.init_in_place(Basic.onConnect, &ctx);
     try ctx.client.connect(&ctx.connect_req, bound);
 
-    try pump(&loop, 128);
+    try wait(&loop, &ctx, basicSessionReady);
     try std.testing.expect(ctx.connect_error == null);
     try std.testing.expect(ctx.accept_error == null);
     try std.testing.expect(ctx.accept_took_socket);
     try std.testing.expect(ctx.client.is_connected());
 
     try ctx.client.write(&ctx.client_write_req, "ping");
-    try pump(&loop, 128);
+    try wait(&loop, &ctx, basicWriteDone);
     try std.testing.expect(ctx.client_write_ok);
 
     try ctx.client.read(&ctx.client_read_req, &ctx.client_buf);
-    try pump(&loop, 192);
+    try wait(&loop, &ctx, basicPingPongDone);
     try std.testing.expect(ctx.server_read_len == 1);
     try expectProgress(ctx.server_read_results[0], 4);
     try std.testing.expectEqualStrings("ping", ctx.server_buf[0..4]);
@@ -258,7 +286,7 @@ fn basicScenario(force_epoll: bool) !void {
     try std.testing.expectEqualStrings("pong", ctx.client_buf[0..4]);
 
     try ctx.client.shutdown(&ctx.client_shutdown_req);
-    try pump(&loop, 128);
+    try wait(&loop, &ctx, basicShutdownDone);
     try std.testing.expect(ctx.shutdown_error == null);
     try std.testing.expect(ctx.server_read_len == 2);
     const eof_failure = try expectFailure(ctx.server_read_results[1], error.EndOfStream);
@@ -267,7 +295,7 @@ fn basicScenario(force_epoll: bool) !void {
     try ctx.client.close();
     try ctx.server.close();
     try ctx.listener.close();
-    try pump(&loop, 192);
+    try wait(&loop, &ctx, basicCloseDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.client_close_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.server_close_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.listener_close_calls);
@@ -310,6 +338,14 @@ const QueueCtx = struct {
     }
 };
 
+fn queueCancelDone(ctx: *QueueCtx) bool {
+    return ctx.calls[0] >= 1 and ctx.calls[1] >= 1;
+}
+
+fn queueCloseDone(ctx: *QueueCtx) bool {
+    return ctx.close_calls >= 1;
+}
+
 test "TCP: bounded accept queue returns QueueFull without loss and cancels queued and active" {
     if (comptime Loop == void) return error.SkipZigTest;
     var loop: Loop = undefined;
@@ -343,7 +379,7 @@ test "TCP: bounded accept queue returns QueueFull without loss and cancels queue
         tempus.RequestCancelOutcome.accepted,
         try ctx.listener.cancel(&reqs[0].request),
     );
-    try pump(&loop, 128);
+    try wait(&loop, &ctx, queueCancelDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.calls[0]);
     try std.testing.expectEqual(@as(usize, 1), ctx.calls[1]);
     try std.testing.expectEqual(@as(usize, 0), ctx.calls[2]);
@@ -351,60 +387,8 @@ test "TCP: bounded accept queue returns QueueFull without loss and cancels queue
     _ = try expectFailure(ctx.results[1].?, error.Canceled);
 
     try ctx.listener.close();
-    try pump(&loop, 64);
+    try wait(&loop, &ctx, queueCloseDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
-    try std.testing.expect(!loop.alive());
-}
-
-const RefusedCtx = struct {
-    loop: *Loop,
-    connect_result: ?Result = null,
-    connect_calls: usize = 0,
-
-    fn onConnect(req: *ConnectRequest) void {
-        const self: *RefusedCtx = @ptrCast(@alignCast(req.userdata.?));
-        self.connect_calls += 1;
-        self.connect_result = req.result();
-    }
-};
-
-test "TCP: connect refusal preserves typed error and raw OS code" {
-    if (comptime Loop == void) return error.SkipZigTest;
-    var loop: Loop = undefined;
-    try initLoop(&loop, false);
-    defer loop.deinit(gpa);
-
-    var listener: Listener = undefined;
-    try listener.init_in_place(&loop, io, .{}, struct {
-        fn noop(_: *tempus.Handle) void {}
-    }.noop, null);
-    try listener.listen(Endpoint.loopback(0), 4);
-    const bound = try listener.local_endpoint();
-    try listener.close();
-    try pump(&loop, 64);
-    try std.testing.expect(!loop.alive());
-
-    var ctx: RefusedCtx = .{ .loop = &loop };
-    var stream: Stream = undefined;
-    try stream.init_in_place(&loop, io, .{}, struct {
-        fn noop(_: *tempus.Handle) void {}
-    }.noop, &ctx);
-    try stream.start(false);
-    var req: ConnectRequest = undefined;
-    req.init_in_place(RefusedCtx.onConnect, &ctx);
-    try stream.connect(&req, bound);
-    try pump(&loop, 192);
-    try std.testing.expectEqual(@as(usize, 1), ctx.connect_calls);
-    const failure = try expectFailure(ctx.connect_result.?, error.ConnectionRefused);
-    if (comptime platform.is_windows) {
-        try std.testing.expectEqual(tempus.OsDomain.windows, failure.os.domain);
-        try std.testing.expectEqual(@as(u32, 10061), failure.os.value);
-    } else {
-        try std.testing.expectEqual(tempus.OsDomain.posix, failure.os.domain);
-        try std.testing.expect(failure.os.value != 0);
-    }
-    try stream.close();
-    try pump(&loop, 64);
     try std.testing.expect(!loop.alive());
 }
 
@@ -416,6 +400,7 @@ const CloseDrainCtx = struct {
     read_calls: usize = 0,
     close_calls: usize = 0,
     socket_valid_at_close: bool = true,
+    connect_done: bool = false,
     order: [4]u8 = @splat(0),
     order_len: usize = 0,
 
@@ -426,6 +411,7 @@ const CloseDrainCtx = struct {
 
     fn onConnect(req: *ConnectRequest) void {
         const self: *CloseDrainCtx = @ptrCast(@alignCast(req.userdata.?));
+        self.connect_done = true;
         if (req.result() == .failure) self.record('E');
     }
 
@@ -450,6 +436,14 @@ const CloseDrainCtx = struct {
     }
 };
 
+fn closeDrainConnectDone(ctx: *CloseDrainCtx) bool {
+    return ctx.connect_done;
+}
+
+fn closeDrainReadCloseDone(ctx: *CloseDrainCtx) bool {
+    return ctx.read_calls >= 1 and ctx.close_calls >= 1;
+}
+
 test "TCP: close drains an active read with Canceled and closes descriptor once" {
     if (comptime Loop == void) return error.SkipZigTest;
     var loop: Loop = undefined;
@@ -468,7 +462,7 @@ test "TCP: close drains an active read with Canceled and closes descriptor once"
     var connect_req: ConnectRequest = undefined;
     connect_req.init_in_place(CloseDrainCtx.onConnect, &ctx);
     try client.connect(&connect_req, bound);
-    try pump(&loop, 128);
+    try wait(&loop, &ctx, closeDrainConnectDone);
     try std.testing.expect(client.is_connected());
 
     var read_req: Stream.ReadRequest = undefined;
@@ -476,7 +470,7 @@ test "TCP: close drains an active read with Canceled and closes descriptor once"
     var buffer: [8]u8 = @splat(0);
     try client.read(&read_req, &buffer);
     try client.close();
-    try pump(&loop, 192);
+    try wait(&loop, &ctx, closeDrainReadCloseDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.read_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
     const failure = try expectFailure(ctx.read_result.?, error.Canceled);
@@ -499,7 +493,7 @@ test "TCP: close drains an active read with Canceled and closes descriptor once"
     try std.testing.expectEqualStrings("RC", ctx.order[0..ctx.order_len]);
 
     try listener.close();
-    try pump(&loop, 128);
+    try wait(&loop, &listener.handle, handleClosed);
     try std.testing.expect(!loop.alive());
 }
 
@@ -509,6 +503,7 @@ const ConnectCancelCtx = struct {
     calls: usize = 0,
     result: ?Result = null,
     close_calls: usize = 0,
+    listener_close_calls: usize = 0,
 
     fn onConnect(req: *ConnectRequest) void {
         const self: *ConnectCancelCtx = @ptrCast(@alignCast(req.userdata.?));
@@ -521,8 +516,19 @@ const ConnectCancelCtx = struct {
         self.close_calls += 1;
     }
 
-    fn onListenerClose(_: *tempus.Handle) void {}
+    fn onListenerClose(h: *tempus.Handle) void {
+        const self: *ConnectCancelCtx = @ptrCast(@alignCast(h.userdata.?));
+        self.listener_close_calls += 1;
+    }
 };
+
+fn connectCancelDone(ctx: *ConnectCancelCtx) bool {
+    return ctx.calls >= 1;
+}
+
+fn connectCancelCloseDone(ctx: *ConnectCancelCtx) bool {
+    return ctx.close_calls >= 1 and ctx.listener_close_calls >= 1;
+}
 
 test "TCP: active connect cancellation settles once with a consistent state" {
     if (comptime Loop == void) return error.SkipZigTest;
@@ -530,13 +536,13 @@ test "TCP: active connect cancellation settles once with a consistent state" {
     try initLoop(&loop, false);
     defer loop.deinit(gpa);
 
+    var client: Stream = undefined;
+    var ctx: ConnectCancelCtx = .{ .loop = &loop, .client = &client };
     var listener: Listener = undefined;
-    try listener.init_in_place(&loop, io, .{}, ConnectCancelCtx.onListenerClose, null);
+    try listener.init_in_place(&loop, io, .{}, ConnectCancelCtx.onListenerClose, &ctx);
     try listener.listen(Endpoint.loopback(0), 8);
     const bound = try listener.local_endpoint();
 
-    var client: Stream = undefined;
-    var ctx: ConnectCancelCtx = .{ .loop = &loop, .client = &client };
     try client.init_in_place(&loop, io, .{}, ConnectCancelCtx.onClose, &ctx);
     try client.start(false);
     var req: ConnectRequest = undefined;
@@ -546,7 +552,7 @@ test "TCP: active connect cancellation settles once with a consistent state" {
     try std.testing.expect(
         outcome == .accepted or outcome == .busy or outcome == .already_completed,
     );
-    try pump(&loop, 192);
+    try wait(&loop, &ctx, connectCancelDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.calls);
     const result = ctx.result orelse return error.ExpectedConnectCompletion;
     switch (result) {
@@ -560,7 +566,7 @@ test "TCP: active connect cancellation settles once with a consistent state" {
     }
     try client.close();
     try listener.close();
-    try pump(&loop, 128);
+    try wait(&loop, &ctx, connectCancelCloseDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
     try std.testing.expect(!loop.alive());
 }
