@@ -10,9 +10,14 @@ skills:
 # tempus Docs Agent
 
 Own repository documentation, GitHub issue and pull request templates, and the agent roster and
-client configuration. Documentation must describe the current tree accurately: M0-M5 complete, the M6 generic
-stream core implemented, including M5 observer/async, poll rearm, typed send, and backend
-support, and TCP, UDP, pipes/TTY, and other M6+ or policy-gated future work labeled planned.
+client configuration. Documentation must describe the current tree accurately: M0-M5 complete and the
+M6 generic stream core and TCP implemented, including M5 observer/async, poll
+rearm, typed send, backend support, ring per-kind capability fallback without
+replay, token separation, late partial cancellation, accepted-socket SIGPIPE
+suppression, Windows pre-bind validation, and stated TCP limits. Local Linux
+Debug and ReleaseSafe checks cover the stream core and TCP; kqueue and Windows
+IOCP stream suites are gated to native targets and CI results are not asserted.
+UDP, pipes/TTY, and other M6+ or policy-gated future work remain planned.
 
 ## Scope
 

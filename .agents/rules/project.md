@@ -18,14 +18,26 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   work requests, bounded concurrency, and observers/async with poll rearm and
   typed send): `src/loop/observers.zig`, `src/loop/async.zig`,
   `src/loop/{config,handles,close,ops,drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
+  `src/loop/stream_driver.zig`, `src/loop/stream_driver_types.zig`,
   `tests/{work,executor,concurrency,observers,async}-test/`, `tests/platform-test/`,
   `tests/contract-test/`, and fixtures under `tests/support/`. The M6 generic
-  stream core is implemented in `src/stream/{stream,requests,admission}.zig` with
-  `tests/stream-test/{stream,cancel_race,write_progress}_test.zig` and
-  `tests/support/{stream_transport,stream_fixture}.zig`;
-  TCP and remaining M6+ runtime layers remain planned. Descriptor poll supports Linux epoll/kqueue persistent
-  registration and Linux io_uring one-shot rearm; Windows IOCP returns
-  `error.NotSupported`.
+  stream core is implemented in `src/stream/{stream,requests,admission}.zig` and
+  TCP in `src/network/tcp*.zig` over `src/loop/stream_driver*.zig`, with
+  `tests/stream-test/`, `tests/tcp-test/`,
+  `tests/support/{stream_transport,stream_fixture}.zig`,
+  `tests/support/{fake_stream_backend,socket_pair}.zig`, and platform
+  `socket_test.zig`/`iocp_stream_test.zig`. Ring core capabilities
+  are separate from per-kind socket capabilities with pre-acceptance fallback
+  and no replay; token namespaces are disjoint; late partial write progress after
+  accepted cancel settles once retaining the prefix; accepted POSIX sockets
+  suppress SIGPIPE; Windows TCP validates pre-bind. Limits are IPv4 only, fixed
+  queue/slot bounds, no Windows readiness stream fallback, 32-bit kqueue
+  `NotSupported`, and opt-in multishot/registered buffers disabled. Local Linux
+  Debug and ReleaseSafe checks verify the stream core and TCP; kqueue and
+  Windows IOCP stream suites are gated to native targets and CI results are not
+  asserted. UDP and remaining M6+ runtime layers remain planned. Descriptor poll
+  supports Linux epoll/kqueue persistent registration and Linux io_uring
+  one-shot rearm; Windows IOCP returns `error.NotSupported`.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;
   functional core; measured SIMD with scalar fallback; libuv, libxev, zio, and
   c-ares/c-ares (DNS) are design/API references only; never copy, vendor, or link.

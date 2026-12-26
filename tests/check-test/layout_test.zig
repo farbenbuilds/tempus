@@ -16,6 +16,8 @@ const implemented_paths = [_][]const u8{
     "src/loop/observers_driver.zig",
     "src/loop/poll_rearm.zig",
     "src/loop/async_driver.zig",
+    "src/loop/stream_driver.zig",
+    "src/loop/stream_driver_types.zig",
     "src/loop/timer.zig",
     "src/loop/observers.zig",
     "src/loop/async.zig",
@@ -25,6 +27,8 @@ const implemented_paths = [_][]const u8{
     "src/platform/platform.zig",
     "src/platform/contract.zig",
     "src/platform/posix.zig",
+    "src/platform/posix_net.zig",
+    "src/platform/socket.zig",
     "src/platform/epoll.zig",
     "src/platform/io_uring.zig",
     "src/platform/io_uring/sys.zig",
@@ -36,9 +40,31 @@ const implemented_paths = [_][]const u8{
     "src/platform/kqueue/types.zig",
     "src/platform/windows.zig",
     "src/platform/windows/sys.zig",
+    "src/platform/windows/net.zig",
     "src/stream/stream.zig",
     "src/stream/requests.zig",
     "src/stream/admission.zig",
+    "src/network/tcp.zig",
+    "src/network/tcp_requests.zig",
+    "src/network/tcp_transport.zig",
+    "src/network/tcp_listener.zig",
+};
+
+const implemented_test_paths = [_][]const u8{
+    "tests/stream-test/stream_test.zig",
+    "tests/stream-test/cancel_race_test.zig",
+    "tests/stream-test/write_progress_test.zig",
+    "tests/support/stream_transport.zig",
+    "tests/support/stream_fixture.zig",
+    "tests/tcp-test/tcp_test.zig",
+    "tests/tcp-test/stream_capability_test.zig",
+    "tests/tcp-test/stream_fallback_test.zig",
+    "tests/tcp-test/stream_teardown_test.zig",
+    "tests/tcp-test/token_routing_test.zig",
+    "tests/platform-test/socket_test.zig",
+    "tests/platform-test/iocp_stream_test.zig",
+    "tests/support/fake_stream_backend.zig",
+    "tests/support/socket_pair.zig",
 };
 
 const removed_paths = [_][]const u8{
@@ -75,6 +101,17 @@ test "Layout: implemented sources use subsystem directories" {
         if (path_exists(io, path)) {
             std.debug.print("removed source path still exists: {s}\n", .{path});
             return error.RemovedSourceStillExists;
+        }
+    }
+}
+
+test "Layout: TCP tests and helpers use expected paths" {
+    const io = std.testing.io;
+
+    for (implemented_test_paths) |path| {
+        if (!path_exists(io, path)) {
+            std.debug.print("missing implemented test/helper path: {s}\n", .{path});
+            return error.MissingImplementedTestPath;
         }
     }
 }

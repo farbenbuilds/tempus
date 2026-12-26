@@ -17,16 +17,20 @@ architecture baseline for that work.
 
 ## Current State
 
-M0 through M5 are complete and the M6 generic stream core is implemented. The
-repository contains the build graph, public error surface, M1 loop/lifecycle, M2
-platform, M3 kqueue/IOCP, M4 executor/work, M5 observer/async modules, the
-transport-agnostic stream core, loop phase drivers, poll rearm helpers, tests,
-and fixtures listed in the tables below. TCP and other M6+ runtime layers (UDP,
-pipes/TTY, filesystem, DNS, random, process, signal), SIMD/benchmarks (M13), and
-examples remain planned; signal and process watchers are not implemented. CI
-workflows are configured for Linux, macOS, and Windows tests; FreeBSD, NetBSD,
-and OpenBSD are compile-checked only and DragonFly is not compile-checked because
-its libc is unavailable.
+M0 through M5 are complete and the M6 generic stream core and TCP are
+implemented. The repository contains the build graph, public error surface, M1
+loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work, M5 observer/async
+modules, the transport-agnostic stream core, TCP streams/listeners, loop socket
+driver, loop phase drivers, poll rearm helpers, tests, and fixtures listed in
+the tables below. Local Linux Debug and ReleaseSafe checks cover the stream
+core, deterministic capability/fallback/token and teardown cases, and loopback
+TCP on io_uring and forced epoll; kqueue and Windows IOCP stream tests are gated
+to native targets and CI results are not asserted here. Later runtime layers
+(UDP, pipes/TTY, filesystem, DNS, random, process, signal), SIMD/benchmarks
+(M13), and examples remain planned; signal and process watchers are not
+implemented. CI workflows are configured for Linux, macOS, and Windows tests;
+FreeBSD, NetBSD, and OpenBSD are compile-checked only and DragonFly is not
+compile-checked because its libc is unavailable.
 
 ## Reference Model
 
@@ -119,8 +123,9 @@ One loop iteration is ordered to match libuv's observable category model:
 3. Run active idle handles from a bounded fair snapshot.
 4. Run active prepare handles from a bounded fair snapshot.
 5. Poll the platform backend with a timeout derived from timers and pending state.
-   Process observer poll readiness, one-shot rearm or persistent update, and handle
-   close cancellations within bounded batches. `run_now` uses a zero timeout.
+   Process observer poll readiness, stream readiness and direct completions,
+   one-shot rearm or persistent update, and handle close cancellations within
+   bounded batches. `run_now` uses a zero timeout.
 6. Deliver async notifications from a bounded fair snapshot, then drain a bounded
    batch of executor completions and posted callbacks in FIFO order.
 7. Run active check handles from a bounded fair snapshot.
@@ -223,6 +228,47 @@ must keep the `Async` handle and loop storage alive until in-flight sends return
 and must not send after close begins or after the close callback; the caller may
 release handle memory only after that callback.
 
+### TCP and socket driver
+
+`src/loop/stream_driver.zig` and `stream_driver_types.zig` hold bounded
+generation-tagged socket operation slots and one shared one-shot readiness waiter
+per socket. Direct submissions use stable operation storage until the terminal
+completion; readiness submissions try nonblocking syscalls immediately, merge
+read/write interest on the shared waiter, rearm after would-block, and check
+`SO_ERROR` for connect. Observer, operation, and stream tokens use disjoint
+bits in `contract.TokenNamespace` (observer bit 63, stream bit 62, core
+operations in namespace 0), a shared 30-bit generation mask, and a stream wait
+flag; decoders reject forged namespace combinations and stale generations.
+
+`src/network/tcp.zig`, `tcp_listener.zig`, `tcp_transport.zig`, and
+`tcp_requests.zig` provide IPv4 listen, accept, connect, read, write, shutdown,
+socket adoption, caller-owned stable accept/connect requests, bounded accept and
+write queues, typed errors with raw OS codes, and asynchronous close drain. Linux
+ring selection requires only ring core capabilities (poll_add, timeout,
+async_cancel, read/write); per-kind accept/connect/send/recv support is queried
+separately. A supported kind uses direct io_uring SQEs, while an unsupported kind
+selects readiness before acceptance with no replay or staged SQE; a direct
+submission for a missing kind returns `NotSupported` without staging an SQE.
+Epoll and kqueue use one-shot readiness with nonblocking syscalls and rearm.
+Windows IOCP uses overlapped AcceptEx/ConnectEx and send/recv, validates accept
+state and address length and probes extension functions before binding so
+pre-bind rejections leave the wrapper unbound and rebindable, and keeps slots
+and accepted sockets live through cancellation until the matching completion
+packet. Accepted POSIX sockets set nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where
+available; sends use `MSG_NOSIGNAL` where available, and setup failures preserve
+typed errors and raw errno. Stream cancellations synthesized by the stream core,
+queued removal, or loop-owned readiness fallback report `Canceled` with no raw
+OS code (`OsDomain.none`, value 0); backend cancellation completions and explicit
+`loop.cancel_operation` cancellations preserve the backend's raw code such as
+`ECANCELED` or 995.
+
+TCP limits are IPv4 endpoints only, no IPv6/hostnames/Unix sockets/UDP/pipes/TTY
+yet, fixed capacity bounds returning `QueueFull`, no live backend switch or
+request replay, no Windows readiness stream fallback (`NotSupported`), no 32-bit
+kqueue generation user data (`NotSupported`), and opt-in multishot/registered
+buffers disabled by default. Non-Linux TCP runtime suites are gated to their
+native targets; only Linux local evidence is asserted here.
+
 ## Ownership and Lifetime
 
 | Object | Owner | Lifetime rule |
@@ -261,13 +307,16 @@ hiding it:
 
 - If the request is still queued and removable, cancel returns success. The
   request is moved to completion with `Canceled`, and its callback still runs on
-  the loop thread.
+  the loop thread. A cancellation synthesized by Tempus without a backend OS
+  completion leaves the raw OS code unset (`OsDomain.none`, value 0) rather than
+  inventing an `ECANCELED`-style code.
 - Explicit operation cancellation through `loop.cancel_operation(io, target,
   cancel)` uses a distinct caller-owned cancel request bound to the same handle.
   The target callback runs first and
   the cancel callback runs once after it; both settle before handle release and
   close. A canceled target reports `Canceled` with the backend's raw OS code
-  (`ECANCELED` or 995), while a target whose readiness the backend can observe
+  (`ECANCELED` or 995) because the backend cancellation completion supplies it,
+  while a target whose readiness the backend can observe
   or flush before withdrawal keeps its real result and the cancel callback
   reports `Busy`. Kqueue flushes ready target events before removing filters so
   an already ready result is preserved; epoll removes registered interest before
@@ -277,11 +326,18 @@ hiding it:
 - If an active readiness or overlapped operation can be withdrawn safely, the
   backend requests withdrawal and waits for its completion record. The callback
   reports `Canceled` only after the backend or executor task can no longer touch
-  the request or its buffers.
+  the request or its buffers. A backend-reported cancellation keeps its raw OS
+  code; readiness fallback withdrawn locally without a backend code reports
+  `Canceled` with `OsDomain.none` and value 0.
 - If blocking work is already executing and cannot be interrupted safely, cancel
   returns `Busy`. The operation completes normally with its real result.
 - Cancel after completion has begun returns `Busy` or an already-completed
   outcome. No path schedules a second callback.
+- Accepted stream cancellation stops suffix resubmission. If late partial write
+  progress arrives after cancellation was accepted, the request settles once as
+  terminal `Canceled` while retaining the accepted prefix amount; it is not
+  replayed or resubmitted. That stream-core terminal result carries no raw OS
+  code unless the transport already reported one.
 - Cancellation is allowed from any thread and is synchronized through request
   state and the loop completion path. Callback execution remains loop-thread
   only.
@@ -328,19 +384,19 @@ read per stream unless a documented API states otherwise.
 ## Source Layout
 
 `build.zig`, `build.zig.zon`, and the implemented paths in the tables below
-exist through M5 plus the M6 stream core, organized into subsystem directories
-(`core/`, `loop/`, `executor/`, `platform/`, `stream/`) while `src/root.zig`
-stays the stable public entry. The planned paths define ownership and dependency
-direction for the remaining M6+ work under `src/network/`, `src/filesystem/`,
-`src/process/`, `src/random/`, `src/c_api/`, and remaining stream drivers under
-`src/stream/`, with M16 adapters under `src/loop/`; these planned paths have no
-empty stub files. Policy-gated M15 C facade paths are future only. The last
-column cites primary upstream files as read-only comparison points;
-[COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths, behavioral contrasts, and
-deliberate differences for every row. Short aliases: `uv` = libuv, `xev` =
-libxev, `zio` = zio.
+exist through M5 plus the M6 stream core and TCP, organized into subsystem
+directories (`core/`, `loop/`, `executor/`, `platform/`, `stream/`, `network/`)
+while `src/root.zig` stays the stable public entry. The planned paths define
+ownership and dependency direction for the remaining M6+ work under
+`src/network/`, `src/filesystem/`, `src/process/`, `src/random/`, `src/c_api/`,
+and remaining stream drivers under `src/stream/`, with M16 adapters under
+`src/loop/`; these planned paths have no empty stub files. Policy-gated M15 C
+facade paths are future only. The last column cites primary upstream files as
+read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
+paths, behavioral contrasts, and deliberate differences for every row. Short
+aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-### Implemented (M0-M5 and M6 stream core)
+### Implemented (M0-M6 through TCP)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
@@ -363,6 +419,8 @@ libxev, `zio` = zio.
 | `src/loop/observers_driver.zig` | Poll callbacks, rearm, drain | uv unix/poll.c; xev epoll.zig; zio ev/loop.zig |
 | `src/loop/poll_rearm.zig` | Poll rearm retry/rollback, capability | uv unix/poll.c; xev epoll.zig |
 | `src/loop/async_driver.zig` | Async phases, wake, close drain | uv unix/async.c; xev async.zig; zio completion.zig |
+| `src/loop/stream_driver.zig` | Socket ops, waiters | uv unix/stream.c; xev backend ops; zio net.zig |
+| `src/loop/stream_driver_types.zig` | Socket slot/token types, ready syscalls | xev backend ops; zio net.zig |
 | `src/platform/platform.zig` | Platform export/select/alias | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/contract.zig` | Shared events, selection policy | uv uv.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
@@ -377,15 +435,30 @@ libxev, `zio` = zio.
 | `src/platform/kqueue/types.zig` | kqueue config, slots, udata, helpers | uv unix/kqueue.c; xev kqueue.zig |
 | `src/platform/windows.zig` | IOCP overlapped, bind, wake, cancel | uv win/core.c; xev iocp.zig; zio iocp.zig |
 | `src/platform/windows/sys.zig` | Win32 declarations, wrappers, clock | uv win/winsock.c; xev windows.zig |
+| `src/platform/windows/net.zig` | Winsock socket APIs and extension lookup | uv win/winsock.c; xev windows.zig |
+| `src/platform/socket.zig` | Cross-platform TCP socket wrapper | uv unix/tcp.c; xev watcher/tcp.zig |
+| `src/platform/posix_net.zig` | POSIX socket result helpers and raw errno | uv unix/tcp.c; xev posix.zig |
 | `src/executor/executor.zig` | `std.Io`, slots, posting | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/executor/state.zig` | Lifecycle and slot states | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/executor/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
 | `src/stream/stream.zig` | Generic stream core, bounds, retry | uv unix/stream.c; xev stream.zig; zio net.zig |
 | `src/stream/requests.zig` | Stream requests, progress | uv include/uv.h; xev stream.zig; zio completion.zig |
 | `src/stream/admission.zig` | Race-aware admission, close cancel | xev stream; zio completion.zig |
+| `src/network/tcp.zig` | TCP stream/listener API and endpoints | uv unix/tcp.c; xev watcher/tcp.zig; zio net.zig |
+| `src/network/tcp_requests.zig` | Stable accept/connect requests | uv uv.h; xev tcp.zig; zio completion.zig |
+| `src/network/tcp_transport.zig` | TCP transport hooks and connect flow | uv unix/stream.c; xev tcp.zig |
+| `src/network/tcp_listener.zig` | Listener, bounded accept queue, close drain | uv unix/tcp.c; xev tcp.zig |
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
-| `tests/check-test/layout_test.zig` | Grouped source layout check | tempus repository layout |
+| `tests/support/fake_stream_backend.zig` | Deterministic direct/readiness stream backend | tempus stream driver tests |
+| `tests/support/socket_pair.zig` | Connected nonblocking loopback socket pair | tempus readiness stream tests |
+| `tests/check-test/layout_test.zig` | Grouped source and TCP test/helper layout check | tempus repository layout |
 | `tests/async-test/`, `tests/observers-test/`, `tests/stream-test/` | Test suites | uv tests; xev/zio tests |
+| `tests/tcp-test/`, `tests/platform-test/` | TCP and platform stream tests | uv tests; xev/zio tests |
+
+M6 TCP test files are `tests/tcp-test/tcp_test.zig`,
+`stream_capability_test.zig`, `stream_fallback_test.zig`,
+`stream_teardown_test.zig`, and `token_routing_test.zig`; `socket_test.zig` and
+`iocp_stream_test.zig` are under `tests/platform-test/`.
 
 ### Planned (M6+; M15 C facade is policy-gated only)
 
@@ -394,7 +467,6 @@ libxev, `zio` = zio.
 | `src/loop/staging.zig`, `src/loop/task.zig` | M16 loop retry and continuation adapters | xev queue, zio completion |
 | `examples/shards.zig` | M16 caller-managed loops and Async | uv async, zio LoopGroup |
 | `include/tempus.h`, `src/c_api/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
-| `src/network/tcp.zig` | TCP streams and endpoints (planned) | uv unix/tcp.c; xev watcher/tcp.zig; zio net.zig |
 | `src/network/udp.zig` | UDP datagrams and endpoints | uv unix/udp.c; xev watcher/udp.zig; zio net.zig |
 | `src/stream/pipe.zig`, `src/stream/tty.zig` | Pipes, TTY, limits | uv unix/pipe.c,tty.c; xev stream Pty; zio fs.zig |
 | `src/filesystem/fs.zig` | FS ops, fs_poll, fs_event | uv unix/fs.c,fs-poll.c; xev watcher/file.zig; zio fs.zig |
@@ -413,7 +485,7 @@ mapping a documented platform difference.
 | --- | --- |
 | Loop and wake | init, close, run, run_now, stop, update_time, now, alive, handle walk, ref, unref, async send |
 | Timers and loop observers | timer start and stop, idle, prepare, check, poll |
-| Streams | One read, bounded FIFO writes, suffix retry, cumulative progress, shutdown, cancel, close drain |
+| Streams | Generic core plus TCP: listen, accept, connect, read/write, shutdown, bounded queues, cancel, close drain |
 | Filesystem I/O | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
 | Filesystem tree and links | readlink, realpath, copyfile, sendfile; fs_poll and fs_event |
 | Name resolution and entropy | getaddrinfo, getnameinfo, OS random |
@@ -448,10 +520,15 @@ is satisfied by compile-time dispatch to a platform module.
 
 Linux compiles one platform module; the runtime backend is selected once per
 loop at init between io_uring via `std.os.linux.IoUring` (no liburing) and the
-epoll/eventfd fallback. Init probes ring setup and the required baseline
-opcodes. Unavailable, blocked, or insufficient rings fall back; resource
-exhaustion and unexpected setup errors propagate as typed errors. Tests may
-force either backend; there is no live switch, replay, or mid-loop migration.
+epoll/eventfd fallback. Init probes ring setup and ring core opcodes
+(poll_add, timeout, async_cancel, read/write). Unavailable, blocked, or
+insufficient baseline rings fall back; resource exhaustion and unexpected setup
+errors propagate as typed errors. Tests may force either backend; there is no
+live switch, replay, or mid-loop migration. Accept, connect, and send/recv are
+separate per-kind capabilities: a selected ring missing a socket kind stays
+selected and reports that kind unsupported, so the stream driver chooses
+readiness before acceptance without replay. Direct submission of a missing kind
+returns `NotSupported` without staging an SQE.
 
 The baseline is a polled wake via POLL_ADD on an eventfd, which delivers a poll
 CQE distinct from registering an eventfd as the ring completion notifier, plus
@@ -462,7 +539,11 @@ ring's set use poll readiness. Unsupported file operations route to bounded
 `std.Io` concurrency before submission, preserving acceptance and callback
 contracts.
 
-The ring submits bounded SQ batches in submission order and drains bounded CQ
+TCP uses direct accept/connect/send/recv SQEs with stable operation storage
+through terminal CQEs when the selected ring supports that operation kind, and
+one-shot readiness with nonblocking EAGAIN rearm otherwise (including epoll,
+kqueue, and a selected ring missing that kind). The ring submits bounded SQ
+batches in submission order and drains bounded CQ
 batches fairly so completions cannot starve timers or checks. Backpressure
 applies when SQ space or tracked one-shot requests reach a bound. An in-flight
 SQE count alone cannot bound CQ use for multishot operations; reserve CQ
@@ -499,7 +580,9 @@ bounded concurrency without changing the API contract.
 
 ### BSD and macOS
 
-kqueue supplies readiness and EVFILT_USER wake today. EVFILT_USER provides a
+kqueue supplies readiness and EVFILT_USER wake today. TCP readiness operations
+share one one-shot waiter per socket, try nonblocking syscalls immediately,
+rearm after would-block, and check `SO_ERROR` for connect. EVFILT_USER provides a
 persistent wake path without an extra pipe. Signal and process event filters are
 planned for M12 and are not implemented. kqueue is reached through the system
 libc bindings available in Zig's standard library. Platform differences such as
@@ -520,17 +603,24 @@ is exhausted. Kernel user data carries the full generation on 64-bit targets;
 
 ### Windows
 
-IOCP is the completion core. Overlapped socket, pipe, and optional file
-operations bind through caller-owned BoundHandle and BoundSocket wrappers that
-record the port and key proven for that handle lifetime. Each bind asks
-CreateIoCompletionPort again; ERROR_INVALID_PARAMETER succeeds only when the
-wrapper already proved the exact raw handle, port, and key, so a foreign port
-or different key fails before acceptance and a reused raw handle value binds
-freshly through a new wrapper. Submission reserves an overlapped slot and
-validates duplicate tokens or capacity before binding, rolling the reservation
-back on error. Pre-bind rejections never associate the wrapper with the
-backend, while an OS submission failure after a successful bind still leaves
-the wrapper associated even though the slot reservation is rolled back. A
+IOCP is the completion core. TCP uses overlapped AcceptEx/ConnectEx with socket
+context updates and binding before ConnectEx, plus overlapped send/recv;
+cancellation pins slot storage and accepted sockets until the matching
+completion packet. Stream submission validates accept state, connect address
+length, and AcceptEx/ConnectEx extension probes before binding, so those
+pre-bind rejections leave the wrapper unbound and rebindable. There is no
+Windows readiness stream fallback: stream watch/rearm returns `NotSupported`, and
+missing extension support fails before acceptance. Overlapped socket, pipe, and
+optional file operations bind through caller-owned BoundHandle and BoundSocket
+wrappers that record the port and key proven for that handle lifetime. Each
+bind asks CreateIoCompletionPort again; ERROR_INVALID_PARAMETER succeeds only
+when the wrapper already proved the exact raw handle, port, and key, so a
+foreign port or different key fails before acceptance and a reused raw handle
+value binds freshly through a new wrapper. Submission reserves an overlapped
+slot and validates duplicate tokens or capacity before binding, rolling the
+reservation back on error. Pre-bind rejections never associate the wrapper with
+the backend, while an OS submission failure after a successful bind still
+leaves the wrapper associated even though the slot reservation is rolled back. A
 wrapper lifetime ends when its wrapped handle or socket closes; a
 fresh wrapper is required for each lifetime and the old wrapper rejects use
 after close. PostQueuedCompletionStatus provides the wake path. Cancellation
@@ -558,10 +648,11 @@ The target support matrix covers:
 CI workflows in `.github/workflows/` are configured for formatting, native tests
 on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`, and compile-only
 cross-target type checks including macOS, FreeBSD, NetBSD, OpenBSD, and Windows.
-Runtime coverage exists for Linux and Windows IOCP; macOS kqueue tests are
+Runtime test suites exist for Linux and Windows IOCP; macOS kqueue tests are
 configured for the native macOS CI runner, while FreeBSD, NetBSD, and OpenBSD
 remain compile-only, and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain.
+unavailable in the verified toolchain. CI results are not asserted here; local
+evidence recorded in this change is Linux Debug and ReleaseSafe.
 Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
@@ -595,8 +686,16 @@ layers:
   `std.Io`, bounded concurrency, `ConcurrencyUnavailable` backpressure,
   cross-thread posting, cancellation races, close draining, and exactly-once
   callback delivery under Debug and ReleaseSafe.
-- Backend tests use loops, pipes, and ephemeral loopback sockets only. They send
-  no external network traffic and do not depend on host locale.
+- Backend and TCP tests use loops, pipes, and ephemeral loopback sockets only.
+  They send no external network traffic and do not depend on host locale.
+  `tests/tcp-test/` covers per-kind ring capability detection, pre-acceptance
+  readiness fallback without replay, token namespace isolation and stale/forged
+  token rejection, shared-waiter rearm/teardown rollback, late partial write
+  cancellation, loopback lifecycle, bounded accept queues, typed raw errors,
+  close drain, and reentrant callbacks; platform tests cover accepted-socket
+  SIGPIPE safety/raw errno and Windows pre-bind validation/cancel/close drain.
+  `tests/support/fake_stream_backend.zig` and `socket_pair.zig` provide the
+  deterministic stream backend and loopback pair.
 - Contract tests compare handle close, request cancellation, buffer borrowing,
   and error mapping across Linux, BSD, macOS, and Windows backends where runners
   exist.
@@ -611,7 +710,8 @@ Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Planned Implementation Order
 
 M0-M5 (steps 1-3) are complete, and step 4 has delivered the generic stream
-core. Follow [TESTING.md](TESTING.md) for each planned slice in [TODO.md](TODO.md).
+core and TCP with local Linux verification. Follow [TESTING.md](TESTING.md) for
+each planned slice in [TODO.md](TODO.md).
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
    completion queue.
@@ -620,10 +720,15 @@ core. Follow [TESTING.md](TESTING.md) for each planned slice in [TODO.md](TODO.m
 3. Caller-supplied `std.Io` integration, bounded concurrency and
    `ConcurrencyUnavailable` backpressure, generic work requests, cancellation,
    and loop-thread completion handoff.
-4. The generic stream core is implemented with comptime transport hooks and
-   deterministic fake-transport tests; TCP direct/readiness drivers, other
-   streams, filesystem and DNS requests, then process, signal, fs_event, and
-   platform-specific extended operations remain planned.
+4. M6 stream core and TCP are implemented: bounded stream queues, per-kind
+   ring capability selection and pre-acceptance readiness fallback without
+   replay, token namespace separation, late partial cancellation handling,
+   accepted-socket SIGPIPE suppression, Windows AcceptEx/ConnectEx with pre-bind
+   validation, and loopback/deterministic tests. Local Linux Debug and
+   ReleaseSafe runs verify these paths; kqueue and IOCP stream suites are gated
+   to native targets. UDP and other streams, filesystem and DNS requests, then
+   process, signal, fs_event, and platform-specific extended operations remain
+   planned.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
    close ordering, and documentation updates tied to verified behavior.
 6. M15 remains policy-gated. M16 evaluates changes in existing completion, executor and lifecycle modules

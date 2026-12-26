@@ -1,8 +1,12 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-M0-M5 are complete and the M6 generic stream core is implemented. See
-[CODEBASE.md](CODEBASE.md) for implemented paths. TCP and later slices, examples,
-and the uWebZockets migration remain planned. No released API exists.
+M0-M5 are complete. The M6 generic stream core and TCP are implemented with
+local Linux Debug and ReleaseSafe verification of stream core, deterministic
+capability/fallback/token/teardown cases, and loopback TCP on io_uring and
+forced epoll. Kqueue and Windows IOCP stream tests are gated to native targets
+and CI results are not asserted. See [CODEBASE.md](CODEBASE.md) for implemented
+paths. UDP and later slices, examples, and the uWebZockets migration remain
+planned. No released API exists.
 
 ## Milestone guide
 
@@ -10,9 +14,10 @@ The end goal is to run farbenbuilds/uWebZockets on tempus with the same observab
 First establish how the loop accepts work, who owns borrowed data and when callbacks release it. Then
 exercise those rules across operating systems and measure the result against the pinned alternatives.
 
-**Next planned work** is [M6](#m6-stream-core-and-tcp) TCP on the delivered stream
-core. The stream core already fixes whether another write fits, when a borrowed
-buffer can be reused, and how shutdown, cancellation and close drain behave.
+**Next planned work** is [M7](#m7-udp) UDP and later stream drivers on the
+delivered stream core and TCP transport layering. The stream core fixes whether
+another write fits, when a borrowed buffer can be reused, and how shutdown,
+cancellation and close drain behave across TCP.
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
@@ -22,7 +27,7 @@ buffer can be reused, and how shutdown, cancellation and close drain behave.
 | [M3](#m3-kqueue-and-iocp-backends-behind-one-internal-contract) | kqueue and IOCP | Complete |
 | [M4](#m4-caller-supplied-stdio-executor-work-requests-and-bounded-concurrency) | Bounded executor | Complete |
 | [M5](#m5-observers-async-handle-and-timer-integration) | Observers and Async | Complete |
-| [M6](#m6-stream-core-and-tcp) | Streams and TCP | In progress (stream core delivered) |
+| [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux verified locally) |
 | [M7](#m7-udp) | UDP | Planned |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Planned |
 | [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Planned |
@@ -358,13 +363,25 @@ Let a TCP peer slow down or disconnect without losing queued bytes or stranding 
 **Test first (red):** the stream core subset was added test-first in
 `tests/stream-test/{stream,cancel_race,write_progress}_test.zig` with
 deterministic fake-transport fixtures
-`tests/support/{stream_transport,stream_fixture}.zig`; `tests/tcp-test/tcp_test.zig`
-remains planned and the TCP slices must fail for missing TCP behavior before
-implementation.
+`tests/support/{stream_transport,stream_fixture}.zig`; TCP loopback, bounded
+accept queue, typed-error, close drain, and reentrant tests live in
+`tests/tcp-test/tcp_test.zig`, with deterministic driver coverage in
+`tests/tcp-test/{stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
+and fixtures `tests/support/{fake_stream_backend,socket_pair}.zig`. Platform
+socket tests live in `tests/platform-test/socket_test.zig` and Windows stream
+tests in `tests/platform-test/iocp_stream_test.zig`.
 
-**Failure evidence:** delivered stream tests first failed on the missing stream
-module, then prove full queues, a second read, truncation, cancel states and
-close ordering. TCP still fails because generic TCP operations are absent.
+**Failure evidence:** stream tests first failed on the missing stream module,
+then prove full queues, a second read, truncation, cancel states and close
+ordering; TCP tests first failed on the missing `src/network/tcp.zig` module and
+now pass on io_uring direct SQEs and forced epoll readiness fallback with bounded
+ephemeral loopback traffic. Deterministic driver tests prove per-kind ring
+capability selection before acceptance without replay or staged SQEs, token
+namespace isolation and stale/forged token rejection, shared-waiter
+rearm/teardown rollback, late partial write progress after accepted cancel
+settling once while retaining the prefix, accepted-socket SIGPIPE suppression
+and raw setup errno, and Windows pre-bind validation leaving wrappers unbound
+and rebindable.
 
 **Acceptance:** generic stream read, write queue, shutdown, and close drain; TCP listen, accept,
 connect, read, write, and shutdown; one active read per stream; caller-configured bounded write and
@@ -374,15 +391,40 @@ from error; adoption and one-time descriptor close; ephemeral loopback sockets o
 accept, connect, send, and receive on sockets the ring supports, with one-shot readiness fallback
 elsewhere and no replay; tests cover success, typed error, cancel, and close paths.
 
-**Delivered subset (stream core):** generic stream read, write queue, shutdown,
+**Delivered (stream core and TCP):** generic stream read, write queue, shutdown,
 and asynchronous close drain over comptime transport hooks; real loop callbacks
 through caller-owned handle/request/completion state; caller-configured bounded
 write queue returning `QueueFull` without loss; partial progress explicit with
 no replay; borrowed buffers through callback and cancellation; cancellation
 outcomes `Canceled`/`Busy`/state-consistent; EOF distinct from raw errors; close
 cancels queued work and drains active work before its once-only callback and
-transport close. TCP listen, accept, connect, adoption, direct io_uring SQEs,
-and one-shot readiness fallback remain planned.
+transport close. Late partial write progress after accepted cancellation settles
+once as `Canceled` while retaining the accepted prefix amount and suppressing
+suffix resubmission. Synthetic stream cancellations without a backend OS
+completion keep `OsDomain.none`/0; explicit `loop.cancel_operation` and
+backend-reported cancellation completions preserve raw `ECANCELED`/995 codes.
+TCP listen, accept, connect, read, write, shutdown,
+adoption, caller-owned stable accept/connect requests, bounded accept queues,
+typed errors with raw OS codes, one-time descriptor close, cancel races,
+reentrant callbacks, and disjoint observer/operation/stream token namespaces
+with isolated generations and stream wait flag are implemented in
+`src/network/tcp*.zig` and `src/loop/stream_driver*.zig`. Linux ring core
+capabilities (poll_add, timeout, async_cancel, read/write) are separate from
+per-kind accept/connect/send/recv support: supported kinds use direct
+accept/connect/send/recv SQEs with stable storage, and unsupported kinds select
+readiness before acceptance with no replay or staged SQE. Epoll, kqueue, and
+ring readiness use nonblocking syscalls with EAGAIN/would-block rearm and
+`SO_ERROR` connect checks. Windows IOCP uses overlapped AcceptEx/ConnectEx with
+context update, validates accept state/address length and probes extensions
+before binding so pre-bind rejections leave wrappers unbound and rebindable,
+and retains slots/accepted sockets through cancellation until the matching
+packet. POSIX accepted sockets set nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where
+available; sends use `MSG_NOSIGNAL` where available and setup failures preserve
+raw errno. Known limits: IPv4 endpoints only, fixed queue/slot bounds,
+no Windows readiness stream fallback, `NotSupported` on 32-bit kqueue generation
+user data, and opt-in multishot/registered buffers disabled by default. Local
+Linux Debug/ReleaseSafe tests verify these paths; kqueue and Windows IOCP
+stream tests are gated to native targets and CI results are not claimed.
 
 **Gate:** bounded queues and batches, no per-request allocation, direct SQE network operations on
 supported sockets with one-shot fallback and no replay, callback on loop thread once; TCP parity via M13.
@@ -392,13 +434,32 @@ supported sockets with one-shot fallback and no replay, callback on loop thread 
 - [x] src/stream/stream.zig - stream state, one read, bounded queues, shutdown, drain, cancellation.
 - [x] src/stream/requests.zig - stream request wrappers, progress, cancellation state.
 - [x] src/stream/admission.zig - race-aware admission, rollback handoff, close cancellation.
-- [ ] src/network/tcp.zig - listen/accept/connect/read/write/shutdown, adoption, typed errors, raw code.
-- [ ] src/network/tcp.zig - direct SQE accept/connect/send/receive on supported sockets, stable storage.
-- [ ] src/network/tcp.zig - one-shot readiness fallback where direct SQE or socket support is absent.
+- [x] src/network/tcp.zig - listen/accept/connect/read/write/shutdown, adoption, typed errors, raw code.
+- [x] src/network/tcp_listener.zig - bounded accept queue, close drain, and listener lifecycle.
+- [x] src/network/tcp_transport.zig - TCP transport hooks, connect flow, read/write/shutdown cancellation.
+- [x] src/network/tcp_requests.zig - caller-owned stable accept/connect request wrappers.
+- [x] src/loop/stream_driver.zig - generation-tagged direct/readiness socket driver, shared waiters, cancellation.
+- [x] src/loop/stream_driver_types.zig - token/token-namespace helpers, slot/wait state, ready syscalls.
+- [x] src/platform/contract.zig - shared token namespaces, ring core vs per-kind capability masks, stream op kinds.
+- [x] src/platform/socket.zig - cross-platform socket wrapper and Windows pre-bind/overlapped helpers.
+- [x] src/platform/posix_net.zig - POSIX socket results, accepted-socket setup, raw errno, SIGPIPE-safe sends.
+- [x] src/platform/windows/net.zig - Winsock declarations, extensions, and socket calls.
+- [x] src/platform/linux.zig - per-kind stream capability queries, direct/readiness fallback, ring waiters.
+- [x] src/platform/windows.zig - overlapped AcceptEx/ConnectEx/send/recv with pre-bind validation.
 - [x] tests/stream-test/stream_test.zig - prove QueueFull, one read, shutdown, buffer lifetime.
-- [x] tests/stream-test/cancel_race_test.zig - prove cancel admission races, close retry, cancellation reporting.
+- [x] tests/stream-test/cancel_race_test.zig - prove cancel admission races, close retry,
+  direct adopted-socket partial cancel progress, and synthetic cancel with no raw OS code.
 - [x] tests/stream-test/write_progress_test.zig - prove suffix retry, cumulative progress, bounded drains.
-- [ ] tests/tcp-test/tcp_test.zig - prove loopback ops, EOF, cancel, close drain, reentrant calls.
+- [x] tests/tcp-test/tcp_test.zig - prove loopback ops, EOF, cancel, close drain, reentrant calls.
+- [x] tests/tcp-test/stream_capability_test.zig - prove ring per-kind gaps, no staged SQE, ring readiness fallback.
+- [x] tests/tcp-test/stream_fallback_test.zig - prove pre-acceptance fallback without replay and accept-once.
+- [x] tests/tcp-test/stream_teardown_test.zig - prove rearm/finish failure rollback and close retry ordering.
+- [x] tests/tcp-test/token_routing_test.zig - prove namespace isolation, stale/forged tokens, owner-only routing.
+- [x] tests/platform-test/socket_test.zig - prove accepted SO_NOSIGPIPE, typed peer-close send, raw setup errno.
+- [x] tests/platform-test/iocp_stream_test.zig - prove Windows pre-bind validation, cancel slot retention, close drain.
+- [x] tests/support/fake_stream_backend.zig - deterministic direct/readiness stream backend fixture.
+- [x] tests/support/socket_pair.zig - connected nonblocking loopback socket pair fixture.
+- [x] tests/check-test/layout_test.zig - verify implemented source and TCP test/helper paths.
 
 ## M7: UDP
 

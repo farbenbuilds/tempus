@@ -76,7 +76,8 @@ pub const OneshotState = enum(u8) {
 pub const OneshotFlags = packed struct(u8) {
     buffer_pinned: bool = false,
     cancel_cqe_seen: bool = false,
-    reserved: u6 = 0,
+    discard_completion: bool = false,
+    reserved: u5 = 0,
 };
 
 pub const OneshotSlot = extern struct {

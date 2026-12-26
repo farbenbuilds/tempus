@@ -482,3 +482,7 @@ test "Platform posix: send_nonblocking suppresses SIGPIPE on closed peers" {
         try runtime_sigpipe_safe_send();
     }
 }
+
+test {
+    _ = @import("socket_test.zig");
+}

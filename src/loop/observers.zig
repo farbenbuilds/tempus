@@ -10,9 +10,9 @@ const errors = @import("../core/error.zig");
 const handle = @import("../core/handle.zig");
 const contract = @import("../platform/contract.zig");
 
-pub const token_flag: u64 = 1 << 63;
+pub const token_flag: u64 = contract.TokenNamespace.observer_flag;
 
-pub const token_generation_max: u32 = 0x7fff_ffff;
+pub const token_generation_max: u32 = contract.TokenNamespace.generation_max;
 
 pub const TokenInfo = struct {
     index: u32,
@@ -20,16 +20,12 @@ pub const TokenInfo = struct {
 };
 
 pub fn encode_token(index: u32, generation: u32) u64 {
-    std.debug.assert(generation != 0);
-    std.debug.assert(generation <= token_generation_max);
-    return token_flag | (@as(u64, generation) << 32) | @as(u64, index);
+    return contract.TokenNamespace.encode(token_flag, index, generation);
 }
 
 pub fn decode_token(raw: u64) ?TokenInfo {
-    if ((raw & token_flag) == 0) return null;
-    const generation: u32 = @truncate((raw >> 32) & token_generation_max);
-    if (generation == 0) return null;
-    return .{ .index = @truncate(raw), .generation = generation };
+    const decoded = contract.TokenNamespace.decode(token_flag, raw) orelse return null;
+    return .{ .index = decoded.index, .generation = decoded.generation };
 }
 
 pub fn next_token_generation(current: u32) u32 {

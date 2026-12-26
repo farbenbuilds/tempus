@@ -11,6 +11,7 @@ const epoll = @import("epoll.zig");
 const io_uring = @import("io_uring.zig");
 const io_uring_state = @import("io_uring/state.zig");
 const posix = @import("posix.zig");
+const socket_mod = @import("socket.zig");
 
 pub const RegistrationId = epoll.RegistrationId;
 
@@ -30,6 +31,11 @@ const BackendConfig = struct {
 
 pub const Config = BackendConfig;
 
+const StreamWait = struct {
+    token: u64 = 0,
+    fd: posix.Fd = .invalid,
+};
+
 /// Tagged backend union; the arm is selected once at init with no live switch.
 pub const Impl = union(enum) {
     io_uring: io_uring.IoUringBackend,
@@ -47,9 +53,28 @@ pub const Backend = struct {
     pub const Interest = contract.Interest;
 
     impl: Impl,
+    stream_gpa: ?std.mem.Allocator = null,
+    stream_waits: []StreamWait = &.{},
 
     pub fn init(gpa: std.mem.Allocator) errors.Error!Backend {
         return init_with_config(gpa, .{});
+    }
+
+    fn wrapIoUring(
+        gpa: std.mem.Allocator,
+        config: BackendConfig,
+        backend_input: io_uring.IoUringBackend,
+    ) errors.Error!Backend {
+        var backend = backend_input;
+        if (config.probe_override) |override| {
+            backend.caps = override.capabilities;
+        }
+        const waits = gpa.alloc(StreamWait, @intCast(config.io_uring.max_oneshot)) catch |err| {
+            backend.deinit();
+            return err;
+        };
+        for (waits) |*wait| wait.* = .{};
+        return .{ .impl = .{ .io_uring = backend }, .stream_gpa = gpa, .stream_waits = waits };
     }
 
     fn init_selected(
@@ -60,7 +85,7 @@ pub const Backend = struct {
         switch (kind) {
             .io_uring => {
                 const backend = try io_uring.IoUringBackend.init_with_config(gpa, config.io_uring);
-                return .{ .impl = .{ .io_uring = backend } };
+                return wrapIoUring(gpa, config, backend);
             },
             .epoll => {
                 const backend = try epoll.EpollBackend.init_with_config(gpa, config.epoll);
@@ -82,7 +107,7 @@ pub const Backend = struct {
             return init_selected(gpa, config, selected);
         }
         switch (try io_uring.try_init_with_config(gpa, config.io_uring)) {
-            .ready => |backend| return .{ .impl = .{ .io_uring = backend } },
+            .ready => |backend| return wrapIoUring(gpa, config, backend),
             .probe => |outcome| {
                 const selected = try contract.decide_linux_backend(
                     config.preference,
@@ -95,6 +120,11 @@ pub const Backend = struct {
     }
 
     pub fn deinit(self: *Backend) void {
+        if (self.stream_waits.len > 0) {
+            if (self.stream_gpa) |gpa| gpa.free(self.stream_waits);
+        }
+        self.stream_waits = &.{};
+        self.stream_gpa = null;
         switch (self.impl) {
             .io_uring => |*backend| backend.deinit(),
             .epoll => |*backend| backend.deinit(),
@@ -257,17 +287,7 @@ pub const Backend = struct {
     pub fn finish_token(self: *Backend, token: u64) errors.Error!void {
         switch (self.impl) {
             .io_uring => {},
-            .epoll => |*backend| {
-                for (backend.slots, 0..) |slot, index| {
-                    if (slot.fd < 0 or slot.token != token) continue;
-                    const id: epoll.RegistrationId = .{
-                        .index = @intCast(index),
-                        .generation = slot.generation,
-                    };
-                    try backend.unregister_fd(id);
-                    return;
-                }
-            },
+            .epoll => |*backend| return backend.finish_token_strict(token),
         }
     }
 
@@ -299,6 +319,182 @@ pub const Backend = struct {
             },
         };
         return .{ .failure = posix.failure_from_errno(errno) };
+    }
+
+    pub fn stream_supports_direct(self: *const Backend) bool {
+        return switch (self.impl) {
+            .io_uring => |backend| blk: {
+                const caps = backend.capabilities();
+                break :blk caps.accept and caps.connect and caps.send_recv;
+            },
+            .epoll => false,
+        };
+    }
+
+    pub fn stream_supports_kind(self: *const Backend, op: contract.StreamOp) bool {
+        return switch (self.impl) {
+            .io_uring => |backend| switch (op) {
+                .accept => backend.capabilities().accept,
+                .connect => backend.capabilities().connect,
+                .send, .recv => backend.capabilities().send_recv,
+            },
+            .epoll => false,
+        };
+    }
+
+    fn findStreamWait(self: *Backend, token: u64) ?*StreamWait {
+        for (self.stream_waits) |*wait| {
+            if (wait.token == token) return wait;
+        }
+        return null;
+    }
+
+    fn findFreeStreamWait(self: *Backend) ?*StreamWait {
+        for (self.stream_waits) |*wait| {
+            if (wait.token == 0) return wait;
+        }
+        return null;
+    }
+
+    fn findPollSlot(backend: *io_uring.IoUringBackend, token: u64) ?io_uring_state.OpId {
+        for (backend.state.oneshots, 0..) |slot, index| {
+            if (slot.get_state() == .unused or slot.token != token) continue;
+            if (slot.op_kind != @backingInt(io_uring_state.OpKind.poll_add)) continue;
+            if (slot.get_state() == .cancel_requested or slot.get_flags().discard_completion) continue;
+            return .{ .index = @intCast(index), .generation = slot.generation };
+        }
+        return null;
+    }
+
+    fn discardPoll(backend: *io_uring.IoUringBackend, token: u64) errors.Error!void {
+        const id = findPollSlot(backend, token) orelse return;
+        const slot = &backend.state.oneshots[@intCast(id.index)];
+        var flags = slot.get_flags();
+        flags.discard_completion = true;
+        slot.set_flags(flags);
+        backend.cancel_oneshot(id) catch |err| {
+            flags.discard_completion = false;
+            slot.set_flags(flags);
+            return err;
+        };
+    }
+
+    pub fn stream_submit_accept(
+        self: *Backend,
+        sock: *socket_mod.Socket,
+        state: *socket_mod.AcceptState,
+        token: u64,
+    ) errors.Error!void {
+        _ = state;
+        if (!sock.is_valid()) return error.InvalidArgument;
+        switch (self.impl) {
+            .io_uring => |*backend| {
+                if (!backend.capabilities().accept) return error.NotSupported;
+                const flags: u32 = std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC;
+                _ = try backend.submit_accept(sock.fd, null, null, flags, token);
+            },
+            .epoll => return error.NotSupported,
+        }
+    }
+
+    pub fn stream_submit_connect(
+        self: *Backend,
+        sock: *socket_mod.Socket,
+        address: *const anyopaque,
+        address_len: u32,
+        token: u64,
+    ) errors.Error!void {
+        if (!sock.is_valid() or address_len == 0) return error.InvalidArgument;
+        switch (self.impl) {
+            .io_uring => |*backend| {
+                if (!backend.capabilities().connect) return error.NotSupported;
+                const server: *const std.posix.sockaddr = @ptrCast(@alignCast(address));
+                const len: std.posix.socklen_t = @intCast(address_len);
+                _ = try backend.submit_connect(sock.fd, server, len, token);
+            },
+            .epoll => return error.NotSupported,
+        }
+    }
+
+    pub fn stream_submit_send(
+        self: *Backend,
+        sock: *socket_mod.Socket,
+        buf: []const u8,
+        token: u64,
+    ) errors.Error!void {
+        if (!sock.is_valid()) return error.InvalidArgument;
+        switch (self.impl) {
+            .io_uring => |*backend| {
+                if (!backend.capabilities().send_recv) return error.NotSupported;
+                _ = try backend.submit_send(sock.fd, buf, 0, token);
+            },
+            .epoll => return error.NotSupported,
+        }
+    }
+
+    pub fn stream_submit_recv(
+        self: *Backend,
+        sock: *socket_mod.Socket,
+        buf: []u8,
+        token: u64,
+    ) errors.Error!void {
+        if (!sock.is_valid()) return error.InvalidArgument;
+        switch (self.impl) {
+            .io_uring => |*backend| {
+                if (!backend.capabilities().send_recv) return error.NotSupported;
+                _ = try backend.submit_recv(sock.fd, buf, 0, token);
+            },
+            .epoll => return error.NotSupported,
+        }
+    }
+
+    pub fn stream_watch(
+        self: *Backend,
+        sock: *socket_mod.Socket,
+        interest: Interest,
+        token: u64,
+    ) errors.Error!void {
+        if (!sock.is_valid()) return error.InvalidArgument;
+        switch (self.impl) {
+            .epoll => return self.watch_fd(sock.fd, interest, token),
+            .io_uring => |*backend| {
+                if (self.findStreamWait(token) != null) return error.AlreadyExists;
+                const wait = self.findFreeStreamWait() orelse return error.QueueFull;
+                _ = try backend.submit_poll_add(sock.fd, interest, token);
+                wait.* = .{ .token = token, .fd = sock.fd };
+            },
+        }
+    }
+
+    pub fn stream_rearm(
+        self: *Backend,
+        token: u64,
+        interest: Interest,
+    ) errors.Error!void {
+        return switch (self.impl) {
+            .epoll => |*backend| backend.rearm_token(token, interest),
+            .io_uring => |*backend| {
+                const wait = self.findStreamWait(token) orelse return error.InvalidArgument;
+                try discardPoll(backend, token);
+                _ = try backend.submit_poll_add(wait.fd, interest, token);
+            },
+        };
+    }
+
+    pub fn stream_cancel(self: *Backend, token: u64) errors.Error!void {
+        return self.cancel_token(token);
+    }
+
+    pub fn stream_finish(self: *Backend, token: u64) errors.Error!void {
+        switch (self.impl) {
+            .epoll => return self.finish_token(token),
+            .io_uring => |*backend| {
+                if ((token & contract.TokenNamespace.wait_flag) == 0) return;
+                const wait = self.findStreamWait(token) orelse return error.InvalidArgument;
+                try discardPoll(backend, token);
+                wait.* = .{};
+            },
+        }
     }
 
     pub fn poll_event_limit(self: *const Backend) u32 {

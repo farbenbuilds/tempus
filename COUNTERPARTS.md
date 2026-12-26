@@ -77,9 +77,10 @@ https://lalinsky.github.io/zio/.
 
 Each entry names the matching upstream files for a path in
 [CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
-position. M0-M5 paths exist, plus the M6 generic stream core
-`src/stream/stream.zig`, request types in `src/stream/requests.zig`, and
-admission helpers in `src/stream/admission.zig`: the build
+position. M0-M6 paths exist, including the generic stream core and TCP:
+`src/stream/stream.zig`, request types in `src/stream/requests.zig`,
+admission helpers in `src/stream/admission.zig`, loop socket driver
+`src/loop/stream_driver.zig`, and `src/network/tcp*.zig`: the build
 graph and error surface, loop helpers
 (`src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the M4
@@ -88,9 +89,10 @@ the platform layer (`src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`,
-`src/platform/linux.zig`, `src/platform/kqueue.zig`,
-`src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
-`src/platform/windows/sys.zig`), and M5 observer/async source, loop drivers,
+`src/platform/linux.zig`, `src/platform/socket.zig`, `src/platform/posix_net.zig`,
+`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
+`src/platform/windows.zig`, `src/platform/windows/sys.zig`, and
+`src/platform/windows/net.zig`), and M5 observer/async source, loop drivers,
 poll rearm, and tests (`src/loop/observers.zig`, `src/loop/async.zig`,
 `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
@@ -98,9 +100,14 @@ poll rearm, and tests (`src/loop/observers.zig`, `src/loop/async.zig`,
 `tests/support/observer_backend.zig`, and
 `tests/support/blocking_wake_backend.zig`), plus `tests/stream-test/stream_test.zig`,
 `tests/stream-test/cancel_race_test.zig`, `tests/stream-test/write_progress_test.zig`,
-and `tests/support/{stream_transport,stream_fixture}.zig`. TCP and other M6+
-paths remain planned. Policy-gated M15 C facade paths are documented below without changing the
-current no-C-ABI policy.
+`tests/support/{stream_transport,stream_fixture,fake_stream_backend,socket_pair}.zig`,
+`tests/tcp-test/{tcp,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
+and `tests/platform-test/{socket,iocp_stream}_test.zig`. Local Linux Debug and
+ReleaseSafe runs verify the stream core, deterministic capability/fallback/token
+and teardown paths, and loopback TCP; kqueue and Windows IOCP stream suites are
+gated to native targets and CI results are not asserted. UDP and later paths
+remain planned. Policy-gated M15 C facade paths are documented below without
+changing the current no-C-ABI policy.
 
 ### Build, public surface, and errors
 
@@ -237,20 +244,37 @@ current no-C-ABI policy.
   writes retain the FIFO head, resubmit only the unsent suffix, reject zero
   progress without spinning, and deliver one deferred callback with cumulative
   progress or the terminal failure while retaining the accepted prefix amount
-  and raw error; shutdown queues behind all accepted writes, borrowed buffers
-  stay live through callback and cancellation, `Busy`/`Canceled` cancellation,
-  and asynchronous close drain. Request types live in `src/stream/requests.zig`
-  and race-aware admission in `src/stream/admission.zig`.
-  TCP direct-SQE and readiness drivers, UDP, pipe, and TTY adapters remain
-  planned.
+  and raw error; accepted cancellation suppresses suffix resubmission and late
+  partial progress settles once as `Canceled` with the prefix retained;
+  shutdown queues behind all accepted writes, borrowed buffers stay live through
+  callback and cancellation, `Busy`/`Canceled` cancellation, and asynchronous
+  close drain. Request types live in `src/stream/requests.zig` and race-aware
+  admission in `src/stream/admission.zig`.
+  UDP, pipe, and TTY adapters remain planned. TCP is implemented in
+  `src/network/tcp.zig`, `tcp_listener.zig`, `tcp_transport.zig`, and
+  `tcp_requests.zig`, driven by `src/loop/stream_driver.zig` and
+  `stream_driver_types.zig`.
 - `src/network/tcp.zig`
   libuv: `src/unix/tcp.c`, `src/win/tcp.c`, `src/inet.c`, `docs/src/tcp.rst`;
   libxev: `src/watcher/tcp.zig` and backend accept/connect/send/recv operations;
   zio: `src/net.zig`, `src/ev/completion.zig` `NetOpen`/`Bind`/`Listen`/`Connect`/
   `Accept`/`Send`/`Recv`/`Shutdown`/`Close`, `src/ev/backends/linux/io_uring.zig`.
-  Tempus: direct `std.os.linux.IoUring` SQEs for supported sockets, one-shot
-  readiness fallback elsewhere with no replay, adoption and one-time close, typed
-  errors with raw codes, and ephemeral loopback tests only.
+  Tempus: implemented in `src/network/tcp.zig` with `tcp_listener.zig`,
+  `tcp_transport.zig`, and `tcp_requests.zig`: listener, bounded accept queue,
+  stream core transport, caller-owned stable accept/connect requests, direct
+  `std.os.linux.IoUring` SQEs selected per operation kind when supported, ring
+  core capabilities separate from per-kind socket capabilities, pre-acceptance
+  readiness fallback with no replay or staged SQE (ring readiness, epoll, kqueue)
+  with EAGAIN rearm and `SO_ERROR` connect checks, Windows overlapped
+  AcceptEx/ConnectEx with context update and pre-bind argument/extension
+  validation, disjoint observer/operation/stream token namespaces with isolated
+  generations and a stream wait flag, accepted-socket SIGPIPE suppression
+  (`SO_NOSIGPIPE` where available, `MSG_NOSIGNAL` send paths), adoption and
+  one-time close, typed errors with raw codes, and ephemeral loopback tests only.
+  Limits: IPv4 endpoints only, fixed queue/slot bounds, no live backend switch
+  or replay, no Windows readiness stream fallback (`NotSupported`), 32-bit kqueue
+  `NotSupported`, and opt-in multishot/registered buffers disabled by default;
+  kqueue and Windows IOCP stream tests are gated to native targets.
 - `src/network/udp.zig`
   libuv: `src/unix/udp.c`, `src/win/udp.c`, `docs/src/udp.rst`; libxev:
   `src/watcher/udp.zig` and backend sendto/recvfrom/sendmsg/recvmsg operations;
@@ -347,7 +371,32 @@ current no-C-ABI policy.
   `src/os/base.zig`, `src/os/eventfd.zig`, `src/os/syscall_cancel.zig`, platform
   `src/os/*.zig`.
   Tempus: shared POSIX descriptors, sockets, paths, clock, syscall helpers, and
-  error mapping behind compile-time platform modules; no C ABI surface.
+  error mapping behind compile-time platform modules; no C ABI surface. Socket
+  setup sets nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available and keeps
+  typed failures plus raw errno on setup error.
+- `src/platform/posix_net.zig`
+  libuv: `src/unix/tcp.c`, `src/unix/stream.c`, `src/unix/internal.h`; libxev:
+  `src/posix.zig`, shared helpers in `src/backend/epoll.zig`/`src/backend/kqueue.zig`;
+  zio: `src/os/posix.zig`, `src/net.zig`.
+  Tempus: POSIX TCP result helpers preserving typed errors and raw errno;
+  accepted sockets set nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available
+  and close on partial setup failure; sends use `MSG_NOSIGNAL` where available.
+- `src/platform/socket.zig`
+  libuv: `src/unix/tcp.c`, `src/win/tcp.c`, `src/win/winsock.c`; libxev:
+  `src/watcher/tcp.zig`, `src/windows.zig`; zio: `src/net.zig`,
+  `src/ev/backends/iocp.zig`.
+  Tempus: cross-platform TCP socket wrapper. POSIX sockets are nonblocking
+  descriptors; Windows sockets carry the caller-owned BoundSocket wrapper.
+  Windows pre-bind validation of accept state, connect address length, and
+  extension probes occurs before binding, leaving rejected wrappers unbound and
+  rebindable.
+- `src/platform/windows/net.zig`
+  libuv: `src/win/winsock.c`, `src/win/winsock.h`, `src/win/error.c`; libxev:
+  `src/windows.zig`, `src/backend/iocp.zig`; zio: `src/os/windows.zig`,
+  `src/ev/backends/iocp.zig`.
+  Tempus: Winsock socket APIs, extension lookup, and typed raw-error mapping for
+  TCP accept/connect/send/recv/shutdown; unavailable extensions return
+  `NotSupported` before binding.
 - `src/platform/io_uring.zig`
   libuv: `src/unix/linux.c` (optional io_uring file operations; epoll remains the
   poll core), `docs/src/fs.rst`, `docs/src/loop.rst`; libxev:
@@ -366,8 +415,13 @@ current no-C-ABI policy.
   `src/options.zig`.
   Tempus: compile-time OS selection, per-loop init setup/opcode probes and forced
   test override; auto-fallback to epoll/eventfd only for unavailable, blocked, or
-  unsupported baseline cases; resource and unexpected errors propagate; no live
-  switch or replay; no environment configuration.
+  missing ring core cases; resource and unexpected errors propagate; no live
+  switch or replay; no environment configuration. Ring core capabilities
+  (poll_add, timeout, async_cancel, read/write) are separate from per-kind
+  accept/connect/send/recv capabilities; unsupported kinds report `NotSupported`
+  without staging an SQE or replay and TCP selects readiness before acceptance.
+  Shared observer/operation/stream tokens use disjoint namespace bits with
+  isolated generations and a stream wait flag.
 - `src/platform/kqueue.zig`
   libuv: `src/unix/kqueue.c`, `src/unix/darwin.c`, `src/unix/freebsd.c`,
   `src/unix/netbsd.c`, `src/unix/openbsd.c`, `src/unix/bsd-ifaddrs.c`,
@@ -407,7 +461,13 @@ current no-C-ABI policy.
   specialized overlapped paths are not yet added. Implemented in
   `src/platform/windows.zig` and `src/platform/windows/sys.zig` with bounded
   overlapped slots and caller buffers retained until the matching completion
-  packet; process and signal support remains planned for M12.
+  packet; process and signal support remains planned for M12. TCP uses
+  overlapped AcceptEx/ConnectEx with context update and overlapped send/recv;
+  stream submission validates accept state, connect address length, and
+  AcceptEx/ConnectEx probes before binding so pre-bind rejections leave wrappers
+  unbound and rebindable, while post-bind OS submission failure retains wrapper
+  association after slot rollback. Windows has no readiness stream fallback and
+  stream watch/rearm return `NotSupported`.
 
 ### Tests
 
@@ -431,17 +491,26 @@ current no-C-ABI policy.
   `FakeObserverBackend`, and `BlockingWakeBackend` under `tests/support/`, with
   deterministic phase, poll rearm/rollback, kqueue live poll, Windows IOCP
   NotSupported, typed send, race, stop, close-drain, mutation, and gated live
-  wake coverage. CI workflows are configured for Linux, macOS, and Windows tests;
-  FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not compile-checked
-  because its libc is unavailable in the verified toolchain.
+  wake coverage. M6 adds `tests/stream-test/` and `tests/tcp-test/` with
+  `FakeStreamTransport`, `FakeStreamBackend`, and `socket_pair.zig` fixtures;
+  TCP tests cover loopback lifecycle, per-kind ring capabilities and
+  pre-acceptance fallback without replay, token namespace isolation and
+  stale/forged rejection, readiness teardown rollback, synthetic no-OS-code and
+  late partial cancellation progress, accepted-socket adoption/SIGPIPE
+  safety/raw errno, and Windows pre-bind validation/cancel/close drain. Local Linux Debug and ReleaseSafe runs verify
+  the Linux and deterministic suites; kqueue and Windows IOCP stream tests are
+  gated to native targets. CI workflows are configured for Linux, macOS, and
+  Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not
+  compile-checked because its libc is unavailable in the verified toolchain.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,
   `src/dns/test.zig`, `examples/`.
   Tempus: area-named test directories under `tests/<area>-test/`, including
   `tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`,
-  `tests/observers-test/`, and `tests/async-test/`; deterministic fake backend and
-  clock, loopbacks/pipes/self-owned processes only, boundary/error/cancel/close
+  `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`, and
+  `tests/tcp-test/`; deterministic fake backend and clock,
+  loopbacks/pipes/self-owned processes only, boundary/error/cancel/close
   coverage, and no wall-clock or external network dependence.
 
 ## Behavioral Comparisons
@@ -501,11 +570,14 @@ current no-C-ABI policy.
   fallback; others use kqueue, iocp, or poll.
 - tempus: compile-time OS selection only. Linux picks once per loop at init via
   setup/opcode probes, auto-falling back to epoll/eventfd only for unavailable,
-  blocked, or unsupported baseline cases; forced test selection fails typed if
-  unavailable; no live switch, replay, vtable, or kernel-version assumption. The
-  ring owns direct socket/file SQEs, bounded SQ/CQ, fair drain, and terminal
-  target CQE retention. This strengthens libuv's epoll core plus optional fs
-  io_uring, libxev's static backend, and zio's io_uring/epoll switch.
+  blocked, or missing ring core cases; forced test selection fails typed if
+  unavailable; no live switch, replay, vtable, or kernel-version assumption. Ring
+  core capabilities are separate from per-kind socket capabilities; unsupported
+  kinds report `NotSupported` without staging an SQE and TCP selects readiness
+  before acceptance without replay. The ring owns direct supported socket/file
+  SQEs, bounded SQ/CQ, fair drain, and terminal target CQE retention. This
+  strengthens libuv's epoll core plus optional fs io_uring, libxev's static
+  backend, and zio's io_uring/epoll switch.
 
 ### Timers, observers, and notification
 
@@ -569,8 +641,13 @@ current no-C-ABI policy.
   release and close; accepted request callbacks run exactly once; close rejects
   new work, drains pending operations, closes descriptors once after backend
   references end, then invokes close callbacks; buffers stay borrowed through
-  callback even after cancel; errors are typed with raw OS codes preserved
-  separately; capacities are validated before acceptance.
+  callback even after cancel; accepted stream cancellation suppresses suffix
+  resubmission and late partial write progress settles once as `Canceled` while
+  retaining the accepted prefix; synthetic stream cancellations without a
+  backend completion leave the raw OS code unset (`OsDomain.none`, value 0),
+  while explicit `loop.cancel_operation` and backend cancellation completions
+  preserve raw codes such as `ECANCELED` or 995; errors are typed with raw OS
+  codes preserved separately; capacities are validated before acceptance.
 
 ### Data layout, allocation, and performance
 

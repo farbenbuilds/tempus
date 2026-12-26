@@ -1,0 +1,387 @@
+//! Caller-owned TCP listener with a bounded accept queue and loop driver.
+
+const std = @import("std");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
+const request = @import("../core/request.zig");
+const contract = @import("../platform/contract.zig");
+const socket_mod = @import("../platform/socket.zig");
+const admission = @import("../stream/admission.zig");
+const tcp_requests = @import("tcp_requests.zig");
+const AcceptRequest = tcp_requests.AcceptRequest;
+
+pub const Config = struct {
+    write_queue_max: u32 = 16,
+    accept_queue_max: u32 = 16,
+
+    pub fn validate(self: Config) errors.Error!void {
+        if (self.write_queue_max == 0 or self.accept_queue_max == 0) return error.InvalidArgument;
+    }
+};
+
+pub const Endpoint = contract.Endpoint;
+
+pub const State = enum(u8) {
+    initial = 0,
+    listening = 1,
+    closing = 2,
+    closed = 3,
+};
+
+pub fn ListenerType(comptime Loop: type) type {
+    return struct {
+        const Self = @This();
+
+        handle: handle.Handle = .{},
+        loop: *Loop = undefined,
+        io: std.Io = undefined,
+        socket: socket_mod.Socket = .invalid,
+        config: Config = .{},
+        state_value: State = .initial,
+        close_callback: ?handle.CloseCallback = null,
+        accept_head: ?*AcceptRequest = null,
+        accept_tail: ?*AcceptRequest = null,
+        accept_active: ?*AcceptRequest = null,
+        accept_count: u32 = 0,
+        accept_token: u64 = 0,
+
+        const AcceptHooks = struct {
+            pub fn prepare(listener: *Self, req: *AcceptRequest, _: void) errors.Error!void {
+                _ = listener;
+                req.pending_token = 0;
+                req.accepted = .invalid;
+            }
+            pub fn before_advance(
+                listener: *Self,
+                req: *AcceptRequest,
+                _: void,
+                kind: admission.Transition,
+            ) void {
+                if (kind == .activate) listener.linkAccept(req);
+            }
+            pub fn admitted(
+                listener: *Self,
+                req: *AcceptRequest,
+                _: void,
+                kind: admission.Transition,
+            ) void {
+                switch (kind) {
+                    .activate => listener.accept_active = req,
+                    .enqueue => listener.linkAccept(req),
+                }
+            }
+            pub fn reverted(
+                listener: *Self,
+                req: *AcceptRequest,
+                _: void,
+                kind: admission.Transition,
+            ) void {
+                if (kind == .activate and listener.accept_active == req) {
+                    listener.accept_active = null;
+                }
+                if (req.linked) listener.unlinkAccept(req);
+            }
+            pub fn start(listener: *Self, req: *AcceptRequest, _: void) errors.Error!void {
+                const token = try listener.loop.stream_ops.submit(
+                    Loop,
+                    listener.loop,
+                    .accept,
+                    &listener.socket,
+                    &listener.handle,
+                    &.{},
+                    .{},
+                    req,
+                    completeAccept,
+                );
+                listener.accept_token = token;
+                req.pending_token = token;
+            }
+        };
+
+        pub fn init_in_place(
+            self: *Self,
+            loop: *Loop,
+            io: std.Io,
+            config: Config,
+            close_callback: handle.CloseCallback,
+            userdata: ?*anyopaque,
+        ) errors.Error!void {
+            try config.validate();
+            self.* = .{
+                .loop = loop,
+                .io = io,
+                .config = config,
+                .close_callback = close_callback,
+            };
+            self.handle.init_in_place(.stream, dispatchClose, userdata);
+            try self.handle.set_prepare_close(prepareClose);
+        }
+
+        pub fn state(self: *const Self) State {
+            return self.state_value;
+        }
+
+        pub fn listen(self: *Self, endpoint: Endpoint, backlog: u32) errors.Error!void {
+            if (self.state_value != .initial) return error.Busy;
+            if (self.socket.is_valid()) return error.Busy;
+            var sock = socket_mod.Socket.create() catch |err| return err;
+            sock.bind_endpoint(endpoint) catch |err| {
+                sock.close();
+                return err;
+            };
+            sock.listen(backlog) catch |err| {
+                sock.close();
+                return err;
+            };
+            self.socket = sock;
+            self.loop.register_handle(&self.handle, false) catch |err| {
+                self.socket.close();
+                self.socket = .invalid;
+                return err;
+            };
+            self.loop.handle_activate(&self.handle) catch |err| {
+                self.socket.close();
+                self.socket = .invalid;
+                return err;
+            };
+            self.state_value = .listening;
+        }
+
+        pub fn local_endpoint(self: *Self) errors.Error!Endpoint {
+            if (!self.socket.is_valid()) return error.InvalidArgument;
+            return self.socket.local_endpoint();
+        }
+
+        pub fn accept(self: *Self, req: *AcceptRequest) errors.Error!void {
+            if (self.state_value != .listening) return error.Closing;
+            try req.validate_submission();
+            if (self.accept_count >= self.config.accept_queue_max) return error.QueueFull;
+            if (self.accept_active == null and self.accept_head == null) {
+                _ = try admission.activate(Loop, self, req, AcceptHooks, {});
+                return;
+            }
+            _ = try admission.enqueue(Loop, self, req, AcceptHooks, {});
+        }
+
+        pub fn cancel(self: *Self, req: *request.Request) errors.Error!request.CancelOutcome {
+            if (req.handle) |bound| {
+                if (bound != &self.handle) return error.InvalidArgument;
+            } else if (req.load_control_atomic().state != .idle) {
+                return error.InvalidArgument;
+            }
+            if (req.callback == null or req.callback != AcceptRequest.dispatch_accept) {
+                return error.InvalidArgument;
+            }
+            switch (req.load_control_atomic().state) {
+                .idle => return .not_submitted,
+                .submitted, .queued => {
+                    const outcome = try self.loop.cancel_request(self.io, req);
+                    if (outcome == .accepted) {
+                        const acc: *AcceptRequest = @fieldParentPtr("request", req);
+                        if (acc != self.accept_active and acc.linked) self.unlinkAccept(acc);
+                    }
+                    return outcome;
+                },
+                .active => {
+                    const acc: *AcceptRequest = @fieldParentPtr("request", req);
+                    if (self.accept_active != acc) return error.InvalidArgument;
+                    if (acc.pending_token == 0) return error.InvalidArgument;
+                    const outcome = try self.loop.stream_ops.cancel(
+                        Loop,
+                        self.loop,
+                        acc.pending_token,
+                    );
+                    return switch (outcome) {
+                        .accepted => .accepted,
+                        .busy => .busy,
+                    };
+                },
+                .completing, .callback => return .already_completed,
+            }
+        }
+
+        pub fn close(self: *Self) errors.Error!void {
+            if (self.state_value != .listening) return error.Closing;
+            return self.loop.close_handle(&self.handle);
+        }
+
+        fn linkAccept(self: *Self, req: *AcceptRequest) void {
+            std.debug.assert(!req.linked);
+            std.debug.assert(req.queue_prev == null and req.queue_next == null);
+            req.linked = true;
+            req.queue_prev = self.accept_tail;
+            req.queue_next = null;
+            if (self.accept_tail) |tail| {
+                std.debug.assert(tail.queue_next == null);
+                tail.queue_next = req;
+            } else {
+                std.debug.assert(self.accept_head == null);
+                self.accept_head = req;
+            }
+            self.accept_tail = req;
+            self.accept_count += 1;
+            std.debug.assert(self.accept_count <= self.config.accept_queue_max);
+        }
+
+        fn unlinkAccept(self: *Self, req: *AcceptRequest) void {
+            std.debug.assert(req.linked);
+            if (req.queue_prev) |prev| {
+                std.debug.assert(prev.queue_next == req);
+                prev.queue_next = req.queue_next;
+            } else {
+                std.debug.assert(self.accept_head == req);
+                self.accept_head = req.queue_next;
+            }
+            if (req.queue_next) |next| {
+                std.debug.assert(next.queue_prev == req);
+                next.queue_prev = req.queue_prev;
+            } else {
+                std.debug.assert(self.accept_tail == req);
+                self.accept_tail = req.queue_prev;
+            }
+            req.queue_prev = null;
+            req.queue_next = null;
+            req.linked = false;
+            std.debug.assert(self.accept_count > 0);
+            self.accept_count -= 1;
+        }
+
+        fn completeAccept(
+            context: *anyopaque,
+            result: errors.Result,
+            accepted_raw: usize,
+        ) errors.Error!void {
+            const req: *AcceptRequest = @ptrCast(@alignCast(context));
+            const h = req.request.handle orelse return error.InvalidArgument;
+            const listener: *Self = @fieldParentPtr("handle", h);
+            listener.accept_token = 0;
+            req.pending_token = 0;
+            var final_result = result;
+            switch (result) {
+                .progress => {
+                    const sock = socket_mod.Socket.from_raw(accepted_raw) catch |err| {
+                        final_result = .{ .failure = .{ .kind = err } };
+                        req.accepted = .invalid;
+                        return listener.loop.post_completion_or_retain(
+                            listener.io,
+                            &req.request,
+                            final_result,
+                        );
+                    };
+                    req.accepted = sock;
+                },
+                .failure => req.accepted = .invalid,
+            }
+            return listener.loop.post_completion_or_retain(
+                listener.io,
+                &req.request,
+                final_result,
+            );
+        }
+
+        fn dispatchAccept(req: *request.Request) void {
+            const acc: *AcceptRequest = @fieldParentPtr("request", req);
+            const h = req.handle orelse {
+                std.debug.assert(false);
+                return;
+            };
+            const listener: *Self = @fieldParentPtr("handle", h);
+            if (listener.accept_active == acc) {
+                std.debug.assert(acc.linked);
+                listener.accept_active = null;
+                listener.accept_token = 0;
+                listener.unlinkAccept(acc);
+            } else if (acc.linked) {
+                listener.unlinkAccept(acc);
+            }
+            acc.pending_token = 0;
+            const callback = acc.callback orelse {
+                std.debug.assert(false);
+                return;
+            };
+            callback(acc);
+            listener.pumpAccepts();
+        }
+
+        fn pumpAccepts(self: *Self) void {
+            if (self.state_value != .listening) return;
+            if (self.accept_active != null) return;
+            while (self.accept_head) |head| {
+                if (head.request.load_control_atomic().state != .queued) {
+                    self.unlinkAccept(head);
+                    continue;
+                }
+                const outcome = admission.advance(Loop, self, &head.request, .activate, false) catch {
+                    if (admission.settle_stuck_queued(self, &head.request)) {
+                        self.unlinkAccept(head);
+                        continue;
+                    }
+                    return;
+                };
+                if (outcome == .completion_owned) {
+                    self.unlinkAccept(head);
+                    continue;
+                }
+                self.accept_active = head;
+                self.accept_token = 0;
+                const token = self.loop.stream_ops.submit(
+                    Loop,
+                    self.loop,
+                    .accept,
+                    &self.socket,
+                    &self.handle,
+                    &.{},
+                    .{},
+                    head,
+                    completeAccept,
+                ) catch |err| {
+                    head.pending_token = 0;
+                    self.loop.post_completion_or_retain(
+                        self.io,
+                        &head.request,
+                        .{ .failure = .{ .kind = err } },
+                    ) catch {};
+                    return;
+                };
+                self.accept_token = token;
+                head.pending_token = token;
+                return;
+            }
+        }
+
+        fn prepareClose(h: *handle.Handle) errors.Error!void {
+            const listener: *Self = @fieldParentPtr("handle", h);
+            if (listener.state_value != .listening) return error.Closing;
+            var current = listener.accept_head;
+            while (current) |acc| {
+                if (acc != listener.accept_active) {
+                    try admission.cancel_queued(listener, &acc.request);
+                }
+                current = acc.queue_next;
+            }
+            listener.state_value = .closing;
+            current = listener.accept_head;
+            while (current) |acc| {
+                const next = acc.queue_next;
+                if (acc != listener.accept_active) listener.unlinkAccept(acc);
+                current = next;
+            }
+        }
+
+        fn dispatchClose(h: *handle.Handle) void {
+            const listener: *Self = @fieldParentPtr("handle", h);
+            std.debug.assert(listener.state_value == .closing);
+            listener.socket.close();
+            listener.state_value = .closed;
+            const callback = listener.close_callback orelse {
+                std.debug.assert(false);
+                return;
+            };
+            callback(h);
+        }
+
+        comptime {
+            std.debug.assert(@offsetOf(Self, "handle") == 0);
+        }
+    };
+}

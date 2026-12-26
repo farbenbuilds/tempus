@@ -18,6 +18,7 @@ const observers = @import("observers.zig");
 const async_mod = @import("async.zig");
 const contract = @import("../platform/contract.zig");
 pub const ops = @import("ops.zig");
+pub const stream_driver = @import("stream_driver.zig");
 pub const Phase = loop_config.Phase;
 
 pub const PhaseHook = loop_config.PhaseHook;
@@ -67,6 +68,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         retained_completions: []*request.Request = &.{},
         retained_completion_len: u32 = 0,
         ops: OpDriver = .{},
+        stream_ops: stream_driver.Driver(Backend) = .{},
         timer_batch: []*timer.Timer = &.{},
         close_batch: []*handle.Handle = &.{},
         deferred_events: []Backend.Event = &.{},
@@ -166,6 +168,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             errdefer gpa.free(self.deferred_events);
             try self.ops.init_in_place(gpa, config.op_capacity_max);
             errdefer self.ops.deinit(gpa);
+            try self.stream_ops.init_in_place(gpa, config.stream_op_capacity_max);
+            errdefer self.stream_ops.deinit(gpa);
             if (comptime @hasDecl(Backend, "poll_event_limit")) {
                 const limit: u32 = Backend.poll_event_limit(&self.backend);
                 if (config.poll_event_batch_max < limit) return error.InvalidArgument;
@@ -178,6 +182,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             std.debug.assert(!self.iterating and self.alive_handles == 0 and self.pending_requests == 0);
             std.debug.assert(self.close.is_empty() and self.walk_head == null and self.timer_heap.is_empty());
             std.debug.assert(self.loop_ref_count == 0 and self.ops.active_count() == 0 and self.deferred_len == 0);
+            std.debug.assert(self.stream_ops.active_count() == 0);
             std.debug.assert(self.retained_completion_len == 0);
             for (self.handle_ptrs) |pointer| std.debug.assert(pointer == null);
             gpa.free(self.retained_completions);
@@ -185,6 +190,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             gpa.free(self.close_batch);
             gpa.free(self.timer_batch);
             self.timer_heap.deinit(gpa);
+            self.stream_ops.deinit(gpa);
             self.ops.deinit(gpa);
             gpa.free(self.observer_batch);
             self.poll_registry.deinit(gpa);
@@ -342,6 +348,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             self.apply_handle_transition(h, tr);
             if (h.kind == .timer) _ = self.timer_heap.disarm_handle(h);
             self.ops.cancel_for_handle(Self, self, h);
+            self.stream_ops.cancel_for_handle(Self, self, h);
         }
 
         /// Thread-safe wake delegation to the backend poller.

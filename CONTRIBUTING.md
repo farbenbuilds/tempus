@@ -12,8 +12,11 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
-The repository has M0, M1, M2, M3, M4, and M5 complete and the M6 generic stream
-core implemented. It contains the license,
+The repository has M0-M5 complete and the M6 generic stream core and TCP
+implemented. Local Linux Debug and ReleaseSafe checks cover the stream core,
+deterministic capability/fallback/token and teardown cases, and loopback TCP on
+io_uring and forced epoll; kqueue and Windows IOCP stream tests are gated to
+native targets and CI results are not asserted here. It contains the license,
 architecture and policy documents, Nix development shells pinned to Zig 0.17.1,
 `.envrc`, repository attributes and ignores, `.pre-commit-config.yaml`,
 `.github/FUNDING.yml`, `.github/workflows/lint.yml`,
@@ -25,9 +28,11 @@ M2 platform layer (`src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`), the M3 backends
+`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,
+`src/platform/socket.zig`, `src/platform/posix_net.zig`), the M3 backends
 (`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, `src/platform/windows/sys.zig`), the M4 executor
+`src/platform/windows.zig`, `src/platform/windows/sys.zig`,
+`src/platform/windows/net.zig`), the M4 executor
 (`src/executor/work.zig`, `src/executor/executor.zig`, `src/executor/state.zig`) with platform
 executor aliases in `src/platform/platform.zig` and `src/root.zig`, and the M5
 observer/async modules (`src/loop/observers.zig`, `src/loop/async.zig`) with loop phase
@@ -35,15 +40,22 @@ drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
 `src/loop/async_driver.zig`, and the M6 generic stream core
 `src/stream/stream.zig` with request types in `src/stream/requests.zig` and
-race-aware admission in `src/stream/admission.zig`. Tests live under `tests/`
+race-aware admission in `src/stream/admission.zig`, the loop socket driver in
+`src/loop/stream_driver.zig` and `src/loop/stream_driver_types.zig`, and TCP in
+`src/network/tcp.zig` with `tcp_listener.zig`, `tcp_transport.zig`, and
+`tcp_requests.zig`. Tests live under `tests/`
 (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
 `tests/loop-test/`, `tests/observers-test/`, `tests/async-test/`,
-`tests/stream-test/`, `tests/work-test/`, `tests/executor-test/`,
+`tests/stream-test/`, `tests/tcp-test/`, `tests/work-test/`, `tests/executor-test/`,
 `tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`)
 with `tests/main.zig`, `tests/support.zig`, and
 `DeferredIo`/`GatedIo`/`FakeObserverBackend`/`BlockingWakeBackend`/
-`FakeStreamTransport` fixtures under `tests/support/`. TCP, UDP, pipe, TTY,
+`FakeStreamTransport`/`FakeStreamBackend` plus `socket_pair.zig` fixtures under
+`tests/support/`. TCP tests include loopback lifecycle, per-kind ring
+capability and pre-acceptance fallback without replay, token namespace
+isolation, readiness teardown rollback, late partial cancellation progress,
+accepted-socket SIGPIPE safety, and Windows pre-bind validation. UDP, pipe, TTY,
 filesystem, DNS, random, process, and signal layers and examples remain planned;
 remaining source paths are grouped under `src/network/`, `src/filesystem/`,
 `src/process/`, `src/random/`, `src/c_api/`, and remaining stream drivers under
@@ -116,7 +128,8 @@ Build rules:
 
 - `build.zig` builds the `tempus` module and library with Zig 0.17.1.
 - `tests/main.zig` aggregates category tests under `tests/<area>-test/`.
-- `tests/check-test/layout_test.zig` checks the grouped source layout.
+- `tests/check-test/layout_test.zig` checks the grouped source layout and the
+  implemented TCP test/helper paths.
 - Library sources contain no test blocks; tests and fixtures live under
   `tests/`.
 - Every implementation, feature, or bug fix specifies a deterministic failing
@@ -246,8 +259,9 @@ scenarios. These rules apply as tests and implementation are added:
   stays valid until its terminal state is observed.
 - Exercise success, typed error, cancellation, close-drain, and callback
   exactly-once paths for changed code; repeatable observer callbacks are allowed.
-  M5 local Debug and ReleaseSafe suites and checks pass; do not claim CI results
-  that were not observed.
+  Local Linux Debug and ReleaseSafe suites and checks cover M0-M6 including the
+  stream core and TCP; kqueue and Windows IOCP stream tests are gated to native
+  targets. Do not claim CI results that were not observed.
 - Run both Debug and ReleaseSafe suites before review.
 - Never weaken an assertion, bound, or test to make a change pass.
 

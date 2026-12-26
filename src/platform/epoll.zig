@@ -455,6 +455,31 @@ pub const EpollBackend = struct {
         return self.active_registrations;
     }
 
+    pub fn finish_token_strict(self: *EpollBackend, token: u64) errors.Error!void {
+        for (self.slots, 0..) |slot, index| {
+            if (slot.fd < 0 or slot.token != token) continue;
+            const id: RegistrationId = .{
+                .index = @intCast(index),
+                .generation = slot.generation,
+            };
+            return self.unregister_fd(id);
+        }
+        return error.InvalidArgument;
+    }
+
+    pub fn rearm_token(
+        self: *EpollBackend,
+        token: u64,
+        interest: contract.Interest,
+    ) errors.Error!void {
+        for (self.slots, 0..) |slot, index| {
+            if (slot.state != slot_registered or slot.token != token) continue;
+            const id: RegistrationId = .{ .index = @intCast(index), .generation = slot.generation };
+            return self.update_fd(id, interest);
+        }
+        return error.InvalidArgument;
+    }
+
     pub fn pending_cancel_count(self: *const EpollBackend) u32 {
         return self.cancel_len;
     }

@@ -31,10 +31,25 @@ tooling stays separate from the library.
   `tests/support/`. M6 adds `tests/stream-test/stream_test.zig`,
   `tests/stream-test/cancel_race_test.zig`, and
   `tests/stream-test/write_progress_test.zig` with the deterministic
-  `FakeStreamTransport`/stream fixture under `tests/support/`; TCP, UDP, pipe,
-  and TTY test categories remain planned. `tests/check-test/layout_test.zig`
-  keeps the grouped source layout (`src/core/`, `src/loop/`, `src/executor/`,
-  `src/platform/`, and `src/stream/`) and removed flattened paths verified. It and
+  `FakeStreamTransport`/stream fixture under `tests/support/`, plus
+  `tests/tcp-test/{tcp,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
+  and `tests/support/{fake_stream_backend,socket_pair}.zig`. TCP coverage proves
+  bounded ephemeral loopback listen, accept, connect, read, write, shutdown,
+  EOF, bounded accept queues, cancellation including late partial progress after
+  accepted cancel, close drain, adoption, typed raw errors, reentrant callbacks,
+  per-kind ring capability gaps, pre-acceptance readiness fallback without
+  replay or staged SQEs, shared-waiter rearm/teardown rollback, and token
+  namespace isolation with stale/forged token rejection. Platform socket tests
+  prove accepted-socket `SO_NOSIGPIPE`/`MSG_NOSIGNAL` safety and raw setup errno;
+  Windows IOCP stream tests cover pre-bind validation leaving wrappers unbound,
+  canceled accept slot/socket retention, and close drain. Local Linux Debug and
+  ReleaseSafe runs verify the Linux and deterministic suites; kqueue and Windows
+  IOCP stream tests are gated to native targets and CI results are not asserted.
+  UDP, pipe, and TTY test categories remain planned.
+  `tests/check-test/layout_test.zig` keeps the grouped source layout
+  (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
+  `src/network/`), the implemented TCP test/helper paths, and removed flattened
+  paths verified. It and
   `tests/check-test/root_surface_test.zig` read repository paths from the
   process working directory; `build.zig` pins test runs to the repository root
   with `setCwd`, so direct runs must match.
@@ -193,7 +208,38 @@ and rerun. Steps:
   `src/stream/stream.zig` core and `src/stream/admission.zig` helper through
   `FakeStreamTransport`, `tests/support/stream_transport.zig`, and
   `tests/support/stream_fixture.zig`, without wall-clock or OS descriptor
-  dependence. Tests run in Debug and ReleaseSafe.
+  dependence. `cancel_race_test.zig` also has one direct-backend adapter case
+  that adopts a freshly created real socket so production socket-adoption
+  validation is exercised while partial completion is injected deterministically;
+  its terminal synthetic `Canceled` result asserts `OsDomain.none` value 0.
+  Tests run in Debug and ReleaseSafe.
+- `tests/tcp-test/stream_capability_test.zig` uses deterministic probe overrides
+  to prove ring core selection is separate from per-kind accept/connect/send/recv
+  capabilities, missing kinds return `NotSupported` without staging SQEs, and a
+  selected ring missing a kind uses ring readiness before acceptance.
+  `tests/tcp-test/stream_fallback_test.zig` proves per-kind capability gaps and
+  accept fallback through the deterministic `FakeStreamBackend` and connected
+  `socket_pair.zig`, with no replay and exactly one completion even after stale
+  readiness injection. `tests/tcp-test/stream_teardown_test.zig` proves finish
+  and rearm failures propagate and roll back for retry, close retries shared
+  wait cleanup before ordering callbacks, synthetic readiness cancellation
+  reports no raw OS code, and token/generation reuse stays isolated.
+  `tests/tcp-test/token_routing_test.zig` proves observer, core
+  operation, direct stream-slot, and stream-wait tokens use disjoint namespace
+  bits and generation masks; forged namespace combinations and stale
+  generations route to no owner. `tests/tcp-test/tcp_test.zig` proves loopback
+  lifecycle and backend-dependent cancellation codes: epoll/kqueue readiness
+  close drain leaves `OsDomain.none` value 0, io_uring preserves POSIX
+  `ECANCELED`, and IOCP preserves 995.
+  `tests/platform-test/socket_test.zig` proves accepted POSIX sockets set
+  `SO_NOSIGPIPE` where available, peer-close sends become typed errors,
+  `from_raw` and stream adoption configure descriptors, socket option setup
+  failures preserve typed errors plus raw errno, and oversized listen backlogs
+  reject with `InvalidArgument`; `tests/platform-test/iocp_stream_test.zig`
+  proves Windows invalid connect length/accept state/extension failure leave
+  wrappers unbound and rebindable, canceled accept retains slot and socket until
+  the completion packet, and close during connect waits for the packet before
+  invalidating the socket.
 - Cases prove one active read at a time, read start-failure rollback without a
   callback, deferred loop-thread completion, partial-progress results, EOF
   distinct from typed errors with preserved raw OS codes, invalid completion
@@ -201,7 +247,9 @@ and rerun. Steps:
 - Write cases prove FIFO start order, caller-configured `write_queue_max`
   backpressure returning `QueueFull` without data loss, immediate and queued
   start-failure paths, borrowed buffer stability through partial progress and
-  cancellation, and reentrant submission behind existing queued writes.
+  cancellation, and reentrant submission behind existing queued writes. Late
+  partial progress after an accepted cancel settles once as `Canceled` while
+  retaining the accepted prefix amount and never resubmits the suffix.
 - Partial-write cases prove the FIFO head stays active, only the unsent suffix
   is resubmitted without replay, one deferred callback reports cumulative
   terminal progress, zero progress is rejected without spinning, queued writes
@@ -213,7 +261,9 @@ and rerun. Steps:
 - Admission and cancel-race cases prove a cancel winning between submit and
   activate/enqueue hands off one Canceled callback for read, write, and
   shutdown; accepted transport cancellation stops suffix resubmission while
-  progress still arrives; callback `is_canceled()` is true for queued and active
+  progress still arrives; direct-backend late partial completion settles once as
+  `Canceled` over a real adopted socket while retaining the prefix and reporting
+  no raw OS code; callback `is_canceled()` is true for queued and active
   cancellation across all request types; activation contention retries without
   assertions; and close cancellation contention or failure leaves the stream
   open and retryable.
@@ -223,7 +273,10 @@ and rerun. Steps:
   shutdown start failures roll back immediately or settle accepted work once.
 - Cancellation and saturation cases prove queued requests settle as `Canceled`,
   active transport cancellation preserves the borrowed buffer until its callback,
-  transport cancel errors leave active work untouched, completed/not-submitted
+  synthetic cancellations without a backend completion report `OsDomain.none`
+  value 0 while explicit `loop.cancel_operation` and backend-reported cancel
+  paths preserve raw `ECANCELED`/995 codes, transport cancel errors leave active
+  work untouched, completed/not-submitted
   outcomes are state-consistent, foreign requests are rejected, full completion
   queues retain stream completions without retrying already attempted transport
   starts, and draining the queue delivers each retained callback exactly once.

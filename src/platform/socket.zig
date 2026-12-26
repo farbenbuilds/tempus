@@ -1,0 +1,410 @@
+//! Platform socket wrapper for TCP streams and listeners.
+//!
+//! POSIX sockets are nonblocking descriptors and Windows sockets keep their
+//! caller-owned BoundSocket completion-port wrapper stable for overlapped I/O.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const errors = @import("../core/error.zig");
+const contract = @import("contract.zig");
+const posix = @import("posix.zig");
+const posix_net = @import("posix_net.zig");
+
+pub const is_windows: bool = builtin.target.os.tag == .windows;
+const windows_sys = if (is_windows) @import("windows/sys.zig") else struct {};
+const windows_net = if (is_windows) @import("windows/net.zig") else struct {};
+
+pub const ConnectOutcome = union(enum) {
+    connected,
+    in_progress,
+    failure: errors.Failure,
+};
+
+pub const ConnectCheck = union(enum) {
+    connected,
+    failure: errors.Failure,
+};
+
+pub const AcceptOutcome = union(enum) {
+    accepted_raw: usize,
+    would_block,
+    failure: errors.Failure,
+};
+
+pub const IoOutcome = union(enum) {
+    progress: usize,
+    end_of_stream,
+    would_block,
+    failure: errors.Failure,
+};
+
+pub const Socket = if (is_windows) WindowsSocket else PosixSocket;
+pub const AcceptState = if (is_windows) WindowsAcceptState else PosixAcceptState;
+
+pub const PosixAcceptState = struct {};
+
+pub const WindowsAcceptState = struct {
+    accepted: WindowsSocket = .invalid,
+    buffer: [128]u8 align(8) = @splat(0),
+};
+
+fn posixAddress(endpoint: contract.Endpoint) std.posix.sockaddr.in {
+    return .{
+        .port = std.mem.nativeToBig(u16, endpoint.port),
+        .addr = std.mem.nativeToBig(u32, endpoint.addr),
+    };
+}
+
+pub const PosixSocket = struct {
+    fd: posix.Fd = .invalid,
+
+    pub const invalid: PosixSocket = .{};
+
+    pub fn is_valid(self: PosixSocket) bool {
+        return self.fd.is_valid();
+    }
+
+    pub fn raw(self: PosixSocket) usize {
+        if (!self.fd.is_valid()) return 0;
+        return @intCast(self.fd.value);
+    }
+
+    pub fn create() errors.Error!PosixSocket {
+        const fd = try posix.Runtime.socket_nonblocking(
+            std.posix.AF.INET,
+            std.posix.SOCK.STREAM,
+            0,
+        );
+        return .{ .fd = fd };
+    }
+
+    pub fn from_raw(raw_value: usize) errors.Error!PosixSocket {
+        if (raw_value > @as(usize, std.math.maxInt(i32))) return error.InvalidArgument;
+        const value: i32 = @intCast(raw_value);
+        if (value < 0) return error.InvalidArgument;
+        const socket: PosixSocket = .{ .fd = .{ .value = value } };
+        try socket.configure();
+        return socket;
+    }
+
+    pub fn configure(self: PosixSocket) errors.Error!void {
+        if (try posix.configure_socket_failure(self.fd)) |failure| return failure.kind;
+    }
+
+    pub fn take_raw(self: *PosixSocket) usize {
+        const result = self.raw();
+        self.fd = .invalid;
+        return result;
+    }
+
+    pub fn close(self: *PosixSocket) void {
+        const fd = self.fd;
+        self.fd = .invalid;
+        if (!fd.is_valid()) return;
+        posix.Runtime.close_fd(fd) catch {};
+    }
+
+    pub fn bind_endpoint(self: *PosixSocket, endpoint: contract.Endpoint) errors.Error!void {
+        var address = posixAddress(endpoint);
+        return posix_net.bind_ipv4(self.fd, &address);
+    }
+
+    pub fn bind_any_ephemeral(self: *PosixSocket) errors.Error!void {
+        return self.bind_endpoint(contract.Endpoint.any(0));
+    }
+
+    pub fn listen(self: *PosixSocket, backlog: u32) errors.Error!void {
+        return posix.Runtime.listen(self.fd, backlog);
+    }
+
+    pub fn local_endpoint(self: *PosixSocket) errors.Error!contract.Endpoint {
+        const bound = try posix.Runtime.getsockname(self.fd);
+        return .{
+            .port = std.mem.bigToNative(u16, bound.port),
+            .addr = std.mem.bigToNative(u32, bound.addr),
+        };
+    }
+
+    pub fn shutdown_write(self: *PosixSocket) errors.Error!?errors.Failure {
+        return posix_net.shutdown_result(self.fd, .write);
+    }
+
+    pub fn finish_connect(_: *PosixSocket) errors.Error!void {}
+
+    pub fn connect_start(self: *PosixSocket, endpoint: contract.Endpoint) errors.Error!ConnectOutcome {
+        var address = posixAddress(endpoint);
+        return switch (try posix_net.connect_start(self.fd, &address)) {
+            .connected => .connected,
+            .in_progress => .in_progress,
+            .failure => |failure| .{ .failure = failure },
+        };
+    }
+
+    pub fn connect_check(self: *PosixSocket) errors.Error!ConnectCheck {
+        const value = try posix.Runtime.get_socket_error(self.fd);
+        if (value == 0) return .connected;
+        const raw_value: u32 = @intCast(value);
+        if (std.enums.fromInt(std.posix.E, value)) |errno| {
+            return .{ .failure = posix.failure_from_errno(errno) };
+        }
+        return .{ .failure = .{
+            .kind = error.Os,
+            .os = .{ .domain = .posix, .value = raw_value },
+        } };
+    }
+
+    pub fn accept_now(self: *PosixSocket) errors.Error!AcceptOutcome {
+        switch (try posix_net.accept_result(self.fd)) {
+            .accepted => |peer| return .{ .accepted_raw = @intCast(peer.value) },
+            .would_block => return .would_block,
+            .failure => |failure| return .{ .failure = failure },
+        }
+    }
+
+    pub fn send_now(self: *PosixSocket, buf: []const u8) errors.Error!IoOutcome {
+        switch (try posix_net.send_result(self.fd, buf)) {
+            .progress => |amount| return .{ .progress = amount },
+            .end_of_stream => return .{ .progress = 0 },
+            .would_block => return .would_block,
+            .failure => |failure| return .{ .failure = failure },
+        }
+    }
+
+    pub fn recv_now(self: *PosixSocket, buf: []u8) errors.Error!IoOutcome {
+        switch (try posix_net.recv_result(self.fd, buf)) {
+            .progress => |amount| return .{ .progress = amount },
+            .end_of_stream => return .end_of_stream,
+            .would_block => return .would_block,
+            .failure => |failure| return .{ .failure = failure },
+        }
+    }
+};
+
+pub const WindowsSocket = struct {
+    bound: if (is_windows) windows_sys.BoundSocket else void =
+        if (is_windows) .{ .socket = .invalid } else {},
+    bound_once: bool = false,
+
+    pub const invalid: WindowsSocket = .{};
+
+    pub fn is_valid(self: WindowsSocket) bool {
+        if (comptime !is_windows) return false;
+        if (comptime !is_windows) unreachable;
+        return self.bound.is_valid();
+    }
+
+    pub fn raw(self: WindowsSocket) usize {
+        if (comptime !is_windows) return 0;
+        return self.bound.raw();
+    }
+
+    pub fn create() errors.Error!WindowsSocket {
+        if (comptime !is_windows) return error.NotSupported;
+        if (comptime !is_windows) unreachable;
+        const socket = try windows_net.socket_create();
+        return .{ .bound = windows_sys.BoundSocket.init(socket) };
+    }
+
+    pub fn from_raw(raw_value: usize) errors.Error!WindowsSocket {
+        if (comptime !is_windows) return error.NotSupported;
+        if (comptime !is_windows) unreachable;
+        const sys = windows_sys;
+        if (raw_value == 0 or raw_value == sys.Socket.invalid_raw) return error.InvalidArgument;
+        return .{ .bound = sys.BoundSocket.init(sys.Socket.from_raw(raw_value)) };
+    }
+
+    pub fn configure(_: WindowsSocket) errors.Error!void {}
+
+    pub fn take_raw(self: *WindowsSocket) usize {
+        if (comptime !is_windows) return 0;
+        if (comptime !is_windows) unreachable;
+        const result = self.bound.raw();
+        self.bound = .{ .socket = .invalid };
+        self.bound_once = false;
+        return result;
+    }
+
+    pub fn close(self: *WindowsSocket) void {
+        if (comptime !is_windows) {
+            self.* = .invalid;
+            return;
+        }
+        if (comptime !is_windows) unreachable;
+        if (self.bound.is_valid()) self.bound.close() catch {};
+        self.bound = .{ .socket = .invalid };
+        self.bound_once = false;
+    }
+
+    fn toNative(endpoint: contract.Endpoint) if (is_windows) windows_net.SockAddrIn else void {
+        if (comptime !is_windows) unreachable;
+        return .{
+            .port = std.mem.nativeToBig(u16, endpoint.port),
+            .addr = std.mem.nativeToBig(u32, endpoint.addr),
+        };
+    }
+
+    pub fn bind_endpoint(self: *WindowsSocket, endpoint: contract.Endpoint) errors.Error!void {
+        if (comptime !is_windows) return error.NotSupported;
+        if (comptime !is_windows) unreachable;
+        var address = toNative(endpoint);
+        try windows_net.socket_bind(self.bound.socket, &address);
+        self.bound_once = true;
+    }
+
+    pub fn bind_any_ephemeral(self: *WindowsSocket) errors.Error!void {
+        return self.bind_endpoint(contract.Endpoint.any(0));
+    }
+
+    pub fn listen(self: *WindowsSocket, backlog: u32) errors.Error!void {
+        if (comptime !is_windows) return error.NotSupported;
+        if (comptime !is_windows) unreachable;
+        try windows_net.socket_listen(self.bound.socket, backlog);
+    }
+
+    pub fn local_endpoint(self: *WindowsSocket) errors.Error!contract.Endpoint {
+        if (comptime !is_windows) return error.NotSupported;
+        if (comptime !is_windows) unreachable;
+        const address = try windows_net.socket_local_address(self.bound.socket);
+        return .{
+            .port = std.mem.bigToNative(u16, address.port),
+            .addr = std.mem.bigToNative(u32, address.addr),
+        };
+    }
+
+    pub fn shutdown_write(self: *WindowsSocket) errors.Error!?errors.Failure {
+        if (comptime !is_windows) return error.NotSupported;
+        if (comptime !is_windows) unreachable;
+        return windows_net.socket_shutdown(self.bound.socket, windows_net.sd_send);
+    }
+
+    pub fn finish_connect(self: *WindowsSocket) errors.Error!void {
+        if (comptime !is_windows) return error.NotSupported;
+        if (comptime !is_windows) unreachable;
+        try windows_net.socket_set_connect_context(self.bound.socket);
+    }
+
+    pub fn connect_start(_: *WindowsSocket, _: contract.Endpoint) errors.Error!ConnectOutcome {
+        return error.NotSupported;
+    }
+
+    pub fn connect_check(_: *WindowsSocket) errors.Error!ConnectCheck {
+        return error.NotSupported;
+    }
+
+    pub fn accept_now(_: *WindowsSocket) errors.Error!AcceptOutcome {
+        return error.NotSupported;
+    }
+
+    pub fn send_now(_: *WindowsSocket, _: []const u8) errors.Error!IoOutcome {
+        return error.NotSupported;
+    }
+
+    pub fn recv_now(_: *WindowsSocket, _: []u8) errors.Error!IoOutcome {
+        return error.NotSupported;
+    }
+};
+
+pub fn encode_endpoint(storage: *[16]u8, endpoint: contract.Endpoint) u32 {
+    if (comptime is_windows) {
+        const native: *windows_net.SockAddrIn = @ptrCast(@alignCast(storage));
+        native.* = .{
+            .port = std.mem.nativeToBig(u16, endpoint.port),
+            .addr = std.mem.nativeToBig(u32, endpoint.addr),
+        };
+        return @intCast(@sizeOf(windows_net.SockAddrIn));
+    } else {
+        const native: *std.posix.sockaddr.in = @ptrCast(@alignCast(storage));
+        native.* = posixAddress(endpoint);
+        return @intCast(@sizeOf(std.posix.sockaddr.in));
+    }
+}
+
+pub fn prepare_accept(state: *AcceptState) errors.Error!void {
+    if (comptime is_windows) {
+        if (state.accepted.is_valid()) return error.Busy;
+        state.accepted = try WindowsSocket.create();
+    }
+}
+
+pub fn cleanup_accept(state: *AcceptState) void {
+    if (comptime is_windows) state.accepted.close();
+}
+
+pub fn take_accepted(state: *AcceptState, listener: *Socket) errors.Error!usize {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    try windows_net.socket_set_accept_context(state.accepted.bound.socket, listener.bound.socket);
+    return state.accepted.take_raw();
+}
+
+pub const AcceptPlan = if (is_windows) windows_net.AcceptExFn else void;
+pub const ConnectPlan = if (is_windows) windows_net.ConnectExFn else void;
+
+pub fn validate_overlapped_accept(listener: *Socket, state: *AcceptState) errors.Error!void {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    if (!listener.is_valid()) return error.InvalidArgument;
+    if (!state.accepted.is_valid()) return error.InvalidArgument;
+}
+
+pub fn probe_overlapped_accept(listener: *Socket, fail_extension: bool) errors.Error!AcceptPlan {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    if (fail_extension) return error.NotSupported;
+    return windows_net.load_accept_extension(listener.bound.socket);
+}
+
+pub fn submit_overlapped_accept(
+    listener: *Socket,
+    state: *AcceptState,
+    plan: AcceptPlan,
+    overlapped: *anyopaque,
+) errors.Error!void {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    try validate_overlapped_accept(listener, state);
+    const raw_overlapped: *windows_sys.Overlapped = @ptrCast(@alignCast(overlapped));
+    try windows_net.socket_accept(
+        plan,
+        listener.bound.socket,
+        state.accepted.bound.socket,
+        @ptrCast(&state.buffer),
+        raw_overlapped,
+    );
+}
+
+pub fn validate_overlapped_connect(socket: *Socket, address_len: u32) errors.Error!void {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    if (!socket.is_valid()) return error.InvalidArgument;
+    if (address_len != @sizeOf(windows_net.SockAddrIn)) return error.InvalidArgument;
+}
+
+pub fn probe_overlapped_connect(socket: *Socket, fail_extension: bool) errors.Error!ConnectPlan {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    if (fail_extension) return error.NotSupported;
+    return windows_net.load_connect_extension(socket.bound.socket);
+}
+
+pub fn bind_connect_ephemeral(socket: *Socket) errors.Error!void {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    if (!socket.bound_once) try socket.bind_any_ephemeral();
+}
+
+pub fn submit_overlapped_connect(
+    socket: *Socket,
+    address: *const anyopaque,
+    address_len: u32,
+    plan: ConnectPlan,
+    overlapped: *anyopaque,
+) errors.Error!void {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    try validate_overlapped_connect(socket, address_len);
+    if (!socket.bound_once) try socket.bind_any_ephemeral();
+    const native: *const windows_net.SockAddrIn = @ptrCast(@alignCast(address));
+    const raw_overlapped: *windows_sys.Overlapped = @ptrCast(@alignCast(overlapped));
+    try windows_net.socket_connect(plan, socket.bound.socket, native, raw_overlapped);
+}

@@ -1,0 +1,319 @@
+const std = @import("std");
+const errors = @import("../core/error.zig");
+const handle = @import("../core/handle.zig");
+const contract = @import("../platform/contract.zig");
+const socket_mod = @import("../platform/socket.zig");
+
+pub const token_flag: u64 = contract.TokenNamespace.stream_flag;
+pub const wait_bit: u64 = contract.TokenNamespace.wait_flag;
+pub const token_generation_max: u32 = contract.TokenNamespace.generation_max;
+const index_wait_mask: u32 = @intCast(wait_bit);
+
+pub const OpKind = enum(u8) {
+    accept = 0,
+    connect = 1,
+    send = 2,
+    recv = 3,
+};
+
+pub const CancelOutcome = enum(u8) {
+    accepted = 0,
+    busy = 1,
+};
+
+pub const CompletionCallback = *const fn (
+    context: *anyopaque,
+    result: errors.Result,
+    accepted_raw: usize,
+) errors.Error!void;
+
+pub const TokenInfo = struct {
+    index: u32,
+    generation: u32,
+};
+
+pub fn encode_token(index: u32, generation: u32) u64 {
+    std.debug.assert(index < index_wait_mask);
+    return contract.TokenNamespace.encode(token_flag, index, generation);
+}
+
+pub fn decode_token(raw: u64) ?TokenInfo {
+    if ((raw & wait_bit) != 0) return null;
+    const decoded = contract.TokenNamespace.decode(token_flag, raw) orelse return null;
+    return .{ .index = decoded.index, .generation = decoded.generation };
+}
+
+pub fn encode_wait_token(index: u32, generation: u32) u64 {
+    std.debug.assert(index < index_wait_mask);
+    return encode_token(index, generation) | wait_bit;
+}
+
+pub fn decode_wait_token(raw: u64) ?TokenInfo {
+    if ((raw & wait_bit) == 0) return null;
+    const decoded = contract.TokenNamespace.decode(token_flag, raw) orelse return null;
+    return .{ .index = decoded.index & ~index_wait_mask, .generation = decoded.generation };
+}
+
+pub fn contractOp(kind: OpKind) contract.StreamOp {
+    return switch (kind) {
+        .accept => .accept,
+        .connect => .connect,
+        .send => .send,
+        .recv => .recv,
+    };
+}
+
+pub fn directSupported(comptime Backend: type, backend: *const Backend, kind: OpKind) bool {
+    if (comptime @hasDecl(Backend, "stream_supports_kind")) {
+        return Backend.stream_supports_kind(backend, contractOp(kind));
+    }
+    return Backend.stream_supports_direct(backend);
+}
+
+pub fn direction_matches(kind: OpKind, interest: contract.Interest) bool {
+    if (interest.error_event or interest.hangup or interest.rdhup) return true;
+    return switch (kind) {
+        .accept, .recv => interest.readable,
+        .send, .connect => interest.writable,
+    };
+}
+
+pub const FinalizedResult = struct {
+    result: errors.Result,
+    accepted_raw: usize,
+};
+
+pub fn finalizeDirectResult(slot: *Slot, result: errors.Result) FinalizedResult {
+    var final_result = result;
+    var accepted_raw: usize = 0;
+    switch (slot.kind) {
+        .accept => switch (result) {
+            .progress => |progress| {
+                if (comptime socket_mod.is_windows) {
+                    const listener = slot.socket.?;
+                    accepted_raw = socket_mod.take_accepted(&slot.accept_state, listener) catch |err| blk: {
+                        socket_mod.cleanup_accept(&slot.accept_state);
+                        final_result = .{ .failure = .{ .kind = err } };
+                        break :blk 0;
+                    };
+                    switch (final_result) {
+                        .progress => final_result = .{ .progress = .{ .amount = 0 } },
+                        .failure => {},
+                    }
+                } else {
+                    accepted_raw = @intCast(progress.amount);
+                    final_result = .{ .progress = .{ .amount = 0 } };
+                }
+            },
+            .failure => socket_mod.cleanup_accept(&slot.accept_state),
+        },
+        .connect => switch (result) {
+            .progress => {
+                if (comptime socket_mod.is_windows) {
+                    if (slot.socket) |sock| {
+                        sock.finish_connect() catch |err| {
+                            final_result = .{ .failure = .{ .kind = err } };
+                        };
+                    }
+                }
+                switch (final_result) {
+                    .progress => final_result = .{ .progress = .{ .amount = 0 } },
+                    .failure => {},
+                }
+            },
+            .failure => {},
+        },
+        .recv => final_result = switch (result) {
+            .progress => |progress| if (progress.amount == 0)
+                .{ .failure = .{ .kind = error.EndOfStream } }
+            else
+                result,
+            .failure => result,
+        },
+        .send => {},
+    }
+    return .{ .result = final_result, .accepted_raw = accepted_raw };
+}
+
+pub fn next_generation(current: u32) u32 {
+    const masked = current & token_generation_max;
+    const next = (masked +% 1) & token_generation_max;
+    return if (next == 0) 1 else next;
+}
+
+pub const SlotState = enum(u8) {
+    unused = 0,
+    active = 1,
+    pending_complete = 2,
+    cancel_pending = 3,
+    cancel_retry = 4,
+};
+
+pub const Mode = enum(u8) {
+    direct = 0,
+    readiness = 1,
+};
+
+pub const Slot = struct {
+    token: u64 = 0,
+    generation: u32 = 0,
+    state: SlotState = .unused,
+    mode: Mode = .direct,
+    kind: OpKind = .recv,
+    socket: ?*socket_mod.Socket = null,
+    bound_handle: ?*handle.Handle = null,
+    context: ?*anyopaque = null,
+    callback: ?CompletionCallback = null,
+    buffer: []u8 = &.{},
+    endpoint: contract.Endpoint = .{},
+    address: [16]u8 align(8) = @splat(0),
+    address_len: u32 = 0,
+    accept_state: socket_mod.AcceptState = .{},
+    result: errors.Result = .{ .progress = .{ .amount = 0 } },
+    accepted_raw: usize = 0,
+    waiting: bool = false,
+    wait: ?*WaitSlot = null,
+};
+
+pub const WaitSlot = struct {
+    token: u64 = 0,
+    generation: u32 = 0,
+    active: bool = false,
+    socket: ?*socket_mod.Socket = null,
+    interest: contract.Interest = .{},
+    needs_rearm: bool = false,
+};
+
+pub fn clear_slot(slot: *Slot) void {
+    const generation = slot.generation;
+    slot.* = .{ .generation = generation };
+}
+
+/// Closes an accepted descriptor that was never handed to a completion callback.
+pub fn discard_accepted(slot: *Slot) void {
+    if (slot.accepted_raw == 0) return;
+    const raw = slot.accepted_raw;
+    slot.accepted_raw = 0;
+    var socket = socket_mod.Socket.from_raw(raw) catch {
+        std.debug.assert(false);
+        return;
+    };
+    socket.close();
+}
+
+pub fn clear_wait(wait: *WaitSlot) void {
+    const generation = wait.generation;
+    wait.* = .{ .generation = generation };
+}
+
+pub fn canceled_result() errors.Result {
+    return .{ .failure = .{ .kind = error.Canceled } };
+}
+
+pub fn direction_interest(kind: OpKind) contract.Interest {
+    return switch (kind) {
+        .accept, .recv => .{ .readable = true, .oneshot = true },
+        .send, .connect => .{ .writable = true, .oneshot = true },
+    };
+}
+
+pub fn try_ready_syscall(slot: *Slot) errors.Error!bool {
+    const sock = slot.socket orelse return error.InvalidArgument;
+    switch (slot.kind) {
+        .accept => {
+            const outcome = sock.accept_now() catch |err| {
+                slot.result = .{ .failure = .{ .kind = err } };
+                return true;
+            };
+            switch (outcome) {
+                .accepted_raw => |raw| {
+                    slot.accepted_raw = raw;
+                    slot.result = .{ .progress = .{ .amount = 0 } };
+                    return true;
+                },
+                .would_block => return false,
+                .failure => |failure| {
+                    slot.result = .{ .failure = failure };
+                    return true;
+                },
+            }
+        },
+        .connect => {
+            const outcome = sock.connect_check() catch |err| {
+                slot.result = .{ .failure = .{ .kind = err } };
+                return true;
+            };
+            switch (outcome) {
+                .connected => {
+                    slot.result = .{ .progress = .{ .amount = 0 } };
+                    return true;
+                },
+                .failure => |failure| {
+                    slot.result = .{ .failure = failure };
+                    return true;
+                },
+            }
+        },
+        .send => {
+            const outcome = sock.send_now(slot.buffer) catch |err| {
+                slot.result = .{ .failure = .{ .kind = err } };
+                return true;
+            };
+            switch (outcome) {
+                .progress => |amount| {
+                    slot.result = .{ .progress = .{ .amount = amount } };
+                    return true;
+                },
+                .end_of_stream => {
+                    slot.result = .{ .failure = .{ .kind = error.EndOfStream } };
+                    return true;
+                },
+                .would_block => return false,
+                .failure => |failure| {
+                    slot.result = .{ .failure = failure };
+                    return true;
+                },
+            }
+        },
+        .recv => {
+            const outcome = sock.recv_now(slot.buffer) catch |err| {
+                slot.result = .{ .failure = .{ .kind = err } };
+                return true;
+            };
+            switch (outcome) {
+                .progress => |amount| {
+                    slot.result = if (amount == 0)
+                        .{ .failure = .{ .kind = error.EndOfStream } }
+                    else
+                        .{ .progress = .{ .amount = amount } };
+                    return true;
+                },
+                .end_of_stream => {
+                    slot.result = .{ .failure = .{ .kind = error.EndOfStream } };
+                    return true;
+                },
+                .would_block => return false,
+                .failure => |failure| {
+                    slot.result = .{ .failure = failure };
+                    return true;
+                },
+            }
+        },
+    }
+}
+
+/// Clears a completed slot before invoking its transport completion callback.
+pub fn deliver(
+    comptime Loop: type,
+    slot: *Slot,
+    result: errors.Result,
+    accepted_raw: usize,
+) errors.Error!void {
+    _ = Loop;
+    const callback = slot.callback orelse return error.InvalidArgument;
+    const context = slot.context orelse return error.InvalidArgument;
+    slot.waiting = false;
+    slot.wait = null;
+    clear_slot(slot);
+    try callback(context, result, accepted_raw);
+}
