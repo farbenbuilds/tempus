@@ -17,14 +17,16 @@ architecture baseline for that work.
 
 ## Current State
 
-M0 through M5 are complete. The repository contains the build graph, public
-error surface, M1 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work,
-and M5 observer/async modules, loop phase drivers, poll rearm helpers, tests,
-and fixtures listed in the tables below. M6+ runtime layers (streams, filesystem,
-DNS, random, process, signal), SIMD/benchmarks (M13), and examples remain planned;
-signal and process watchers are not implemented. CI workflows are configured for
-Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are compile-checked
-only and DragonFly is not compile-checked because its libc is unavailable.
+M0 through M5 are complete and the M6 generic stream core is implemented. The
+repository contains the build graph, public error surface, M1 loop/lifecycle, M2
+platform, M3 kqueue/IOCP, M4 executor/work, M5 observer/async modules, the
+transport-agnostic stream core, loop phase drivers, poll rearm helpers, tests,
+and fixtures listed in the tables below. TCP and other M6+ runtime layers (UDP,
+pipes/TTY, filesystem, DNS, random, process, signal), SIMD/benchmarks (M13), and
+examples remain planned; signal and process watchers are not implemented. CI
+workflows are configured for Linux, macOS, and Windows tests; FreeBSD, NetBSD,
+and OpenBSD are compile-checked only and DragonFly is not compile-checked because
+its libc is unavailable.
 
 ## Reference Model
 
@@ -130,7 +132,10 @@ timer callbacks may repeat within configured budgets. Completions posted by
 executor tasks wake the poller, so a ready completion does not wait for a timer
 or an unrelated descriptor. The completion queue is spliced to a local list under
 its lock; callbacks execute with the lock released. Completions posted during
-callbacks remain queued for the next batch.
+callbacks remain queued for the next batch. When a loop-thread completion post
+finds the completion queue full, the loop retains the completing request in
+bounded loop-owned storage and drains it in FIFO order before the next poll,
+without retrying transport hooks or invoking callbacks inline.
 
 Each category runs with a bounded budget per iteration so a busy callback stream
 cannot starve timers, check handles, or polling. The loop remains alive while at
@@ -286,7 +291,9 @@ inline. Callers must keep borrowed memory valid until the callback even when a
 cancel call succeeds. When a ready-event batch cannot be posted because the
 completion queue is full, the loop retains the unprocessed events in bounded
 loop-owned storage, drains queued completions first, and retries the retained
-events before the next poll without busy waiting. Completion capacity for a
+events before the next poll without busy waiting. Loop-thread completion posts
+use the same bound: a full queue retains the completing request in loop-owned
+storage and drains it in FIFO order after queued completions. Completion capacity for a
 target and optional cancel callback is reserved under the queue lock before
 destructive backend work, rolled back on error, and committed as one contiguous
 pair.
@@ -311,24 +318,29 @@ into caller-provided capacity; insufficient capacity is a typed error, not a
 silent truncation.
 
 Stream write queues and accept queues are bounded by caller-configured capacity.
-A full queue returns `QueueFull` and never drops queued data. Reads keep at most
-one active read per stream unless a documented API states otherwise.
+A full queue returns `QueueFull` and never drops queued data. A partially
+completed write retains its FIFO head, resubmits only the unsent suffix, rejects
+zero progress without spinning, and reports one deferred callback with cumulative
+progress or the terminal failure while retaining the accepted prefix amount.
+Shutdown waits for every accepted write to settle. Reads keep at most one active
+read per stream unless a documented API states otherwise.
 
 ## Source Layout
 
 `build.zig`, `build.zig.zon`, and the implemented paths in the tables below
-exist through M5, organized into subsystem directories (`core/`, `loop/`,
-`executor/`, `platform/`) while `src/root.zig` stays the stable public entry.
-The planned paths define ownership and dependency direction for M6+ and later
-implementation under `src/stream/`, `src/network/`, `src/filesystem/`,
-`src/process/`, `src/random/`, `src/c_api/`, and `src/loop/` adapters; these
-planned paths have no empty stub files. Policy-gated M15 C facade paths are
-future only. The last column cites primary upstream files as read-only
-comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths,
-behavioral contrasts, and deliberate differences for every row. Short aliases:
-`uv` = libuv, `xev` = libxev, `zio` = zio.
+exist through M5 plus the M6 stream core, organized into subsystem directories
+(`core/`, `loop/`, `executor/`, `platform/`, `stream/`) while `src/root.zig`
+stays the stable public entry. The planned paths define ownership and dependency
+direction for the remaining M6+ work under `src/network/`, `src/filesystem/`,
+`src/process/`, `src/random/`, `src/c_api/`, and remaining stream drivers under
+`src/stream/`, with M16 adapters under `src/loop/`; these planned paths have no
+empty stub files. Policy-gated M15 C facade paths are future only. The last
+column cites primary upstream files as read-only comparison points;
+[COUNTERPARTS.md](COUNTERPARTS.md) holds pinned paths, behavioral contrasts, and
+deliberate differences for every row. Short aliases: `uv` = libuv, `xev` =
+libxev, `zio` = zio.
 
-### Implemented (M0-M5)
+### Implemented (M0-M5 and M6 stream core)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
@@ -346,7 +358,7 @@ behavioral contrasts, and deliberate differences for every row. Short aliases:
 | `src/loop/timer.zig` | Heap, rearm, poll timeout | uv timer.c; xev watcher/timer.zig; zio ev/loop.zig |
 | `src/loop/observers.zig` | Idle/prepare/check/poll, token registry | uv unix/poll.c; xev stream; zio ev/loop.zig |
 | `src/loop/async.zig` | Async send/wake merge, close drain | uv unix/async.c; xev watcher/async.zig; zio ev/loop.zig |
-| `src/loop/drive.zig` | Eight-phase driver and close batching | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
+| `src/loop/drive.zig` | Driver, retained completions, close batching | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
 | `src/loop/snapshot.zig` | Bounded fair snapshots, state recheck | uv uv-common.c; xev watchers; zio ev/loop.zig |
 | `src/loop/observers_driver.zig` | Poll callbacks, rearm, drain | uv unix/poll.c; xev epoll.zig; zio ev/loop.zig |
 | `src/loop/poll_rearm.zig` | Poll rearm retry/rollback, capability | uv unix/poll.c; xev epoll.zig |
@@ -368,9 +380,12 @@ behavioral contrasts, and deliberate differences for every row. Short aliases:
 | `src/executor/executor.zig` | `std.Io`, slots, posting | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/executor/state.zig` | Lifecycle and slot states | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/executor/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
+| `src/stream/stream.zig` | Generic stream core, bounds, retry | uv unix/stream.c; xev stream.zig; zio net.zig |
+| `src/stream/requests.zig` | Stream requests, progress | uv include/uv.h; xev stream.zig; zio completion.zig |
+| `src/stream/admission.zig` | Race-aware admission, close cancel | xev stream; zio completion.zig |
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
 | `tests/check-test/layout_test.zig` | Grouped source layout check | tempus repository layout |
-| `tests/async-test/`, `tests/observers-test/` | Async/observer test suites | uv test/test-*.c; xev/zio tests |
+| `tests/async-test/`, `tests/observers-test/`, `tests/stream-test/` | Test suites | uv tests; xev/zio tests |
 
 ### Planned (M6+; M15 C facade is policy-gated only)
 
@@ -379,8 +394,7 @@ behavioral contrasts, and deliberate differences for every row. Short aliases:
 | `src/loop/staging.zig`, `src/loop/task.zig` | M16 loop retry and continuation adapters | xev queue, zio completion |
 | `examples/shards.zig` | M16 caller-managed loops and Async | uv async, zio LoopGroup |
 | `include/tempus.h`, `src/c_api/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
-| `src/stream/stream.zig` | One read, bounded queues | uv unix/stream.c; xev watcher/stream.zig; zio net.zig |
-| `src/network/tcp.zig` | TCP streams and endpoints | uv unix/tcp.c; xev watcher/tcp.zig; zio net.zig |
+| `src/network/tcp.zig` | TCP streams and endpoints (planned) | uv unix/tcp.c; xev watcher/tcp.zig; zio net.zig |
 | `src/network/udp.zig` | UDP datagrams and endpoints | uv unix/udp.c; xev watcher/udp.zig; zio net.zig |
 | `src/stream/pipe.zig`, `src/stream/tty.zig` | Pipes, TTY, limits | uv unix/pipe.c,tty.c; xev stream Pty; zio fs.zig |
 | `src/filesystem/fs.zig` | FS ops, fs_poll, fs_event | uv unix/fs.c,fs-poll.c; xev watcher/file.zig; zio fs.zig |
@@ -399,7 +413,7 @@ mapping a documented platform difference.
 | --- | --- |
 | Loop and wake | init, close, run, run_now, stop, update_time, now, alive, handle walk, ref, unref, async send |
 | Timers and loop observers | timer start and stop, idle, prepare, check, poll |
-| Streams | TCP listen/accept/connect/read/write/shutdown; UDP bind/send/receive; pipe and TTY; bounded queues |
+| Streams | One read, bounded FIFO writes, suffix retry, cumulative progress, shutdown, cancel, close drain |
 | Filesystem I/O | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
 | Filesystem tree and links | readlink, realpath, copyfile, sendfile; fs_poll and fs_event |
 | Name resolution and entropy | getaddrinfo, getnameinfo, OS random |
@@ -596,7 +610,8 @@ Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Planned Implementation Order
 
-M0-M5 (steps 1-3) are complete. Follow [TESTING.md](TESTING.md) for each planned slice in [TODO.md](TODO.md).
+M0-M5 (steps 1-3) are complete, and step 4 has delivered the generic stream
+core. Follow [TESTING.md](TESTING.md) for each planned slice in [TODO.md](TODO.md).
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
    completion queue.
@@ -605,8 +620,10 @@ M0-M5 (steps 1-3) are complete. Follow [TESTING.md](TESTING.md) for each planned
 3. Caller-supplied `std.Io` integration, bounded concurrency and
    `ConcurrencyUnavailable` backpressure, generic work requests, cancellation,
    and loop-thread completion handoff.
-4. Streams, filesystem and DNS requests, then process, signal, fs_event, and
-   platform-specific extended operations.
+4. The generic stream core is implemented with comptime transport hooks and
+   deterministic fake-transport tests; TCP direct/readiness drivers, other
+   streams, filesystem and DNS requests, then process, signal, fs_event, and
+   platform-specific extended operations remain planned.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
    close ordering, and documentation updates tied to verified behavior.
 6. M15 remains policy-gated. M16 evaluates changes in existing completion, executor and lifecycle modules

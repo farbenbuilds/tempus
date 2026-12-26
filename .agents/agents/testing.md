@@ -25,7 +25,10 @@ Own the test suite and deterministic fixtures. M0-M4 categories exist under `tes
 `observers_rearm_test.zig`, `observers_platform_test.zig`), `tests/async-test/`
 (`async_test.zig`, `async_race_test.zig`), and `FakeObserverBackend`/`BlockingWakeBackend`
 fixtures, covering phases, poll rearm/rollback, kqueue/IOCP poll behavior, typed send, races,
-stop, and close drain. M6+ test paths are planned from CODEBASE.md and TESTING.md.
+stop, and close drain. M6 adds `tests/stream-test/` (`stream_test.zig`,
+`cancel_race_test.zig`, `write_progress_test.zig`) with `FakeStreamTransport`
+and stream fixtures; TCP and remaining M6+ test paths are planned from
+CODEBASE.md and TESTING.md.
 
 ## Scope
 

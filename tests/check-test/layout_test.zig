@@ -36,6 +36,9 @@ const implemented_paths = [_][]const u8{
     "src/platform/kqueue/types.zig",
     "src/platform/windows.zig",
     "src/platform/windows/sys.zig",
+    "src/stream/stream.zig",
+    "src/stream/requests.zig",
+    "src/stream/admission.zig",
 };
 
 const removed_paths = [_][]const u8{

@@ -64,6 +64,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         observer_batch: []snapshot.Entry = &.{},
         timer_heap: timer.TimerHeap = .{},
         completions: completion.CompletionQueue = .{},
+        retained_completions: []*request.Request = &.{},
+        retained_completion_len: u32 = 0,
         ops: OpDriver = .{},
         timer_batch: []*timer.Timer = &.{},
         close_batch: []*handle.Handle = &.{},
@@ -154,6 +156,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             try self.timer_heap.init_in_place(gpa, config.timer_capacity_max);
             errdefer self.timer_heap.deinit(gpa);
             try self.completions.init_in_place(config.completion_capacity_max);
+            self.retained_completions = try gpa.alloc(*request.Request, @intCast(config.completion_capacity_max));
+            errdefer gpa.free(self.retained_completions);
             self.timer_batch = try gpa.alloc(*timer.Timer, config.timer_batch_max);
             errdefer gpa.free(self.timer_batch);
             self.close_batch = try gpa.alloc(*handle.Handle, config.close_batch_max);
@@ -174,7 +178,9 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             std.debug.assert(!self.iterating and self.alive_handles == 0 and self.pending_requests == 0);
             std.debug.assert(self.close.is_empty() and self.walk_head == null and self.timer_heap.is_empty());
             std.debug.assert(self.loop_ref_count == 0 and self.ops.active_count() == 0 and self.deferred_len == 0);
+            std.debug.assert(self.retained_completion_len == 0);
             for (self.handle_ptrs) |pointer| std.debug.assert(pointer == null);
+            gpa.free(self.retained_completions);
             gpa.free(self.deferred_events);
             gpa.free(self.close_batch);
             gpa.free(self.timer_batch);
@@ -326,6 +332,10 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             if (h.kind == .async) {
                 const a: *async_mod.Async = @fieldParentPtr("handle", h);
                 try async_driver.prepare_close(Self, self, a);
+                hot = try self.validated_hot(h);
+            }
+            if (h.prepare_close) |prepare| {
+                try prepare(h);
                 hot = try self.validated_hot(h);
             }
             const tr = try handle.transition_request_close(hot.*);
@@ -532,6 +542,17 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             result: errors.Result,
         ) errors.Error!void {
             return ops.post_completion(Self, self, io, req, result);
+        }
+
+        /// Posts a loop-thread completion, retaining it in bounded loop storage
+        /// when the completion queue is full; inherited by the next completion phase.
+        pub fn post_completion_or_retain(
+            self: *Self,
+            io: std.Io,
+            req: *request.Request,
+            result: errors.Result,
+        ) errors.Error!void {
+            return loop_drive.post_completion_or_retain(Self, self, io, req, result);
         }
 
         /// Performs one nonblocking eight-phase iteration with a zero poll timeout.

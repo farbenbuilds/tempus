@@ -1,7 +1,8 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-M0-M5 are complete. See [CODEBASE.md](CODEBASE.md) for implemented paths. M6 onward, examples and the
-uWebZockets migration remain planned. No released API exists.
+M0-M5 are complete and the M6 generic stream core is implemented. See
+[CODEBASE.md](CODEBASE.md) for implemented paths. TCP and later slices, examples,
+and the uWebZockets migration remain planned. No released API exists.
 
 ## Milestone guide
 
@@ -9,9 +10,9 @@ The end goal is to run farbenbuilds/uWebZockets on tempus with the same observab
 First establish how the loop accepts work, who owns borrowed data and when callbacks release it. Then
 exercise those rules across operating systems and measure the result against the pinned alternatives.
 
-**Next planned work** is [M6](#m6-stream-core-and-tcp). Start with one stream
-on a slow peer. The first observable decisions are whether another write fits and when the caller
-can reuse its buffer. Those decisions also constrain shutdown, cancellation and later adapters.
+**Next planned work** is [M6](#m6-stream-core-and-tcp) TCP on the delivered stream
+core. The stream core already fixes whether another write fits, when a borrowed
+buffer can be reused, and how shutdown, cancellation and close drain behave.
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
@@ -21,7 +22,7 @@ can reuse its buffer. Those decisions also constrain shutdown, cancellation and 
 | [M3](#m3-kqueue-and-iocp-backends-behind-one-internal-contract) | kqueue and IOCP | Complete |
 | [M4](#m4-caller-supplied-stdio-executor-work-requests-and-bounded-concurrency) | Bounded executor | Complete |
 | [M5](#m5-observers-async-handle-and-timer-integration) | Observers and Async | Complete |
-| [M6](#m6-stream-core-and-tcp) | Streams and TCP | Planned |
+| [M6](#m6-stream-core-and-tcp) | Streams and TCP | In progress (stream core delivered) |
 | [M7](#m7-udp) | UDP | Planned |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Planned |
 | [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Planned |
@@ -354,11 +355,16 @@ Let a TCP peer slow down or disconnect without losing queued bytes or stranding 
 
 **Depends on:** M1 request/handle; M2/M3 readiness; M4 cancellation semantics.
 
-**Test first (red):** `tests/stream-test/stream_test.zig` and `tests/tcp-test/tcp_test.zig` fail
-because generic stream ordering and TCP operations are absent.
+**Test first (red):** the stream core subset was added test-first in
+`tests/stream-test/{stream,cancel_race,write_progress}_test.zig` with
+deterministic fake-transport fixtures
+`tests/support/{stream_transport,stream_fixture}.zig`; `tests/tcp-test/tcp_test.zig`
+remains planned and the TCP slices must fail for missing TCP behavior before
+implementation.
 
-**Failure evidence:** full queue grows unbounded or drops data, second read is accepted, or close
-callback precedes settlement.
+**Failure evidence:** delivered stream tests first failed on the missing stream
+module, then prove full queues, a second read, truncation, cancel states and
+close ordering. TCP still fails because generic TCP operations are absent.
 
 **Acceptance:** generic stream read, write queue, shutdown, and close drain; TCP listen, accept,
 connect, read, write, and shutdown; one active read per stream; caller-configured bounded write and
@@ -368,16 +374,30 @@ from error; adoption and one-time descriptor close; ephemeral loopback sockets o
 accept, connect, send, and receive on sockets the ring supports, with one-shot readiness fallback
 elsewhere and no replay; tests cover success, typed error, cancel, and close paths.
 
+**Delivered subset (stream core):** generic stream read, write queue, shutdown,
+and asynchronous close drain over comptime transport hooks; real loop callbacks
+through caller-owned handle/request/completion state; caller-configured bounded
+write queue returning `QueueFull` without loss; partial progress explicit with
+no replay; borrowed buffers through callback and cancellation; cancellation
+outcomes `Canceled`/`Busy`/state-consistent; EOF distinct from raw errors; close
+cancels queued work and drains active work before its once-only callback and
+transport close. TCP listen, accept, connect, adoption, direct io_uring SQEs,
+and one-shot readiness fallback remain planned.
+
 **Gate:** bounded queues and batches, no per-request allocation, direct SQE network operations on
 supported sockets with one-shot fallback and no replay, callback on loop thread once; TCP parity via M13.
 
 ### File tasks for M6
 
-- [ ] src/stream/stream.zig - stream state, one read, bounded queues, shutdown, drain, cancellation.
+- [x] src/stream/stream.zig - stream state, one read, bounded queues, shutdown, drain, cancellation.
+- [x] src/stream/requests.zig - stream request wrappers, progress, cancellation state.
+- [x] src/stream/admission.zig - race-aware admission, rollback handoff, close cancellation.
 - [ ] src/network/tcp.zig - listen/accept/connect/read/write/shutdown, adoption, typed errors, raw code.
 - [ ] src/network/tcp.zig - direct SQE accept/connect/send/receive on supported sockets, stable storage.
 - [ ] src/network/tcp.zig - one-shot readiness fallback where direct SQE or socket support is absent.
-- [ ] tests/stream-test/stream_test.zig - prove QueueFull, one read, shutdown, buffer lifetime.
+- [x] tests/stream-test/stream_test.zig - prove QueueFull, one read, shutdown, buffer lifetime.
+- [x] tests/stream-test/cancel_race_test.zig - prove cancel admission races, close retry, cancellation reporting.
+- [x] tests/stream-test/write_progress_test.zig - prove suffix retry, cumulative progress, bounded drains.
 - [ ] tests/tcp-test/tcp_test.zig - prove loopback ops, EOF, cancel, close drain, reentrant calls.
 
 ## M7: UDP

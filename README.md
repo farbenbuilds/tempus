@@ -33,11 +33,12 @@ references for backend organization and completion-oriented design.
 
 ## Status
 
-M0, M1, M2, M3, M4, and M5 are complete. The repository contains the
+M0, M1, M2, M3, M4, and M5 are complete, and the M6 generic stream core is
+implemented. The repository contains the
 architecture and policy documents, the MIT license, Nix development shells pinned
 to Zig 0.17.1, and `.pre-commit-config.yaml`, plus the build scaffolding, core
-runtime, Linux platform layer, M3 kqueue/IOCP backends, M4 executor, and M5
-observer/async implementation:
+runtime, Linux platform layer, M3 kqueue/IOCP backends, M4 executor, M5
+observer/async implementation, and generic stream core:
 
 - `build.zig` and `build.zig.zon` with no third-party dependencies,
 - the `tempus` module and static library,
@@ -62,26 +63,37 @@ observer/async implementation:
   `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
   `src/loop/async_driver.zig`, with poll-observer capability hooks in
   `src/platform/linux.zig` and `src/platform/windows.zig`,
+- M6 generic stream core: `src/stream/stream.zig`, request types in
+  `src/stream/requests.zig`, and race-aware admission in `src/stream/admission.zig`
+  with comptime transport hooks, one active read,
+  bounded FIFO write backpressure with suffix-only partial retries and
+  cumulative terminal progress, shutdown ordering, caller-owned borrowed
+  buffers, cancellation, and asynchronous close drain,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
-  `tests/async-test/`, `tests/work-test/`, `tests/executor-test/`,
-  `tests/concurrency-test/`, `tests/platform-test/`, and `tests/contract-test/`)
-  with `tests/main.zig`, `tests/support.zig`, `DeferredIo`/`GatedIo`,
-  `FakeObserverBackend`, and `BlockingWakeBackend` fixtures under `tests/support/`,
+  `tests/async-test/`, `tests/stream-test/`, `tests/work-test/`,
+  `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
+  and `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`,
+  `DeferredIo`/`GatedIo`, `FakeObserverBackend`, `BlockingWakeBackend`, and
+  `FakeStreamTransport` fixtures under `tests/support/`,
   including live kqueue and IOCP suites, explicit operation cancellation with
   distinct target and cancel callbacks, retained ready-event batches with atomic
   completion reservation, transactional kqueue updates, explicit IOCP binding
   validation, live executor poller-wake tests, M5 deterministic and Linux live
   observer/async tests, kqueue live poll readiness, Windows IOCP poll
-  `NotSupported` coverage, and gated async wake tests by target.
+  `NotSupported` coverage, gated async wake tests by target, and deterministic
+  stream core coverage of QueueFull, one read, shutdown, cancellation, and close
+  drain.
 
-M6+ runtime layers (streams such as TCP, UDP, pipes, and TTY, filesystem, DNS,
-random, process, signal), benchmarks, and examples are still planned; there are
-no examples or released API yet. Planned source paths are grouped under
-`src/stream/`, `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`,
-and `src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist
-yet. Signal and process watchers are not implemented.
+TCP, UDP, pipes and TTY, filesystem, DNS, random, process, and signal runtime
+layers, benchmarks, and examples are still planned; there are no examples or
+released API yet. The stream core exposes comptime transport hooks only; no TCP
+driver or direct/readiness adapter is implemented. Remaining planned source paths
+are grouped under `src/network/`, `src/filesystem/`, `src/process/`,
+`src/random/`, and `src/c_api/`, with remaining stream drivers under
+`src/stream/` and M16 loop adapters under `src/loop/`; no stub files exist yet.
+Signal and process watchers are not implemented.
 GitHub Actions workflows in `.github/workflows/` are configured for formatting,
 native tests on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`, and
 cross-target type checks including macOS, FreeBSD, NetBSD, OpenBSD, and Windows.
@@ -137,15 +149,16 @@ are omitted.
 | --- | --- |
 | Loop | init and close, run, run_now, stop, cached monotonic time, loop alive state, handle walk, ref and unref |
 | Handles | timer, idle, prepare, check, poll, async, signal, process, fs_event, fs_poll |
-| Streams | TCP, UDP, pipe (Unix and anonymous), TTY; listen, accept, connect, read, write, shutdown |
+| Streams | Generic core: read, bounded FIFO write, shutdown, cancel, close drain; TCP/UDP/pipe/TTY planned |
 | Filesystem | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
 | Paths and copy | readlink, realpath, copyfile, sendfile, fs_poll, fs_event |
 | DNS and work | getaddrinfo, getnameinfo, random, generic work requests |
 | Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
 
-The loop, lifecycle, timer, completion, observer, async, work request, executor,
-and platform modules exist today; streams, filesystem, DNS, random, process, and
-signal remain planned. See below for observer, poll, and async usage rules.
+The loop, lifecycle, timer, completion, observer, async, generic stream core,
+work request, executor, and platform modules exist today; TCP, UDP, pipe, TTY,
+filesystem, DNS, random, process, and signal remain planned. See below for
+observer, poll, async, and stream usage rules.
 
 Lean means no C ABI, no C callbacks, no libuv thread or synchronization
 wrappers, no buffer or queue containers, and no allocator helpers. Those
@@ -165,9 +178,11 @@ thread, including completions produced by the supplied executor.
 M5 adds idle, prepare, check, and poll handles with bounded rotating snapshots,
 generation-tagged poll registrations, bounded rearm retry/rollback, and close
 drain. Async handles provide thread-safe typed send with coalesced wake and
-deferred loop-thread delivery; close waits for in-flight senders. Observer and
-timer callbacks may repeat, while accepted-request and close callbacks run
-exactly once.
+deferred loop-thread delivery; close waits for in-flight senders. The M6 generic
+stream core adds one active read, bounded FIFO write backpressure, shutdown
+ordering, cancellation, and asynchronous close drain over comptime transport
+hooks; TCP and concrete drivers remain planned. Observer and timer callbacks may
+repeat, while accepted-request and close callbacks run exactly once.
 
 ### Observer, poll, and async API
 
@@ -217,6 +232,31 @@ var a: tempus.Async = undefined;
 try loop.async_init(&a, AsyncCtx.on_async, AsyncCtx.on_close, ctx);
 try a.send(); // callable from any producer thread while active
 ```
+
+### Stream core API
+
+`src/stream/stream.zig` exposes `StreamType(Loop, Transport)` with comptime
+transport hooks for later TCP direct-SQE and readiness drivers; request types
+live in `src/stream/requests.zig` and race-aware admission in
+`src/stream/admission.zig`. Callers own the stream handle,
+read/write/shutdown requests, and buffers; `write_queue_max` is an explicit bound
+and a full write queue returns `error.QueueFull` without dropping queued data. A
+stream accepts one active read. Partial writes keep the FIFO head active,
+resubmit only the unsent suffix, reject zero progress without spinning, and run
+one deferred callback with cumulative progress or a terminal failure while
+`WriteRequest.progress()` retains the accepted prefix amount. Shutdown waits for
+every accepted write suffix to settle. Completion callbacks run on the
+loop thread through the normal completion path and report explicit partial
+progress or typed failures with raw OS codes; end-of-stream is distinct from
+transport errors. When a completion queue is full, the loop retains accepted
+stream completions and drains them without replaying transport starts. Queued
+cancellations complete as `Canceled` while active
+cancellation reports `Busy` or is delegated to the transport, and close cancels
+queued work, drains active work asynchronously, closes the transport once, and
+then runs the close callback. No TCP implementation is present yet;
+`tests/stream-test/stream_test.zig`, `tests/stream-test/cancel_race_test.zig`,
+and `tests/stream-test/write_progress_test.zig` use the deterministic fake
+transport fixture.
 
 Operations register only while a request is pending and use the fixed backend
 selected once at loop init. On Linux, init probes io_uring setup and baseline

@@ -28,9 +28,13 @@ tooling stays separate from the library.
   `tests/observers-test/observers_platform_test.zig`,
   `tests/async-test/async_test.zig`, `tests/async-test/async_race_test.zig`,
   and the `FakeObserverBackend`/`BlockingWakeBackend` fixtures under
-  `tests/support/`; M6+ categories remain planned. `tests/check-test/layout_test.zig`
+  `tests/support/`. M6 adds `tests/stream-test/stream_test.zig`,
+  `tests/stream-test/cancel_race_test.zig`, and
+  `tests/stream-test/write_progress_test.zig` with the deterministic
+  `FakeStreamTransport`/stream fixture under `tests/support/`; TCP, UDP, pipe,
+  and TTY test categories remain planned. `tests/check-test/layout_test.zig`
   keeps the grouped source layout (`src/core/`, `src/loop/`, `src/executor/`,
-  and `src/platform/`) and removed flattened paths verified. It and
+  `src/platform/`, and `src/stream/`) and removed flattened paths verified. It and
   `tests/check-test/root_surface_test.zig` read repository paths from the
   process working directory; `build.zig` pins test runs to the repository root
   with `setCwd`, so direct runs must match.
@@ -180,6 +184,54 @@ and rerun. Steps:
   gates for blocking-run backlog delivery, stop/close drain with in-flight senders,
   final-sender wake to a blocked loop, fixed-gate concurrent send linearization,
   close contention, abort state restoration, and atomic close-progress snapshots.
+
+## Stream core scenarios
+
+- `tests/stream-test/stream_test.zig`,
+  `tests/stream-test/cancel_race_test.zig`, and
+  `tests/stream-test/write_progress_test.zig` drive the generic
+  `src/stream/stream.zig` core and `src/stream/admission.zig` helper through
+  `FakeStreamTransport`, `tests/support/stream_transport.zig`, and
+  `tests/support/stream_fixture.zig`, without wall-clock or OS descriptor
+  dependence. Tests run in Debug and ReleaseSafe.
+- Cases prove one active read at a time, read start-failure rollback without a
+  callback, deferred loop-thread completion, partial-progress results, EOF
+  distinct from typed errors with preserved raw OS codes, invalid completion
+  bounds, and read reentrancy.
+- Write cases prove FIFO start order, caller-configured `write_queue_max`
+  backpressure returning `QueueFull` without data loss, immediate and queued
+  start-failure paths, borrowed buffer stability through partial progress and
+  cancellation, and reentrant submission behind existing queued writes.
+- Partial-write cases prove the FIFO head stays active, only the unsent suffix
+  is resubmitted without replay, one deferred callback reports cumulative
+  terminal progress, zero progress is rejected without spinning, queued writes
+  and shutdown wait for the full suffix to settle, failure and cancellation
+  retain the accepted prefix amount and raw error, a distinct next request may
+  be submitted reentrantly from a callback while the same request is reusable
+  only after its callback returns, close drains active suffix retries before its
+  once-only callback, and byte-at-a-time retries remain bounded.
+- Admission and cancel-race cases prove a cancel winning between submit and
+  activate/enqueue hands off one Canceled callback for read, write, and
+  shutdown; accepted transport cancellation stops suffix resubmission while
+  progress still arrives; callback `is_canceled()` is true for queued and active
+  cancellation across all request types; activation contention retries without
+  assertions; and close cancellation contention or failure leaves the stream
+  open and retryable.
+- Shutdown cases prove queued shutdown waits for writes, duplicate shutdown
+  returns `Busy`, writes after shutdown are rejected, queued shutdown cancel
+  reopens writes, active shutdown cancellation reports `Busy`/`Canceled`, and
+  shutdown start failures roll back immediately or settle accepted work once.
+- Cancellation and saturation cases prove queued requests settle as `Canceled`,
+  active transport cancellation preserves the borrowed buffer until its callback,
+  transport cancel errors leave active work untouched, completed/not-submitted
+  outcomes are state-consistent, foreign requests are rejected, full completion
+  queues retain stream completions without retrying already attempted transport
+  starts, and draining the queue delivers each retained callback exactly once.
+- Close cases prove close rejects new work, cancels queued requests with
+  callbacks before the close callback, drains active work asynchronously,
+  closes the transport exactly once in the close phase (including adopted
+  handle release ordering), supports close from callbacks, and leaves no live
+  loop state.
 
 ## Planned M16 scenarios
 

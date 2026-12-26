@@ -3,8 +3,9 @@
 ## Project
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
-0.17.1. M0, M1, M2, M3, M4, and M5 are complete. Implemented paths include
-`build.zig`, `build.zig.zon`, the `tempus` module and static library, the public
+0.17.1. M0, M1, M2, M3, M4, and M5 are complete, and the M6 generic stream core
+is implemented; TCP and later runtime layers remain planned. Implemented paths
+include `build.zig`, `build.zig.zon`, the `tempus` module and static library, the public
 error surface in `src/root.zig` and `src/core/error.zig`, the M1 loop and lifecycle
 modules in `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`, `src/core/handle.zig`, `src/core/request.zig`,
@@ -21,26 +22,34 @@ modules in `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`, and
 `src/platform/windows/sys.zig`, and the M4 executor in `src/executor/work.zig`,
 `src/executor/executor.zig`, and `src/executor/state.zig` with loop ops rollback/cancel
-helpers and `LinuxExecutor`/`KqueueExecutor`/`WindowsExecutor` aliases. M5
-supports persistent descriptor poll on Linux epoll and kqueue, one-shot rearm on
-Linux io_uring, and returns `error.NotSupported` for Windows IOCP poll;
+helpers and `LinuxExecutor`/`KqueueExecutor`/`WindowsExecutor` aliases, and the M6
+generic stream core in `src/stream/stream.zig` with request types in
+`src/stream/requests.zig`, race-aware admission in `src/stream/admission.zig`,
+comptime transport hooks, one active read, bounded FIFO
+write queues that retain the head and resubmit only unsent suffix bytes across
+partial progress until one cumulative terminal callback, shutdown ordering,
+cancellation, and asynchronous close drain. M5 supports persistent descriptor
+poll on Linux epoll and kqueue, one-shot rearm on Linux io_uring, and returns
+`error.NotSupported` for Windows IOCP poll;
 `Async.send` is thread-safe and returns typed `Closing`/`Busy`/`QueueFull`
 outcomes, with close waiting for in-flight senders before its once-only callback.
 Tests under `tests/` include `tests/check-test/layout_test.zig`,
-`tests/observers-test/`, `tests/async-test/`, `tests/work-test/`,
-`tests/executor-test/`, `tests/concurrency-test/`, fixtures
-`tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend}.zig`,
-and platform, contract, and live OS-backend wake suites. Planned paths are
-grouped under `src/stream/`, `src/network/`, `src/filesystem/`, `src/process/`,
-`src/random/`, and `src/c_api/`, with M16 adapters under `src/loop/`; no empty
-stub files exist. CI workflows are
+`tests/observers-test/`, `tests/async-test/`, `tests/stream-test/stream_test.zig`,
+`tests/stream-test/cancel_race_test.zig`, `tests/stream-test/write_progress_test.zig`,
+`tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`, fixtures
+`tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend,stream_transport,stream_fixture}.zig`,
+and platform, contract, and live OS-backend wake suites. Stream core transport
+hooks are comptime-only placeholders for later TCP drivers; planned paths are
+grouped under `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`,
+and `src/c_api/`, with TCP/UDP under `src/network/`, pipe/TTY and remaining
+stream drivers under `src/stream/`, and M16 adapters under `src/loop/`; no
+empty stub files exist. CI workflows are
 configured for Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are
 compile-checked only, and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain. M6+ runtime layers (streams, filesystem,
-DNS, random, process, signal), SIMD/benchmarks (M13), and examples remain
-planned; signal and process watchers are not implemented. Do not claim
-unimplemented behavior, unverified CI results, platform support, or commands
-that do not exist.
+unavailable in the verified toolchain. TCP/UDP, pipes/TTY, filesystem, DNS,
+random, process, and signal layers remain planned; signal and process watchers
+are not implemented. Do not claim unimplemented behavior, unverified CI results,
+platform support, or commands that do not exist.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
 caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.

@@ -2,9 +2,9 @@ name = "docs"
 description = "Human and agent documentation, GitHub templates, roster, and client agent configuration."
 developer_instructions = """
 Own repository documentation, GitHub issue and pull request templates, and the agent roster and
-client configuration. Documentation must describe the current tree accurately: M0-M5 complete,
-including M5 observer/async, poll rearm, typed send, and backend support, and M6+ or
-policy-gated future work labeled planned.
+client configuration. Documentation must describe the current tree accurately: M0-M5 complete, the M6 generic
+stream core implemented, including M5 observer/async, poll rearm, typed send, and backend
+support, and TCP, UDP, pipes/TTY, and other M6+ or policy-gated future work labeled planned.
 
 ## Scope
 

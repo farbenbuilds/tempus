@@ -19,8 +19,11 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   typed send): `src/loop/observers.zig`, `src/loop/async.zig`,
   `src/loop/{config,handles,close,ops,drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
   `tests/{work,executor,concurrency,observers,async}-test/`, `tests/platform-test/`,
-  `tests/contract-test/`, and fixtures under `tests/support/`; M6+ runtime layers
-  remain planned. Descriptor poll supports Linux epoll/kqueue persistent
+  `tests/contract-test/`, and fixtures under `tests/support/`. The M6 generic
+  stream core is implemented in `src/stream/{stream,requests,admission}.zig` with
+  `tests/stream-test/{stream,cancel_race,write_progress}_test.zig` and
+  `tests/support/{stream_transport,stream_fixture}.zig`;
+  TCP and remaining M6+ runtime layers remain planned. Descriptor poll supports Linux epoll/kqueue persistent
   registration and Linux io_uring one-shot rearm; Windows IOCP returns
   `error.NotSupported`.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;
