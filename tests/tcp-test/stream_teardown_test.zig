@@ -32,6 +32,16 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
     }
 }
 
+fn closeAdoptedStream(stream: *FakeStream, loop: *FakeLoop, started: bool) void {
+    if (started or stream.core.handle.slot.is_valid()) {
+        // Best-effort cleanup after a failed assertion; ownership stays explicit.
+        stream.close() catch {};
+        pump(loop, 8) catch {};
+    } else {
+        stream.core.transport.close(&stream.core);
+    }
+}
+
 fn expectFailure(result: Result, kind: tempus.Error) !void {
     switch (result) {
         .failure => |failure| try std.testing.expectEqual(kind, failure.kind),
@@ -72,11 +82,26 @@ const Probe = struct {
     }
 };
 
+const SetupFailure = enum {
+    none,
+    init_adopted,
+    after_adoption,
+};
+
+const SetupOptions = struct {
+    failure: SetupFailure = .none,
+};
+
 const DualFixture = struct {
-    pair: socket_pair.Pair,
+    pair: socket_pair.Pair = .{ .client = .invalid, .peer = .invalid },
     loop: FakeLoop = undefined,
     clock: support.Clock = .{},
     stream: FakeStream = undefined,
+    loop_initialized: bool = false,
+    stream_initialized: bool = false,
+    stream_started: bool = false,
+    client_fd: platform.posix.Fd = .invalid,
+    peer_fd: platform.posix.Fd = .invalid,
     read_req: FakeStream.ReadRequest = undefined,
     write_req: FakeStream.WriteRequest = undefined,
     read_buf: [8]u8 = @splat(0),
@@ -84,19 +109,35 @@ const DualFixture = struct {
     wait_token: u64 = 0,
 
     fn setupReadWrite(self: *DualFixture, probe: *Probe) !void {
-        self.pair = try socket_pair.open();
+        return self.setupReadWriteWith(probe, .{});
+    }
+
+    fn setupReadWriteWith(self: *DualFixture, probe: *Probe, options: SetupOptions) !void {
+        self.* = .{};
+        errdefer self.cleanup();
+        self.pair = try socket_pair.open_backpressure();
+        self.client_fd = self.pair.client.fd;
+        self.peer_fd = self.pair.peer.fd;
         try socket_pair.fill_client_send_buffer(self.pair.client.fd);
         try initLoop(&self.loop, &self.clock);
+        self.loop_initialized = true;
+        const config: tempus.TcpConfig = if (options.failure == .init_adopted)
+            .{ .write_queue_max = 0 }
+        else
+            .{};
         try self.stream.init_adopted_in_place(
             &self.loop,
             io,
             self.pair.client,
-            .{},
+            config,
             Probe.onClose,
             probe,
         );
+        self.stream_initialized = true;
         self.pair.client = .invalid;
+        if (options.failure == .after_adoption) return error.InjectedSetupFailure;
         try self.stream.start(false);
+        self.stream_started = true;
 
         self.read_req.init_in_place(Probe.onRead, probe);
         self.write_req.init_in_place(Probe.onWrite, probe);
@@ -112,28 +153,41 @@ const DualFixture = struct {
         try std.testing.expect(interest.readable and interest.writable);
     }
 
-    fn teardown(self: *DualFixture) void {
-        if (self.loop.alive() or self.loop.stream_ops.active_count() != 0) {
-            // Best-effort cleanup after a failed assertion; ownership stays explicit.
-            self.stream.close() catch {};
-            pump(&self.loop, 8) catch {};
+    fn cleanup(self: *DualFixture) void {
+        if (self.loop_initialized) {
+            if (self.stream_initialized) {
+                closeAdoptedStream(&self.stream, &self.loop, self.stream_started);
+            }
+            self.loop.deinit(gpa);
+            self.loop_initialized = false;
+            self.stream_initialized = false;
+            self.stream_started = false;
         }
-        self.loop.deinit(gpa);
         self.pair.close();
+    }
+
+    fn teardown(self: *DualFixture) void {
+        self.cleanup();
     }
 };
 
 const SingleFixture = struct {
-    pair: socket_pair.Pair,
+    pair: socket_pair.Pair = .{ .client = .invalid, .peer = .invalid },
     loop: FakeLoop = undefined,
     clock: support.Clock = .{},
     stream: FakeStream = undefined,
+    loop_initialized: bool = false,
+    stream_initialized: bool = false,
+    stream_started: bool = false,
     read_req: FakeStream.ReadRequest = undefined,
     read_buf: [8]u8 = @splat(0),
 
     fn setupRead(self: *SingleFixture, probe: *Probe) !void {
+        self.* = .{};
+        errdefer self.cleanup();
         self.pair = try socket_pair.open();
         try initLoop(&self.loop, &self.clock);
+        self.loop_initialized = true;
         try self.stream.init_adopted_in_place(
             &self.loop,
             io,
@@ -142,27 +196,57 @@ const SingleFixture = struct {
             Probe.onClose,
             probe,
         );
+        self.stream_initialized = true;
         self.pair.client = .invalid;
         try self.stream.start(false);
+        self.stream_started = true;
         self.read_req.init_in_place(Probe.onRead, probe);
         try self.stream.read(&self.read_req, &self.read_buf);
         try std.testing.expectEqual(@as(u32, 1), self.loop.backend.watch_calls);
     }
 
-    fn teardown(self: *SingleFixture) void {
-        if (self.loop.alive() or self.loop.stream_ops.active_count() != 0) {
-            self.stream.close() catch {};
-            pump(&self.loop, 8) catch {};
+    fn cleanup(self: *SingleFixture) void {
+        if (self.loop_initialized) {
+            if (self.stream_initialized) {
+                closeAdoptedStream(&self.stream, &self.loop, self.stream_started);
+            }
+            self.loop.deinit(gpa);
+            self.loop_initialized = false;
+            self.stream_initialized = false;
+            self.stream_started = false;
         }
-        self.loop.deinit(gpa);
         self.pair.close();
     }
+
+    fn teardown(self: *SingleFixture) void {
+        self.cleanup();
+    }
 };
+
+test "Readiness teardown: setup failure closes pair before and after adoption" {
+    if (comptime !platform.is_posix) return error.SkipZigTest;
+    for ([_]SetupFailure{ .init_adopted, .after_adoption }) |failure| {
+        var probe: Probe = .{};
+        var fx: DualFixture = .{};
+        const expected: anyerror = if (failure == .init_adopted)
+            error.InvalidArgument
+        else
+            error.InjectedSetupFailure;
+        try std.testing.expectError(
+            expected,
+            fx.setupReadWriteWith(&probe, .{ .failure = failure }),
+        );
+        try socket_pair.expect_fd_closed(fx.client_fd);
+        try socket_pair.expect_fd_closed(fx.peer_fd);
+        try std.testing.expect(!fx.loop.alive());
+        try std.testing.expect(!fx.loop_initialized);
+    }
+}
 
 test "Readiness teardown: cancel finish failure propagates and rolls back" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var probe: Probe = .{};
-    var fx: SingleFixture = undefined;
+    var fx: SingleFixture = .{};
     try fx.setupRead(&probe);
     defer fx.teardown();
     const wait_token = fx.loop.backend.last_watch_token;
@@ -207,7 +291,7 @@ test "Readiness teardown: cancel finish failure propagates and rolls back" {
 test "Readiness teardown: close with shared wait finish failure retries then closes" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var probe: Probe = .{};
-    var fx: DualFixture = undefined;
+    var fx: DualFixture = .{};
     try fx.setupReadWrite(&probe);
     defer fx.teardown();
 
@@ -230,7 +314,7 @@ test "Readiness teardown: close with shared wait finish failure retries then clo
 test "Readiness teardown: rearm failure with two waiters rolls back cancel" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var probe: Probe = .{};
-    var fx: DualFixture = undefined;
+    var fx: DualFixture = .{};
     try fx.setupReadWrite(&probe);
     defer fx.teardown();
     const wait_token = fx.wait_token;
@@ -281,7 +365,7 @@ fn expectFailureValue(result: Result, kind: tempus.Error) !tempus.Failure {
 test "Readiness teardown: synthetic readiness cancel reports no raw OS code" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var probe: Probe = .{};
-    var fx: SingleFixture = undefined;
+    var fx: SingleFixture = .{};
     try fx.setupRead(&probe);
     defer fx.teardown();
     try std.testing.expectEqual(
@@ -340,7 +424,7 @@ const StalledWriteTag = struct {
 
 test "Readiness teardown: close drains a stalled write and queued write before close" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
-    var pair = try socket_pair.open();
+    var pair = try socket_pair.open_backpressure();
     defer pair.close();
     try socket_pair.fill_client_send_buffer(pair.client.fd);
 
@@ -349,10 +433,10 @@ test "Readiness teardown: close drains a stalled write and queued write before c
     try initLoop(&loop, &clock);
     var ctx: StalledWriteCtx = .{};
     var stream: FakeStream = undefined;
-    var started = false;
+    var stream_initialized = false;
+    var stream_started = false;
     defer {
-        if (started and loop.alive()) stream.close() catch {};
-        pump(&loop, 8) catch {};
+        if (stream_initialized) closeAdoptedStream(&stream, &loop, stream_started);
         loop.deinit(gpa);
     }
 
@@ -364,10 +448,11 @@ test "Readiness teardown: close drains a stalled write and queued write before c
         StalledWriteCtx.onClose,
         &ctx,
     );
+    stream_initialized = true;
     ctx.stream = &stream;
     pair.client = .invalid;
     try stream.start(false);
-    started = true;
+    stream_started = true;
 
     var active_tag = StalledWriteTag{ .ctx = &ctx, .active = true };
     var queued_tag = StalledWriteTag{ .ctx = &ctx, .active = false };

@@ -53,6 +53,14 @@ fn probe_called_twice(probe: *Probe) bool {
     return probe.calls >= 2;
 }
 
+fn closeAdoptedStream(stream: *RingStream, started: bool) void {
+    if (started or stream.core.handle.slot.is_valid()) {
+        stream.close() catch {};
+    } else {
+        stream.core.transport.close(&stream.core);
+    }
+}
+
 fn baselineCaps() contract.RingCapabilities {
     return .{
         .poll_add = true,
@@ -225,16 +233,18 @@ test "Ring capability: missing recv capability falls back to ring readiness befo
 
     var probe: Probe = .{};
     var stream: RingStream = undefined;
-    var started = false;
+    var stream_initialized = false;
+    var stream_started = false;
     defer {
-        if (started and loop.alive()) stream.close() catch {};
+        if (stream_initialized) closeAdoptedStream(&stream, stream_started);
         pump(&loop, 8) catch {};
         loop.deinit(gpa);
     }
     try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.onClose, &probe);
+    stream_initialized = true;
     pair.client = .invalid;
     try stream.start(false);
-    started = true;
+    stream_started = true;
 
     var req: RingStream.ReadRequest = undefined;
     req.init_in_place(Probe.onRead, &probe);
@@ -290,7 +300,7 @@ test "Ring capability: forced ring readiness stream_rearm and finish work" {
 
 test "Ring capability: forced ring dual readiness waiters rearm on shared socket" {
     if (comptime !platform.is_linux) return error.SkipZigTest;
-    var pair = try socket_pair.open();
+    var pair = try socket_pair.open_backpressure();
     defer pair.close();
     try socket_pair.fill_client_send_buffer(pair.client.fd);
 
@@ -298,16 +308,18 @@ test "Ring capability: forced ring dual readiness waiters rearm on shared socket
     if (!try initMissingLoop(&loop, .send_recv)) return error.SkipZigTest;
     var probe: Probe = .{};
     var stream: RingStream = undefined;
-    var started = false;
+    var stream_initialized = false;
+    var stream_started = false;
     defer {
-        if (started and loop.alive()) stream.close() catch {};
+        if (stream_initialized) closeAdoptedStream(&stream, stream_started);
         pump(&loop, 16) catch {};
         loop.deinit(gpa);
     }
     try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.onClose, &probe);
+    stream_initialized = true;
     pair.client = .invalid;
     try stream.start(false);
-    started = true;
+    stream_started = true;
 
     var read_req: RingStream.ReadRequest = undefined;
     var write_req: RingStream.WriteRequest = undefined;
@@ -475,17 +487,19 @@ test "Ring capability: successful direct send and recv SQEs avoid readiness and 
     if (!try initRingLoop(&loop, baselineCaps())) return error.SkipZigTest;
     var probe: Probe = .{};
     var stream: RingStream = undefined;
-    var started = false;
+    var stream_initialized = false;
+    var stream_started = false;
     defer {
-        if (started and loop.alive()) stream.close() catch {};
+        if (stream_initialized) closeAdoptedStream(&stream, stream_started);
         pump(&loop, 16) catch {};
         loop.deinit(gpa);
     }
 
     try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.onClose, &probe);
+    stream_initialized = true;
     pair.client = .invalid;
     try stream.start(false);
-    started = true;
+    stream_started = true;
 
     var write_req: RingStream.WriteRequest = undefined;
     write_req.init_in_place(Probe.onWrite, &probe);
