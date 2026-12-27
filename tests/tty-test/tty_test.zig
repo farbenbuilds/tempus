@@ -337,6 +337,7 @@ fn open_named_pipe_handle(suffix: usize) !Handle {
         null,
     );
     try std.testing.expect(raw_pipe != win.INVALID_HANDLE_VALUE);
+    errdefer _ = CloseHandle(raw_pipe);
     return Handle.from_raw(@intFromPtr(raw_pipe), .named_pipe);
 }
 
