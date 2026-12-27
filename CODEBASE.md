@@ -17,26 +17,29 @@ architecture baseline for that work.
 
 ## Current State
 
-M0 through M5 are complete and the M6 generic stream core, TCP, M7 UDP, and M8
-pipes/TTY are implemented. The repository contains the build graph, public error
+M0 through M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8
+pipes/TTY, and the M9 filesystem baseline request layer are implemented while
+fs_poll remains pending. The repository contains the build graph, public error
 surface, M1 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work, M5
 observer/async modules, the transport-agnostic stream core, TCP
 streams/listeners, UDP datagrams, pipe/Unix-socket streams, TTY/console streams,
-loop socket driver, loop phase drivers, poll rearm helpers, tests, and fixtures
-listed in the tables below. Local Linux Debug and ReleaseSafe checks cover the
-stream core, deterministic capability/fallback/token and teardown cases, loopback
-TCP and UDP, and pipe/TTY lifecycle on io_uring and forced epoll. Native Windows
-x86_64 Zig 0.17.1 checks on main 4df5f61 passed 828/894 tests with 66 skipped
-(33 per Debug/ReleaseSafe suite), including IOCP stream and loopback TCP/UDP
-tests; M8 Windows/macOS/BSD cross-target compile checks pass locally while native
-M8 runtime suites remain unverified here. Kqueue stream, UDP, and pipe/TTY tests
-remain gated to native targets and CI results are not asserted here. Later runtime layers
-(filesystem, DNS, random, process, signal), SIMD/benchmarks (M13), and examples
-remain planned; signal and process watchers are not implemented. CI workflows
-are configured for hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
-Windows, a FreeBSD x86_64 VM, locked Nix checks, and compile-only cross
-build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly is not
-compile-checked because its libc is unavailable.
+filesystem baseline requests, loop socket driver, loop phase drivers, poll
+rearm helpers, tests, and fixtures listed in the tables below. Local Linux Debug
+and ReleaseSafe checks cover the stream core, deterministic
+capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
+lifecycle on io_uring and forced epoll, and filesystem baseline operations and
+plans. Windows tests run on native Windows CI runners; Windows x86_64 Zig 0.17.1
+checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per
+Debug/ReleaseSafe suite), including IOCP stream and loopback TCP/UDP tests; M8
+Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
+and pipe/TTY tests remain gated to native targets and CI results are not asserted
+here. Later runtime layers and extensions (fs_poll, fs_event, DNS, random,
+process, signal), SIMD/benchmarks (M13), and examples remain planned; signal and
+process watchers are not implemented. CI workflows are configured for hosted
+Linux (x86_64 and arm64), macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM,
+locked Nix checks, and compile-only cross build/check targets; NetBSD and OpenBSD
+remain compile-only and DragonFly is not compile-checked because its libc is
+unavailable.
 
 ## Reference Model
 
@@ -299,9 +302,8 @@ bounds returning `QueueFull`, no live backend switch or request replay, no
 Windows readiness stream fallback (`NotSupported`), no 32-bit kqueue generation
 user data (`NotSupported`), and opt-in multishot/registered buffers disabled by
 default. Kqueue runtime suites remain gated to their native targets; local
-evidence covers Linux for M0-M8 and native Windows x86_64 for M0-M7, while macOS
-kqueue runtime behavior and native M8 Windows/BSD/macOS runtime suites are not
-asserted here.
+evidence covers Linux for M0-M8 and the M9 filesystem baseline, Windows tests
+run on native Windows CI runners, and CI results are not asserted here.
 
 ### Pipes and TTY
 
@@ -470,7 +472,7 @@ read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
 paths, behavioral contrasts, and deliberate differences for every row. Short
 aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-### Implemented (M0-M8 through pipes/TTY)
+### Implemented (M0-M8 through pipes/TTY plus M9 filesystem requests)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
@@ -532,6 +534,8 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/stream/tty.zig` | Terminal/console streams and controls | uv unix/tty.c, win/tty.c; xev stream.zig |
 | `src/platform/pipe.zig` | Descriptor/handle wrapper, SIGPIPE-safe I/O | uv unix/pipe.c, win/pipe.c; xev posix.zig |
 | `src/platform/tty.zig` | Terminal/console capabilities and controls | uv unix/tty.c, win/tty.c; xev stream.zig |
+| `src/filesystem/{fs,admission}.zig` | FS requests, plan choice, admission | uv unix/fs.c, fs-common.c; zio fs.zig |
+| `src/platform/fs.zig`, `src/platform/fs/*.zig` | Filesystem facade and native helpers | uv unix/fs.c; zio fs.zig |
 | `src/platform/windows/pipe.zig` | Named-pipe validation, console wrappers | uv win/pipe.c; xev windows.zig |
 | `src/platform/windows/stream.zig` | Stream/pipe IOCP submission helpers | uv win/stream.c, win/pipe.c; xev iocp.zig |
 | `src/loop/stream_driver/pipe.zig` | Pipe submission over loop token driver | uv unix/stream.c; xev backend ops |
@@ -541,6 +545,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/support/socket_pair.zig` | Connected nonblocking loopback socket pair | tempus readiness stream tests |
 | `tests/loop-test/{ops_admission,ops_write,standalone_ops}_test.zig` | Loop op admission/file tests | tempus tests |
 | `tests/support/ops_write_backend.zig` | Deterministic read/write/rollback/cancel op fixture | tempus op driver tests |
+| `tests/fs-test/{fs,fs_admission,fs_plan}_test.zig` | Filesystem baseline, admission, and plan | tempus fs tests |
 | `tests/check-test/{layout,root_surface,style,support}_test.zig` | Layout, root, style, support | tempus layout |
 | `tests/check-test/style_{core,naming,rules,tree}.zig` | Syntactic style scan helpers | tempus layout |
 | `tests/async-test/`, `tests/observers-test/`, `tests/stream-test/` | Test suites | uv tests; xev/zio tests |
@@ -578,7 +583,7 @@ flat paths, and listed test/helper paths including
 | `src/loop/staging.zig`, `src/loop/task.zig` | M16 loop retry and continuation adapters | xev queue, zio completion |
 | `examples/shards.zig` | M16 caller-managed loops and Async | uv async, zio LoopGroup |
 | `include/tempus.h`, `src/c_api/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
-| `src/filesystem/fs.zig` | FS ops, fs_poll, fs_event | uv unix/fs.c,fs-poll.c; xev watcher/file.zig; zio fs.zig |
+| `src/filesystem/fs.zig` (fs_poll/fs_event) | M9 fs_poll, M10 fs_event | uv unix/fs.c; zio fs.zig |
 | `src/network/dns.zig` | getaddrinfo/getnameinfo | uv unix/getaddrinfo.c; xev none; zio dns/; c-ares |
 | `src/random/random.zig` | OS entropy to caller buffer | uv random.c; xev none; zio random.zig |
 | `src/process/process.zig` | Spawn, exit, kill, adopt | uv unix/process.c; xev watcher/process.zig; zio process.zig |
@@ -688,6 +693,10 @@ features return `NotSupported` or use the documented fallback.
 When epoll is selected, it supplies readiness for descriptors, with eventfd as
 the wake source. Nonblocking syscalls execute ready operations directly, and
 filesystem requests use bounded concurrency on the supplied `std.Io` executor.
+Linux io_uring filesystem reads and writes select the direct loop read/write
+ops with borrowed buffers and terminal CQEs; every other filesystem request
+selects one bounded executor work plan before submission with no replay or
+post-submit fallback.
 Timers use the portable heap and poll timeout.
 Signals and child exit notification are planned for M12; when implemented they
 will use signalfd and pidfd where available, with a documented fallback where the
@@ -752,10 +761,14 @@ handles are adopted through `BoundHandle` and IOCP handle read/write slots;
 synchronous and anonymous pipe handles are rejected with `NotSupported`. Console
 capability, mode, and window-size queries live in `platform/tty.zig` and
 `platform/windows/pipe.zig`, while async console streams return `NotSupported`.
-Filesystem baseline operations may run through caller-supplied `std.Io`
-concurrent work for one portable path before specialized overlapped paths are
-added. Process and signal
-support is planned for M12 and is not implemented.
+Filesystem baseline operations use caller-supplied `std.Io` concurrent work and
+native Win32 helpers in `src/platform/fs/windows.zig`, with typed raw Windows
+failures preserved. Windows access probes read/write/execute rights through
+CreateFileW with FILE_READ_DATA, FILE_WRITE_DATA, and FILE_EXECUTE; no flags
+checks existence via GetFileAttributesW. Windows chmod maps owner write to
+FILE_ATTRIBUTE_READONLY and chown returns `NotSupported` before admission. Mode
+inputs validate POSIX permission bits through 0o7777 on every platform before
+submission. Process and signal support is planned for M12 and is not implemented.
 
 ## Target Matrix and Architecture Goals
 
@@ -875,9 +888,10 @@ for each planned slice in [TODO.md](TODO.md).
    per suite). Kqueue stream and UDP
    suites remain gated to native targets.
    M8 adds pipe/Unix-socket streams and TTY/console capability controls over
-   POSIX descriptor readiness and Windows named pipe IOCP slots; filesystem and
-   DNS requests, then process, signal, fs_event, and platform-specific extended
-   operations remain planned.
+   POSIX descriptor readiness and Windows named pipe IOCP slots. M9 filesystem
+   baseline requests are implemented with fs_poll pending; fs_poll, fs_event,
+   DNS, process, signal, and platform-specific extended operations remain
+   planned.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
    close ordering, and documentation updates tied to verified behavior.
 6. M15 remains policy-gated. M16 evaluates changes in existing completion, executor and lifecycle modules

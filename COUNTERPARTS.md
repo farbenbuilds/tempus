@@ -112,14 +112,15 @@ and `tests/platform-test/{socket,iocp_stream}_test.zig`, plus
 `tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
 `tests/platform-test/iocp_pipe_test.zig`. Local Linux Debug and ReleaseSafe runs
 verify the stream core, deterministic capability/fallback/token and teardown
-paths, loopback TCP and UDP, and pipe/TTY lifecycle; native Windows x86_64 Zig
+paths, loopback TCP and UDP, pipe/TTY lifecycle, and filesystem baseline
+requests; Windows tests run on native Windows CI runners. Windows x86_64 Zig
 0.17.1 runs on main 4df5f61 cover IOCP stream and loopback TCP/UDP paths
 (828/894 passed, 66 skipped, 33 per suite). M8 Windows/macOS/BSD cross-target
-compile checks pass locally; native M8 runtime suites are not asserted here.
-Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets and CI
-results are not asserted. Filesystem and later paths remain planned. Policy-gated M15 C
-facade paths are documented below without
-changing the current no-C-ABI policy.
+compile checks pass locally. Kqueue stream, UDP, and pipe/TTY suites remain
+gated to native targets and CI results are not asserted. The M9 filesystem baseline request layer is
+implemented with fs_poll pending; fs_poll, fs_event, and later paths remain
+planned. Policy-gated M15 C facade paths are documented below without changing
+the current no-C-ABI policy.
 
 ### Build, public surface, and errors
 
@@ -571,13 +572,14 @@ changing the current no-C-ABI policy.
   M8 adds `tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
   `tests/platform-test/iocp_pipe_test.zig`, with named-pipe adoption/rejection
   coverage extended in `tests/platform-test/iocp_binding_test.zig`; local Linux
-  runs cover pipe/Unix-socket and PTY behavior, while native Windows/macOS/BSD
-  M8 runtime suites remain unverified. Kqueue stream, UDP, and pipe/TTY tests
-  remain gated to native targets. CI workflows are configured for native Linux,
-  macOS, Windows, and FreeBSD x86_64 VM tests, locked Nix checks, and compile-only
-  cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
-  is not compile-checked because its libc is unavailable in the verified
-  toolchain.
+  runs cover pipe/Unix-socket and PTY behavior, while Windows tests run on native
+  Windows CI runners and macOS/BSD M8 runtime suites remain gated. Kqueue stream,
+  UDP, and pipe/TTY tests remain gated to native targets. CI workflows are
+  configured for native Linux, macOS, Windows, and FreeBSD x86_64 VM tests,
+  locked Nix checks, and compile-only cross build/check targets; NetBSD and
+  OpenBSD remain compile-only and DragonFly is not compile-checked because its
+  libc is unavailable in the verified toolchain. The M9 filesystem baseline
+  request layer is implemented with fs_poll pending.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,

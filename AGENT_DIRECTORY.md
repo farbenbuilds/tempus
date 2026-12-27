@@ -2,15 +2,16 @@
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0-M5
-are complete and the M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY are
-implemented. Local Linux Debug and ReleaseSafe checks cover the stream core,
-deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
-and pipe/TTY lifecycle on io_uring and forced epoll; native Windows x86_64 Zig
-0.17.1 checks on main 4df5f61 passed 828/894 with 66 skipped (33 per suite),
-including IOCP stream and loopback TCP/UDP paths. M8 Windows/macOS/BSD
-cross-target compile checks pass locally; native M8 runtime suites remain
-unverified. Kqueue stream, UDP, and pipe/TTY tests remain gated to native
-targets and CI results are not asserted here. Existing paths include `build.zig`,
+are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, and the
+M9 filesystem baseline request layer are implemented, with fs_poll pending.
+Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
+capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
+lifecycle on io_uring and forced epoll, and filesystem baseline requests.
+Windows tests run on native Windows CI runners; Windows x86_64 Zig 0.17.1 checks
+on main 4df5f61 passed 828/894 with 66 skipped (33 per suite), including IOCP
+stream and loopback TCP/UDP paths. M8 Windows/macOS/BSD cross-target compile
+checks pass locally, and CI results are not asserted here. Kqueue stream, UDP,
+and pipe/TTY tests remain gated to native targets. Existing paths include `build.zig`,
 `build.zig.zon`, `src/root.zig`, `src/core/error.zig`, the M1 loop modules
 `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`, `src/core/handle.zig`,
@@ -26,6 +27,8 @@ M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and loop drivers
 and IOCP backends `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`,
 `src/platform/windows/net.zig`, and `src/platform/windows/winsock_startup.zig`,
+the M9 filesystem baseline `src/filesystem/fs.zig` and `admission.zig` plus
+`src/platform/fs.zig` and `src/platform/fs/{types,posix,windows}.zig`,
 the M4 executor `src/executor/work.zig`,
 `src/executor/executor.zig`, and `src/executor/state.zig` with platform executor
 aliases, the M6 generic stream core `src/stream/stream.zig` with request types in
@@ -36,16 +39,18 @@ sources `src/stream/{pipe,tty}.zig`, `src/platform/{pipe,tty}.zig`,
 `src/platform/windows/{pipe,stream}.zig`, and
 `src/loop/stream_driver/{pipe,attach}.zig`, tests including
 `tests/tcp-test/accept_queue_test.zig`, `tests/tcp-test/`, `tests/udp-test/`,
-`tests/pipe-test/`, `tests/tty-test/`, platform socket/IOCP stream/pipe tests,
+`tests/pipe-test/`, `tests/tty-test/`, `tests/fs-test/`,
+platform socket/IOCP stream/pipe tests,
 and support helpers under `tests/support/` (including `deferred_io.zig`,
 `gated_io.zig`, `observer_backend.zig`, `blocking_wake_backend.zig`,
 `stream_transport.zig`, `stream_fixture.zig`, `fake_stream_backend.zig`,
 `stream_stubs.zig`, and `socket_pair.zig`), and lint/test workflows in
-`.github/workflows/`. Filesystem, DNS, random,
-process, and signal layers and examples remain planned; signal and process
-watchers are not implemented. Remaining planned paths are grouped under
-`src/network/` for DNS, `src/filesystem/`, `src/process/`, `src/random/`, and
-`src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist yet.
+`.github/workflows/`. The M9 filesystem baseline request layer is implemented
+with fs_poll pending; fs_poll, fs_event, DNS, random, process, and signal layers
+and examples remain planned. Signal and process watchers are not implemented.
+Remaining planned paths and extensions are grouped under `src/network/` for DNS,
+`src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16 loop
+adapters under `src/loop/`; no stub files exist yet.
 CI workflows are configured for hosted Linux (x86_64 and arm64), macOS (Intel
 and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, and 20 compile-only
 cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
@@ -295,15 +300,15 @@ planned until the corresponding approval and files land.
 ## Required Checks
 
 The M0-M8 build graph and implementation paths exist, including the generic
-stream core, TCP, UDP, and pipes/TTY. Local Linux Debug and ReleaseSafe checks
-cover the stream core, deterministic capability/fallback/token and teardown
-cases, loopback TCP and UDP, and pipe/TTY lifecycle on io_uring and forced epoll;
-native Windows x86_64 Zig 0.17.1 checks on main 4df5f61 passed 828/894 with 66
-skipped (33 per suite), including IOCP stream and loopback TCP/UDP paths. M8
-Windows/macOS/BSD cross-target compile checks pass locally; native M8 runtime
-suites are not asserted here. Kqueue stream, UDP, and pipe/TTY tests remain gated
-to native targets, and CI results are not asserted here. Remaining M9+ slices
-are planned. Code changes use the verified Zig commands recorded in
+stream core, TCP, UDP, and pipes/TTY, plus the M9 filesystem baseline requests
+with fs_poll pending. Local Linux Debug and ReleaseSafe checks cover the stream
+core, deterministic capability/fallback/token and teardown cases, loopback TCP
+and UDP, pipe/TTY lifecycle on io_uring and forced epoll, and filesystem baseline
+planning/cancellation. Windows tests run on native Windows CI runners; M8
+Windows/macOS/BSD cross-target compile checks pass locally, and CI results are
+not asserted here. Kqueue stream, UDP, and pipe/TTY tests remain gated to native
+targets. Remaining M9+ slices including fs_poll are planned. Code changes use the
+verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not
 observed.

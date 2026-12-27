@@ -4,7 +4,8 @@ Codex custom agents in `.codex/agents/` mirror the specialists in
 `.opencode/agents/`, `.claude/agents/`, and `.agents/agents/` and add the four
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
 map remains in `AGENT_DIRECTORY.md`. tempus has M0-M5 complete and the M6
-generic stream core, TCP, M7 UDP, and M8 pipes/TTY implemented, including
+generic stream core, TCP, M7 UDP, M8 pipes/TTY, and the M9 filesystem baseline
+implemented with fs_poll pending, including
 `src/stream/stream.zig`, `src/stream/{pipe,tty}.zig`, `src/network/tcp/*.zig`,
 `src/network/udp/udp.zig`, `src/platform/datagram.zig`,
 `src/platform/{pipe,tty}.zig`, `src/platform/windows/{pipe,stream}.zig`,
@@ -14,6 +15,7 @@ generic stream core, TCP, M7 UDP, and M8 pipes/TTY implemented, including
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
 `tests/observers-test/`, `tests/stream-test/`, `tests/tcp-test/`,
 `tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`, `tests/async-test/`,
+`tests/fs-test/`,
 `FakeObserverBackend`, `BlockingWakeBackend`, `FakeStreamTransportState`,
 `FakeStreamBackend`, `stream_stubs.zig` (`support.UnsupportedStreamBackend`), and
 `socket_pair.zig`. M5 descriptor poll uses persistent Linux epoll/kqueue,
@@ -32,13 +34,14 @@ pipes/TTY reuse the stream core and token driver for connected/adopted Unix
 sockets, anonymous pipes, Windows overlapped named pipes, and POSIX terminal
 streams with one-shot readiness and no replay, explicit half-close `NotSupported`,
 per-thread or per-descriptor SIGPIPE protection without global changes, and capability-gated TTY/console
-controls with explicit async console `NotSupported`. Local Linux and native
-Windows x86_64 Debug and ReleaseSafe checks verify the stream core, loopback TCP
-and UDP, and Linux pipe/TTY lifecycle (Windows main 4df5f61: 828/894 passed, 66
-skipped, 33 per suite); M8 Windows/macOS/BSD cross-target compile checks pass
-locally while native M8 runtime suites and kqueue stream, UDP, and pipe/TTY
-suites remain gated. Filesystem, signal and process watchers, and other remaining
-runtime layers stay planned. CI workflows are configured for native Linux,
+controls with explicit async console `NotSupported`. Local Linux Debug and
+ReleaseSafe checks verify the stream core, loopback TCP and UDP, Linux pipe/TTY
+lifecycle, and filesystem baseline; Windows tests run on native Windows CI
+runners. Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8
+Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
+and pipe/TTY suites remain gated to native targets. The M9 filesystem baseline is
+implemented with fs_poll pending; fs_poll, signal and process watchers, and other
+remaining runtime layers stay planned. CI workflows are configured for native Linux,
 macOS, Windows, and FreeBSD x86_64 VM tests, locked Nix checks, and compile-only
 cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
 is not compile-checked because its libc is unavailable in the verified toolchain.

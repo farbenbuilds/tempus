@@ -21,14 +21,15 @@ docs agent.
 
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
 exact paths and ownership boundaries, and wait for prerequisites. Do not invent ownership.
-The tree has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP, and M8
-pipes/TTY implemented; filesystem and later layers and the policy-gated C facade
-remain planned. Local Linux and native Windows x86_64 Debug and ReleaseSafe
-checks cover the stream core, TCP, and UDP; Windows main 4df5f61 passed 828/894
-tests with 66 skipped (33 per suite), and M8 Windows/macOS/BSD cross-target
-compile checks pass locally while native M8 runtime suites remain unverified.
-Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets and CI
-results are not asserted. Keep unimplemented work clearly labeled and never claim
+The tree has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP, M8
+pipes/TTY, and the M9 filesystem baseline request layer implemented with fs_poll
+pending; fs_poll, fs_event, later layers, and the policy-gated C facade remain
+planned. Local Linux Debug and ReleaseSafe checks cover the stream core, TCP,
+UDP, and filesystem baseline; Windows tests run on native Windows CI runners.
+Windows main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite), and M8
+Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
+and pipe/TTY suites remain gated to native targets and CI results are not
+asserted. Keep unimplemented work clearly labeled and never claim
 unimplemented behavior or unverified CI results. Documentation and agent updates
 do not require version bumps.
 

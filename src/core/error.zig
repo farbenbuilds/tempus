@@ -13,6 +13,7 @@ pub const Error = error{
     Timeout,
     Busy,
     QueueFull,
+    BufferTooSmall,
     NotSupported,
     InvalidArgument,
     Closing,

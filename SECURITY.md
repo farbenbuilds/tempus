@@ -46,14 +46,15 @@ tests including `tests/observers-test/`, `tests/async-test/`,
 `tests/tty-test/`, fixtures `FakeObserverBackend`, `BlockingWakeBackend`,
 `FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
 (`support.UnsupportedStreamBackend`), and `socket_pair.zig`.
-Local Linux Debug and ReleaseSafe runs verify these paths, and native Windows
-x86_64 Zig 0.17.1 runs cover IOCP stream and loopback TCP/UDP paths on main
-4df5f61 (828/894 passed, 66 skipped, 33 per suite); M8 Windows/macOS/BSD
-cross-target compile checks pass locally, while native M8 runtime suites and
-kqueue stream, UDP, and pipe/TTY tests remain gated and CI results are not
-asserted here. Filesystem, DNS, random, process, and signal runtime layers,
-examples, packaging, and release do not exist yet. This policy applies to the
-library and tooling as they are added.
+Local Linux Debug and ReleaseSafe runs verify these paths including the M9
+filesystem baseline request layer, and Windows tests run on native Windows CI
+runners. Windows x86_64 Zig 0.17.1 runs cover IOCP stream and loopback TCP/UDP
+paths on main 4df5f61 (828/894 passed, 66 skipped, 33 per suite); M8
+Windows/macOS/BSD cross-target compile checks pass locally, while macOS/BSD
+runtime suites remain gated and CI results are not asserted here. fs_poll,
+fs_event, DNS, random, process, and signal runtime layers, examples, packaging,
+and release do not exist yet. This policy applies to the library and tooling as
+they are added.
 
 ## Scope
 
@@ -97,10 +98,10 @@ Security-relevant areas include:
   msghdr/iovec/WSABUF and endpoint storage through cancellation/close, source
   endpoint validation, independent Linux SENDMSG/RECVMSG probes with
   pre-acceptance readiness fallback and no replay, and ephemeral loopback tests.
-- Filesystem, DNS, and random requests (planned) plus work requests
-  (implemented): path handling, address result capacity, temporary OS allocation
-  release, entropy source correctness, and bounded work admission and
-  cancellation.
+- Filesystem baseline requests plus work requests (implemented), with fs_poll,
+  DNS, and random requests planned: path handling, mode and result-capacity
+  validation, temporary OS allocation release, entropy source correctness, and
+  bounded work admission and cancellation.
 - Concurrency policy: callbacks executing off the loop thread or while internal
   locks are held; misuse of `std.Io.async` to offload blocking loop work;
   unbounded `std.Io.concurrent` submissions or missing

@@ -42,12 +42,12 @@ retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. M8 add
 rejection coverage in `iocp_binding_test.zig`, proving EOF, QueueFull, cancel,
 close drain, Unix half-close, SIGPIPE-safe raw errors, descriptor adoption,
 hermetic PTY controls, and explicit NotSupported paths. Local Linux Debug and
-ReleaseSafe runs verify Linux and deterministic suites; native Windows x86_64 Zig
-0.17.1 runs on main 4df5f61 verify IOCP stream and loopback TCP/UDP tests
-(828/894 passed, 66 skipped, 33 per suite); M8 Windows/macOS/BSD cross-target
-compile checks pass locally while native M8 runtime suites remain unverified.
-Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
-results are not asserted.
+ReleaseSafe runs verify Linux and deterministic suites including filesystem
+baseline, admission, and plan coverage; Windows tests run on native Windows CI
+runners. Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8
+Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
+and pipe/TTY tests remain gated to native targets and CI results are not
+asserted.
 
 ## Scope
 

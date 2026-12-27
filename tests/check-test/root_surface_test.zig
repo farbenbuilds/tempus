@@ -357,6 +357,10 @@ test "Root surface: re-exports platform contract with explicit aliases" {
 
     try std.testing.expect(@hasDecl(tempus.platform, "contract"));
     try std.testing.expect(@hasDecl(tempus.platform, "posix"));
+    try std.testing.expect(@hasDecl(tempus.platform, "fs"));
+    try std.testing.expect(@hasDecl(tempus.platform, "LinuxFs"));
+    try std.testing.expect(@hasDecl(tempus.platform, "KqueueFs"));
+    try std.testing.expect(@hasDecl(tempus.platform, "WindowsFs"));
     try std.testing.expect(@hasDecl(tempus.platform, "LinuxLoop"));
     try std.testing.expect(@hasDecl(tempus.platform, "KqueueLoop"));
     try std.testing.expect(@hasDecl(tempus.platform, "WindowsLoop"));
@@ -444,6 +448,7 @@ test "Root surface: error taxonomy includes distinct planned outcomes" {
         "Timeout",
         "Busy",
         "QueueFull",
+        "BufferTooSmall",
         "NotSupported",
         "InvalidArgument",
         "Closing",
@@ -472,6 +477,34 @@ test "Root surface: re-exports M8 pipe and TTY modules and explicit aliases" {
     try std.testing.expect(tempus.PipeStreamType == tempus.pipe.StreamType);
     try std.testing.expect(tempus.TtyStreamType == tempus.tty.StreamType);
     try std.testing.expect(@hasDecl(tempus.platform, "tty"));
+}
+
+test "Root surface: re-exports filesystem baseline types and loop aliases" {
+    try std.testing.expect(@hasDecl(tempus, "fs"));
+    try std.testing.expect(@hasDecl(tempus, "FsType"));
+    try std.testing.expect(@hasDecl(tempus, "FsRequest"));
+    try std.testing.expect(@hasDecl(tempus, "FsCallback"));
+    try std.testing.expect(@hasDecl(tempus, "FsOp"));
+    try std.testing.expect(@hasDecl(tempus, "FsPlan"));
+    try std.testing.expect(@hasDecl(tempus, "FsFile"));
+    try std.testing.expect(@hasDecl(tempus, "FsStat"));
+    try std.testing.expect(@hasDecl(tempus, "FsFileKind"));
+    try std.testing.expect(@hasDecl(tempus, "FsOpenOptions"));
+    try std.testing.expect(@hasDecl(tempus, "FsAccessOptions"));
+    try std.testing.expect(@hasDecl(tempus, "FsTimespec"));
+    try std.testing.expect(@hasDecl(tempus, "FsTimestamps"));
+    try std.testing.expect(@hasDecl(tempus, "LinuxFs"));
+    try std.testing.expect(@hasDecl(tempus, "KqueueFs"));
+    try std.testing.expect(@hasDecl(tempus, "WindowsFs"));
+    try std.testing.expect(tempus.FsType == tempus.fs.FsType);
+    try std.testing.expect(tempus.FsRequest == tempus.fs.Request);
+    try std.testing.expect(tempus.FsFile == tempus.fs.File);
+    try std.testing.expect(tempus.FsStat == tempus.fs.Stat);
+    try std.testing.expect(tempus.FsFileKind == tempus.fs.FileKind);
+    try std.testing.expect(tempus.LinuxFs == tempus.platform.LinuxFs);
+    try std.testing.expect(tempus.KqueueFs == tempus.platform.KqueueFs);
+    try std.testing.expect(tempus.WindowsFs == tempus.platform.WindowsFs);
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(tempus.FsRequest, "work"));
 }
 
 test "Manifest: build.zig.zon declares no third-party dependencies" {
