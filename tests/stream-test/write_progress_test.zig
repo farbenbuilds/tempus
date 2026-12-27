@@ -59,13 +59,13 @@ test "Stream: partial write delays queued writes and shutdown until suffix settl
     defer fx.teardown();
 
     var tw = Tag{ .rec = &fx.rec, .code = 'w' };
-    var tW = Tag{ .rec = &fx.rec, .code = 'W' };
+    var t_w = Tag{ .rec = &fx.rec, .code = 'W' };
     var ts = Tag{ .rec = &fx.rec, .code = 's' };
     var w1: Stream.WriteRequest = undefined;
     var w2: Stream.WriteRequest = undefined;
     var sh: Stream.ShutdownRequest = undefined;
     F.init_write(&w1, &tw);
-    F.init_write(&w2, &tW);
+    F.init_write(&w2, &t_w);
     F.init_shutdown(&sh, &ts);
     var b1: [4]u8 = .{ 'a', 'b', 'c', 'd' };
     var b2: [2]u8 = .{ 'x', 'y' };

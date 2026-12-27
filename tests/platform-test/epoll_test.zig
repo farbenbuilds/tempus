@@ -14,11 +14,6 @@ const linux = if (platform.is_linux) platform.linux else struct {};
 
 const LinuxLoop = if (platform.is_linux) tempus.LoopType(platform.linux.Backend, posix.MonotonicClock) else void;
 
-fn close_quiet(fd: posix.Fd) void {
-    // Best-effort test cleanup: close failures must not mask the assertion under test.
-    posix.Runtime.close_fd(fd) catch {};
-}
-
 fn unregister_quiet(backend: *epoll.EpollBackend, id: contract.RegistrationId) void {
     // Best-effort test cleanup: deinit asserts that no active registrations remain.
     backend.unregister_fd(id) catch {};
@@ -31,14 +26,16 @@ fn unregister_linux_quiet(backend: *linux.Backend, id: contract.RegistrationId) 
 
 fn drain_cancels_quiet(backend: *epoll.EpollBackend) void {
     // Best-effort test cleanup: deinit asserts that no deferred cancels remain.
-    while (backend.pending_cancel_count() > 0) {
+    var attempts: usize = 0;
+    while (backend.pending_cancel_count() > 0 and attempts < 64) : (attempts += 1) {
         _ = backend.poll(0) catch return;
     }
 }
 
 fn drain_linux_cancels_quiet(backend: *linux.Backend) void {
     // Best-effort test cleanup: deinit asserts that no deferred cancels remain.
-    while (backend.pending_cancel_count() > 0) {
+    var attempts: usize = 0;
+    while (backend.pending_cancel_count() > 0 and attempts < 64) : (attempts += 1) {
         _ = backend.poll(0) catch return;
     }
 }
@@ -60,9 +57,9 @@ fn pipe_readiness_and_hangup() !void {
     var backend = try epoll.EpollBackend.init(gpa);
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[0]);
     var write_fd = pair[1];
-    defer if (write_fd.is_valid()) close_quiet(write_fd);
+    defer if (write_fd.is_valid()) support.close_fd_quiet(write_fd);
 
     const id = try backend.register_fd(pair[0], .{ .readable = true }, 0x11);
     defer unregister_quiet(&backend, id);
@@ -97,7 +94,7 @@ fn tcp_loopback_readiness() !void {
     var backend = try epoll.EpollBackend.init(gpa);
     defer backend.deinit();
     const listener = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(listener);
+    defer support.close_fd_quiet(listener);
     try posix.Runtime.bind_ephemeral_loopback(listener);
     try posix.Runtime.listen(listener, 8);
     const bound = try posix.Runtime.getsockname(listener);
@@ -107,7 +104,7 @@ fn tcp_loopback_readiness() !void {
     try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
 
     const client = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(client);
+    defer support.close_fd_quiet(client);
     _ = try posix.Runtime.connect_nonblocking(client, &bound);
 
     var listener_ready: ?contract.ReadyEvent = null;
@@ -122,7 +119,7 @@ fn tcp_loopback_readiness() !void {
     try std.testing.expect(accepted.get_interest().readable);
 
     const peer = try posix.Runtime.accept_nonblocking(listener);
-    defer close_quiet(peer);
+    defer support.close_fd_quiet(peer);
 
     const client_id = try backend.register_fd(client, .{ .writable = true }, 0x22);
     defer unregister_quiet(&backend, client_id);
@@ -203,8 +200,8 @@ fn rearm_and_update_interest() !void {
     var backend = try epoll.EpollBackend.init(gpa);
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
 
     const oneshot: contract.Interest = .{ .readable = true, .oneshot = true };
     const read_id = try backend.register_fd(pair[0], oneshot, 0x31);
@@ -228,8 +225,8 @@ fn rearm_and_update_interest() !void {
     try backend.unregister_fd(read_id);
 
     const other = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(other[0]);
-    defer close_quiet(other[1]);
+    defer support.close_fd_quiet(other[0]);
+    defer support.close_fd_quiet(other[1]);
     const write_id = try backend.register_fd(other[1], .{ .writable = true }, 0x32);
     defer unregister_quiet(&backend, write_id);
     const writable = try backend.poll(0);
@@ -249,11 +246,11 @@ fn duplicate_tokens_rejected() !void {
     defer backend.deinit();
     defer drain_cancels_quiet(&backend);
     const p1 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p1[0]);
-    defer close_quiet(p1[1]);
+    defer support.close_fd_quiet(p1[0]);
+    defer support.close_fd_quiet(p1[1]);
     const p2 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p2[0]);
-    defer close_quiet(p2[1]);
+    defer support.close_fd_quiet(p2[0]);
+    defer support.close_fd_quiet(p2[1]);
 
     const first = try backend.register_fd(p1[0], .{ .readable = true }, 0x91);
     defer unregister_quiet(&backend, first);
@@ -280,8 +277,8 @@ fn cancel_deferred_translation() !void {
     defer backend.deinit();
     defer drain_cancels_quiet(&backend);
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const id = try backend.register_fd(pair[0], .{ .readable = true }, 0x41);
     defer unregister_quiet(&backend, id);
     try std.testing.expectEqual(@as(u32, 1), backend.active_count());
@@ -310,9 +307,9 @@ fn stale_generation_and_close() !void {
     var backend = try epoll.EpollBackend.init(gpa);
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[1]);
     var read_fd = pair[0];
-    defer if (read_fd.is_valid()) close_quiet(read_fd);
+    defer if (read_fd.is_valid()) support.close_fd_quiet(read_fd);
 
     const first_id = try backend.register_fd(read_fd, .{ .readable = true }, 0x61);
     defer unregister_quiet(&backend, first_id);
@@ -354,14 +351,14 @@ fn bounded_capacity_and_batch() !void {
     try (epoll.Config{}).validate();
 
     const p1 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p1[0]);
-    defer close_quiet(p1[1]);
+    defer support.close_fd_quiet(p1[0]);
+    defer support.close_fd_quiet(p1[1]);
     const p2 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p2[0]);
-    defer close_quiet(p2[1]);
+    defer support.close_fd_quiet(p2[0]);
+    defer support.close_fd_quiet(p2[1]);
     const p3 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p3[0]);
-    defer close_quiet(p3[1]);
+    defer support.close_fd_quiet(p3[0]);
+    defer support.close_fd_quiet(p3[1]);
 
     var limited = try epoll.EpollBackend.init_with_config(gpa, .{ .max_registrations = 2, .event_batch_max = 1 });
     defer limited.deinit();
@@ -447,8 +444,8 @@ fn linux_backend_forwarding() !void {
     defer drain_linux_cancels_quiet(&backend);
     const pair = try posix.Runtime.pipe_nonblocking();
     var read_fd = pair[0];
-    defer if (read_fd.is_valid()) close_quiet(read_fd);
-    defer close_quiet(pair[1]);
+    defer if (read_fd.is_valid()) support.close_fd_quiet(read_fd);
+    defer support.close_fd_quiet(pair[1]);
 
     const id = try backend.register_fd(read_fd, .{ .readable = true }, 0x81);
     defer unregister_linux_quiet(&backend, id);

@@ -158,11 +158,11 @@ test "Token routing: ops, observer, and direct stream-slot events resolve only i
     var poll_registered = false;
     defer {
         if (stream_started and loop.alive()) {
-            stream.close() catch {};
+            support.close_stream_quiet(&stream);
         }
-        if (poll_registered) loop.close_handle(&poll_handle.handle) catch {};
-        if (ops_registered) loop.close_handle(&ops_handle) catch {};
-        pump(&loop, 8) catch {};
+        if (poll_registered) support.close_handle_quiet(&loop, &poll_handle.handle);
+        if (ops_registered) support.close_handle_quiet(&loop, &ops_handle);
+        support.pump_quiet(&loop, 8);
         loop.deinit(gpa);
     }
 
@@ -252,8 +252,8 @@ test "Token routing: readiness stream-wait events reject forged namespace bits a
     var stream: FakeStream = undefined;
     var started = false;
     defer {
-        if (started and loop.alive()) stream.close() catch {};
-        pump(&loop, 8) catch {};
+        if (started and loop.alive()) support.close_stream_quiet(&stream);
+        support.pump_quiet(&loop, 8);
         loop.deinit(gpa);
     }
 
@@ -355,11 +355,11 @@ test "Token routing: stream event failure defers operations without replaying ob
     var stream: FakeStream = undefined;
     var stream_started = false;
     defer {
-        if (stream_started and loop.alive()) stream.close() catch {};
-        if (poll_a.handle.slot.is_valid()) loop.close_handle(&poll_a.handle) catch {};
-        if (poll_b.handle.slot.is_valid()) loop.close_handle(&poll_b.handle) catch {};
-        if (ops_handle.slot.is_valid()) loop.close_handle(&ops_handle) catch {};
-        pump(&loop, 16) catch {};
+        if (stream_started and loop.alive()) support.close_stream_quiet(&stream);
+        if (poll_a.handle.slot.is_valid()) support.close_handle_quiet(&loop, &poll_a.handle);
+        if (poll_b.handle.slot.is_valid()) support.close_handle_quiet(&loop, &poll_b.handle);
+        if (ops_handle.slot.is_valid()) support.close_handle_quiet(&loop, &ops_handle);
+        support.pump_quiet(&loop, 16);
         loop.deinit(gpa);
     }
 

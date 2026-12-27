@@ -86,7 +86,8 @@ fn rollback_poll_slot(
     persistent: bool,
 ) void {
     // Validate deactivation before touching backend or registry state; Busy
-    // leaves the slot and registration recoverable for a later retry.
+    // leaves the slot and registration recoverable for a later retry. Stale
+    // snapshots after close are best-effort skipped.
     const hot = loop.validated_hot(h) catch return;
     var transition: ?handle.Transition = null;
     if (hot.get_state() == .active and hot.get_kind() == .poll) {

@@ -45,7 +45,9 @@ const AsyncProbe = struct {
         if (self.loop) |loop| self.callback_wake_count = loop.backend.wake_count;
         if (self.close_peer) |peer| {
             self.close_peer = null;
-            if (self.loop) |loop| loop.close_handle(&peer.handle) catch {};
+            if (self.loop) |loop| loop.close_handle(&peer.handle) catch |err| {
+                self.loop_error = err;
+            };
         }
         if (self.reentrant) {
             self.reentrant = false;
@@ -220,11 +222,8 @@ test "Async: stop rejects an in-flight sender until it drains" {
     try loop.register_handle(&a.handle, false);
     try loop.async_start(&a);
 
-    const thread = try std.Thread.spawn(.{}, struct {
-        fn run(target: *Async) void {
-            target.send() catch {};
-        }
-    }.run, .{&a});
+    var attempt: support.AsyncSendAttempt = .{ .target = &a };
+    const thread = try std.Thread.spawn(.{}, support.AsyncSendAttempt.run, .{&attempt});
     var joined = false;
     defer {
         release.open();
@@ -238,6 +237,7 @@ test "Async: stop rejects an in-flight sender until it drains" {
     release.open();
     thread.join();
     joined = true;
+    try attempt.expect_ok();
     try loop.async_stop(&a);
     try std.testing.expectEqual(tempus.AsyncState.idle, a.state());
     try std.testing.expect(!a.is_pending());
@@ -320,6 +320,7 @@ test "Async: callback close and stop mutations skip peer callbacks" {
     try std.testing.expectEqual(@as(usize, 1), first_probe.calls);
     try std.testing.expectEqual(@as(usize, 0), second_probe.calls);
     try std.testing.expectEqual(@as(usize, 1), second_probe.close_calls);
+    try std.testing.expect(first_probe.loop_error == null);
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 0), second_probe.calls);
     try loop.close_handle(&first.handle);
@@ -358,11 +359,8 @@ test "Async: close waits for an in-flight sender before the close callback" {
     try loop.register_handle(&a.handle, false);
     try loop.async_start(&a);
 
-    const thread = try std.Thread.spawn(.{}, struct {
-        fn run(target: *Async) void {
-            target.send() catch {};
-        }
-    }.run, .{&a});
+    var attempt: support.AsyncSendAttempt = .{ .target = &a };
+    const thread = try std.Thread.spawn(.{}, support.AsyncSendAttempt.run, .{&attempt});
     var joined = false;
     defer {
         release.open();
@@ -382,6 +380,7 @@ test "Async: close waits for an in-flight sender before the close callback" {
     release.open();
     thread.join();
     joined = true;
+    try attempt.expect_ok();
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 0), probe.calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
@@ -434,11 +433,14 @@ const SendAfterPoll = struct {
     target: *Async,
     gate: *support.FutexGate,
     observed: std.atomic.Value(bool) = .init(false),
+    error_value: ?tempus.Error = null,
 
     fn run(self: *SendAfterPoll) void {
         const opened = self.gate.wait(io, watchdog_timeout_ns);
         self.observed.store(opened, .release);
-        if (opened) self.target.send() catch {};
+        if (opened) self.target.send() catch |err| {
+            self.error_value = err;
+        };
     }
 };
 
@@ -492,6 +494,7 @@ fn live_async_case(
     tracker.watchdog = null;
     tracker.poll_gate = null;
     try std.testing.expect(sender.observed.load(.acquire));
+    try std.testing.expect(sender.error_value == null);
     try std.testing.expect(!watchdog.is_fired());
     try std.testing.expectEqual(@as(usize, 1), probe.calls.load(.acquire));
     const callback_thread = probe.callback_thread orelse return error.MissingCallbackThread;

@@ -68,6 +68,7 @@ fn validate_fds(fds: []const linux.fd_t) Err!void {
 
 pub fn register_files(backend: *Backend, fds: []const linux.fd_t) Err!void {
     try require_registered_files(backend);
+    if (fds.len > std.math.maxInt(u32)) return error.InvalidArgument;
     try validate_fds(fds);
     const res = linux.io_uring_register(
         backend.ring.fd,
@@ -80,6 +81,7 @@ pub fn register_files(backend: *Backend, fds: []const linux.fd_t) Err!void {
 
 pub fn update_registered_files(backend: *Backend, offset: u32, fds: []const linux.fd_t) Err!void {
     try require_registered_files(backend);
+    if (fds.len > std.math.maxInt(u32)) return error.InvalidArgument;
     try validate_fds(fds);
     const FilesUpdate = extern struct {
         offset: u32,
@@ -103,9 +105,15 @@ pub fn unregister_files(backend: *Backend) Err!void {
     try check_register_result(res, true);
 }
 
+pub fn checked_buffer_count(count: usize) Err!u32 {
+    const max_count: usize = std.math.maxInt(u32);
+    if (count == 0 or count > max_count) return error.InvalidArgument;
+    return @intCast(count);
+}
+
 pub fn register_buffers(backend: *Backend, buffers: []const std.posix.iovec) Err!void {
     try require_registered_buffers(backend);
-    if (buffers.len == 0) return error.InvalidArgument;
+    const count = try checked_buffer_count(buffers.len);
     for (buffers) |buffer| {
         if (buffer.len == 0) return error.InvalidArgument;
     }
@@ -114,7 +122,7 @@ pub fn register_buffers(backend: *Backend, buffers: []const std.posix.iovec) Err
         backend.ring.fd,
         .REGISTER_BUFFERS,
         @as(*const anyopaque, @ptrCast(buffers.ptr)),
-        @as(u32, @intCast(buffers.len)),
+        count,
     );
     try check_register_result(res, false);
 }

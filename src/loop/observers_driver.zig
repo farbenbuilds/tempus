@@ -506,6 +506,7 @@ fn process_poll_event(
     const slot = loop.poll_registry.resolve_token(event.token) orelse return;
     if (slot.last_iteration == loop.iteration_id) return;
     const h = slot.handle orelse return;
+    // Stale snapshot after close is best-effort ignored before delivery.
     const hot = loop.validated_hot(h) catch return;
     if (hot.get_state() != .active or hot.get_kind() != .poll) return;
     if (event.get_flags().canceled) return;
@@ -519,6 +520,7 @@ fn process_poll_event(
     };
     if (p.callback) |callback| callback(p);
     if (slot.handle != h or slot.state != .delivered) return;
+    // The callback may have closed or unregistered the handle; skip rearm.
     const post_hot = loop.validated_hot(h) catch return;
     if (post_hot.get_state() != .active or post_hot.get_kind() != .poll) return;
     try poll_rearm.rearm_or_retry(Backend, Loop, loop, h, slot, p, persistent);

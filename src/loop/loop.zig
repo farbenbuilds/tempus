@@ -33,6 +33,12 @@ pub const is_alive_state = loop_config.is_alive_state;
 pub const HandleWalk = loop_handles.Walk;
 
 /// Comptime-dispatched loop type for a backend and monotonic clock.
+///
+/// The thread that calls run or run_now is the loop thread. Only wake,
+/// async_send, cancel_request, and post_completion may be called from other
+/// threads; all other public methods are loop-thread-only. Handles and requests
+/// are caller-owned and must stay at stable addresses until their deferred
+/// callbacks return; callbacks never run inline from loop methods.
 pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
     comptime {
         if (!@hasDecl(Backend, "Event")) @compileError("loop Backend must declare Event");
@@ -178,6 +184,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             std.debug.assert(self.alive_handles == 0 and self.pending_requests == 0);
         }
 
+        /// Frees loop-owned storage and backend state; the caller must have
+        /// closed every handle and settled every request first.
         pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
             std.debug.assert(!self.iterating and self.alive_handles == 0 and self.pending_requests == 0);
             std.debug.assert(self.close.is_empty() and self.walk_head == null and self.timer_heap.is_empty());
@@ -245,26 +253,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             return hot;
         }
 
-        fn apply_alive_delta(self: *Self, delta: i8) void {
-            if (delta > 0) self.alive_handles += @intCast(delta);
-            if (delta < 0) {
-                const amount: u32 = @intCast(-@as(i16, delta));
-                std.debug.assert(self.alive_handles >= amount);
-                self.alive_handles -= amount;
-            }
-            std.debug.assert(self.alive_handles <= self.config.handle_capacity_max);
-        }
-
         pub fn apply_handle_transition(self: *Self, h: *handle.Handle, tr: handle.Transition) void {
-            std.debug.assert(h.slot.is_valid());
-            const index: usize = @intCast(h.slot.index);
-            std.debug.assert(index < self.handle_hot.len);
-            if (tr.effects.has(.release_descriptor)) {
-                std.debug.assert(tr.effects.has(.enqueue_close));
-            }
-            self.handle_hot[index] = tr.hot;
-            self.apply_alive_delta(tr.alive_delta);
-            if (tr.effects.has(.enqueue_close)) self.close.enqueue(h, self.config.handle_capacity_max);
+            loop_handles.apply_transition(Self, self, h, tr);
         }
 
         /// Registers a caller-owned handle into a free generation-tagged hot slot.
@@ -306,6 +296,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             self.apply_handle_transition(h, try handle.transition_unref(hot.*));
         }
 
+        /// Marks a registered handle adopted; requires a release callback for
+        /// its once-only descriptor ownership handoff.
         pub fn handle_adopt(self: *Self, h: *handle.Handle) errors.Error!void {
             const hot = try self.validated_hot(h);
             const tr = try handle.transition_adopt(hot.*);
@@ -313,11 +305,13 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             self.apply_handle_transition(h, tr);
         }
 
+        /// Tracks one pending operation so close waits for it to settle.
         pub fn handle_begin_op(self: *Self, h: *handle.Handle) errors.Error!void {
             const hot = try self.validated_hot(h);
             self.apply_handle_transition(h, try handle.transition_begin_op(hot.*));
         }
 
+        /// Completes one pending operation and queues close when the last settles.
         pub fn handle_finish_op(self: *Self, h: *handle.Handle) errors.Error!void {
             const hot = try self.validated_hot(h);
             self.apply_handle_transition(h, try handle.transition_finish_op(hot.*));
@@ -424,6 +418,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             return self.observer_stop(&w.handle, .check);
         }
 
+        /// Loop-thread poll registration/start; the caller keeps the poll handle
+        /// stable until its close callback, and callbacks repeat on readiness.
         pub fn poll_start(
             self: *Self,
             p: *observers.Poll,
@@ -478,40 +474,9 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
                 self.apply_handle_transition(&t.handle, try handle.transition_deactivate(hot.*));
         }
 
-        fn snapshot_request(req: *request.Request) request.HotRecord {
-            const ctrl = req.load_control_atomic();
-            return .{ .control = @backingInt(ctrl), .generation = req.hot.generation, .sequence = req.hot.sequence };
-        }
-
         /// Accepts one active request on the loop thread; its callback runs later.
         pub fn submit_request(self: *Self, req: *request.Request) errors.Error!void {
-            if (self.pending_requests >= self.config.completion_capacity_max) return error.QueueFull;
-            if (req.handle) |h| {
-                const hot = try self.validated_hot(h);
-                switch (hot.get_state()) {
-                    .closing, .closed => return error.Closing,
-                    .active => {},
-                    .idle, .unused => return error.InvalidArgument,
-                }
-
-                const sequence = self.request_sequence_next;
-                const req_tr = try request.transition_submit(snapshot_request(req), sequence);
-                const handle_tr = try handle.transition_begin_op(hot.*);
-                self.request_sequence_next +%= 1;
-                req.hot.sequence = sequence;
-                req.store_control_atomic(req_tr.hot.get_control());
-                self.pending_requests += 1;
-                self.apply_handle_transition(h, handle_tr);
-                return;
-            }
-
-            const sequence = self.request_sequence_next;
-            const hot = snapshot_request(req);
-            const tr = try request.transition_submit(hot, sequence);
-            self.request_sequence_next +%= 1;
-            req.hot.sequence = sequence;
-            req.store_control_atomic(tr.hot.get_control());
-            self.pending_requests += 1;
+            return loop_drive.submit_request(Self, self, req);
         }
 
         pub fn enqueue_request(self: *Self, req: *request.Request) errors.Error!void {
@@ -541,7 +506,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             return ops.cancel_submitted_request(Self, self, io, req);
         }
 
-        /// Posts a finished request and wakes the poller; never calls user code inline.
+        /// Thread-safe completion post for finished requests, including executor
+        /// workers; wakes the poller and never calls user code inline.
         pub fn post_completion(
             self: *Self,
             io: std.Io,

@@ -14,11 +14,6 @@ const io_uring = if (platform.is_linux) platform.io_uring else struct {};
 
 const ecanceled: i32 = -@as(i32, @intCast(@backingInt(std.posix.E.CANCELED)));
 
-fn close_quiet(fd: posix.Fd) void {
-    // Best-effort close in test cleanup.
-    posix.Runtime.close_fd(fd) catch {};
-}
-
 fn open_ring(gpa: std.mem.Allocator, config: io_uring.Config) !io_uring.IoUringBackend {
     return io_uring.IoUringBackend.init_with_config(gpa, config) catch |err| switch (err) {
         error.AccessDenied, error.NotSupported => return error.SkipZigTest,
@@ -104,8 +99,8 @@ fn poll_add_and_pipe_ops() !void {
     try std.testing.expectError(error.InvalidArgument, backend.submit_close(invalid_fd, 1));
 
     const readiness = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(readiness[0]);
-    defer close_quiet(readiness[1]);
+    defer support.close_fd_quiet(readiness[0]);
+    defer support.close_fd_quiet(readiness[1]);
     _ = try backend.submit_poll_add(readiness[0], .{ .readable = true }, 0x101);
     try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
     _ = try posix.Runtime.write_nonblocking(readiness[1], "x");
@@ -115,8 +110,8 @@ fn poll_add_and_pipe_ops() !void {
     try std.testing.expect(!ready_event.get_flags().canceled);
 
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const empty: [8]u8 = @splat(0);
     try std.testing.expectError(error.InvalidArgument, backend.submit_read(pair[0], empty[0..0], 0, 2));
     try std.testing.expectError(error.InvalidArgument, backend.submit_write(pair[1], &.{}, 0, 2));
@@ -135,7 +130,7 @@ fn poll_add_and_pipe_ops() !void {
     try std.testing.expect(!backend.is_buffer_pinned(read_id));
 
     const close_pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(close_pair[1]);
+    defer support.close_fd_quiet(close_pair[1]);
     _ = try backend.submit_close(close_pair[0], 0x104);
     const close_event = try poll_for_token(&backend, 0x104, 100);
     try std.testing.expectEqual(@as(i32, 0), close_event.result_code);
@@ -146,8 +141,8 @@ fn cancel_races_and_backpressure() !void {
     var backend = try open_ring(gpa, .{});
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     var buffer: [16]u8 = @splat(0);
     const read_id = try backend.submit_read(pair[0], &buffer, 0, 0x301);
     try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
@@ -175,8 +170,8 @@ fn cancel_races_and_backpressure() !void {
     try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
 
     const ready_pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(ready_pair[0]);
-    defer close_quiet(ready_pair[1]);
+    defer support.close_fd_quiet(ready_pair[0]);
+    defer support.close_fd_quiet(ready_pair[1]);
     _ = try posix.Runtime.write_nonblocking(ready_pair[1], "ok");
     var ready_buffer: [8]u8 = @splat(0);
     const target_id = try backend.submit_read(ready_pair[0], &ready_buffer, 0, 0x302);
@@ -206,11 +201,11 @@ fn cancel_races_and_backpressure() !void {
     defer limited.deinit();
     try std.testing.expectEqual(@as(usize, 0), (try limited.poll(0)).len);
     const qa = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(qa[0]);
-    defer close_quiet(qa[1]);
+    defer support.close_fd_quiet(qa[0]);
+    defer support.close_fd_quiet(qa[1]);
     const qb = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(qb[0]);
-    defer close_quiet(qb[1]);
+    defer support.close_fd_quiet(qb[0]);
+    defer support.close_fd_quiet(qb[1]);
     var ba: [4]u8 = @splat(0);
     var bb: [4]u8 = @splat(0);
     const op_a = try limited.submit_read(qa[0], &ba, 0, 0x401);

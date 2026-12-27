@@ -1,6 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const tempus = @import("tempus");
+const support = @import("support");
 
 const platform = tempus.platform;
 const posix = platform.posix;
@@ -184,8 +185,8 @@ fn accepted_socket_sigpipe_safe() !void {
 fn setup_failure_preserves_raw_errno() !void {
     const expected_raw: u32 = @intCast(@backingInt(std.posix.E.BADF));
     const pair = try posix.Runtime.pipe_nonblocking();
-    posix.Runtime.close_fd(pair[0]) catch {};
-    posix.Runtime.close_fd(pair[1]) catch {};
+    support.close_fd_quiet(pair[0]);
+    support.close_fd_quiet(pair[1]);
     const closed = pair[0];
 
     const nonblocking = (try posix.set_nonblocking_failure(closed)) orelse
@@ -221,7 +222,7 @@ fn datagram_sync_failure_capture() !void {
     // A live pipe descriptor is a safe non-socket target that fails setup calls
     // deterministically without fabricating an invalid handle.
     const configure_pair = try posix.Runtime.pipe_nonblocking();
-    defer posix.Runtime.close_fd(configure_pair[1]) catch {};
+    defer support.close_fd_quiet(configure_pair[1]);
     var configure_sock: Socket = .{ .fd = configure_pair[0] };
     var failure: ?tempus.Failure = sentinel;
     try std.testing.expectError(
@@ -240,7 +241,7 @@ fn datagram_sync_failure_capture() !void {
 
     // Broadcast configuration takes the same capture path.
     const broadcast_pair = try posix.Runtime.pipe_nonblocking();
-    defer posix.Runtime.close_fd(broadcast_pair[1]) catch {};
+    defer support.close_fd_quiet(broadcast_pair[1]);
     var broadcast_sock: Socket = .{ .fd = broadcast_pair[0] };
     failure = sentinel;
     try std.testing.expectError(
@@ -252,7 +253,7 @@ fn datagram_sync_failure_capture() !void {
 
     // Local-endpoint failure captures the same raw error before cleanup.
     const local_pair = try posix.Runtime.pipe_nonblocking();
-    defer posix.Runtime.close_fd(local_pair[1]) catch {};
+    defer support.close_fd_quiet(local_pair[1]);
     var local_sock: Socket = .{ .fd = local_pair[0] };
     failure = sentinel;
     try std.testing.expectError(error.Os, local_sock.local_endpoint_failure(&failure));
@@ -297,7 +298,7 @@ fn datagram_failure_validation_and_success_clear() !void {
 
 fn raw_unconfigured_socket() !posix.Fd {
     const fd = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    errdefer posix.Runtime.close_fd(fd) catch {};
+    errdefer support.close_fd_quiet(fd);
     const flags = try fcntl_get(fd, std.posix.F.GETFL);
     const nonblock: usize = @as(usize, 1) << @bitOffsetOf(std.posix.O, "NONBLOCK");
     try fcntl_set(fd, std.posix.F.SETFL, flags & ~nonblock);
@@ -321,7 +322,7 @@ fn expect_adopted_config(fd: posix.Fd) !void {
 
 fn from_raw_configures_adopted_socket() !void {
     const fd = try raw_unconfigured_socket();
-    defer posix.Runtime.close_fd(fd) catch {};
+    defer support.close_fd_quiet(fd);
     const sock = try Socket.from_raw(@intCast(fd.value));
     try std.testing.expectEqual(fd.value, sock.fd.value);
     try expect_adopted_config(fd);
@@ -337,14 +338,14 @@ fn stream_adopt_configures_socket() !void {
     };
 
     const fd_init = try raw_unconfigured_socket();
-    defer posix.Runtime.close_fd(fd_init) catch {};
+    defer support.close_fd_quiet(fd_init);
     const sock_init: Socket = .{ .fd = fd_init };
     var stream_init: Stream = undefined;
     try stream_init.init_adopted_in_place(&loop, io, sock_init, .{}, Close.noop, null);
     try expect_adopted_config(fd_init);
 
     const fd_adopt = try raw_unconfigured_socket();
-    defer posix.Runtime.close_fd(fd_adopt) catch {};
+    defer support.close_fd_quiet(fd_adopt);
     const sock_adopt: Socket = .{ .fd = fd_adopt };
     var stream_adopt: Stream = undefined;
     try stream_adopt.init_in_place(&loop, io, .{}, Close.noop, null);
@@ -389,7 +390,7 @@ fn large_backlog_returns_invalid_argument() !void {
 
     if (comptime posix.is_posix) {
         const fd = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-        defer posix.Runtime.close_fd(fd) catch {};
+        defer support.close_fd_quiet(fd);
         try posix.Runtime.bind_ephemeral_loopback(fd);
         try std.testing.expectError(error.InvalidArgument, posix.Runtime.listen(fd, too_large));
         try posix.Runtime.listen(fd, 8);

@@ -50,6 +50,10 @@ fn handle_closed(handle: *tempus.Handle) bool {
     return !handle.slot.is_valid();
 }
 
+fn noop_connect(_: *ConnectRequest) void {}
+fn other_dispatch(_: *tempus.Request) void {}
+fn noop_close(_: *tempus.Handle) void {}
+
 fn expect_failure(result: Result, kind: tempus.Error) !tempus.Failure {
     return switch (result) {
         .failure => |failure| blk: {
@@ -84,6 +88,39 @@ fn refused_connect_done(ctx: *RefusedCtx) bool {
 
 fn refused_close_done(ctx: *RefusedCtx) bool {
     return ctx.close_calls >= 1;
+}
+
+test "TCP: connect request rejects stale pending token without mutation" {
+    var req: ConnectRequest = undefined;
+    req.init_in_place(noop_connect, null);
+    try req.validate_submission();
+    req.pending_token = 0x55;
+    const before = req.request.load_control_atomic();
+    try std.testing.expectError(error.Busy, req.validate_submission());
+    try std.testing.expectEqual(@as(u64, 0x55), req.pending_token);
+    try std.testing.expectEqual(@as(?*tempus.Handle, null), req.request.handle);
+    try std.testing.expectEqual(before, req.request.load_control_atomic());
+}
+
+test "TCP: cancel rejects non-connect dispatch callback without mutation" {
+    if (comptime Loop == void) return error.SkipZigTest;
+    var loop: Loop = undefined;
+    try init_loop(&loop);
+    defer loop.deinit(gpa);
+
+    var stream: Stream = undefined;
+    try stream.init_in_place(&loop, io, .{}, noop_close, null);
+    var req: ConnectRequest = undefined;
+    req.init_in_place(noop_connect, null);
+    req.request.callback = other_dispatch;
+    req.pending_token = 0x55;
+    const before = req.request.load_control_atomic();
+    try std.testing.expectError(error.InvalidArgument, stream.cancel(&req.request));
+    try std.testing.expectEqual(@as(?tempus.RequestCallback, other_dispatch), req.request.callback);
+    try std.testing.expectEqual(@as(?ConnectRequest.ConnectCallback, noop_connect), req.callback);
+    try std.testing.expectEqual(@as(u64, 0x55), req.pending_token);
+    try std.testing.expectEqual(@as(?*tempus.Handle, null), req.request.handle);
+    try std.testing.expectEqual(before, req.request.load_control_atomic());
 }
 
 test "TCP: connect refusal preserves typed error and raw OS code" {

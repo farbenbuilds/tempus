@@ -55,7 +55,7 @@ fn probe_called_twice(probe: *Probe) bool {
 
 fn close_adopted_stream(stream: *RingStream, started: bool) void {
     if (started or stream.core.handle.slot.is_valid()) {
-        stream.close() catch {};
+        support.close_stream_quiet(stream);
     } else {
         stream.core.transport.close(&stream.core);
     }
@@ -237,7 +237,7 @@ test "Ring capability: missing recv capability falls back to ring readiness befo
     var stream_started = false;
     defer {
         if (stream_initialized) close_adopted_stream(&stream, stream_started);
-        pump(&loop, 8) catch {};
+        support.pump_quiet(&loop, 8);
         loop.deinit(gpa);
     }
     try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.on_close, &probe);
@@ -281,7 +281,7 @@ test "Ring capability: forced ring readiness stream_rearm and finish work" {
     var loop: RingLoop = undefined;
     if (!try init_missing_loop(&loop, .send_recv)) return error.SkipZigTest;
     defer {
-        pump(&loop, 8) catch {};
+        support.pump_quiet(&loop, 8);
         loop.deinit(gpa);
     }
 
@@ -312,7 +312,7 @@ test "Ring capability: forced ring dual readiness waiters rearm on shared socket
     var stream_started = false;
     defer {
         if (stream_initialized) close_adopted_stream(&stream, stream_started);
-        pump(&loop, 16) catch {};
+        support.pump_quiet(&loop, 16);
         loop.deinit(gpa);
     }
     try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.on_close, &probe);
@@ -412,9 +412,9 @@ test "Ring capability: successful direct accept and connect SQEs avoid readiness
     var listener_started = false;
     var client_started = false;
     defer {
-        if (client_started and loop.alive()) client.close() catch {};
-        if (listener_started and loop.alive()) listener.close() catch {};
-        pump(&loop, 16) catch {};
+        if (client_started and loop.alive()) support.close_stream_quiet(&client);
+        if (listener_started and loop.alive()) support.close_listener_quiet(&listener);
+        support.pump_quiet(&loop, 16);
         loop.deinit(gpa);
     }
 
@@ -491,7 +491,7 @@ test "Ring capability: successful direct send and recv SQEs avoid readiness and 
     var stream_started = false;
     defer {
         if (stream_initialized) close_adopted_stream(&stream, stream_started);
-        pump(&loop, 16) catch {};
+        support.pump_quiet(&loop, 16);
         loop.deinit(gpa);
     }
 

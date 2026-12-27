@@ -8,6 +8,7 @@ const std = @import("std");
 const errors = @import("../core/error.zig");
 const handle = @import("../core/handle.zig");
 const request = @import("../core/request.zig");
+const loop_config = @import("config.zig");
 const contract = @import("../platform/contract.zig");
 
 pub const OpState = enum(u8) {
@@ -91,9 +92,11 @@ pub const Table = struct {
     }
 
     pub fn commit(self: *Table, r: Reservation, req: *request.Request, h: *handle.Handle) void {
+        std.debug.assert(r.index < self.slots.len);
         const slot = &self.slots[r.index];
         std.debug.assert(slot.state == .reserved);
         const decoded = Token.decode(r.token).?;
+        std.debug.assert(decoded.index == r.index);
         std.debug.assert(slot.generation == decoded.generation);
         slot.request = req;
         slot.handle = h;
@@ -101,11 +104,13 @@ pub const Table = struct {
     }
 
     pub fn abort(self: *Table, r: Reservation) void {
+        std.debug.assert(r.index < self.slots.len);
         const slot = &self.slots[r.index];
         std.debug.assert(slot.state == .reserved);
         slot.* = .{ .generation = slot.generation, .state = .unused };
     }
 
+    /// Resolves an active generation-tagged token without touching freed memory.
     pub fn resolve(self: *Table, token: u64) ?*Slot {
         const decoded = Token.decode(token) orelse return null;
         if (decoded.index >= self.slots.len) return null;
@@ -115,7 +120,9 @@ pub const Table = struct {
         return slot;
     }
 
+    /// Clears a completed slot and advances its generation so stale tokens fail.
     pub fn clear(self: *Table, index: u32) void {
+        std.debug.assert(index < self.slots.len);
         const slot = &self.slots[index];
         std.debug.assert(slot.state != .unused and slot.state != .reserved);
         slot.* = .{ .generation = next_generation(slot.generation), .state = .unused };
@@ -153,6 +160,7 @@ pub fn process_events(
     loop.deferred_len = 0;
 }
 
+/// Thread-safe cancellation of a submitted or queued request with a deferred callback.
 pub fn cancel_submitted_request(
     comptime Loop: type,
     loop: *Loop,
@@ -171,6 +179,22 @@ pub fn cancel_submitted_request(
     };
     loop.backend.wake();
     return tr.outcome;
+}
+
+fn release_rolled_back_request(
+    comptime Loop: type,
+    loop: *Loop,
+    req: *request.Request,
+) void {
+    std.debug.assert(loop.pending_requests > 0);
+    if (req.handle) |h| {
+        loop.handle_finish_op(h) catch {
+            // Invariant: a submitted request's handle is active with a pending op.
+            std.debug.assert(false);
+        };
+    }
+    loop.pending_requests -= 1;
+    req.hot.sequence = 0;
 }
 
 /// Removes a rejected submission before any executor task starts.
@@ -193,16 +217,11 @@ pub fn rollback_submitted_request(
         std.debug.assert(observed.cancel_outcome == .none);
         std.debug.assert(req.next == null);
         if (req.cmpxchg_control_atomic(observed, .{}) != null) continue;
-        std.debug.assert(loop.pending_requests > 0);
-        if (req.handle) |h| {
-            loop.handle_finish_op(h) catch {
-                std.debug.assert(false);
-            };
-        }
-        loop.pending_requests -= 1;
-        req.hot.sequence = 0;
+        release_rolled_back_request(Loop, loop, req);
         return true;
     }
+    // Only atomic control writers can race; exhausting the bound asserts the
+    // invariant and leaves the request untouched for the caller's error path.
     std.debug.assert(false);
     return false;
 }
@@ -234,14 +253,7 @@ pub fn rollback_started_request(
         std.debug.assert(observed.cancel_outcome == .none);
         std.debug.assert(req.next == null);
         if (req.cmpxchg_control_atomic(observed, .{}) != null) continue;
-        std.debug.assert(loop.pending_requests > 0);
-        if (req.handle) |h| {
-            loop.handle_finish_op(h) catch {
-                std.debug.assert(false);
-            };
-        }
-        loop.pending_requests -= 1;
-        req.hot.sequence = 0;
+        release_rolled_back_request(Loop, loop, req);
         return .rolled_back;
     }
     return .busy;
@@ -292,15 +304,6 @@ pub fn post_completion(
     loop.backend.wake();
 }
 
-fn snapshot_request(req: *request.Request) request.HotRecord {
-    const ctrl = req.load_control_atomic();
-    return .{
-        .control = @backingInt(ctrl),
-        .generation = req.hot.generation,
-        .sequence = req.hot.sequence,
-    };
-}
-
 fn store_completion(req: *request.Request, tr: request.Transition, result: errors.Result) void {
     req.result = result;
     req.hot.generation = tr.hot.generation;
@@ -308,27 +311,13 @@ fn store_completion(req: *request.Request, tr: request.Transition, result: error
     req.store_control_atomic(tr.hot.get_control());
 }
 
-fn has_all_ops(comptime Backend: type) bool {
-    return @hasDecl(Backend, "Fd") and @hasDecl(Backend, "Interest") and
-        @hasDecl(Backend, "watch_fd") and @hasDecl(Backend, "submit_read") and
-        @hasDecl(Backend, "cancel_token") and @hasDecl(Backend, "finish_token") and
-        @hasDecl(Backend, "event_result") and @hasDecl(Backend, "poll_event_limit");
-}
-
-fn has_any_ops(comptime Backend: type) bool {
-    return @hasDecl(Backend, "Fd") or @hasDecl(Backend, "Interest") or
-        @hasDecl(Backend, "watch_fd") or @hasDecl(Backend, "submit_read") or
-        @hasDecl(Backend, "cancel_token") or @hasDecl(Backend, "finish_token") or
-        @hasDecl(Backend, "event_result");
-}
-
 pub fn Driver(comptime Backend: type) type {
     return struct {
         const Self = @This();
-        const has_ops = has_all_ops(Backend);
+        const has_ops = loop_config.has_all_ops(Backend);
 
         comptime {
-            if (has_any_ops(Backend) and !has_ops) {
+            if (loop_config.has_any_ops(Backend) and !has_ops) {
                 @compileError("loop Backend must declare all optional op hooks");
             }
         }
@@ -552,11 +541,12 @@ pub fn Driver(comptime Backend: type) type {
                 slot.state != .cancel_requested) return;
             const req = slot.request orelse return;
             const index = decoded.index;
-            const hot = snapshot_request(req);
+            std.debug.assert(index < self.table.slots.len);
+            const hot = req.hot_snapshot();
             const target_tr = try request.transition_post_completion(hot);
             const cancel_req = slot.cancel;
             var cancel_tr: ?request.Transition = null;
-            if (cancel_req) |cr| cancel_tr = try request.transition_post_completion(snapshot_request(cr));
+            if (cancel_req) |cr| cancel_tr = try request.transition_post_completion(cr.hot_snapshot());
             const required: u32 = if (cancel_req != null) 2 else 1;
             const reservation = try loop.completions.reserve(io, required);
             const canceled = event.get_flags().canceled;

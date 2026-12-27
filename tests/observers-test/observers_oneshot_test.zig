@@ -33,7 +33,7 @@ const Probe = struct {
         self.calls += 1;
         self.phase = self.tracker.current;
         self.ready = p.last_event.interest;
-        if (self.stop_self) self.loop.poll_stop(p) catch {};
+        if (self.stop_self) self.loop.poll_stop(p) catch {}; // Best-effort: test asserts stop state.
     }
 
     fn close(h: *Handle) void {

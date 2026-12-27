@@ -32,8 +32,8 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
 
 fn close_adopted_stream(stream: *FakeStream, loop: *FakeLoop, started: bool) void {
     if (started or stream.core.handle.slot.is_valid()) {
-        stream.close() catch {};
-        pump(loop, 8) catch {};
+        support.close_stream_quiet(stream);
+        support.pump_quiet(loop, 8);
     } else {
         stream.core.transport.close(&stream.core);
     }
@@ -277,8 +277,8 @@ test "Stream fallback: accept readiness fallback accepts exactly once" {
     var listener: FakeListener = undefined;
     defer {
         if (loop.alive() or loop.stream_ops.active_count() != 0) {
-            listener.close() catch {};
-            pump(&loop, 8) catch {};
+            support.close_listener_quiet(&listener);
+            support.pump_quiet(&loop, 8);
         }
         loop.deinit(gpa);
     }
@@ -342,8 +342,8 @@ test "Stream fallback: canceling ready accept in pending_complete closes accepte
     var listener: FakeListener = undefined;
     defer {
         if (loop.alive() or loop.stream_ops.active_count() != 0) {
-            listener.close() catch {};
-            pump(&loop, 8) catch {};
+            support.close_listener_quiet(&listener);
+            support.pump_quiet(&loop, 8);
         }
         loop.deinit(gpa);
     }

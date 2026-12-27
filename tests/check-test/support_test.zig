@@ -218,3 +218,63 @@ test "Support: phase recorder captures a bounded backing-byte sequence" {
     recorder.clear();
     try std.testing.expectEqual(@as(usize, 0), recorder.len);
 }
+
+fn wait_flag_set(flag: *bool) bool {
+    return flag.*;
+}
+
+test "Support: wait_for observes immediate predicate with zero poll timeout and no handles" {
+    const tempus = @import("tempus");
+    const Loop = tempus.LoopType(support.FakeOpsBackend, *support.Clock);
+    var clock: support.Clock = .{};
+    const backend: support.FakeOpsBackend = .{ .pending_cancels = 1 };
+    var loop: Loop = undefined;
+    try loop.init_in_place_with_backend(std.testing.allocator, &clock, backend, .{});
+    defer loop.deinit(std.testing.allocator);
+    var ready = true;
+    try support.wait_for(Loop, &loop, std.testing.io, &ready, wait_flag_set, 0);
+    try std.testing.expectEqual(@as(?u64, 0), loop.backend.last_timeout_ns);
+    try std.testing.expectEqual(@as(usize, 1), loop.backend.polls);
+    try std.testing.expect(!loop.alive());
+}
+
+const WaitCloseContext = struct {
+    closed: bool = false,
+
+    fn on_check(_: *@import("tempus").Check) void {}
+
+    fn on_close(h: *@import("tempus").Handle) void {
+        const self: *@This() = @ptrCast(@alignCast(h.userdata.?));
+        self.closed = true;
+    }
+};
+
+fn wait_closed(context: *WaitCloseContext) bool {
+    return context.closed;
+}
+
+test "Support: wait_for observes close-phase predicate on the same tick" {
+    const tempus = @import("tempus");
+    const Loop = tempus.LoopType(support.FakeBackend, *support.Clock);
+    var clock: support.Clock = .{};
+    var loop: Loop = undefined;
+    try loop.init_in_place(std.testing.allocator, &clock, .{});
+    defer loop.deinit(std.testing.allocator);
+    var context: WaitCloseContext = .{};
+    var check: tempus.Check = undefined;
+    check.init_in_place(WaitCloseContext.on_check, WaitCloseContext.on_close, &context);
+    try loop.register_handle(&check.handle, false);
+    try loop.close_handle(&check.handle);
+    try support.wait_for(
+        Loop,
+        &loop,
+        std.testing.io,
+        &context,
+        wait_closed,
+        support.io_wait_timeout_ns,
+    );
+    try std.testing.expect(context.closed);
+    try std.testing.expectEqual(@as(?u64, 0), loop.backend.last_timeout_ns);
+    try std.testing.expectEqual(@as(usize, 1), loop.backend.polls);
+    try std.testing.expect(!loop.alive());
+}

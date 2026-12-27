@@ -37,6 +37,12 @@ pub const State = enum(u8) {
 pub const SendRequest = udp_requests.SendRequest;
 pub const ReceiveRequest = udp_requests.ReceiveRequest;
 
+/// Comptime-specialized caller-owned UDP socket over one loop.
+///
+/// The caller keeps the socket at a stable address until its once-only close
+/// callback returns. Socket methods are loop-thread-only; requests and borrowed
+/// buffers stay stable until their deferred callbacks return. Close drains the
+/// active receive and pending sends before closing the socket once.
 pub fn SocketType(comptime Loop: type) type {
     return struct {
         const Self = @This();
@@ -52,6 +58,7 @@ pub fn SocketType(comptime Loop: type) type {
         receive_active: ?*ReceiveRequest = null,
         failure_value: ?errors.Failure = null,
 
+        /// Initializes a caller-owned UDP socket; binding occurs in bind.
         pub fn init_in_place(
             self: *Self,
             loop: *Loop,
@@ -83,7 +90,8 @@ pub fn SocketType(comptime Loop: type) type {
         }
 
         /// Creates, configures, and binds the IPv4 datagram socket, then
-        /// registers and activates the handle.
+        /// registers and activates the caller-owned handle; the socket owns the
+        /// descriptor until asynchronous close.
         pub fn bind(self: *Self, endpoint: Endpoint) errors.Error!void {
             self.failure_value = null;
             if (self.state_value != .initial) return error.Busy;
@@ -137,7 +145,8 @@ pub fn SocketType(comptime Loop: type) type {
             };
         }
 
-        /// Sends one datagram to the caller-supplied destination endpoint.
+        /// Sends one datagram to the caller-supplied destination endpoint; the
+        /// request and borrowed buffer stay stable until the deferred callback.
         pub fn send(self: *Self, req: *SendRequest, buffer: []const u8, endpoint: Endpoint) errors.Error!void {
             self.failure_value = null;
             try self.require_bound();
@@ -172,7 +181,8 @@ pub fn SocketType(comptime Loop: type) type {
             req.pending_token = token;
         }
 
-        /// Starts the single active receive for this socket state.
+        /// Starts the single active receive for this socket state; the caller's
+        /// buffer stays borrowed until the deferred callback fills its metadata.
         pub fn receive(self: *Self, req: *ReceiveRequest, buffer: []u8) errors.Error!void {
             self.failure_value = null;
             try self.require_bound();
@@ -212,6 +222,8 @@ pub fn SocketType(comptime Loop: type) type {
             req.pending_token = token;
         }
 
+        /// Loop-thread cancellation of a send or receive request; accepted
+        /// cancels defer their once-only callback to the completion phase.
         pub fn cancel(self: *Self, req: *request.Request) errors.Error!request.CancelOutcome {
             self.failure_value = null;
             const ctrl = req.load_control_atomic();
@@ -248,6 +260,8 @@ pub fn SocketType(comptime Loop: type) type {
             }
         }
 
+        /// Requests asynchronous close; active receive and sends drain before
+        /// the socket closes once and the close callback runs.
         pub fn close(self: *Self) errors.Error!void {
             self.failure_value = null;
             if (self.state_value != .bound) return error.Closing;

@@ -129,11 +129,8 @@ test "Async: stop rejects in-flight sender and close still drains it" {
     var probe: RaceProbe = .{};
     var a: Async = undefined;
     try loop.async_init(&a, RaceProbe.callback, RaceProbe.close, &probe);
-    const thread = try std.Thread.spawn(.{}, struct {
-        fn run(target: *Async) void {
-            target.send() catch {};
-        }
-    }.run, .{&a});
+    var attempt: support.AsyncSendAttempt = .{ .target = &a };
+    const thread = try std.Thread.spawn(.{}, support.AsyncSendAttempt.run, .{&attempt});
     var joined = false;
     defer {
         release.open();
@@ -154,6 +151,7 @@ test "Async: stop rejects in-flight sender and close still drains it" {
     release.open();
     thread.join();
     joined = true;
+    try attempt.expect_ok();
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 0), probe.calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
@@ -251,11 +249,8 @@ test "Async: blocking close drain wakes after final sender decrement" {
     a.wake_fn = CloseWakeRace.wake;
     a.wake_context = &wake_race;
 
-    const sender = try std.Thread.spawn(.{}, struct {
-        fn run(target: *Async) void {
-            target.send() catch {};
-        }
-    }.run, .{&a});
+    var sender_attempt: support.AsyncSendAttempt = .{ .target = &a };
+    const sender = try std.Thread.spawn(.{}, support.AsyncSendAttempt.run, .{&sender_attempt});
     var sender_joined = false;
     defer if (!sender_joined) {
         release.open(io);
@@ -281,6 +276,7 @@ test "Async: blocking close drain wakes after final sender decrement" {
     if (!closed) loop.wake();
     sender.join();
     sender_joined = true;
+    try sender_attempt.expect_ok();
     loop_thread.join();
     loop_joined = true;
     watchdog.stop(io);

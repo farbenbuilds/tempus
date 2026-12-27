@@ -16,6 +16,7 @@ fn is_in_error_set(name: []const u8) bool {
 
 fn has_test_token(source: [:0]const u8) bool {
     var tokenizer = std.zig.Tokenizer.init(source);
+    // Tokenizer iteration is bounded by the finite source and returns at eof.
     while (true) {
         const token = tokenizer.next();
         if (token.tag == .eof) return false;

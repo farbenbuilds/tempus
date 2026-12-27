@@ -5,9 +5,6 @@ const support = @import("support");
 const gpa = std.testing.allocator;
 const testing_io = std.testing.io;
 const expect = std.testing.expect;
-const expectEqual = std.testing.expectEqual;
-const expectError = std.testing.expectError;
-const expectDeep = std.testing.expectEqualDeep;
 const Work = tempus.Work;
 const WorkState = tempus.WorkState;
 const Handle = tempus.Handle;
@@ -99,7 +96,7 @@ fn wait_expired(io: std.Io, deadline_ns: i96) bool {
 
 fn wait_pause(io: std.Io, attempt: usize) void {
     if (attempt < wait_yield_attempts) {
-        std.Thread.yield() catch {};
+        support.yield_quiet();
         return;
     }
     const duration = std.Io.Duration.fromNanoseconds(@intCast(wait_sleep_ns));
@@ -116,6 +113,7 @@ fn wait_callbacks(
 ) !void {
     const deadline_ns = wait_deadline_ns(io);
     var attempt: usize = 0;
+    // Bounded by the monotonic deadline check below.
     while (true) : (attempt += 1) {
         try loop.run_now(io);
         if (calls.load(.acquire) >= expected) return;
@@ -163,38 +161,39 @@ test "Concurrency overload: std.Io limit rejects before acceptance and retries a
     const w2_sequence = w2.request.hot.sequence;
     try exec.submit(&w1);
     try expect(entered.wait(testing_io, gate_timeout_ns));
-    try expectEqual(@as(usize, 1), p1.work_calls.load(.acquire));
-    try expectEqual(@as(u32, 1), exec.active_count());
-    try expectEqual(@as(u32, 1), loop.pending_requests);
-    try expectError(error.ConcurrencyUnavailable, exec.submit(&w2));
-    try expectEqual(@as(usize, 0), p2.work_calls.load(.acquire));
-    try expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
-    try expectEqual(WorkState.idle, w2.state());
-    try expectEqual(w2_generation, w2.request.hot.generation);
-    try expectEqual(w2_sequence, w2.request.hot.sequence);
-    try expectEqual(@as(u32, 0), loop.handle_hot[h.slot.index].pending_ops);
-    try expectEqual(@as(u32, 1), loop.pending_requests);
-    try expectEqual(@as(u32, 1), exec.active_count());
-    try expectEqual(@as(usize, 0), p1.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 1), p1.work_calls.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
+    try std.testing.expectError(error.ConcurrencyUnavailable, exec.submit(&w2));
+    try std.testing.expectEqual(@as(usize, 0), p2.work_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
+    try std.testing.expectEqual(WorkState.idle, w2.state());
+    try std.testing.expectEqual(w2_generation, w2.request.hot.generation);
+    try std.testing.expectEqual(w2_sequence, w2.request.hot.sequence);
+    try std.testing.expectEqual(@as(u32, 0), loop.handle_hot[h.slot.index].pending_ops);
+    try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
+    try std.testing.expectEqual(@as(u32, 1), exec.active_count());
+    try std.testing.expectEqual(@as(usize, 0), p1.callback_calls.load(.acquire));
     try loop.run_now(io);
-    try expectEqual(@as(usize, 0), p1.callback_calls.load(.acquire));
-    try expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), p1.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
     release.open(testing_io);
     try wait_callbacks(&loop, io, &p1.callback_calls, 1);
-    try expectEqual(@as(usize, 1), p1.callback_calls.load(.acquire));
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 11 }), p1.callback_progress);
-    try expectEqual(WorkState.idle, w1.state());
+    try std.testing.expectEqual(@as(usize, 1), p1.callback_calls.load(.acquire));
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 11 }), p1.callback_progress);
+    try std.testing.expectEqual(WorkState.idle, w1.state());
     var submitted = false;
     const retry_deadline_ns = wait_deadline_ns(io);
     var attempt: usize = 0;
+    // Bounded by the retry deadline check below.
     while (!submitted) : (attempt += 1) {
         exec.submit(&w2) catch |err| {
-            try expectEqual(error.ConcurrencyUnavailable, err);
-            try expectEqual(WorkState.idle, w2.state());
-            try expectEqual(w2_generation, w2.request.hot.generation);
-            try expectEqual(w2_sequence, w2.request.hot.sequence);
-            try expectEqual(@as(u32, 0), loop.handle_hot[h.slot.index].pending_ops);
-            try expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
+            try std.testing.expectEqual(error.ConcurrencyUnavailable, err);
+            try std.testing.expectEqual(WorkState.idle, w2.state());
+            try std.testing.expectEqual(w2_generation, w2.request.hot.generation);
+            try std.testing.expectEqual(w2_sequence, w2.request.hot.sequence);
+            try std.testing.expectEqual(@as(u32, 0), loop.handle_hot[h.slot.index].pending_ops);
+            try std.testing.expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
             if (wait_expired(io, retry_deadline_ns)) return error.SubmitTimeout;
             wait_pause(io, attempt);
             continue;
@@ -202,20 +201,20 @@ test "Concurrency overload: std.Io limit rejects before acceptance and retries a
         submitted = true;
     }
     try expect(submitted);
-    try expectEqual(@as(u32, 1), loop.pending_requests);
+    try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
     try wait_callbacks(&loop, io, &p2.callback_calls, 1);
-    try expectEqual(@as(usize, 1), p2.callback_calls.load(.acquire));
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 22 }), p2.callback_progress);
-    try expectEqual(WorkState.idle, w2.state());
-    try expectEqual(w2_generation + 1, w2.request.hot.generation);
-    try expectEqual(@as(u32, 0), loop.handle_hot[h.slot.index].pending_ops);
+    try std.testing.expectEqual(@as(usize, 1), p2.callback_calls.load(.acquire));
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 22 }), p2.callback_progress);
+    try std.testing.expectEqual(WorkState.idle, w2.state());
+    try std.testing.expectEqual(w2_generation + 1, w2.request.hot.generation);
+    try std.testing.expectEqual(@as(u32, 0), loop.handle_hot[h.slot.index].pending_ops);
     watchdog.stop(testing_io);
     try expect(!watchdog.is_fired());
     try loop.close_handle(&h);
     try loop.run_now(io);
-    try expectEqual(@as(usize, 1), close_probe.close_calls);
+    try std.testing.expectEqual(@as(usize, 1), close_probe.close_calls);
     exec.shutdown();
-    try expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
     exec.deinit(gpa);
 }
 
@@ -253,38 +252,39 @@ test "Concurrency overload: tempus admission bound rejects excess work and retri
     const w2_sequence = w2.request.hot.sequence;
     try exec.submit(&w1);
     try expect(entered.wait(testing_io, gate_timeout_ns));
-    try expectEqual(@as(u32, 1), exec.active_count());
-    try expectEqual(@as(u32, 1), loop.pending_requests);
-    try expectEqual(@as(u32, 1), exec.slot_generation(0));
+    try std.testing.expectEqual(@as(u32, 1), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
+    try std.testing.expectEqual(@as(u32, 1), exec.slot_generation(0));
     const wakes_before = loop.backend.wake_count;
-    try expectError(error.ConcurrencyUnavailable, exec.submit(&w2));
-    try expectEqual(@as(usize, 0), p2.work_calls.load(.acquire));
-    try expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
-    try expectEqual(WorkState.idle, w2.state());
-    try expectEqual(w2_generation, w2.request.hot.generation);
-    try expectEqual(w2_sequence, w2.request.hot.sequence);
-    try expectEqual(@as(u32, 1), loop.pending_requests);
-    try expectEqual(@as(u32, 1), exec.active_count());
-    try expectEqual(@as(u32, 1), exec.slot_generation(0));
-    try expectEqual(wakes_before, loop.backend.wake_count);
+    try std.testing.expectError(error.ConcurrencyUnavailable, exec.submit(&w2));
+    try std.testing.expectEqual(@as(usize, 0), p2.work_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
+    try std.testing.expectEqual(WorkState.idle, w2.state());
+    try std.testing.expectEqual(w2_generation, w2.request.hot.generation);
+    try std.testing.expectEqual(w2_sequence, w2.request.hot.sequence);
+    try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
+    try std.testing.expectEqual(@as(u32, 1), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 1), exec.slot_generation(0));
+    try std.testing.expectEqual(wakes_before, loop.backend.wake_count);
     try loop.run_now(io);
-    try expectEqual(@as(usize, 0), p1.callback_calls.load(.acquire));
-    try expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), p1.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
     release.open(testing_io);
     try wait_callbacks(&loop, io, &p1.callback_calls, 1);
-    try expectEqual(@as(usize, 1), p1.callback_calls.load(.acquire));
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 31 }), p1.callback_progress);
-    try expectEqual(WorkState.idle, w1.state());
+    try std.testing.expectEqual(@as(usize, 1), p1.callback_calls.load(.acquire));
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 31 }), p1.callback_progress);
+    try std.testing.expectEqual(WorkState.idle, w1.state());
     var submitted = false;
     const retry_deadline_ns = wait_deadline_ns(io);
     var attempt: usize = 0;
+    // Bounded by the retry deadline check below.
     while (!submitted) : (attempt += 1) {
         exec.submit(&w2) catch |err| {
-            try expectEqual(error.ConcurrencyUnavailable, err);
-            try expectEqual(WorkState.idle, w2.state());
-            try expectEqual(w2_generation, w2.request.hot.generation);
-            try expectEqual(w2_sequence, w2.request.hot.sequence);
-            try expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
+            try std.testing.expectEqual(error.ConcurrencyUnavailable, err);
+            try std.testing.expectEqual(WorkState.idle, w2.state());
+            try std.testing.expectEqual(w2_generation, w2.request.hot.generation);
+            try std.testing.expectEqual(w2_sequence, w2.request.hot.sequence);
+            try std.testing.expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
             if (wait_expired(io, retry_deadline_ns)) return error.SubmitTimeout;
             wait_pause(io, attempt);
             continue;
@@ -293,16 +293,16 @@ test "Concurrency overload: tempus admission bound rejects excess work and retri
     }
     try expect(submitted);
     try wait_callbacks(&loop, io, &p2.callback_calls, 1);
-    try expectEqual(@as(usize, 1), p2.callback_calls.load(.acquire));
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 32 }), p2.callback_progress);
-    try expectEqual(WorkState.idle, w2.state());
-    try expectEqual(w2_generation + 1, w2.request.hot.generation);
-    try expectEqual(@as(u32, 0), loop.pending_requests);
+    try std.testing.expectEqual(@as(usize, 1), p2.callback_calls.load(.acquire));
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 32 }), p2.callback_progress);
+    try std.testing.expectEqual(WorkState.idle, w2.state());
+    try std.testing.expectEqual(w2_generation + 1, w2.request.hot.generation);
+    try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
     try expect(!loop.alive());
     watchdog.stop(testing_io);
     try expect(!watchdog.is_fired());
     exec.shutdown();
-    try expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
     exec.deinit(gpa);
 }
 
@@ -332,56 +332,56 @@ test "Concurrency overload: deferred single-thread limit rejects rolls back and 
     const w2_generation = w2.request.hot.generation;
     const w2_sequence = w2.request.hot.sequence;
     try exec.submit(&w1);
-    try expectEqual(WorkState.queued, w1.state());
-    try expectEqual(@as(u32, 1), exec.active_count());
-    try expectEqual(@as(u32, 1), exec.slot_generation(0));
-    try expectEqual(@as(u32, 1), loop.pending_requests);
-    try expectEqual(@as(usize, 1), deferred.pending_count());
-    try expectEqual(@as(usize, 0), p1.work_calls.load(.acquire));
-    try expectError(error.ConcurrencyUnavailable, exec.submit(&w2));
-    try expectEqual(@as(usize, 0), p2.work_calls.load(.acquire));
-    try expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
-    try expectEqual(WorkState.idle, w2.state());
-    try expectEqual(w2_generation, w2.request.hot.generation);
-    try expectEqual(w2_sequence, w2.request.hot.sequence);
-    try expectEqual(@as(u32, 1), exec.active_count());
-    try expectEqual(@as(u32, 1), loop.pending_requests);
-    try expectEqual(@as(usize, 1), deferred.pending_count());
-    try expectEqual(@as(u32, 1), exec.slot_generation(0));
+    try std.testing.expectEqual(WorkState.queued, w1.state());
+    try std.testing.expectEqual(@as(u32, 1), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 1), exec.slot_generation(0));
+    try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
+    try std.testing.expectEqual(@as(usize, 1), deferred.pending_count());
+    try std.testing.expectEqual(@as(usize, 0), p1.work_calls.load(.acquire));
+    try std.testing.expectError(error.ConcurrencyUnavailable, exec.submit(&w2));
+    try std.testing.expectEqual(@as(usize, 0), p2.work_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
+    try std.testing.expectEqual(WorkState.idle, w2.state());
+    try std.testing.expectEqual(w2_generation, w2.request.hot.generation);
+    try std.testing.expectEqual(w2_sequence, w2.request.hot.sequence);
+    try std.testing.expectEqual(@as(u32, 1), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
+    try std.testing.expectEqual(@as(usize, 1), deferred.pending_count());
+    try std.testing.expectEqual(@as(u32, 1), exec.slot_generation(0));
     try expect(deferred.run_next());
-    try expectEqual(@as(usize, 1), p1.work_calls.load(.acquire));
-    try expectEqual(@as(usize, 0), p1.callback_calls.load(.acquire));
-    try expectEqual(WorkState.completing, w1.state());
-    try expectEqual(@as(u32, 0), exec.active_count());
-    try expectEqual(@as(usize, 0), deferred.pending_count());
-    try expectEqual(@as(u32, 1), loop.pending_requests);
+    try std.testing.expectEqual(@as(usize, 1), p1.work_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), p1.callback_calls.load(.acquire));
+    try std.testing.expectEqual(WorkState.completing, w1.state());
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(@as(usize, 0), deferred.pending_count());
+    try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
     try expect(!loop.completions.is_empty(io));
     try exec.submit(&w2);
-    try expectEqual(WorkState.queued, w2.state());
-    try expectEqual(@as(u32, 1), exec.active_count());
-    try expectEqual(@as(usize, 1), deferred.pending_count());
-    try expectEqual(@as(u32, 2), exec.slot_generation(0));
-    try expectEqual(@as(u32, 1), exec.slot_generation(1));
+    try std.testing.expectEqual(WorkState.queued, w2.state());
+    try std.testing.expectEqual(@as(u32, 1), exec.active_count());
+    try std.testing.expectEqual(@as(usize, 1), deferred.pending_count());
+    try std.testing.expectEqual(@as(u32, 2), exec.slot_generation(0));
+    try std.testing.expectEqual(@as(u32, 1), exec.slot_generation(1));
     try expect(deferred.run_next());
-    try expectEqual(@as(usize, 1), p2.work_calls.load(.acquire));
-    try expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
-    try expectEqual(WorkState.completing, w2.state());
-    try expectEqual(@as(u32, 0), exec.active_count());
-    try expectEqual(@as(usize, 0), deferred.pending_count());
-    try expectEqual(@as(u32, 2), loop.pending_requests);
+    try std.testing.expectEqual(@as(usize, 1), p2.work_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), p2.callback_calls.load(.acquire));
+    try std.testing.expectEqual(WorkState.completing, w2.state());
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(@as(usize, 0), deferred.pending_count());
+    try std.testing.expectEqual(@as(u32, 2), loop.pending_requests);
     try loop.run_now(io);
-    try expectEqual(@as(usize, 1), p1.callback_calls.load(.acquire));
-    try expectEqual(@as(usize, 1), p2.callback_calls.load(.acquire));
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 41 }), p1.callback_progress);
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 42 }), p2.callback_progress);
-    try expectEqual(@as(u8, @backingInt(Phase.completions)), p1.callback_phase);
-    try expectEqual(@as(u8, @backingInt(Phase.completions)), p2.callback_phase);
-    try expectEqual(WorkState.idle, w1.state());
-    try expectEqual(WorkState.idle, w2.state());
-    try expectEqual(@as(u32, 0), loop.pending_requests);
+    try std.testing.expectEqual(@as(usize, 1), p1.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 1), p2.callback_calls.load(.acquire));
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 41 }), p1.callback_progress);
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 42 }), p2.callback_progress);
+    try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), p1.callback_phase);
+    try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), p2.callback_phase);
+    try std.testing.expectEqual(WorkState.idle, w1.state());
+    try std.testing.expectEqual(WorkState.idle, w2.state());
+    try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
     try expect(!loop.alive());
     exec.shutdown();
-    try expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
     exec.deinit(gpa);
 }
 
@@ -393,6 +393,19 @@ const BurstOutcome = struct {
     callbacks: usize = 0,
     work_calls: usize = 0,
 };
+
+fn run_burst_tick(
+    deferred: *support.DeferredIo,
+    loop: *Loop,
+    io: std.Io,
+    rand: std.Random,
+) !u8 {
+    if (rand.uintLessThan(u8, 2) == 0) {
+        return if (deferred.run_next()) 'R' else 'r';
+    }
+    try loop.run_now(io);
+    return 'N';
+}
 
 fn submit_code(err: tempus.Error) u8 {
     return switch (err) {
@@ -447,14 +460,7 @@ fn run_burst(seed: u64) !BurstOutcome {
                     .none => '0',
                 };
             },
-            3 => {
-                if (rand.uintLessThan(u8, 2) == 0) {
-                    slot.* = if (deferred.run_next()) 'R' else 'r';
-                } else {
-                    try loop.run_now(io);
-                    slot.* = 'N';
-                }
-            },
+            3 => slot.* = try run_burst_tick(&deferred, &loop, io, rand),
             else => unreachable,
         }
     }
@@ -463,11 +469,11 @@ fn run_burst(seed: u64) !BurstOutcome {
         if (!deferred.run_next()) break;
     }
     try loop.run_now(io);
-    try expectEqual(@as(usize, 0), deferred.pending_count());
-    try expectEqual(@as(u32, 0), loop.pending_requests);
+    try std.testing.expectEqual(@as(usize, 0), deferred.pending_count());
+    try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
     try expect(!loop.alive());
     for (&probes, &works) |*probe, *work| {
-        try expectEqual(WorkState.idle, work.state());
+        try std.testing.expectEqual(WorkState.idle, work.state());
         outcome.callbacks += probe.callback_calls.load(.acquire);
         outcome.work_calls += probe.work_calls.load(.acquire);
     }
@@ -475,9 +481,9 @@ fn run_burst(seed: u64) !BurstOutcome {
     for (outcome.outcomes) |code| {
         if (code == 'A') accepted += 1;
     }
-    try expectEqual(accepted, outcome.callbacks);
+    try std.testing.expectEqual(accepted, outcome.callbacks);
     exec.shutdown();
-    try expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
     exec.deinit(gpa);
     return outcome;
 }
@@ -485,7 +491,7 @@ fn run_burst(seed: u64) !BurstOutcome {
 test "Concurrency overload: fixed-seed burst replay produces identical outcome arrays" {
     const first = try run_burst(0x5eed_cafe);
     const second = try run_burst(0x5eed_cafe);
-    try expectDeep(first, second);
+    try std.testing.expectEqualDeep(first, second);
     try expect(first.callbacks > 0);
     try expect(std.mem.indexOfScalar(u8, &first.outcomes, 'A') != null);
     try expect(std.mem.indexOfScalar(u8, &first.outcomes, 'C') != null);

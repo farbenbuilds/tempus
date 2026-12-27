@@ -65,6 +65,8 @@ pub const Timer = struct {
     callback: ?Callback = null,
     userdata: ?*anyopaque = null,
 
+    /// Initializes a caller-owned timer in place; keep it stable while armed or
+    /// registered until its once-only close callback returns.
     pub fn init_in_place(
         self: *Timer,
         callback: Callback,
@@ -226,6 +228,7 @@ pub const TimerHeap = struct {
         std.debug.assert(self.capacity_max == @as(u32, @intCast(self.timers.len)));
     }
 
+    /// Frees heap storage; requires every armed timer disarmed first.
     pub fn deinit(self: *TimerHeap, gpa: std.mem.Allocator) void {
         std.debug.assert(self.len == 0);
         if (self.entries.len > 0) gpa.free(self.entries);

@@ -61,6 +61,8 @@ pub const Async = struct {
     wake_fn: ?WakeFn = null,
     close_op_held: bool = false,
 
+    /// Initializes a caller-owned async handle; keep it at a stable address
+    /// until its once-only close callback runs.
     pub fn init_in_place(
         self: *Async,
         callback: Callback,
@@ -99,18 +101,22 @@ pub const Async = struct {
         };
     }
 
+    /// Callable from any thread.
     pub fn state(self: *const Async) State {
         return self.snapshot().state;
     }
 
+    /// Callable from any thread.
     pub fn sender_count(self: *const Async) u32 {
         return self.snapshot().senders;
     }
 
+    /// Callable from any thread.
     pub fn is_finishing(self: *const Async) bool {
         return self.snapshot().finishing;
     }
 
+    /// Callable from any thread.
     pub fn is_pending(self: *const Async) bool {
         return self.pending.load(.acquire);
     }
@@ -120,6 +126,7 @@ pub const Async = struct {
     /// Lock-free CAS retries continue until an observed state transition or a
     /// successful sender increment; no notification is dropped on contention.
     pub fn send(self: *Async) errors.Error!void {
+        // Lock-free retry: each failed CAS observes another sender's progress.
         while (true) {
             const word = self.state_word.load(.acquire);
             switch (unpack_state(word)) {
@@ -142,7 +149,10 @@ pub const Async = struct {
         }
     }
 
+    const EndSend = enum { retry, done };
+
     fn end_send(self: *Async) void {
+        // Lock-free retry: each failed CAS observes a concurrent lifecycle change.
         while (true) {
             const word = self.state_word.load(.acquire);
             const senders = unpack_senders(word);
@@ -150,40 +160,50 @@ pub const Async = struct {
             const lifecycle = unpack_state(word);
             const finishing = unpack_finishing(word);
             if (lifecycle != .active) self.pending.store(false, .release);
-
-            if (lifecycle == .closing) {
-                if (senders == 1) {
-                    if (!finishing) {
-                        const announced = word | finishing_bit;
-                        if (self.state_word.cmpxchgStrong(word, announced, .acq_rel, .acquire) != null) {
-                            continue;
-                        }
-                        // The finish bit makes close progress runnable while the
-                        // wake tells a blocked loop to observe it; the final CAS
-                        // below clears count and finish together without a post-
-                        // decrement pointer touch.
-                        if (self.wake_fn) |wake_fn| wake_fn(self.wake_context);
-                        continue;
-                    }
-                    const done = pack(.closing, 0);
-                    if (self.state_word.cmpxchgStrong(word, done, .acq_rel, .acquire) == null) return;
-                    continue;
-                }
-                if (self.state_word.cmpxchgStrong(word, word - 1, .acq_rel, .acquire) == null) return;
-                continue;
+            switch (self.finish_send_transition(word, lifecycle, senders, finishing)) {
+                .done => return,
+                .retry => {},
             }
-            if (lifecycle == .stopping and senders == 1) {
-                if (self.state_word.cmpxchgStrong(word, pack(.idle, 0), .acq_rel, .acquire) == null) {
-                    return;
-                }
-                continue;
-            }
-            if (self.state_word.cmpxchgStrong(word, word - 1, .acq_rel, .acquire) == null) return;
         }
+    }
+
+    fn finish_send_transition(
+        self: *Async,
+        word: u32,
+        lifecycle: State,
+        senders: u32,
+        finishing: bool,
+    ) EndSend {
+        if (lifecycle == .closing) return self.finish_closing_send(word, senders, finishing);
+        if (lifecycle == .stopping and senders == 1) {
+            return cas_send_end(self.state_word.cmpxchgStrong(word, pack(.idle, 0), .acq_rel, .acquire));
+        }
+        return cas_send_end(self.state_word.cmpxchgStrong(word, word - 1, .acq_rel, .acquire));
+    }
+
+    fn finish_closing_send(self: *Async, word: u32, senders: u32, finishing: bool) EndSend {
+        if (senders != 1) {
+            return cas_send_end(self.state_word.cmpxchgStrong(word, word - 1, .acq_rel, .acquire));
+        }
+        if (!finishing) {
+            const announced = word | finishing_bit;
+            if (self.state_word.cmpxchgStrong(word, announced, .acq_rel, .acquire) != null) return .retry;
+            // The finish bit makes close progress runnable while the wake tells
+            // a blocked loop to observe it; the next CAS clears count and finish
+            // together without a post-decrement pointer touch.
+            if (self.wake_fn) |wake_fn| wake_fn(self.wake_context);
+            return .retry;
+        }
+        return cas_send_end(self.state_word.cmpxchgStrong(word, pack(.closing, 0), .acq_rel, .acquire));
+    }
+
+    fn cas_send_end(observed: ?u32) EndSend {
+        return if (observed == null) .done else .retry;
     }
 
     /// Loop-thread activation; idempotent when already active.
     pub fn activate(self: *Async, wake_fn: WakeFn, wake_context: ?*anyopaque) errors.Error!void {
+        // Lock-free retry: only a concurrent send or close can change the word.
         while (true) {
             const word = self.state_word.load(.acquire);
             switch (unpack_state(word)) {
@@ -201,6 +221,7 @@ pub const Async = struct {
 
     /// Loop-thread deactivation; busy while senders are still in flight.
     pub fn deactivate(self: *Async) errors.Error!void {
+        // Lock-free retry: each failed CAS observes sender drain or close.
         while (true) {
             const word = self.state_word.load(.acquire);
             switch (unpack_state(word)) {
@@ -231,6 +252,7 @@ pub const Async = struct {
 
     /// Loop-thread close start; rejects sends and reports in-flight senders.
     pub fn begin_close(self: *Async) errors.Error!CloseStart {
+        // Lock-free retry: each failed CAS observes a sender or close progress.
         while (true) {
             const word = self.state_word.load(.acquire);
             const previous = unpack_state(word);
@@ -249,6 +271,7 @@ pub const Async = struct {
 
     /// Roll back begin_close when handle reservation fails before close starts.
     pub fn abort_close(self: *Async, previous: State) void {
+        // Lock-free retry: only another closing transition can change the word.
         while (true) {
             const word = self.state_word.load(.acquire);
             if (unpack_state(word) != .closing) return;
@@ -267,7 +290,10 @@ pub const Async = struct {
         self.state_word.store(pack(.closed, 0), .release);
     }
 
+    /// Rolls back loop-thread activation after a failed start without dropping
+    /// in-flight senders; leaves the handle stopping when senders remain.
     pub fn abort_start(self: *Async) void {
+        // Lock-free retry: each failed CAS observes sender or lifecycle progress.
         while (true) {
             const word = self.state_word.load(.acquire);
             if (unpack_state(word) != .active) return;

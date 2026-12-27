@@ -33,6 +33,16 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
     }
 }
 
+fn pump_quiet(loop: *FakeLoop, steps: usize) void {
+    // Best-effort teardown drain; loop.deinit below reports leaked state.
+    pump(loop, steps) catch {};
+}
+
+fn close_socket_quiet(sock: *UdpSocket) void {
+    // Best-effort teardown after assertions; loop.deinit reports leaked handles.
+    sock.close() catch {};
+}
+
 fn wait(loop: *FakeLoop, probe: *Probe, comptime predicate: fn (*Probe) bool) !void {
     return support.wait_for(FakeLoop, loop, io, probe, predicate, support.io_wait_timeout_ns);
 }
@@ -156,7 +166,7 @@ test "UDP deterministic: oversized buffer length rejects before acceptance" {
     try std.testing.expectEqual(@as(u32, 0), loop.handle_hot[handle_index].pending_ops);
 
     var tiny: [1]u8 = .{0};
-    const too_large: usize = @as(usize, std.math.maxInt(u32)) + 1;
+    const too_large: usize = @as(usize, std.math.maxInt(i32)) + 1;
     const huge_send: []const u8 = @as([*]const u8, &tiny)[0..too_large];
     const huge_recv: []u8 = @as([*]u8, &tiny)[0..too_large];
 
@@ -193,6 +203,57 @@ test "UDP deterministic: oversized buffer length rejects before acceptance" {
     try std.testing.expect(!loop.alive());
 }
 
+test "UDP deterministic: max i32 buffer length is admitted without allocation" {
+    if (comptime !platform.is_posix) return error.SkipZigTest;
+    var clock: support.Clock = .{};
+    var loop: FakeLoop = undefined;
+    try init_loop(&loop, &clock, .{});
+    var probe: Probe = .{};
+    var sock: UdpSocket = undefined;
+    try sock.init_in_place(&loop, io, .{}, Probe.on_close, &probe);
+    defer {
+        if (sock.state() == .bound) close_socket_quiet(&sock);
+        pump_quiet(&loop, 16);
+        loop.deinit(gpa);
+    }
+    try sock.bind(Endpoint.loopback(0));
+
+    var tiny: [1]u8 = .{0};
+    const limit: usize = @intCast(std.math.maxInt(i32));
+    const boundary_send: []const u8 = @as([*]const u8, &tiny)[0..limit];
+    const boundary_recv: []u8 = @as([*]u8, &tiny)[0..limit];
+
+    var send_req: SendRequest = undefined;
+    send_req.init_in_place(Probe.on_send, &probe);
+    try sock.send(&send_req, boundary_send, Endpoint.loopback(9));
+    try std.testing.expect(send_req.pending_token != 0);
+    try std.testing.expectEqual(@as(u32, 1), loop.stream_ops.active_count());
+    try std.testing.expectEqual(
+        tempus.RequestCancelOutcome.accepted,
+        try sock.cancel(&send_req.request),
+    );
+    try wait(&loop, &probe, send_done);
+    try expect_canceled(probe.send_result.?);
+    try std.testing.expectEqual(@as(u32, 0), loop.stream_ops.active_count());
+
+    var recv_req: ReceiveRequest = undefined;
+    recv_req.init_in_place(Probe.on_recv, &probe);
+    try sock.receive(&recv_req, boundary_recv);
+    try std.testing.expect(sock.receive_active != null);
+    try std.testing.expectEqual(@as(u32, 1), loop.stream_ops.active_count());
+    try std.testing.expectEqual(
+        tempus.RequestCancelOutcome.accepted,
+        try sock.cancel(&recv_req.request),
+    );
+    try wait(&loop, &probe, recv_done);
+    try expect_canceled(probe.recv_result.?);
+    try std.testing.expectEqual(@as(u32, 0), loop.stream_ops.active_count());
+
+    try sock.close();
+    try wait(&loop, &probe, close_done);
+    try std.testing.expect(!loop.alive());
+}
+
 test "UDP deterministic: active send cancellation and close drain settle once" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var clock: support.Clock = .{};
@@ -202,8 +263,8 @@ test "UDP deterministic: active send cancellation and close drain settle once" {
     var sock: UdpSocket = undefined;
     try sock.init_in_place(&loop, io, .{}, Probe.on_close, &probe);
     defer {
-        if (sock.state() == .bound) sock.close() catch {};
-        pump(&loop, 16) catch {};
+        if (sock.state() == .bound) close_socket_quiet(&sock);
+        pump_quiet(&loop, 16);
         loop.deinit(gpa);
     }
     try sock.bind(Endpoint.loopback(0));
@@ -332,8 +393,8 @@ test "UDP deterministic: backend cancel and finish failures retry once" {
     var sock: UdpSocket = undefined;
     try sock.init_in_place(&loop, io, .{}, Probe.on_close, &probe);
     defer {
-        if (sock.state() == .bound) sock.close() catch {};
-        pump(&loop, 16) catch {};
+        if (sock.state() == .bound) close_socket_quiet(&sock);
+        pump_quiet(&loop, 16);
         loop.deinit(gpa);
     }
     try sock.bind(Endpoint.loopback(0));

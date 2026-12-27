@@ -32,7 +32,8 @@ in `src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/io_uring/optional.zig`, and
 `src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`,
-`src/platform/windows/sys.zig`, `src/platform/windows/net.zig`, and
+`src/platform/windows/sys.zig`, `src/platform/windows/net.zig`,
+`src/platform/windows/winsock_startup.zig`, and
 `src/platform/windows/datagram.zig`, the M6 loop
 socket driver in `src/loop/stream_driver.zig` and
 `src/loop/stream_driver/types.zig`, the M4 executor in `src/executor/work.zig`,
@@ -123,12 +124,12 @@ return explicit `NotSupported` for resize and async console stream reads and
 writes. Non-terminal descriptors are rejected instead of emulated.
 
 Tests under `tests/` include `tests/check-test/layout_test.zig`,
-`tests/observers-test/`, `tests/async-test/`,
+`tests/check-test/style_test.zig`, `tests/observers-test/`, `tests/async-test/`,
 `tests/stream-test/{stream,cancel_race,write_progress}_test.zig`,
 `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
 `tests/udp-test/{udp,udp_deterministic,udp_deterministic_lifecycle,udp_ring_capability}_test.zig`,
 `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`, `tests/tty-test/tty_test.zig`,
-`tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,socket}_test.zig`,
+`tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,socket,winsock_startup}_test.zig`,
 `tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`, fixtures
 `tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend,stream_transport,stream_fixture}.zig`,

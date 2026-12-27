@@ -238,6 +238,17 @@ fn cancel_blocked_read_record() !void {
     try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
 }
 
+fn mark_found_token(
+    found: *[4]?contract.ReadyEvent,
+    tokens: []const u64,
+    event: contract.ReadyEvent,
+) void {
+    std.debug.assert(tokens.len <= found.len);
+    for (tokens, 0..) |token, index| {
+        if (event.token == token) found[index] = event;
+    }
+}
+
 fn poll_until_tokens(
     backend: *windows.IocpBackend,
     found: *[4]?contract.ReadyEvent,
@@ -246,9 +257,7 @@ fn poll_until_tokens(
     var attempts: usize = 0;
     while (attempts < 200) : (attempts += 1) {
         for (try backend.poll(1_000_000)) |event| {
-            for (tokens, 0..) |token, index| {
-                if (event.token == token) found[index] = event;
-            }
+            mark_found_token(found, tokens, event);
         }
         var complete = true;
         for (found[0..tokens.len]) |entry| {
@@ -465,6 +474,31 @@ fn duplicate_tokens_rejected() !void {
     try poll_until_tokens(&backend, &found, &.{0x601});
     try backend.finish_token(0x601);
     try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+}
+
+fn poll_entries_boundaries() !void {
+    var empty: [0]windows.sys.OverlappedEntry = .{};
+    try std.testing.expectError(
+        error.InvalidArgument,
+        windows.sys.poll_entries(win.INVALID_HANDLE_VALUE, empty[0..], null),
+    );
+    try std.testing.expectEqual(@as(win.DWORD, 1), try windows.sys.checked_poll_entry_count(1));
+    const max_count: usize = std.math.maxInt(win.DWORD);
+    try std.testing.expectEqual(
+        @as(win.DWORD, std.math.maxInt(win.DWORD)),
+        try windows.sys.checked_poll_entry_count(max_count),
+    );
+    if (comptime @sizeOf(usize) > @sizeOf(win.DWORD)) {
+        try std.testing.expectError(
+            error.InvalidArgument,
+            windows.sys.checked_poll_entry_count(max_count + 1),
+        );
+    }
+    try std.testing.expectError(error.InvalidArgument, windows.sys.checked_poll_entry_count(0));
+}
+
+test "Platform IOCP: poll entries reject empty and oversized counts" {
+    if (comptime is_windows_target) try poll_entries_boundaries();
 }
 
 test "Platform IOCP: duplicate tokens are rejected until the slot is finished" {

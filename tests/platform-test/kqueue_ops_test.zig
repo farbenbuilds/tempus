@@ -27,11 +27,6 @@ else
 
 fn noop_kqueue_request(_: *Request) void {}
 
-fn close_quiet(fd: posix.Fd) void {
-    // Best-effort test cleanup: close failures must not mask the assertion under test.
-    posix.Runtime.close_fd(fd) catch {};
-}
-
 fn unregister_quiet(backend: *kqueue.KqueueBackend, id: contract.RegistrationId) void {
     // Best-effort test cleanup: deinit asserts that no active registrations remain.
     backend.unregister_fd(id) catch {};
@@ -51,11 +46,11 @@ fn duplicate_tokens_rejected() !void {
     defer backend.deinit();
     defer drain_backend_quiet(&backend);
     const p1 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p1[0]);
-    defer close_quiet(p1[1]);
+    defer support.close_fd_quiet(p1[0]);
+    defer support.close_fd_quiet(p1[1]);
     const p2 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p2[0]);
-    defer close_quiet(p2[1]);
+    defer support.close_fd_quiet(p2[0]);
+    defer support.close_fd_quiet(p2[1]);
 
     const first = try backend.register_fd(p1[0], .{ .readable = true }, 0x91);
     defer unregister_quiet(&backend, first);
@@ -83,8 +78,8 @@ fn transactional_update_rollback() !void {
     });
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const id = try backend.register_fd(pair[0], .{ .readable = true, .oneshot = true }, 0x41);
     defer unregister_quiet(&backend, id);
     _ = try posix.Runtime.write_nonblocking(pair[1], "z");
@@ -170,8 +165,8 @@ fn loop_cancel_target(ready_before_cancel: bool) !void {
     try loop.init_in_place(gpa, posix.MonotonicClock{}, .{});
     defer loop.deinit(gpa);
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
 
     var probe: LoopCancelProbe = .{};
     var h: Handle = undefined;
@@ -257,8 +252,8 @@ fn loop_retained_close_without_extra_poll() !void {
     try loop.init_in_place(gpa, posix.MonotonicClock{}, .{ .completion_capacity_max = 1 });
     defer loop.deinit(gpa);
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
 
     var probe: LoopRetainProbe = .{};
     var h: Handle = undefined;
@@ -304,21 +299,21 @@ const SocketPair = struct {
     peer: posix.Fd,
 
     fn close(self: *SocketPair) void {
-        close_quiet(self.client);
-        close_quiet(self.peer);
+        support.close_fd_quiet(self.client);
+        support.close_fd_quiet(self.peer);
     }
 };
 
 fn open_connected_pair(backend: *kqueue.KqueueBackend) !SocketPair {
     const listener = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(listener);
+    defer support.close_fd_quiet(listener);
     try posix.Runtime.bind_ephemeral_loopback(listener);
     try posix.Runtime.listen(listener, 4);
     const address = try posix.Runtime.getsockname(listener);
     const listener_id = try backend.register_fd(listener, .{ .readable = true }, 0xF0);
     defer unregister_quiet(backend, listener_id);
     const client = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    errdefer close_quiet(client);
+    errdefer support.close_fd_quiet(client);
     _ = try posix.Runtime.connect_nonblocking(client, &address);
     var peer: ?posix.Fd = null;
     var attempts: usize = 0;
@@ -388,11 +383,11 @@ fn register_failure_advances_generation_and_drops_stale_events() !void {
     });
     defer backend.deinit();
     const stale_pipe = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(stale_pipe[0]);
-    defer close_quiet(stale_pipe[1]);
+    defer support.close_fd_quiet(stale_pipe[0]);
+    defer support.close_fd_quiet(stale_pipe[1]);
     const fresh_pipe = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(fresh_pipe[0]);
-    defer close_quiet(fresh_pipe[1]);
+    defer support.close_fd_quiet(fresh_pipe[0]);
+    defer support.close_fd_quiet(fresh_pipe[1]);
 
     try std.testing.expectError(
         error.Os,
@@ -425,8 +420,8 @@ fn update_rollback_does_not_swallow_cleanup_failure() !void {
     });
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const old_interest: contract.Interest = .{ .readable = true, .oneshot = true };
     const id = try backend.register_fd(pair[0], old_interest, 0xC1);
     defer unregister_quiet(&backend, id);
@@ -456,8 +451,8 @@ fn flush_delete_failure_retains_event_and_state() !void {
     });
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const id = try backend.register_fd(pair[0], .{ .readable = true }, 0xD1);
     defer unregister_quiet(&backend, id);
     _ = try posix.Runtime.write_nonblocking(pair[1], "e");
@@ -485,8 +480,8 @@ fn cancel_reported_delete_failure_keeps_slot() !void {
     });
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const id = try backend.register_fd(pair[0], .{ .readable = true }, 0xD2);
     defer unregister_quiet(&backend, id);
     _ = try posix.Runtime.write_nonblocking(pair[1], "r");
@@ -510,8 +505,8 @@ fn poll_delete_failure_retains_event() !void {
     });
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const id = try backend.register_fd(pair[0], .{ .readable = true, .oneshot = true }, 0xD3);
     defer unregister_quiet(&backend, id);
     _ = try posix.Runtime.write_nonblocking(pair[1], "p");
@@ -578,11 +573,11 @@ fn cancel_snapshots_unrelated_oneshot_once() !void {
     defer backend.deinit();
     try std.testing.expectEqual(@as(usize, 2049), backend.raw_events.len);
     const ready_pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(ready_pair[0]);
-    defer close_quiet(ready_pair[1]);
+    defer support.close_fd_quiet(ready_pair[0]);
+    defer support.close_fd_quiet(ready_pair[1]);
     const idle_pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(idle_pair[0]);
-    defer close_quiet(idle_pair[1]);
+    defer support.close_fd_quiet(idle_pair[0]);
+    defer support.close_fd_quiet(idle_pair[1]);
     const oneshot_id = try backend.register_fd(ready_pair[0], .{ .readable = true, .oneshot = true }, 1);
     defer unregister_quiet(&backend, oneshot_id);
     _ = try posix.Runtime.write_nonblocking(ready_pair[1], "o");

@@ -5,12 +5,33 @@ const socket_mod = @import("../../platform/socket.zig");
 const types = @import("types.zig");
 const attach = @import("attach.zig");
 
-fn slot_index(slots: []types.Slot, slot: *const types.Slot) u32 {
-    return @intCast((@intFromPtr(slot) - @intFromPtr(slots.ptr)) / @sizeOf(types.Slot));
+fn reserve_slot(slots: []types.Slot) ?*types.Slot {
+    for (slots) |*slot| {
+        if (slot.state == .unused) return slot;
+    }
+    return null;
 }
 
+fn submit_direct(
+    comptime Loop: type,
+    loop: *Loop,
+    kind: types.OpKind,
+    pipe: *pipe_mod.Handle,
+    slot: *types.Slot,
+    token: u64,
+) errors.Error!void {
+    slot.mode = .direct;
+    switch (kind) {
+        .pipe_read => try loop.backend.stream_submit_pipe_read(pipe, slot.buffer, token),
+        .pipe_write => try loop.backend.stream_submit_pipe_write(pipe, slot.buffer, token),
+        else => return error.InvalidArgument,
+    }
+}
+
+/// Submits a pipe read or write on driver-owned storage; loop-thread-only.
 pub fn submit(
-    driver: anytype,
+    slots: []types.Slot,
+    waits: []types.WaitSlot,
     comptime Loop: type,
     loop: *Loop,
     kind: types.OpKind,
@@ -25,16 +46,9 @@ pub fn submit(
     if (kind == .pipe_read and !pipe.kind.readable()) return error.InvalidArgument;
     if (kind == .pipe_write and !pipe.kind.writable()) return error.InvalidArgument;
     if (buffer.len == 0) return error.InvalidArgument;
-    var free_slot: ?*types.Slot = null;
-    for (driver.slots) |*slot| {
-        if (slot.state == .unused) {
-            free_slot = slot;
-            break;
-        }
-    }
-    const slot = free_slot orelse return error.QueueFull;
+    const slot = reserve_slot(slots) orelse return error.QueueFull;
     const generation = types.next_generation(slot.generation);
-    const token = types.encode_token(slot_index(driver.slots, slot), generation);
+    const token = types.encode_token(types.slot_index(slots, slot), generation);
     slot.* = .{
         .token = token,
         .generation = generation,
@@ -49,12 +63,7 @@ pub fn submit(
     errdefer types.clear_slot(slot);
 
     if (loop.backend.stream_pipe_supports_direct()) {
-        slot.mode = .direct;
-        switch (kind) {
-            .pipe_read => try loop.backend.stream_submit_pipe_read(pipe, slot.buffer, token),
-            .pipe_write => try loop.backend.stream_submit_pipe_write(pipe, slot.buffer, token),
-            else => unreachable,
-        }
+        try submit_direct(Loop, loop, kind, pipe, slot, token);
         return token;
     }
 
@@ -64,6 +73,6 @@ pub fn submit(
         slot.state = .pending_complete;
         return token;
     }
-    try attach.attach_wait(driver, Loop, loop, slot, true);
+    try attach.attach_wait(waits, Loop, loop, slot, true);
     return token;
 }

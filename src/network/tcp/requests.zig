@@ -15,6 +15,7 @@ fn Base(
     comptime Callback: type,
 ) type {
     return struct {
+        /// Initializes a caller-owned request; keep it stable until its callback.
         pub fn init(self: *Self, callback: Callback, userdata: ?*anyopaque) void {
             self.* = .{};
             self.request.init_in_place(dispatch, userdata);
@@ -25,8 +26,8 @@ fn Base(
 
         pub fn validate(self: *const Self) errors.Error!void {
             if (self.callback == null) return error.InvalidArgument;
-            if (self.request.callback != dispatch) return error.InvalidArgument;
             if (self.request.load_control_atomic().state != .idle) return error.Busy;
+            if (self.request.callback != dispatch) return error.InvalidArgument;
         }
 
         pub fn result(self: *const Self) errors.Result {
@@ -47,6 +48,10 @@ fn Base(
     };
 }
 
+/// Caller-owned TCP connect request with embedded endpoint storage.
+///
+/// Keep the request at a stable address and the endpoint copy immutable until
+/// its once-only loop-thread callback returns.
 pub const ConnectRequest = struct {
     request: request.Request = .{},
     callback: ?ConnectCallback = null,
@@ -57,10 +62,15 @@ pub const ConnectRequest = struct {
     pub const ConnectCallback = *const fn (*ConnectRequest) void;
     const Common = Base(@This(), dispatch_connect, ConnectCallback);
     pub const init_in_place = Common.init;
-    pub const validate_submission = Common.validate;
     pub const result = Common.result;
     pub const is_canceled = Common.is_canceled;
 
+    pub fn validate_submission(self: *const ConnectRequest) errors.Error!void {
+        try Common.validate(self);
+        if (self.pending_token != 0) return error.Busy;
+    }
+
+    /// Loop-thread completion trampoline invoking the caller callback once.
     pub fn dispatch_connect(req: *request.Request) void {
         const typed: *ConnectRequest = @fieldParentPtr("request", req);
         const callback = typed.callback orelse {
@@ -71,6 +81,7 @@ pub const ConnectRequest = struct {
     }
 };
 
+/// Caller-owned TCP accept request that owns any accepted socket until taken.
 pub const AcceptRequest = struct {
     request: request.Request = .{},
     callback: ?AcceptCallback = null,
@@ -106,6 +117,7 @@ pub const AcceptRequest = struct {
         self.accepted.close();
     }
 
+    /// Loop-thread completion trampoline invoking the caller callback once.
     pub fn dispatch_accept(req: *request.Request) void {
         const typed: *AcceptRequest = @fieldParentPtr("request", req);
         const callback = typed.callback orelse {

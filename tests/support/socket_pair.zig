@@ -25,8 +25,11 @@ fn sys_rc(raw: SysResult) isize {
     return @bitCast(raw);
 }
 
+// Local because this fixture is imported directly into the root test module,
+// which cannot also import the support module root. Used by defer and setup
+// errdefer cleanup, where close errors must not replace the real result.
 fn close_quiet(fd: posix.Fd) void {
-    posix.Runtime.close_fd(fd) catch {};
+    posix.Runtime.close_fd(fd) catch {}; // Best-effort: cleanup preserves original result.
 }
 
 fn remaining_poll_ms(io: std.Io, deadline_ns: i96) ?i32 {
@@ -47,6 +50,7 @@ fn deadline_from(io: std.Io, timeout_ns: u64) i96 {
 pub fn wait_fd(io: std.Io, fd: posix.Fd, events: i16, timeout_ns: u64) !i16 {
     if (!fd.is_valid()) return error.InvalidArgument;
     const deadline_ns = deadline_from(io, timeout_ns);
+    // Bounded by the monotonic deadline check below.
     while (true) {
         const timeout_ms = remaining_poll_ms(io, deadline_ns) orelse return error.WaitTimeout;
         var poll_fds = [_]std.posix.pollfd{.{
@@ -128,6 +132,7 @@ pub fn expect_peer_eof(io: std.Io, fd: posix.Fd, timeout_ns: u64) !void {
     if (!fd.is_valid()) return error.InvalidArgument;
     const deadline_ns = deadline_from(io, timeout_ns);
     var scratch: [1]u8 = @splat(0);
+    // Bounded by the monotonic deadline check below.
     while (true) {
         const timeout_ms = remaining_poll_ms(io, deadline_ns) orelse return error.WaitTimeout;
         var poll_fds = [_]std.posix.pollfd{.{
@@ -157,6 +162,7 @@ pub fn expect_fd_closed(fd: posix.Fd) !void {
     const errno = std.posix.errno(rc);
     if (errno == .BADF) return;
     if (errno == .SUCCESS) {
+        // Best-effort cleanup: already returning LeakedDescriptor; close to avoid leaking.
         posix.Runtime.close_fd(fd) catch {};
         return error.LeakedDescriptor;
     }
@@ -213,6 +219,7 @@ pub fn open() !Pair {
         const io = std.testing.io;
         const deadline_ns = deadline_from(io, wait_timeout_ns);
         var peer_fd: ?posix.Fd = null;
+        // Bounded by the monotonic deadline check below.
         while (peer_fd == null) {
             const timeout_ms = remaining_poll_ms(io, deadline_ns) orelse
                 return error.ExpectedAcceptedSocket;

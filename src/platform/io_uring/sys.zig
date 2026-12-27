@@ -149,6 +149,25 @@ pub fn timespec_from_ns(timeout_ns: u64) linux.kernel_timespec {
     return .{ .sec = @intCast(seconds), .nsec = @intCast(nanoseconds) };
 }
 
+/// Stages one timeout SQE within the control reserve, rolling back on failure.
+pub fn try_stage_timeout(
+    state: *io_uring_state.RingState,
+    ring: *linux.IoUring,
+    timeout_spec: *linux.kernel_timespec,
+    requested_ns: u64,
+) bool {
+    const timeout_ud = state.stage_timeout() catch {
+        // Control reserve is full; caller falls through to a non-blocking flush.
+        return false;
+    };
+    timeout_spec.* = timespec_from_ns(requested_ns);
+    _ = ring.timeout(timeout_ud, timeout_spec, 1, 0) catch {
+        state.rollback_timeout();
+        return false;
+    };
+    return true;
+}
+
 pub fn poll_mask(interest: contract.Interest) Err!u32 {
     var mask: u32 = 0;
     if (interest.readable) mask |= linux.POLL.IN;

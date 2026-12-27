@@ -9,6 +9,10 @@ const contract = platform.contract;
 
 const posix = platform.posix;
 
+const is_kqueue_target = platform.is_kqueue and @sizeOf(usize) >= 8;
+
+const kqueue = if (is_kqueue_target) platform.kqueue else struct {};
+
 const accept_budget: usize = 100_000;
 
 const recv_budget: usize = 4096;
@@ -41,11 +45,6 @@ const ReadyEventBackend = struct {
         _ = self;
     }
 };
-
-// Best-effort test cleanup; close failures are covered by explicit tests.
-fn close_quiet(fd: posix.Fd) void {
-    posix.Runtime.close_fd(fd) catch {};
-}
 
 fn wait_fd(fd: posix.Fd, events: i16) !void {
     var fds = [_]std.posix.pollfd{.{
@@ -80,8 +79,8 @@ fn runtime_clock() !void {
 
 fn runtime_pipe_roundtrip() !void {
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     try std.testing.expect(pair[0].is_valid());
     try std.testing.expect(pair[1].is_valid());
     try std.testing.expect(pair[0].raw() >= 0);
@@ -99,7 +98,7 @@ fn runtime_pipe_roundtrip() !void {
     try posix.Runtime.set_nonblocking(pair[1]);
     try posix.Runtime.set_cloexec(pair[0]);
     const duplicate = try posix.Runtime.dup_cloexec(pair[1]);
-    defer close_quiet(duplicate);
+    defer support.close_fd_quiet(duplicate);
     const second_write = try posix.Runtime.write_nonblocking(duplicate, "!");
     try std.testing.expectEqual(@as(usize, 1), second_write.progress);
     const second_read = try posix.Runtime.read_nonblocking(pair[0], &buffer);
@@ -130,19 +129,19 @@ fn runtime_invalid_fds() !void {
 
 fn runtime_tcp_loopback() !void {
     const listener = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(listener);
+    defer support.close_fd_quiet(listener);
     try posix.Runtime.bind_ephemeral_loopback(listener);
     try posix.Runtime.listen(listener, 8);
     const bound = try posix.Runtime.getsockname(listener);
     try std.testing.expect(std.mem.bigToNative(u16, bound.port) != 0);
 
     const client = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(client);
+    defer support.close_fd_quiet(client);
     const outcome = try posix.Runtime.connect_nonblocking(client, &bound);
     try std.testing.expect(outcome == .connected or outcome == .in_progress);
 
     const peer = try accept_with_budget(listener);
-    defer close_quiet(peer);
+    defer support.close_fd_quiet(peer);
     try std.testing.expectEqual(@as(i32, 0), try posix.Runtime.get_socket_error(client));
 
     const sent = try posix.Runtime.send_nonblocking(client, "ping");
@@ -169,17 +168,17 @@ fn runtime_tcp_loopback() !void {
 
 fn runtime_sigpipe_safe_send() !void {
     const listener = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(listener);
+    defer support.close_fd_quiet(listener);
     try posix.Runtime.bind_ephemeral_loopback(listener);
     try posix.Runtime.listen(listener, 8);
     const bound = try posix.Runtime.getsockname(listener);
 
     const client = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(client);
+    defer support.close_fd_quiet(client);
     _ = try posix.Runtime.connect_nonblocking(client, &bound);
     {
         const peer = try accept_with_budget(listener);
-        close_quiet(peer);
+        support.close_fd_quiet(peer);
     }
 
     // Without SIGPIPE suppression the first send after the peer closes kills
@@ -492,6 +491,43 @@ test "Platform signatures: POSIX option helpers take concrete option names" {
     }
 }
 
-test {
-    _ = @import("socket_test.zig");
+fn kqueue_change_count_bounds() !void {
+    try std.testing.expectEqual(@as(c_int, 0), try kqueue.types.checked_change_count(0));
+    const max_count: usize = @intCast(std.math.maxInt(c_int));
+    try std.testing.expectEqual(
+        @as(c_int, std.math.maxInt(c_int)),
+        try kqueue.types.checked_change_count(max_count),
+    );
+    try std.testing.expectError(
+        error.InvalidArgument,
+        kqueue.types.checked_change_count(max_count + 1),
+    );
+}
+
+fn kqueue_timespec_boundaries() !void {
+    const ns_per_s = std.time.ns_per_s;
+    const max_ns = std.math.maxInt(u64);
+    const saturated = kqueue.types.split_timeout_ns(max_ns, 5);
+    try std.testing.expectEqual(@as(u64, 5), saturated.sec);
+    try std.testing.expectEqual(@as(u64, ns_per_s - 1), saturated.nsec);
+    const exact_second = kqueue.types.split_timeout_ns(5 * ns_per_s + ns_per_s - 1, 5);
+    try std.testing.expectEqual(@as(u64, 5), exact_second.sec);
+    try std.testing.expectEqual(@as(u64, ns_per_s - 1), exact_second.nsec);
+    const over = kqueue.types.split_timeout_ns(6 * ns_per_s, 5);
+    try std.testing.expectEqual(@as(u64, 5), over.sec);
+    try std.testing.expectEqual(@as(u64, ns_per_s - 1), over.nsec);
+    const second_type = @TypeOf(@as(std.c.timespec, undefined).sec);
+    const max_seconds: u64 = @intCast(std.math.maxInt(second_type));
+    const expected = kqueue.types.split_timeout_ns(max_ns, max_seconds);
+    const actual = kqueue.types.timespec_from_ns(max_ns);
+    try std.testing.expectEqual(@as(@TypeOf(actual.sec), @intCast(expected.sec)), actual.sec);
+    try std.testing.expectEqual(@as(@TypeOf(actual.nsec), @intCast(expected.nsec)), actual.nsec);
+}
+
+test "Platform kqueue types: apply_changes count rejects c_int overflow" {
+    if (comptime is_kqueue_target) try kqueue_change_count_bounds();
+}
+
+test "Platform kqueue types: timespec_from_ns saturates and handles max u64" {
+    if (comptime is_kqueue_target) try kqueue_timespec_boundaries();
 }

@@ -13,11 +13,6 @@ const LinuxLoop = if (platform.is_linux) tempus.LinuxLoop else void;
 
 fn noop_request(_: *Request) void {}
 
-fn close_quiet(fd: posix.Fd) void {
-    // Best-effort test cleanup: close failures must not mask the assertion under test.
-    posix.Runtime.close_fd(fd) catch {};
-}
-
 const CancelProbe = struct {
     order: [16]u8 = @splat(0),
     order_len: usize = 0,
@@ -88,8 +83,8 @@ fn epoll_loop_cancel_both_callbacks() !void {
     try init_epoll_loop(&loop, .{ .completion_capacity_max = 8 });
     defer loop.deinit(gpa);
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
 
     var probe: CancelProbe = .{};
     var h: Handle = undefined;
@@ -133,8 +128,8 @@ fn epoll_loop_cancel_already_ready_target_cancels() !void {
     try init_epoll_loop(&loop, .{ .completion_capacity_max = 8 });
     defer loop.deinit(gpa);
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
 
     var probe: CancelProbe = .{};
     var h: Handle = undefined;
@@ -208,11 +203,11 @@ fn epoll_loop_retains_unprocessed_events() !void {
     });
     defer loop.deinit(gpa);
     const p1 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p1[0]);
-    defer close_quiet(p1[1]);
+    defer support.close_fd_quiet(p1[0]);
+    defer support.close_fd_quiet(p1[1]);
     const p2 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p2[0]);
-    defer close_quiet(p2[1]);
+    defer support.close_fd_quiet(p2[0]);
+    defer support.close_fd_quiet(p2[1]);
 
     var probe: RetentionProbe = .{};
     var h: Handle = undefined;

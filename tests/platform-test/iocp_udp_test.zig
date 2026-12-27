@@ -298,6 +298,50 @@ test "Platform IOCP UDP: close during send waits for packet and orders callbacks
     if (comptime is_windows_target) try close_during_send_waits_for_packet();
 }
 
+fn windows_rejects_oversized_transfers() !void {
+    var backend: windows.Backend = undefined;
+    var tiny: [1]u8 = .{0};
+    const too_large: usize = @as(usize, std.math.maxInt(i32)) + 1;
+    const oversized_mut: []u8 = @as([*]u8, &tiny)[0..too_large];
+    const oversized_const: []const u8 = @as([*]const u8, &tiny)[0..too_large];
+
+    var handle = windows.BoundHandle.init(windows.Handle.from_raw(@ptrFromInt(1)));
+    try std.testing.expectError(
+        error.InvalidArgument,
+        backend.submit_read(&handle, oversized_mut, 0, 1),
+    );
+    try std.testing.expectError(
+        error.InvalidArgument,
+        backend.submit_write(&handle, oversized_const, 0, 1),
+    );
+
+    var raw_socket = windows.BoundSocket.init(windows.Socket.from_raw(1));
+    try std.testing.expectError(
+        error.InvalidArgument,
+        backend.submit_socket_recv(&raw_socket, oversized_mut, 1),
+    );
+    try std.testing.expectError(
+        error.InvalidArgument,
+        backend.submit_socket_send(&raw_socket, oversized_const, 1),
+    );
+
+    var socket: tempus.TcpSocket = .{ .bound = raw_socket };
+    var send_state: @TypeOf(@as(SendRequest, undefined).datagram) = .{};
+    var recv_state: @TypeOf(@as(ReceiveRequest, undefined).datagram) = .{};
+    try std.testing.expectError(
+        error.InvalidArgument,
+        windows.Backend.stream_submit_sendmsg(&backend, &socket, &send_state, oversized_const, 1),
+    );
+    try std.testing.expectError(
+        error.InvalidArgument,
+        windows.Backend.stream_submit_recvmsg(&backend, &socket, &recv_state, oversized_const, 1),
+    );
+}
+
+test "Platform IOCP UDP: rejects unrepresentable transfer lengths at admission" {
+    if (comptime is_windows_target) try windows_rejects_oversized_transfers();
+}
+
 test "Platform signatures: IOCP datagram receivers take concrete types" {
     if (comptime is_windows_target) {
         comptime {

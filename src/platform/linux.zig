@@ -538,9 +538,10 @@ pub const Backend = struct {
         return self.stream_watch_fd(pipe.posix_fd(), interest, token);
     }
 
-    pub const stream_pipe_supports_direct = pipe_mod.pipe_direct_unsupported;
-    pub const stream_submit_pipe_read = pipe_mod.pipe_read_unsupported;
-    pub const stream_submit_pipe_write = pipe_mod.pipe_write_unsupported;
+    const PipeHooks = pipe_mod.UnsupportedPipeHooks(Backend);
+    pub const stream_pipe_supports_direct = PipeHooks.supports_direct;
+    pub const stream_submit_pipe_read = PipeHooks.read;
+    pub const stream_submit_pipe_write = PipeHooks.write;
 
     pub fn stream_rearm(
         self: *Backend,

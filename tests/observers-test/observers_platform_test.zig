@@ -43,8 +43,8 @@ fn Probe(comptime Loop: type, comptime TrackerType: type) type {
             self.calls += 1;
             self.phase = self.tracker.current;
             if (self.calls < 2) return;
-            self.loop.poll_stop(p) catch {};
-            self.loop.close_handle(&p.handle) catch {};
+            self.loop.poll_stop(p) catch {}; // Best-effort: test asserts stop state.
+            self.loop.close_handle(&p.handle) catch {}; // Best-effort: test asserts close state.
         }
 
         fn close(h: *Handle) void {
@@ -53,10 +53,6 @@ fn Probe(comptime Loop: type, comptime TrackerType: type) type {
             self.close_phase = self.tracker.current;
         }
     };
-}
-
-fn close_quiet(fd: Platform.posix.Fd) void {
-    Platform.posix.Runtime.close_fd(fd) catch {};
 }
 
 fn run_kqueue_poll() !void {
@@ -81,8 +77,8 @@ fn run_kqueue_poll() !void {
     tracker.watchdog = &watchdog;
 
     const pair = try Platform.posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const written = try Platform.posix.Runtime.write_nonblocking(pair[1], "k");
     try std.testing.expectEqual(@as(usize, 1), written.progress);
 

@@ -21,19 +21,24 @@ tooling stays separate from the library.
   `iocp_test.zig`, `iocp_ops_test.zig`, `cancel_operation_test.zig`,
   `event_retention_test.zig`, `ops_rollback_test.zig`, `executor_state_test.zig`,
   `cancellation_replay_test.zig`, `live_executor_test.zig`,
-  `platform_hardening_live_test.zig`, and the `DeferredIo`/`GatedIo` fixtures
-  under `tests/support/`. M5 adds `tests/observers-test/observers_test.zig`,
+  `platform_hardening_live_test.zig`, and the `DeferredIo`/`GatedIo` fixtures in
+  `tests/support/deferred_io.zig` and `tests/support/gated_io.zig`. M5 adds
+  `tests/observers-test/observers_test.zig`,
   `tests/observers-test/observers_oneshot_test.zig`,
   `tests/observers-test/observers_rearm_test.zig`,
   `tests/observers-test/observers_platform_test.zig`,
   `tests/async-test/async_test.zig`, `tests/async-test/async_race_test.zig`,
-  and the `FakeObserverBackend`/`BlockingWakeBackend` fixtures under
-  `tests/support/`. M6 adds `tests/stream-test/stream_test.zig`,
-  `tests/stream-test/cancel_race_test.zig`, and
-  `tests/stream-test/write_progress_test.zig` with the deterministic
-  `FakeStreamTransportState`/`Transport` stream fixture under `tests/support/`, plus
+  and the `FakeObserverBackend`/`BlockingWakeBackend` fixtures in
+  `tests/support/observer_backend.zig` and
+  `tests/support/blocking_wake_backend.zig`. M6 adds
+  `tests/stream-test/stream_test.zig`, `tests/stream-test/cancel_race_test.zig`,
+  and `tests/stream-test/write_progress_test.zig` with the deterministic
+  `FakeStreamTransportState`/`Transport` stream fixtures in
+  `tests/support/stream_transport.zig` and `tests/support/stream_fixture.zig`, plus
+  `tests/tcp-test/accept_queue_test.zig` and
   `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
-  and `tests/support/{fake_stream_backend,stream_stubs,socket_pair}.zig`. TCP coverage proves
+  with `tests/support/{fake_stream_backend,stream_stubs,socket_pair}.zig`.
+  TCP coverage proves
   bounded ephemeral loopback listen, accept, connect, read, write, shutdown,
   EOF, bounded accept queues, cancellation including late partial progress after
   accepted cancel, close drain, adoption, typed raw errors, reentrant callbacks,
@@ -60,8 +65,10 @@ tooling stays separate from the library.
   and validation clearing, platform socket tests asserting UDP
   configure/local-endpoint raw failure capture across cleanup plus validation
   and success clearing, pre-acceptance
-  oversized-buffer rejection, simultaneous sends, zero-length readiness
-  datagrams, deterministic direct and readiness capability selection with EAGAIN
+  oversized-buffer rejection with `maxInt(i32)` representable lengths admitted
+  and `maxInt(i32)+1` rejected before acceptance, simultaneous sends,
+  zero-length readiness datagrams, deterministic direct and readiness capability
+  selection with EAGAIN
   rearm and no replay, synthetic cancel with no OS code, raw failure mapping,
   backend cancel/finish retry, Windows IOCP truncation/source and slot retention,
   and Linux independent SENDMSG/RECVMSG SQE probes with per-kind readiness
@@ -81,13 +88,32 @@ tooling stays separate from the library.
   runtime suites remain unverified; local cross-target compile checks pass.
   Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
   results are not asserted.
+  The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
+  `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
+  scans `build.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
+  names, 120-column lines, 600-line files, declaration/function/parameter/capture
+  naming, type-valued PascalCase constants, `<Area>: <behavior>` named test
+  strings, forbidden comment markers and builtins, and direct `tests/main.zig`
+  aggregation. It requires a written reason comment for empty `catch {}`,
+  `catch unreachable`, and literal `while (true)`. Anonymous `test {}` blocks
+  remain allowed, and `tests/support.zig` must not contain test blocks. The
+  checker is syntactic, not an AST/type or bounds analyzer: type-valued constant
+  detection uses declared and repository `type`-returning function names plus
+  imported-module path heuristics, so some value paths can pass, and the loop
+  rule checks only literal `while (true)` for an adjacent or leading reason
+  comment without validating the stated bound or other loop forms.
   `tests/check-test/layout_test.zig` keeps the grouped source layout
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
-  `src/network/`), the implemented TCP test/helper paths, and removed flattened
-  paths verified. It and
+  `src/network/`), removed flattened paths, and the listed stream/TCP/UDP/pipe/
+  TTY/platform test and support helper paths, including
+  `tests/tcp-test/accept_queue_test.zig`, verified. It and
   `tests/check-test/root_surface_test.zig` read repository paths from the
   process working directory; `build.zig` pins test runs to the repository root
   with `setCwd`, so direct runs must match.
+- `tests/platform-test/winsock_startup_test.zig` covers the pure Winsock
+  startup state machine deterministically: bounded contention without starting,
+  signed raw-code magnitude without overflow, failure preserving the raw code
+  and returning to uninitialized for retry, and a one-time ready transition.
 - Platform and contract tests include deterministic and live Linux cases,
   live Windows IOCP cases locally verified on native Windows x86_64, and
   kqueue cases gated to kqueue targets; io_uring cases skip when not on Linux or when ring

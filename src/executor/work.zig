@@ -83,6 +83,7 @@ pub const Work = struct {
         if (self.state() != .idle) return error.Busy;
     }
 
+    /// Atomic; loop code and cancelers may both read it.
     pub fn state(self: *const Work) State {
         return self.request.load_control_atomic().state;
     }
@@ -104,6 +105,7 @@ pub const Work = struct {
         return self.request.result;
     }
 
+    /// Loop-thread-only progress accessor after completion settlement.
     pub fn progress(self: *const Work) ?errors.Progress {
         return switch (self.request.result) {
             .progress => |value| value,
@@ -111,6 +113,7 @@ pub const Work = struct {
         };
     }
 
+    /// Loop-thread-only failure accessor after completion settlement.
     pub fn failure(self: *const Work) ?errors.Failure {
         return switch (self.request.result) {
             .progress => null,

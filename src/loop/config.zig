@@ -65,6 +65,20 @@ pub fn is_alive_state(loop_ref_count: u32, alive_handles: u32, pending_requests:
     return loop_ref_count > 0 or alive_handles > 0 or pending_requests > 0;
 }
 
+pub fn has_all_ops(comptime Backend: type) bool {
+    return @hasDecl(Backend, "Fd") and @hasDecl(Backend, "Interest") and
+        @hasDecl(Backend, "watch_fd") and @hasDecl(Backend, "submit_read") and
+        @hasDecl(Backend, "cancel_token") and @hasDecl(Backend, "finish_token") and
+        @hasDecl(Backend, "event_result") and @hasDecl(Backend, "poll_event_limit");
+}
+
+pub fn has_any_ops(comptime Backend: type) bool {
+    return @hasDecl(Backend, "Fd") or @hasDecl(Backend, "Interest") or
+        @hasDecl(Backend, "watch_fd") or @hasDecl(Backend, "submit_read") or
+        @hasDecl(Backend, "cancel_token") or @hasDecl(Backend, "finish_token") or
+        @hasDecl(Backend, "event_result");
+}
+
 comptime {
     std.debug.assert(@sizeOf(Phase) == 1);
     std.debug.assert(@backingInt(Phase.update_time) == 0 and @backingInt(Phase.close) == 7);

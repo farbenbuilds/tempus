@@ -62,6 +62,7 @@ pub fn resolve_active(
 ) ?*handle.Handle {
     if (!entry.slot.is_valid()) return null;
     if (!entry.handle.slot.eql(entry.slot)) return null;
+    // Stale snapshot after close or slot reuse is skipped.
     const hot = loop.validated_hot(entry.handle) catch return null;
     if (!hot.slot_id().eql(entry.slot)) return null;
     if (hot.get_state() != .active or hot.get_kind() != kind) return null;

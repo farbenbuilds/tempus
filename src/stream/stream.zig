@@ -252,19 +252,7 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
             if (!is_read and !is_write and !is_shutdown) return error.InvalidArgument;
             switch (req.load_control_atomic().state) {
                 .idle => return .not_submitted,
-                .submitted, .queued => {
-                    const outcome = try self.loop.cancel_request(self.io, req);
-                    if (outcome == .accepted) {
-                        if (is_write) {
-                            const wr: *WriteRequest = @fieldParentPtr("request", req);
-                            if (wr.linked) self.unlink_write(wr);
-                        } else if (is_shutdown) {
-                            const sh: *ShutdownRequest = @fieldParentPtr("request", req);
-                            if (self.shutdown_req == sh and !sh.started) self.shutdown_req = null;
-                        }
-                    }
-                    return outcome;
-                },
+                .submitted, .queued => return self.cancel_queued(req, is_write, is_shutdown),
                 .active => {
                     if (is_read) {
                         const rd: *ReadRequest = @fieldParentPtr("request", req);
@@ -276,7 +264,7 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
                             return err;
                         };
                         if (disposition != .accepted) self.read_cancel_accepted = false;
-                        return disposition_to_outcome(disposition);
+                        return admit.disposition_to_outcome(disposition);
                     }
                     if (is_write) {
                         const wr: *WriteRequest = @fieldParentPtr("request", req);
@@ -288,7 +276,7 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
                             return err;
                         };
                         if (disposition != .accepted) self.write_cancel_accepted = false;
-                        return disposition_to_outcome(disposition);
+                        return admit.disposition_to_outcome(disposition);
                     }
                     const sh: *ShutdownRequest = @fieldParentPtr("request", req);
                     if (self.shutdown_req != sh or !sh.started) return error.InvalidArgument;
@@ -299,10 +287,28 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
                         return err;
                     };
                     if (disposition != .accepted) self.shutdown_cancel_accepted = false;
-                    return disposition_to_outcome(disposition);
+                    return admit.disposition_to_outcome(disposition);
                 },
                 .completing, .callback => return .already_completed,
             }
+        }
+
+        fn cancel_queued(
+            self: *Self,
+            req: *request.Request,
+            is_write: bool,
+            is_shutdown: bool,
+        ) errors.Error!request.CancelOutcome {
+            const outcome = try self.loop.cancel_request(self.io, req);
+            if (outcome != .accepted) return outcome;
+            if (is_write) {
+                const wr: *WriteRequest = @fieldParentPtr("request", req);
+                if (wr.linked) self.unlink_write(wr);
+            } else if (is_shutdown) {
+                const sh: *ShutdownRequest = @fieldParentPtr("request", req);
+                if (self.shutdown_req == sh and !sh.started) self.shutdown_req = null;
+            }
+            return outcome;
         }
 
         /// Loop-thread asynchronous close; queued requests settle Canceled and
@@ -346,7 +352,7 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
                     req.written_bytes = next_written;
                     req.buffer = req.submitted_buffer[offset..];
                     if (self.write_cancel_accepted) {
-                        const canceled = failure_result(error.Canceled);
+                        const canceled = admit.failure_result(error.Canceled);
                         try self.loop.post_completion_or_retain(self.io, &req.request, canceled);
                         req.buffer = req.submitted_buffer;
                         return;
@@ -373,13 +379,6 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
                 .progress => |p| if (p.amount > @as(u64, buffer_len)) return error.InvalidArgument,
                 .failure => {},
             }
-        }
-
-        fn disposition_to_outcome(disposition: CancelDisposition) request.CancelOutcome {
-            return switch (disposition) {
-                .accepted => .accepted,
-                .busy => .busy,
-            };
         }
 
         fn link_write(self: *Self, req: *WriteRequest) void {
@@ -425,10 +424,11 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
 
         fn settle_start_failure(self: *Self, raw: *request.Request, start_err: errors.Error) void {
             if (admit.completion_owned(raw)) return;
-            self.loop.post_completion_or_retain(self.io, raw, failure_result(start_err)) catch |err| switch (err) {
+            const failure = admit.failure_result(start_err);
+            self.loop.post_completion_or_retain(self.io, raw, failure) catch |err| switch (err) {
                 error.Canceled, error.Busy, error.InvalidArgument => {},
-                // QueueFull is retained by the loop, so no other post error is
-                // reachable after an active request's transport start failed.
+                // Proof: QueueFull is retained by the loop, so no other post
+                // error reaches this branch after an active start failed.
                 else => unreachable,
             };
         }
@@ -442,6 +442,7 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
 
         fn pump_writes(self: *Self) void {
             if (self.write_active != null) return;
+            // Queue length is bounded by config.write_queue_max.
             while (self.write_head) |head| {
                 if (head.request.load_control_atomic().state != .queued) {
                     self.unlink_write(head);
@@ -477,15 +478,12 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
             };
         }
 
-        fn failure_result(kind: errors.Error) errors.Result {
-            return .{ .failure = .{ .kind = kind } };
-        }
-
         fn prepare_close(h: *handle.Handle) errors.Error!void {
             const stream: *Self = @fieldParentPtr("handle", h);
             if (stream.state_value != .open) return error.Closing;
             // Decide all queued cancels before committing state/links for safe retry.
             var current = stream.write_head;
+            // Both passes walk the queue bounded by config.write_queue_max.
             while (current) |wr| {
                 if (stream.write_active != wr) try Admission.cancel_queued(stream, &wr.request);
                 current = wr.queue_next;

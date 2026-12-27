@@ -6,8 +6,6 @@ const platform = tempus.platform;
 const gpa = std.testing.allocator;
 const testing_io = std.testing.io;
 const expect = std.testing.expect;
-const expectEqual = std.testing.expectEqual;
-const expectDeep = std.testing.expectEqualDeep;
 
 const Work = tempus.Work;
 const WorkState = tempus.WorkState;
@@ -168,22 +166,22 @@ fn live_case(
     try expect(releaser.gate_opened);
     try expect(releaser.saw_poll);
     try expect(tracker.poll_entered.load(.acquire));
-    try expectEqual(@as(usize, 1), probe.work_calls.load(.acquire));
-    try expectEqual(@as(usize, 1), probe.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 1), probe.work_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 1), probe.callback_calls.load(.acquire));
     const worker_thread = probe.worker_thread orelse return error.MissingWorkerThread;
     const callback_thread = probe.callback_thread orelse return error.MissingCallbackThread;
     try expect(worker_thread != loop_thread);
-    try expectEqual(loop_thread, callback_thread);
-    try expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
-    try expectEqual(WorkState.callback, probe.callback_state);
-    try expectDeep(@as(?tempus.Progress, .{ .amount = expected_progress }), probe.callback_progress);
+    try std.testing.expectEqual(loop_thread, callback_thread);
+    try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
+    try std.testing.expectEqual(WorkState.callback, probe.callback_state);
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = expected_progress }), probe.callback_progress);
     try expect(probe.callback_failure == null);
-    try expectEqual(WorkState.idle, work.state());
-    try expectEqual(@as(u32, 0), loop.pending_requests);
+    try std.testing.expectEqual(WorkState.idle, work.state());
+    try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
     try expect(!loop.alive());
 
     exec.shutdown();
-    try expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
     exec.deinit(gpa);
     exec_cleaned = true;
 }
@@ -214,8 +212,8 @@ fn run_linux_live(comptime preference: tempus.LinuxBackendPreference) !void {
         .auto => try expect(
             loop.backend.active_kind() == .io_uring or loop.backend.active_kind() == .epoll,
         ),
-        .force_epoll => try expectEqual(tempus.BackendKind.epoll, loop.backend.active_kind()),
-        .force_io_uring => try expectEqual(tempus.BackendKind.io_uring, loop.backend.active_kind()),
+        .force_epoll => try std.testing.expectEqual(tempus.BackendKind.epoll, loop.backend.active_kind()),
+        .force_io_uring => try std.testing.expectEqual(tempus.BackendKind.io_uring, loop.backend.active_kind()),
     }
     try live_case(LinuxLoop, tempus.LinuxExecutor, &loop, &tracker, threaded.io(), 64);
 }

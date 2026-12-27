@@ -35,6 +35,7 @@ pub const BlockingWakeBackend = struct {
             if (requested == 0) return &.{};
             return self.wait_for_wake(requested);
         }
+        // Poll with a null timeout blocks until wake, matching the backend contract.
         while (true) {
             if (self.wake_pending.swap(false, .acquire)) return &.{};
             const observed = self.wait_word.load(.acquire);
@@ -49,6 +50,7 @@ pub const BlockingWakeBackend = struct {
     fn wait_for_wake(self: *BlockingWakeBackend, timeout_ns: u64) tempus.Error![]const Event {
         const deadline_ns = std.Io.Clock.awake.now(self.io).nanoseconds +
             @as(i96, @intCast(timeout_ns));
+        // Bounded by the monotonic deadline check below.
         while (true) {
             if (self.wake_pending.swap(false, .acquire)) return &.{};
             const observed = self.wait_word.load(.acquire);

@@ -175,6 +175,8 @@ pub const Handle = struct {
     walk_next: ?*Handle = null,
     close_next: ?*Handle = null,
 
+    /// Initializes a caller-owned handle in place; keep it at a stable address
+    /// from registration until its once-only close callback returns.
     pub fn init_in_place(
         self: *Handle,
         kind: HandleKind,
@@ -195,6 +197,8 @@ pub const Handle = struct {
         };
     }
 
+    /// Initializes a handle that releases an adopted descriptor strictly before
+    /// its once-only close callback runs.
     pub fn init_in_place_with_release(
         self: *Handle,
         kind: HandleKind,
@@ -340,6 +344,7 @@ pub fn transition_unref(hot: HotRecord) errors.Error!Transition {
     return referenced_transition(hot, false);
 }
 
+/// Marks a handle adopted so close releases its descriptor exactly once.
 pub fn transition_adopt(hot: HotRecord) errors.Error!Transition {
     switch (hot.get_state()) {
         .unused => return error.InvalidArgument,
@@ -368,6 +373,7 @@ pub fn transition_begin_op(hot: HotRecord) errors.Error!Transition {
     return make_transition(hot, next, EffectSet.empty);
 }
 
+/// Completes one pending operation and queues close when the last settles.
 pub fn transition_finish_op(hot: HotRecord) errors.Error!Transition {
     switch (hot.get_state()) {
         .unused, .idle, .closed => return error.InvalidArgument,
@@ -385,6 +391,7 @@ pub fn transition_finish_op(hot: HotRecord) errors.Error!Transition {
     return make_transition(hot, next, effects);
 }
 
+/// Requests asynchronous close; queues release only once pending ops drain.
 pub fn transition_request_close(hot: HotRecord) errors.Error!Transition {
     switch (hot.get_state()) {
         .unused => return error.InvalidArgument,
@@ -399,6 +406,7 @@ pub fn transition_request_close(hot: HotRecord) errors.Error!Transition {
     return make_transition(hot, next, effects);
 }
 
+/// Completes close after release; the close callback may now free the handle.
 pub fn transition_complete_close(hot: HotRecord) errors.Error!Transition {
     std.debug.assert(hot.get_state() == .closing);
     std.debug.assert(hot.pending_ops == 0);

@@ -50,6 +50,39 @@ fn observe_phase(
     if (loop.config.phase_hook) |hook| hook(loop.config.phase_hook_context, phase);
 }
 
+pub fn submit_request(
+    comptime Loop: type,
+    loop: *Loop,
+    req: *request.Request,
+) errors.Error!void {
+    if (loop.pending_requests >= loop.config.completion_capacity_max) return error.QueueFull;
+    if (req.handle) |h| {
+        const hot = try loop.validated_hot(h);
+        switch (hot.get_state()) {
+            .closing, .closed => return error.Closing,
+            .active => {},
+            .idle, .unused => return error.InvalidArgument,
+        }
+
+        const sequence = loop.request_sequence_next;
+        const req_tr = try request.transition_submit(req.hot_snapshot(), sequence);
+        const handle_tr = try handle.transition_begin_op(hot.*);
+        loop.request_sequence_next +%= 1;
+        req.hot.sequence = sequence;
+        req.store_control_atomic(req_tr.hot.get_control());
+        loop.pending_requests += 1;
+        loop.apply_handle_transition(h, handle_tr);
+        return;
+    }
+
+    const sequence = loop.request_sequence_next;
+    const tr = try request.transition_submit(req.hot_snapshot(), sequence);
+    loop.request_sequence_next +%= 1;
+    req.hot.sequence = sequence;
+    req.store_control_atomic(tr.hot.get_control());
+    loop.pending_requests += 1;
+}
+
 pub fn iterate(
     comptime Loop: type,
     loop: *Loop,
@@ -300,6 +333,7 @@ fn fire_timer(
     loop: *Loop,
     t: *timer.Timer,
 ) errors.Error!void {
+    // Stale batch entry after close or disarm is skipped.
     const hot = loop.validated_hot(&t.handle) catch return;
     if (hot.get_state() != .active) return;
     if (t.is_armed()) return;
@@ -324,6 +358,7 @@ fn run_completions(
 ) errors.Error!void {
     var batch = loop.completions.splice_batch(io, loop.config.completion_batch_max);
     std.debug.assert(batch.count() <= loop.config.completion_batch_max);
+    // The spliced batch is bounded by completion_batch_max.
     while (batch.pop()) |req| {
         try deliver_completion(Loop, loop, req);
     }
@@ -335,10 +370,10 @@ fn deliver_completion(
     req: *request.Request,
 ) errors.Error!void {
     const bound_handle = req.handle;
-    const entered = try request.transition_enter_callback(snapshot_request(req));
+    const entered = try request.transition_enter_callback(req.hot_snapshot());
     req.store_control_atomic(entered.hot.get_control());
     if (req.callback) |callback| callback(req);
-    const finished = try request.transition_finish_callback(snapshot_request(req));
+    const finished = try request.transition_finish_callback(req.hot_snapshot());
     req.hot.generation = finished.hot.generation;
     req.hot.sequence = 0;
     req.store_control_atomic(finished.hot.get_control());
@@ -349,15 +384,6 @@ fn deliver_completion(
         const tr = try handle.transition_finish_op(hot.*);
         loop.apply_handle_transition(h, tr);
     }
-}
-
-fn snapshot_request(req: *request.Request) request.HotRecord {
-    const ctrl = req.load_control_atomic();
-    return .{
-        .control = @backingInt(ctrl),
-        .generation = req.hot.generation,
-        .sequence = req.hot.sequence,
-    };
 }
 
 fn run_closes(

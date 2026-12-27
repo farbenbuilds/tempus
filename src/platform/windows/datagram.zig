@@ -15,7 +15,7 @@ pub fn stream_submit_sendmsg(
     buf: []const u8,
     token: u64,
 ) errors.Error!void {
-    if (!sock.is_valid() or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    if (!sock.is_valid() or buf.len > sys.max_transfer_len) return error.InvalidArgument;
     const slot = try self.reserve_slot(token, .socket_send_to, sock.raw());
     sys.bind_socket(self.port, &sock.bound) catch |err| {
         self.rollback_slot(slot);
@@ -34,7 +34,7 @@ pub fn stream_submit_recvmsg(
     buf: []const u8,
     token: u64,
 ) errors.Error!contract.DatagramSubmitOutcome {
-    if (!sock.is_valid() or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    if (!sock.is_valid() or buf.len > sys.max_transfer_len) return error.InvalidArgument;
     const slot = try self.reserve_slot(token, .socket_recv_from, sock.raw());
     slot.datagram_len = @intCast(buf.len);
     sys.bind_socket(self.port, &sock.bound) catch |err| {

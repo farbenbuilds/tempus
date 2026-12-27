@@ -44,6 +44,9 @@ fn Watcher(comptime kind: handle.HandleKind) type {
         callback: ?Callback = null,
         userdata: ?*anyopaque = null,
 
+        /// Initializes a caller-owned observer handle; keep it stable until its
+        /// once-only close callback returns. Observer callbacks run on the loop
+        /// thread and may repeat while started.
         pub fn init_in_place(
             self: *Self,
             callback: Callback,
@@ -56,6 +59,8 @@ fn Watcher(comptime kind: handle.HandleKind) type {
             self.userdata = userdata;
         }
 
+        /// Initializes an adopted observer handle whose release hook runs before
+        /// its once-only close callback.
         pub fn init_in_place_with_release(
             self: *Self,
             callback: Callback,
@@ -71,8 +76,11 @@ fn Watcher(comptime kind: handle.HandleKind) type {
     };
 }
 
+/// Caller-owned idle observer handle; callbacks run on the loop thread.
 pub const Idle = Watcher(.idle);
+/// Caller-owned prepare observer handle; callbacks run on the loop thread.
 pub const Prepare = Watcher(.prepare);
+/// Caller-owned check observer handle; callbacks run on the loop thread.
 pub const Check = Watcher(.check);
 
 pub const PollCallback = *const fn (*Poll) void;
@@ -84,6 +92,7 @@ pub const PollEvent = struct {
     result: errors.Result = .{ .progress = .{ .amount = 0 } },
 };
 
+/// Caller-owned poll handle with per-delivery readiness snapshots.
 pub const Poll = struct {
     handle: handle.Handle = .{},
     callback: ?PollCallback = null,
@@ -91,6 +100,8 @@ pub const Poll = struct {
     interest: contract.Interest = .{},
     last_event: PollEvent = .{},
 
+    /// Initializes a caller-owned poll handle; keep it stable until close and
+    /// start/stop only on the loop thread. Readiness callbacks may repeat.
     pub fn init_in_place(
         self: *Poll,
         callback: PollCallback,
@@ -103,6 +114,7 @@ pub const Poll = struct {
         self.userdata = userdata;
     }
 
+    /// Initializes an adopted poll handle whose release hook runs before close.
     pub fn init_in_place_with_release(
         self: *Poll,
         callback: PollCallback,
@@ -126,6 +138,7 @@ pub const PollState = enum(u8) {
 };
 
 /// Loop-owned poll registration table specialized over a backend descriptor type.
+/// All slots are loop-thread-only and indexed by handle slot so stale tokens fail.
 pub fn PollRegistry(comptime Fd: type) type {
     return struct {
         const Self = @This();
@@ -155,6 +168,7 @@ pub fn PollRegistry(comptime Fd: type) type {
             self.* = .{ .slots = slots };
         }
 
+        /// Frees registration storage; requires no bound handles or close ops.
         pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
             for (self.slots) |slot| {
                 std.debug.assert(slot.handle == null);
@@ -197,6 +211,7 @@ pub fn PollRegistry(comptime Fd: type) type {
             return slot;
         }
 
+        /// Resolves an armed readiness token by generation without stale delivery.
         pub fn resolve_token(self: *Self, token: u64) ?*Slot {
             const info = decode_token(token) orelse return null;
             const index: usize = @intCast(info.index);
@@ -218,6 +233,7 @@ pub fn PollRegistry(comptime Fd: type) type {
             return null;
         }
 
+        /// Clears a slot and advances its generation so stale events fail.
         pub fn invalidate(self: *Self, slot: *Slot) void {
             _ = self;
             std.debug.assert(!slot.close_op_held);
