@@ -57,7 +57,9 @@ tooling stays separate from the library.
   OS-dependent message length, and truncation, active send/receive cancel and
   close drain, endpoint/state/duplicate bind validation, colliding loopback
   ephemeral bind with reuse off asserting the real raw OS failure before retry
-  and validation clearing, pre-acceptance
+  and validation clearing, platform socket tests asserting UDP
+  configure/local-endpoint raw failure capture across cleanup plus validation
+  and success clearing, pre-acceptance
   oversized-buffer rejection, simultaneous sends, zero-length readiness
   datagrams, deterministic direct and readiness capability selection with EAGAIN
   rearm and no replay, synthetic cancel with no OS code, raw failure mapping,
@@ -235,8 +237,9 @@ and rerun. Steps:
   its terminal synthetic `Canceled` result asserts `OsDomain.none` value 0.
   Tests run in Debug and ReleaseSafe.
 - `tests/tcp-test/stream_capability_test.zig` uses deterministic probe overrides
-  to prove ring core selection is separate from per-kind accept/connect/send/recv
-  capabilities, missing kinds return `NotSupported` without staging SQEs, and a
+  to prove ring core selection is separate from per-kind
+  accept/connect/send/recv/sendmsg/recvmsg capabilities, missing kinds return
+  `NotSupported` without staging SQEs, and a
   selected ring missing a kind uses ring readiness before acceptance.
   `tests/tcp-test/stream_fallback_test.zig` proves per-kind capability gaps and
   accept fallback through the deterministic `FakeStreamBackend` and connected
@@ -262,7 +265,9 @@ and rerun. Steps:
   `tests/platform-test/socket_test.zig` proves accepted POSIX sockets set
   `SO_NOSIGPIPE` where available, peer-close sends become typed errors,
   `from_raw` and stream adoption configure descriptors, socket option setup
-  failures preserve typed errors plus raw errno, and oversized listen backlogs
+  failures preserve typed errors plus raw errno, UDP configure/local-endpoint
+  failures capture raw errno across cleanup and clear on validation or success,
+  and oversized listen backlogs
   reject with `InvalidArgument`; `tests/platform-test/iocp_stream_test.zig`
   proves Windows invalid connect length/accept state/extension failure leave
   wrappers unbound and rebindable, canceled accept retains slot and socket until

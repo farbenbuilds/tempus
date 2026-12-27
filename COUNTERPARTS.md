@@ -390,27 +390,34 @@ changing the current no-C-ABI policy.
   setup sets nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available and keeps
   typed failures plus raw errno on setup error.
 - `src/platform/posix/net.zig`
-  libuv: `src/unix/tcp.c`, `src/unix/stream.c`, `src/unix/internal.h`; libxev:
+  libuv: `src/unix/tcp.c`, `src/unix/udp.c`, `src/unix/stream.c`,
+  `src/unix/internal.h`; libxev:
   `src/posix.zig`, shared helpers in `src/backend/epoll.zig`/`src/backend/kqueue.zig`;
   zio: `src/os/posix.zig`, `src/net.zig`.
-  Tempus: POSIX TCP result helpers preserving typed errors and raw errno;
+  Tempus: POSIX TCP and UDP datagram result helpers (bind, shutdown, accept,
+  connect, send/recv, sendmsg/recvmsg) preserving typed errors and raw errno;
   accepted sockets set nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available
   and close on partial setup failure; sends use `MSG_NOSIGNAL` where available.
 - `src/platform/socket.zig`
-  libuv: `src/unix/tcp.c`, `src/win/tcp.c`, `src/win/winsock.c`; libxev:
+  libuv: `src/unix/tcp.c`, `src/unix/udp.c`, `src/win/tcp.c`, `src/win/udp.c`,
+  `src/win/winsock.c`; libxev:
   `src/watcher/tcp.zig`, `src/windows.zig`; zio: `src/net.zig`,
   `src/ev/backends/iocp.zig`.
-  Tempus: cross-platform TCP socket wrapper. POSIX sockets are nonblocking
-  descriptors; Windows sockets carry the caller-owned BoundSocket wrapper.
-  Windows pre-bind validation of accept state, connect address length, and
-  extension probes occurs before binding, leaving rejected wrappers unbound and
-  rebindable.
+  Tempus: cross-platform TCP/UDP socket wrapper. POSIX sockets are nonblocking
+  descriptors; Windows sockets carry the caller-owned BoundSocket wrapper. UDP
+  datagram create, configure, bind, and local-endpoint helpers expose captured
+  raw OS failures separately from typed errors, with validation clearing the
+  failure and bind cleanup preserving the captured error. Windows pre-bind
+  validation of accept state, connect address length, and extension probes occurs
+  before binding, leaving rejected wrappers unbound and rebindable.
 - `src/platform/windows/net.zig`
-  libuv: `src/win/winsock.c`, `src/win/winsock.h`, `src/win/error.c`; libxev:
+  libuv: `src/win/winsock.c`, `src/win/winsock.h`, `src/win/error.c`,
+  `src/win/udp.c`; libxev:
   `src/windows.zig`, `src/backend/iocp.zig`; zio: `src/os/windows.zig`,
   `src/ev/backends/iocp.zig`.
   Tempus: Winsock socket APIs, extension lookup, and typed raw-error mapping for
-  TCP accept/connect/send/recv/shutdown; unavailable extensions return
+  TCP accept/connect/send/recv/shutdown plus UDP datagram create, configure,
+  bind, and local-address helpers; unavailable extensions return
   `NotSupported` before binding.
 - `src/platform/io_uring.zig`
   libuv: `src/unix/linux.c` (optional io_uring file operations; epoll remains the
@@ -433,8 +440,9 @@ changing the current no-C-ABI policy.
   missing ring core cases; resource and unexpected errors propagate; no live
   switch or replay; no environment configuration. Ring core capabilities
   (poll_add, timeout, async_cancel, read/write) are separate from per-kind
-  accept/connect/send/recv capabilities; unsupported kinds report `NotSupported`
-  without staging an SQE or replay and TCP selects readiness before acceptance.
+  accept/connect/send/recv/sendmsg/recvmsg capabilities; unsupported kinds
+  report `NotSupported` without staging an SQE or replay and stream drivers
+  select readiness before acceptance.
   Shared observer/operation/stream tokens use disjoint namespace bits with
   isolated generations and a stream wait flag.
 - `src/platform/kqueue.zig`
@@ -514,7 +522,8 @@ changing the current no-C-ABI policy.
   pre-acceptance fallback without replay, token namespace isolation and
   stale/forged rejection, readiness teardown rollback, synthetic no-OS-code and
   late partial cancellation progress, accepted-socket adoption/SIGPIPE
-  safety/raw errno, and Windows pre-bind validation/cancel/close drain. Local Linux Debug and ReleaseSafe runs verify
+  safety/raw errno, UDP configure/local-endpoint raw failure capture and
+  validation clearing, and Windows pre-bind validation/cancel/close drain. Local Linux Debug and ReleaseSafe runs verify
   the Linux and deterministic suites; kqueue and Windows IOCP stream tests are
   gated to native targets. CI workflows are configured for Linux, macOS, and
   Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not

@@ -414,8 +414,9 @@ with isolated generations and stream wait flag are implemented in
 `src/network/tcp/*.zig` over `src/loop/stream_driver.zig` and
 `src/loop/stream_driver/types.zig`. Linux ring core
 capabilities (poll_add, timeout, async_cancel, read/write) are separate from
-per-kind accept/connect/send/recv support: supported kinds use direct
-accept/connect/send/recv SQEs with stable storage, and unsupported kinds select
+per-kind accept/connect/send/recv/sendmsg/recvmsg support: supported kinds use
+direct accept/connect/send/recv/sendmsg/recvmsg SQEs with stable storage, and
+unsupported kinds select
 readiness before acceptance with no replay or staged SQE. Epoll, kqueue, and
 ring readiness use nonblocking syscalls with EAGAIN/would-block rearm and
 `SO_ERROR` connect checks. Windows IOCP uses overlapped AcceptEx/ConnectEx with
@@ -460,7 +461,8 @@ supported sockets with one-shot fallback and no replay, callback on loop thread 
 - [x] tests/tcp-test/stream_fallback_test.zig - prove pre-acceptance fallback without replay and accept-once.
 - [x] tests/tcp-test/stream_teardown_test.zig - prove rearm/finish failure rollback and close retry ordering.
 - [x] tests/tcp-test/token_routing_test.zig - prove namespace isolation, stale/forged tokens, owner-only routing.
-- [x] tests/platform-test/socket_test.zig - prove accepted SO_NOSIGPIPE, typed peer-close send, raw setup errno.
+- [x] tests/platform-test/socket_test.zig - prove accepted SO_NOSIGPIPE, typed peer-close send, raw setup
+  errno, and UDP configure/local-endpoint failure capture with validation clearing.
 - [x] tests/platform-test/iocp_stream_test.zig - prove Windows pre-bind validation, cancel slot retention, close drain.
 - [x] tests/support/fake_stream_backend.zig - deterministic direct/readiness stream backend fixture.
 - [x] tests/support/socket_pair.zig - connected nonblocking loopback socket pair fixture.
@@ -498,15 +500,17 @@ supported sockets with one-shot fallback, no replay, no over-read of caller buff
 - [x] tests/udp-test/udp_deterministic_lifecycle_test.zig - pre-acceptance bounds, send cancel/close,
   simultaneous sends, zero-length datagrams, retry.
 - [x] tests/platform-test/iocp_udp_test.zig - Windows IOCP truncation, cancel slot retention, close ordering.
+- [x] tests/platform-test/socket_test.zig - UDP configure/local-endpoint raw failure capture and validation clearing.
 
 Implemented with helpers `src/network/udp/requests.zig` and
 `src/platform/datagram.zig`, Linux independent SENDMSG/RECVMSG probes in
 `src/platform/io_uring/sys.zig`, Linux input `MSG_TRUNC` recvmsg (other POSIX
 targets report copied length with the output truncation flag), Windows
 overlapped WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE
-truncation, synchronous UDP setup/bind/local-endpoint raw failures captured on
-the socket before cleanup, and deterministic, lifecycle, ring capability, and
-native IOCP UDP tests in `tests/udp-test/` and `tests/platform-test/iocp_udp_test.zig`.
+truncation, synchronous UDP setup/configure/bind/local-endpoint raw failures
+captured on the socket before cleanup with validation clearing, and
+deterministic, lifecycle, ring capability, platform socket, and native IOCP UDP
+tests in `tests/udp-test/` and `tests/platform-test/{iocp_udp,socket}_test.zig`.
 Local Linux Debug and ReleaseSafe runs pass; kqueue and Windows IOCP UDP suites
 are gated to native targets and CI results are not asserted.
 

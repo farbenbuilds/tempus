@@ -181,8 +181,9 @@ call. The loop never holds the completion lock while invoking user code. A
 callback may submit new requests, cancel other requests, or close handles
 without deadlock.
 
-On Linux with the ring backend, supported socket accept/connect/send/recv and
-file read/write operations use io_uring SQEs directly. Other descriptors use
+On Linux with the ring backend, supported socket
+accept/connect/send/recv/sendmsg/recvmsg and file read/write operations use
+io_uring SQEs directly. Other descriptors use
 poll readiness, unsupported file operations route to bounded `std.Io`
 concurrency before submission, and DNS lookup and generic user work use the
 executor on every target.
@@ -245,10 +246,11 @@ accept, connect, read, write, shutdown, socket adoption, caller-owned stable
 accept/connect requests, bounded accept and write queues, typed errors with raw
 OS codes, and asynchronous close drain. Linux
 ring selection requires only ring core capabilities (poll_add, timeout,
-async_cancel, read/write); per-kind accept/connect/send/recv support is queried
-separately. A supported kind uses direct io_uring SQEs, while an unsupported kind
-selects readiness before acceptance with no replay or staged SQE; a direct
-submission for a missing kind returns `NotSupported` without staging an SQE.
+async_cancel, read/write); per-kind accept/connect/send/recv/sendmsg/recvmsg
+support is queried separately. A supported kind uses direct io_uring SQEs, while
+an unsupported kind selects readiness before acceptance with no replay or staged
+SQE; a direct submission for a missing kind returns `NotSupported` without
+staging an SQE.
 Epoll and kqueue use one-shot readiness with nonblocking syscalls and rearm.
 Windows IOCP uses overlapped AcceptEx/ConnectEx and send/recv, validates accept
 state and address length and probes extension functions before binding so
@@ -460,7 +462,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/kqueue/types.zig` | kqueue config, slots, udata, helpers | uv unix/kqueue.c; xev kqueue.zig |
 | `src/platform/windows.zig` | IOCP overlapped, bind, wake, cancel | uv win/core.c; xev iocp.zig; zio iocp.zig |
 | `src/platform/windows/sys.zig` | Win32 declarations, wrappers, clock | uv win/winsock.c; xev windows.zig |
-| `src/platform/windows/net.zig` | Winsock socket APIs and extension lookup | uv win/winsock.c; xev windows.zig |
+| `src/platform/windows/net.zig` | Winsock socket/datagram APIs and extensions | uv win/winsock.c; xev windows.zig |
 | `src/platform/windows/datagram.zig` | Overlapped WSARecvFrom/WSASendTo slots | uv win/udp.c; xev windows.zig |
 | `src/platform/socket.zig` | Cross-platform TCP/UDP socket wrapper | uv unix/tcp.c; xev watcher/tcp.zig |
 | `src/platform/datagram.zig` | Native datagram metadata, endpoint encode/decode | uv unix/udp.c; xev watcher/udp.zig |
@@ -555,16 +557,17 @@ epoll/eventfd fallback. Init probes ring setup and ring core opcodes
 (poll_add, timeout, async_cancel, read/write). Unavailable, blocked, or
 insufficient baseline rings fall back; resource exhaustion and unexpected setup
 errors propagate as typed errors. Tests may force either backend; there is no
-live switch, replay, or mid-loop migration. Accept, connect, and send/recv are
-separate per-kind capabilities: a selected ring missing a socket kind stays
-selected and reports that kind unsupported, so the stream driver chooses
-readiness before acceptance without replay. Direct submission of a missing kind
-returns `NotSupported` without staging an SQE.
+live switch, replay, or mid-loop migration. Accept, connect, send/recv, and
+sendmsg/recvmsg are separate per-kind capabilities: a selected ring missing a
+socket kind stays selected and reports that kind unsupported, so the stream
+driver chooses readiness before acceptance without replay. Direct submission of
+a missing kind returns `NotSupported` without staging an SQE.
 
 The baseline is a polled wake via POLL_ADD on an eventfd, which delivers a poll
 CQE distinct from registering an eventfd as the ring completion notifier, plus
-timeout handling, cancellation, and direct socket accept/connect/send/recv plus
-file reads and writes through supported SQEs. Opcode probes establish operation
+timeout handling, cancellation, and direct socket
+accept/connect/send/recv/sendmsg/recvmsg plus file reads and writes through
+supported SQEs. Opcode probes establish operation
 support, not flag support; flags are checked separately. Descriptors outside the
 ring's set use poll readiness. Unsupported file operations route to bounded
 `std.Io` concurrency before submission, preserving acceptance and callback
@@ -724,7 +727,8 @@ layers:
   token rejection, shared-waiter rearm/teardown rollback, late partial write
   cancellation, loopback lifecycle, bounded accept queues, typed raw errors,
   close drain, and reentrant callbacks; platform tests cover accepted-socket
-  SIGPIPE safety/raw errno and Windows pre-bind validation/cancel/close drain.
+  SIGPIPE safety/raw errno, UDP configure/local-endpoint raw failure capture and
+  validation clearing, and Windows pre-bind validation/cancel/close drain.
   `tests/support/fake_stream_backend.zig` and `socket_pair.zig` provide the
   deterministic stream backend and loopback pair.
 - Contract tests compare handle close, request cancellation, buffer borrowing,

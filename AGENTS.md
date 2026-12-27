@@ -61,7 +61,7 @@ the UDP socket, captured before cleanup with no raw failure for validation. The
 driver exposes disjoint observer/operation/stream token namespaces with isolated
 generations and a separate stream wait flag. Linux exposes ring core
 capabilities (poll_add, timeout, async_cancel, read/write) separately from
-per-kind socket capabilities (accept, connect, send/recv): supported kinds use
+per-kind socket capabilities (accept, connect, send/recv, sendmsg/recvmsg): supported kinds use
 direct io_uring SQEs, and an unsupported kind selects readiness before
 acceptance with no replay or staged SQE; epoll and kqueue use one-shot readiness
 with nonblocking syscalls, EAGAIN rearm, and `SO_ERROR` connect checks. Windows

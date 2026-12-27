@@ -51,7 +51,7 @@ separately from typed errors. On Linux use Zig 0.17.1 `std.os.linux.IoUring` wit
 third-party wrappers; probe ring setup and ring core opcodes once per loop at init, allow a typed
 forced override, and auto-fall back to epoll/eventfd only for unavailable, blocked, or missing
 ring core cases while propagating resource and unexpected errors. Keep ring core capabilities
-separate from per-kind accept/connect/send/recv capabilities, select direct or readiness mode
+separate from per-kind accept/connect/send/recv/sendmsg/recvmsg capabilities, select direct or readiness mode
 before acceptance, and never switch backends live, replay work, or stage an SQE for an
 unsupported kind. Never assume a kernel version. Keep SQ/CQ batches bounded and fairly drained,
 apply backpressure, keep storage stable until the terminal target CQE, keep cancellation CQEs

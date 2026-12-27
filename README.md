@@ -326,9 +326,10 @@ opcodes (poll_add, timeout, async_cancel, read/write) and falls back to
 epoll/eventfd only when setup is unavailable/blocked or ring core is missing;
 resource and unexpected errors propagate, and tests may force either backend
 with no live switch or replay. Ring core and per-kind socket capabilities
-(accept, connect, send/recv) are separate: a selected ring missing a kind keeps
-running and TCP selects readiness fallback before acceptance with no replay or
-staged SQE. Supported socket kinds and file reads/writes submit directly via
+(accept, connect, send/recv, sendmsg/recvmsg) are separate: a selected ring
+missing a kind keeps running and TCP and UDP select readiness fallback before
+acceptance with no replay or staged SQE. Supported socket kinds and file
+reads/writes submit directly via
 io_uring; other descriptors use poll readiness, and unsupported file operations
 route to bounded `std.Io` before submission. DNS lookup and generic user work use bounded
 concurrency on the caller-supplied `std.Io` executor (prefer

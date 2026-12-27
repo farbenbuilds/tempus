@@ -40,7 +40,8 @@ exact/empty/oversized sentinel datagrams, source/message length/truncation, acti
 receive cancel and close drain, pre-acceptance oversized-buffer rejection, simultaneous
 sends, zero-length readiness datagrams, deterministic cancel/finish retry and
 capability/fallback selection with rearm without replay, synthetic cancel with no OS code,
-raw failure mapping, Linux independent SENDMSG/RECVMSG probes, and Windows IOCP slot
+raw failure mapping, bind/configure/local-endpoint capture with validation
+clearing, Linux independent SENDMSG/RECVMSG probes, and Windows IOCP slot
 retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. Local Linux Debug and
 ReleaseSafe runs verify Linux and deterministic suites; kqueue and Windows IOCP stream
 and UDP tests are gated to native targets and CI results are not asserted. Remaining M8+
