@@ -20,10 +20,11 @@ docs agent.
 
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
 exact paths and ownership boundaries, and wait for prerequisites. Do not invent ownership.
-The tree has M0-M5 complete and the M6 generic stream core and TCP implemented;
-UDP and later layers and the policy-gated C facade remain planned. Local Linux
-Debug and ReleaseSafe checks cover the stream core and TCP; kqueue and Windows
-IOCP stream suites are gated to native targets and CI results are not asserted.
+The tree has M0-M5 complete and the M6 generic stream core, TCP, and M7 UDP
+implemented; pipes/TTY and later layers and the policy-gated C facade remain
+planned. Local Linux Debug and ReleaseSafe checks cover the stream core, TCP,
+and UDP; kqueue and Windows IOCP stream and UDP suites are gated to native
+targets and CI results are not asserted.
 Keep unimplemented work clearly labeled and never claim unimplemented behavior or
 unverified CI results. Documentation and agent updates do not require version
 bumps.

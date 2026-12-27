@@ -21,21 +21,30 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   `src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
   `tests/{work,executor,concurrency,observers,async}-test/`, `tests/platform-test/`,
   `tests/contract-test/`, and fixtures under `tests/support/`. The M6 generic
-  stream core is implemented in `src/stream/{stream,requests,admission}.zig` and
-  TCP in `src/network/tcp/*.zig` over `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, with
-  `tests/stream-test/`, `tests/tcp-test/`,
+  stream core is implemented in `src/stream/{stream,requests,admission}.zig`,
+  TCP in `src/network/tcp/*.zig`, and UDP in `src/network/udp/udp.zig` with request
+  wrappers in `src/network/udp/requests.zig` and datagram metadata in
+  `src/platform/datagram.zig`, over `src/loop/stream_driver.zig` and
+  `src/loop/stream_driver/types.zig`, with
+  `tests/stream-test/`, `tests/tcp-test/`, `tests/udp-test/`,
   `tests/support/{stream_transport,stream_fixture}.zig`,
   `tests/support/{fake_stream_backend,socket_pair}.zig`, and platform
-  `socket_test.zig`/`iocp_stream_test.zig`. Ring core capabilities
+  `socket_test.zig`/`iocp_stream_test.zig`/`iocp_udp_test.zig`. UDP uses one
+  active receive per socket state, request-owned native msghdr/iovec or
+  WSABUF/source storage, source and truncation visibility (Linux input `MSG_TRUNC`
+  or Windows `WSAEMSGSIZE`, copied length where the OS omits original length),
+  independent Linux
+  SENDMSG/RECVMSG probes with direct SQEs or readiness fallback without replay,
+  and Windows overlapped WSARecvFrom/WSASendTo. Ring core capabilities
   are separate from per-kind socket capabilities with pre-acceptance fallback
   and no replay; token namespaces are disjoint; late partial write progress after
   accepted cancel settles once retaining the prefix; accepted POSIX sockets
   suppress SIGPIPE; Windows TCP validates pre-bind. Limits are IPv4 only, fixed
   queue/slot bounds, no Windows readiness stream fallback, 32-bit kqueue
   `NotSupported`, and opt-in multishot/registered buffers disabled. Local Linux
-  Debug and ReleaseSafe checks verify the stream core and TCP; kqueue and
-  Windows IOCP stream suites are gated to native targets and CI results are not
-  asserted. UDP and remaining M6+ runtime layers remain planned. Descriptor poll
+  Debug and ReleaseSafe checks verify the stream core, TCP, and UDP; kqueue and
+  Windows IOCP stream and UDP suites are gated to native targets and CI results
+  are not asserted. Pipes/TTY and remaining M8+ runtime layers remain planned. Descriptor poll
   supports Linux epoll/kqueue persistent registration and Linux io_uring
   one-shot rearm; Windows IOCP returns `error.NotSupported`.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;

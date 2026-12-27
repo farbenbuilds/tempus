@@ -2,11 +2,11 @@
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0-M5
-are complete and the M6 generic stream core and TCP are implemented. Local Linux
-Debug and ReleaseSafe checks cover the stream core, deterministic
-capability/fallback/token and teardown cases, and loopback TCP on io_uring and
-forced epoll; kqueue and Windows IOCP stream tests are gated to native targets
-and CI results are not asserted here. Existing paths include `build.zig`,
+are complete and the M6 generic stream core, TCP, and M7 UDP are implemented.
+Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
+capability/fallback/token and teardown cases, and loopback TCP and UDP on
+io_uring and forced epoll; kqueue and Windows IOCP stream and UDP tests are gated
+to native targets and CI results are not asserted here. Existing paths include `build.zig`,
 `build.zig.zon`, `src/root.zig`, `src/core/error.zig`, the M1 loop modules
 `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`, `src/core/handle.zig`,
@@ -27,12 +27,12 @@ aliases, the M6 generic stream core `src/stream/stream.zig` with request types i
 `src/stream/requests.zig`, admission in `src/stream/admission.zig`, loop socket
 driver in `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, and
 TCP in `src/network/tcp/{tcp,listener,transport,requests}.zig`, tests including
-`tests/tcp-test/`, platform socket/IOCP stream tests,
+`tests/tcp-test/`, `tests/udp-test/`, platform socket/IOCP stream tests,
 `tests/support/{fake_stream_backend,socket_pair}.zig`, and lint/test workflows
-in `.github/workflows/`. UDP, pipes/TTY, filesystem, DNS,
-random, process, and signal layers and examples remain planned; signal and
-process watchers are not implemented. Remaining planned paths are grouped under
-`src/network/`, `src/filesystem/`, `src/process/`, `src/random/`, `src/c_api/`,
+in `.github/workflows/`. Pipes/TTY, filesystem, DNS, random, process, and signal
+layers and examples remain planned; signal and process watchers are not
+implemented. Remaining planned paths are grouped under `src/network/` for DNS,
+`src/filesystem/`, `src/process/`, `src/random/`, `src/c_api/`,
 and remaining drivers under `src/stream/`, with M16 loop adapters under
 `src/loop/`; no stub files exist yet. CI workflows are configured for Linux,
 macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked only, and
@@ -83,7 +83,7 @@ tools only.
 | --- | --- | --- |
 | `loop` | Loop core | `src/root.zig`, `src/core/*.zig`, `src/loop/*.zig` |
 | `executor` | Caller `std.Io`, work requests, concurrency | `src/executor/*.zig` |
-| `stream` | Stream core, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/tcp/*.zig`, `src/network/udp.zig` |
+| `stream` | Streams, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/tcp/*.zig`, `src/network/udp/*.zig` |
 | `filesystem` | Filesystem, DNS, OS entropy | `src/filesystem/*.zig`, `src/network/dns.zig`, `src/random/*.zig` |
 | `process` | Process lifecycle and signal watchers | `src/process/*.zig` |
 | `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform/*.zig`, `src/platform/**/*.zig` |
@@ -139,7 +139,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   loop work.
 - `stream` owns stream ordering, TCP, UDP, pipes, and TTY in
   `src/stream/{stream,requests,admission,pipe,tty}.zig` and
-  `src/network/tcp/*.zig` and `src/network/udp.zig`. The generic core in
+  `src/network/tcp/*.zig`, `src/network/udp/udp.zig`, and
+  `src/network/udp/requests.zig`. The generic core in
   `src/stream/stream.zig` is implemented with comptime transport hooks, one
   active read, bounded FIFO write queues with `QueueFull`, partial writes that
   retain the FIFO head and resubmit only the unsent suffix with cumulative
@@ -157,9 +158,19 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   fallback uses the selected backend with no replay, and Windows IOCP uses
   overlapped AcceptEx/ConnectEx with pre-bind validation. Accepted POSIX sockets
   suppress SIGPIPE through `SO_NOSIGPIPE` where available and send paths use
-  `MSG_NOSIGNAL` where available. UDP, pipe, and TTY adapters remain planned;
-  they must keep direct Linux SQEs where supported, one-shot readiness fallback
-  without replay, and `NotSupported` where platform behavior cannot be emulated.
+  `MSG_NOSIGNAL` where available. UDP reuses the loop socket driver with distinct
+  sendmsg/recvmsg kinds and request-owned native metadata in `src/platform/datagram.zig`,
+  probes Linux SENDMSG/RECVMSG independently, selects direct SQEs or one-shot
+  readiness fallback without replay, enforces one active receive per socket
+  state, exposes source/message length/truncation, and uses Windows overlapped
+  WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE truncation.
+  Input `MSG_TRUNC` is used on Linux so original length is reported there; other
+  POSIX targets and Windows report copied bytes with truncation. Synchronous UDP
+  setup, bind, and local-endpoint failures keep typed error signatures while
+  exposing the raw OS failure on the socket, captured before cleanup on POSIX and
+  Windows with no stale or fabricated code for validation. Pipe and TTY
+  adapters remain planned and must keep `NotSupported` where platform behavior
+  cannot be emulated.
 - `filesystem` owns filesystem requests, fs_poll, fs_event, DNS, and random
   entropy in `src/filesystem/fs.zig`, `src/network/dns.zig`, and
   `src/random/random.zig`. Unsupported file operations are classified before
@@ -172,15 +183,19 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   only self-owned children and signals.
 - `platform` owns the shared POSIX layer, socket helpers, and Linux, kqueue, and
   Windows backends in `src/platform/platform.zig`, `src/platform/**/*.zig`,
-  `src/platform/socket.zig`, `src/platform/posix/net.zig`, and
-  `src/platform/windows/net.zig`. It uses compile-time dispatch, per-loop Linux
+  `src/platform/socket.zig`, `src/platform/datagram.zig`,
+  `src/platform/posix/net.zig`, and `src/platform/windows/net.zig`. It uses compile-time dispatch, per-loop Linux
   ring setup and opcode probes with typed forced selection and documented epoll
   fallback, bounded SQ/CQ batches, stable target storage until the terminal
   target CQE, and distinct cancellation CQEs and callbacks. Ring core
   capabilities (poll_add, timeout, async_cancel, read/write) are separate from
-  per-kind accept/connect/send/recv support; unsupported kinds report
-  `NotSupported` without staging an SQE or replay, and select readiness before
-  acceptance. Shared observer, operation, and stream tokens keep disjoint
+  per-kind accept/connect/send/recv/sendmsg/recvmsg support; unsupported kinds
+  report `NotSupported` without staging an SQE or replay, and select readiness
+  before acceptance. Linux probes SENDMSG and RECVMSG independently; Linux
+  recvmsg uses input `MSG_TRUNC` for original length while other POSIX targets
+  report the output flag with copied length, and Windows overlapped datagram
+  receive maps synchronous or deferred WSAEMSGSIZE to truncation. Shared
+  observer, operation, and stream tokens keep disjoint
   namespace bits and generation masks. Windows stream submission validates
   arguments and probes AcceptEx/ConnectEx before binding, leaving pre-bind
   rejections unbound and rebindable while retaining post-bind wrapper
@@ -235,12 +250,12 @@ planned until the corresponding approval and files land.
 
 ## Required Checks
 
-The M0-M6 build graph and implementation paths exist, including the generic
-stream core and TCP. Local Linux Debug and ReleaseSafe checks cover the stream
-core, deterministic capability/fallback/token and teardown cases, and loopback
-TCP on io_uring and forced epoll; kqueue and Windows IOCP stream tests are gated
-to native targets, and CI results are not asserted here. Remaining M7+ slices
-are planned. Code changes use the verified Zig commands recorded in
+The M0-M7 build graph and implementation paths exist, including the generic
+stream core, TCP, and UDP. Local Linux Debug and ReleaseSafe checks cover the
+stream core, deterministic capability/fallback/token and teardown cases, and
+loopback TCP and UDP on io_uring and forced epoll; kqueue and Windows IOCP stream
+and UDP tests are gated to native targets, and CI results are not asserted here.
+Remaining M8+ slices are planned. Code changes use the verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not
 observed.

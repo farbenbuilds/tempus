@@ -394,19 +394,43 @@ test "Root surface: re-exports platform contract with explicit aliases" {
     }
 }
 
+test "Root surface: re-exports M7 UDP types with explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "udp"));
+    try std.testing.expect(@hasDecl(tempus, "UdpConfig"));
+    try std.testing.expect(@hasDecl(tempus, "UdpEndpoint"));
+    try std.testing.expect(@hasDecl(tempus, "UdpState"));
+    try std.testing.expect(@hasDecl(tempus, "UdpSocketType"));
+    try std.testing.expect(@hasDecl(tempus, "UdpSendRequest"));
+    try std.testing.expect(@hasDecl(tempus, "UdpReceiveRequest"));
+    try std.testing.expect(tempus.UdpConfig == tempus.udp.Config);
+    try std.testing.expect(tempus.UdpEndpoint == tempus.udp.Endpoint);
+    try std.testing.expect(tempus.UdpState == tempus.udp.State);
+    try std.testing.expect(tempus.UdpSocketType == tempus.udp.SocketType);
+    try std.testing.expect(tempus.UdpSendRequest == tempus.udp.SendRequest);
+    try std.testing.expect(tempus.UdpReceiveRequest == tempus.udp.ReceiveRequest);
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(tempus.UdpSendRequest, "request"));
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(tempus.UdpReceiveRequest, "request"));
+}
+
 test "Root surface: ReadyFlags layout and ReadyEvent flag helpers round-trip" {
     try std.testing.expectEqual(@as(usize, 1), @sizeOf(tempus.ReadyFlags));
     try std.testing.expectEqual(@as(u8, 0), @backingInt(tempus.ReadyFlags{}));
-    const flags: tempus.ReadyFlags = .{ .canceled = true, .more = true, .buffer_selected = true };
-    try std.testing.expectEqual(@as(u8, 0b0000_0111), @backingInt(flags));
+    const flags: tempus.ReadyFlags = .{
+        .canceled = true,
+        .more = true,
+        .buffer_selected = true,
+        .datagram_truncated = true,
+    };
+    try std.testing.expectEqual(@as(u8, 0b0000_1111), @backingInt(flags));
     var event: tempus.ReadyEvent = .{ .token = 0x1122_3344_5566_7788 };
     try std.testing.expectEqual(@as(u8, 0), @backingInt(event.get_flags()));
     event.set_flags(flags);
-    try std.testing.expectEqual(@as(u8, 0b0000_0111), event.flags);
+    try std.testing.expectEqual(@as(u8, 0b0000_1111), event.flags);
     const restored = event.get_flags();
     try std.testing.expect(restored.canceled);
     try std.testing.expect(restored.more);
     try std.testing.expect(restored.buffer_selected);
+    try std.testing.expect(restored.datagram_truncated);
     try std.testing.expectEqual(@as(usize, 16), @sizeOf(tempus.ReadyEvent));
     try std.testing.expectEqual(@as(usize, 8), @alignOf(tempus.ReadyEvent));
     try std.testing.expectEqual(@as(usize, 9), @offsetOf(tempus.ReadyEvent, "flags"));

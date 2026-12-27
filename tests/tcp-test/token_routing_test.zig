@@ -246,7 +246,7 @@ test "Token routing: readiness stream-wait events reject forged namespace bits a
     var loop: FakeLoop = undefined;
     try initLoop(&loop, &clock, .{
         .legacy_supports_direct = false,
-        .direct_ops = .{ false, false, false, false },
+        .direct_ops = .{ false, false, false, false, false, false },
     });
     var probe: RouteProbe = .{};
     var stream: FakeStream = undefined;

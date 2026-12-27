@@ -10,6 +10,7 @@ const contract = @import("contract.zig");
 const epoll = @import("epoll.zig");
 const io_uring = @import("io_uring.zig");
 const io_uring_state = @import("io_uring/state.zig");
+const io_uring_datagram = @import("io_uring/datagram.zig");
 const posix = @import("posix.zig");
 const socket_mod = @import("socket.zig");
 
@@ -337,6 +338,8 @@ pub const Backend = struct {
                 .accept => backend.capabilities().accept,
                 .connect => backend.capabilities().connect,
                 .send, .recv => backend.capabilities().send_recv,
+                .sendmsg => backend.capabilities().sendmsg,
+                .recvmsg => backend.capabilities().recvmsg,
             },
             .epoll => false,
         };
@@ -443,6 +446,55 @@ pub const Backend = struct {
             .io_uring => |*backend| {
                 if (!backend.capabilities().send_recv) return error.NotSupported;
                 _ = try backend.submit_recv(sock.fd, buf, 0, token);
+            },
+            .epoll => return error.NotSupported,
+        }
+    }
+
+    pub fn stream_submit_sendmsg(
+        self: *Backend,
+        sock: *socket_mod.Socket,
+        state: *socket_mod.DatagramSendState,
+        buf: []const u8,
+        token: u64,
+    ) errors.Error!void {
+        _ = buf;
+        if (!sock.is_valid()) return error.InvalidArgument;
+        switch (self.impl) {
+            .io_uring => |*backend| {
+                if (!backend.capabilities().sendmsg) return error.NotSupported;
+                _ = try io_uring_datagram.submit_sendmsg(
+                    backend,
+                    sock.fd,
+                    &state.msg_const,
+                    socket_mod.datagram_send_flags(),
+                    token,
+                );
+            },
+            .epoll => return error.NotSupported,
+        }
+    }
+
+    pub fn stream_submit_recvmsg(
+        self: *Backend,
+        sock: *socket_mod.Socket,
+        state: *socket_mod.DatagramRecvState,
+        buf: []const u8,
+        token: u64,
+    ) errors.Error!contract.DatagramSubmitOutcome {
+        _ = buf;
+        if (!sock.is_valid()) return error.InvalidArgument;
+        switch (self.impl) {
+            .io_uring => |*backend| {
+                if (!backend.capabilities().recvmsg) return error.NotSupported;
+                _ = try io_uring_datagram.submit_recvmsg(
+                    backend,
+                    sock.fd,
+                    &state.msg,
+                    socket_mod.datagram_recv_flags(),
+                    token,
+                );
+                return .pending;
             },
             .epoll => return error.NotSupported,
         }

@@ -17,18 +17,18 @@ architecture baseline for that work.
 
 ## Current State
 
-M0 through M5 are complete and the M6 generic stream core and TCP are
+M0 through M5 are complete and the M6 generic stream core, TCP, and M7 UDP are
 implemented. The repository contains the build graph, public error surface, M1
 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work, M5 observer/async
-modules, the transport-agnostic stream core, TCP streams/listeners, loop socket
-driver, loop phase drivers, poll rearm helpers, tests, and fixtures listed in
-the tables below. Local Linux Debug and ReleaseSafe checks cover the stream
-core, deterministic capability/fallback/token and teardown cases, and loopback
-TCP on io_uring and forced epoll; kqueue and Windows IOCP stream tests are gated
-to native targets and CI results are not asserted here. Later runtime layers
-(UDP, pipes/TTY, filesystem, DNS, random, process, signal), SIMD/benchmarks
-(M13), and examples remain planned; signal and process watchers are not
-implemented. CI workflows are configured for Linux, macOS, and Windows tests;
+modules, the transport-agnostic stream core, TCP streams/listeners, UDP
+datagrams, loop socket driver, loop phase drivers, poll rearm helpers, tests,
+and fixtures listed in the tables below. Local Linux Debug and ReleaseSafe
+checks cover the stream core, deterministic capability/fallback/token and
+teardown cases, and loopback TCP and UDP on io_uring and forced epoll; kqueue and
+Windows IOCP stream and UDP tests are gated to native targets and CI results are
+not asserted here. Later runtime layers (pipes/TTY, filesystem, DNS, random,
+process, signal), SIMD/benchmarks (M13), and examples remain planned; signal and
+process watchers are not implemented. CI workflows are configured for Linux, macOS, and Windows tests;
 FreeBSD, NetBSD, and OpenBSD are compile-checked only and DragonFly is not
 compile-checked because its libc is unavailable.
 
@@ -181,8 +181,9 @@ call. The loop never holds the completion lock while invoking user code. A
 callback may submit new requests, cancel other requests, or close handles
 without deadlock.
 
-On Linux with the ring backend, supported socket accept/connect/send/recv and
-file read/write operations use io_uring SQEs directly. Other descriptors use
+On Linux with the ring backend, supported socket
+accept/connect/send/recv/sendmsg/recvmsg and file read/write operations use
+io_uring SQEs directly. Other descriptors use
 poll readiness, unsupported file operations route to bounded `std.Io`
 concurrency before submission, and DNS lookup and generic user work use the
 executor on every target.
@@ -245,10 +246,11 @@ accept, connect, read, write, shutdown, socket adoption, caller-owned stable
 accept/connect requests, bounded accept and write queues, typed errors with raw
 OS codes, and asynchronous close drain. Linux
 ring selection requires only ring core capabilities (poll_add, timeout,
-async_cancel, read/write); per-kind accept/connect/send/recv support is queried
-separately. A supported kind uses direct io_uring SQEs, while an unsupported kind
-selects readiness before acceptance with no replay or staged SQE; a direct
-submission for a missing kind returns `NotSupported` without staging an SQE.
+async_cancel, read/write); per-kind accept/connect/send/recv/sendmsg/recvmsg
+support is queried separately. A supported kind uses direct io_uring SQEs, while
+an unsupported kind selects readiness before acceptance with no replay or staged
+SQE; a direct submission for a missing kind returns `NotSupported` without
+staging an SQE.
 Epoll and kqueue use one-shot readiness with nonblocking syscalls and rearm.
 Windows IOCP uses overlapped AcceptEx/ConnectEx and send/recv, validates accept
 state and address length and probes extension functions before binding so
@@ -262,12 +264,36 @@ OS code (`OsDomain.none`, value 0); backend cancellation completions and explici
 `loop.cancel_operation` cancellations preserve the backend's raw code such as
 `ECANCELED` or 995.
 
-TCP limits are IPv4 endpoints only, no IPv6/hostnames/Unix sockets/UDP/pipes/TTY
-yet, fixed capacity bounds returning `QueueFull`, no live backend switch or
-request replay, no Windows readiness stream fallback (`NotSupported`), no 32-bit
-kqueue generation user data (`NotSupported`), and opt-in multishot/registered
-buffers disabled by default. Non-Linux TCP runtime suites are gated to their
-native targets; only Linux local evidence is asserted here.
+UDP lives in `src/network/udp/udp.zig` with request wrappers in
+`src/network/udp/requests.zig` and platform datagram metadata in
+`src/platform/datagram.zig`. It reuses the loop socket driver's slots, tokens,
+budgets, shared one-shot readiness waiter, cancellation, and close drain with
+distinct sendmsg/recvmsg operation kinds. Stable native msghdr/iovec or
+WSABUF/source and endpoint storage is owned by the caller request and stays live
+until the terminal callback. Linux probes SENDMSG and RECVMSG independently in
+`src/platform/io_uring/sys.zig`, submits direct SQEs where supported, and selects
+one-shot readiness before acceptance with no replay otherwise. Epoll and kqueue
+use nonblocking recvmsg/sendmsg with EAGAIN rearm; Linux passes input `MSG_TRUNC`
+so truncated datagrams report the original length, while other POSIX targets
+report copied bytes with truncation because input `MSG_TRUNC` is unsupported.
+Windows IOCP uses overlapped WSARecvFrom/WSASendTo with `WSAEMSGSIZE` reported as
+truncation from either synchronous or deferred completion. Async send and
+receive completions and cancellation preserve typed errors and raw OS codes.
+Synchronous UDP setup, bind, and local-endpoint failures keep typed signatures
+and expose the captured raw OS failure through the socket's last-failure accessor
+on POSIX and Windows; the failure is captured before cleanup, validation
+rejections leave no raw failure, and success or a later call clears it. One
+active receive is allowed per socket state. Empty, exact, and oversized
+datagrams expose source endpoint, message length (original only where the OS
+reports it, otherwise copied bytes), and truncation without over-reading the
+caller buffer.
+
+TCP and UDP limits are IPv4 endpoints only, no IPv6/hostnames/Unix
+sockets/pipes/TTY yet, fixed capacity bounds returning `QueueFull`, no live
+backend switch or request replay, no Windows readiness stream fallback
+(`NotSupported`), no 32-bit kqueue generation user data (`NotSupported`), and
+opt-in multishot/registered buffers disabled by default. Non-Linux runtime suites
+are gated to their native targets; only Linux local evidence is asserted here.
 
 ## Ownership and Lifetime
 
@@ -384,11 +410,11 @@ read per stream unless a documented API states otherwise.
 ## Source Layout
 
 `build.zig`, `build.zig.zon`, and the implemented paths in the tables below
-exist through M5 plus the M6 stream core and TCP, organized into subsystem
-directories (`core/`, `loop/`, `executor/`, `platform/`, `stream/`, `network/`)
-while `src/root.zig` stays the stable public entry. The planned paths define
-ownership and dependency direction for the remaining M6+ work under
-`src/network/`, `src/filesystem/`, `src/process/`, `src/random/`, `src/c_api/`,
+exist through M5 plus the M6 stream core and TCP and M7 UDP, organized into
+subsystem directories (`core/`, `loop/`, `executor/`, `platform/`, `stream/`,
+`network/`) while `src/root.zig` stays the stable public entry. The planned paths
+define ownership and dependency direction for the remaining M8+ work under
+`src/network/` for DNS, `src/filesystem/`, `src/process/`, `src/random/`, `src/c_api/`,
 and remaining stream drivers under `src/stream/`, with M16 adapters under
 `src/loop/`; these planned paths have no empty stub files. Policy-gated M15 C
 facade paths are future only. The last column cites primary upstream files as
@@ -396,7 +422,7 @@ read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
 paths, behavioral contrasts, and deliberate differences for every row. Short
 aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-### Implemented (M0-M6 through TCP)
+### Implemented (M0-M7 through UDP)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
@@ -427,6 +453,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/epoll.zig` | Epoll and eventfd fallback | uv unix/linux.c; xev epoll.zig; zio linux/epoll.zig |
 | `src/platform/io_uring.zig` | Ring SQ/CQ, cancel | uv unix/linux.c; xev io_uring.zig; zio linux/io_uring.zig |
 | `src/platform/io_uring/sys.zig` | Ring syscalls and probes | uv unix/linux.c; xev io_uring.zig; zio linux/ |
+| `src/platform/io_uring/datagram.zig` | sendmsg/recvmsg SQEs | xev io_uring.zig; zio linux/io_uring.zig |
 | `src/platform/io_uring/state.zig` | Budget, IDs, CQE classifier | uv unix/linux.c; xev io_uring.zig |
 | `src/platform/io_uring/types.zig` | Shared ring types and layout | uv unix/linux.c; xev io_uring.zig |
 | `src/platform/io_uring/optional.zig` | Opt-in files, buffers, multishot | xev io_uring.zig; zio linux/ |
@@ -435,9 +462,11 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/kqueue/types.zig` | kqueue config, slots, udata, helpers | uv unix/kqueue.c; xev kqueue.zig |
 | `src/platform/windows.zig` | IOCP overlapped, bind, wake, cancel | uv win/core.c; xev iocp.zig; zio iocp.zig |
 | `src/platform/windows/sys.zig` | Win32 declarations, wrappers, clock | uv win/winsock.c; xev windows.zig |
-| `src/platform/windows/net.zig` | Winsock socket APIs and extension lookup | uv win/winsock.c; xev windows.zig |
-| `src/platform/socket.zig` | Cross-platform TCP socket wrapper | uv unix/tcp.c; xev watcher/tcp.zig |
-| `src/platform/posix/net.zig` | POSIX socket result helpers and raw errno | uv unix/tcp.c; xev posix.zig |
+| `src/platform/windows/net.zig` | Winsock socket/datagram APIs and extensions | uv win/winsock.c; xev windows.zig |
+| `src/platform/windows/datagram.zig` | Overlapped WSARecvFrom/WSASendTo slots | uv win/udp.c; xev windows.zig |
+| `src/platform/socket.zig` | Cross-platform TCP/UDP socket wrapper | uv unix/tcp.c; xev watcher/tcp.zig |
+| `src/platform/datagram.zig` | Native datagram metadata, endpoint encode/decode | uv unix/udp.c; xev watcher/udp.zig |
+| `src/platform/posix/net.zig` | POSIX socket and datagram result helpers | uv unix/tcp.c; xev posix.zig |
 | `src/executor/executor.zig` | `std.Io`, slots, posting | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/executor/state.zig` | Lifecycle and slot states | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/executor/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
@@ -448,18 +477,22 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/network/tcp/requests.zig` | Stable accept/connect requests | uv uv.h; xev tcp.zig; zio completion.zig |
 | `src/network/tcp/transport.zig` | TCP transport hooks and connect flow | uv unix/stream.c; xev tcp.zig |
 | `src/network/tcp/listener.zig` | Listener, bounded accept queue, close drain | uv unix/tcp.c; xev tcp.zig |
+| `src/network/udp/udp.zig` | UDP bind/send/receive, cancel/close | uv unix/udp.c; xev watcher/udp.zig; zio net.zig |
+| `src/network/udp/requests.zig` | UDP requests, source/truncation | uv uv.h; xev udp.zig; zio completion.zig |
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
 | `tests/support/fake_stream_backend.zig` | Deterministic direct/readiness stream backend | tempus stream driver tests |
 | `tests/support/socket_pair.zig` | Connected nonblocking loopback socket pair | tempus readiness stream tests |
 | `tests/check-test/layout_test.zig` | Grouped source and TCP test/helper layout check | tempus repository layout |
 | `tests/async-test/`, `tests/observers-test/`, `tests/stream-test/` | Test suites | uv tests; xev/zio tests |
-| `tests/tcp-test/`, `tests/platform-test/` | TCP and platform stream tests | uv tests; xev/zio tests |
+| `tests/tcp-test/`, `tests/udp-test/`, `tests/platform-test/` | TCP, UDP, platform tests | uv tests; xev/zio tests |
 
 M6 TCP test files are `tests/tcp-test/tcp_test.zig`,
 `tcp_refusal_test.zig`, `stream_capability_test.zig`,
 `stream_fallback_test.zig`, `stream_teardown_test.zig`, and
-`token_routing_test.zig`; `socket_test.zig` and `iocp_stream_test.zig` are
-under `tests/platform-test/`.
+`token_routing_test.zig`; `socket_test.zig`, `iocp_stream_test.zig`, and
+`iocp_udp_test.zig` are under `tests/platform-test/`. M7 UDP test files are
+`tests/udp-test/udp_test.zig`, `udp_deterministic_test.zig`,
+`udp_deterministic_lifecycle_test.zig`, and `udp_ring_capability_test.zig`.
 
 ### Planned (M6+; M15 C facade is policy-gated only)
 
@@ -468,7 +501,6 @@ under `tests/platform-test/`.
 | `src/loop/staging.zig`, `src/loop/task.zig` | M16 loop retry and continuation adapters | xev queue, zio completion |
 | `examples/shards.zig` | M16 caller-managed loops and Async | uv async, zio LoopGroup |
 | `include/tempus.h`, `src/c_api/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
-| `src/network/udp.zig` | UDP datagrams and endpoints | uv unix/udp.c; xev watcher/udp.zig; zio net.zig |
 | `src/stream/pipe.zig`, `src/stream/tty.zig` | Pipes, TTY, limits | uv unix/pipe.c,tty.c; xev stream Pty; zio fs.zig |
 | `src/filesystem/fs.zig` | FS ops, fs_poll, fs_event | uv unix/fs.c,fs-poll.c; xev watcher/file.zig; zio fs.zig |
 | `src/network/dns.zig` | getaddrinfo/getnameinfo | uv unix/getaddrinfo.c; xev none; zio dns/; c-ares |
@@ -486,7 +518,7 @@ mapping a documented platform difference.
 | --- | --- |
 | Loop and wake | init, close, run, run_now, stop, update_time, now, alive, handle walk, ref, unref, async send |
 | Timers and loop observers | timer start and stop, idle, prepare, check, poll |
-| Streams | Generic core plus TCP: listen, accept, connect, read/write, shutdown, bounded queues, cancel, close drain |
+| Streams | TCP+UDP: TCP listen/accept/connect/read/write/shutdown; UDP bind/send/receive, truncation, drain |
 | Filesystem I/O | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
 | Filesystem tree and links | readlink, realpath, copyfile, sendfile; fs_poll and fs_event |
 | Name resolution and entropy | getaddrinfo, getnameinfo, OS random |
@@ -525,16 +557,17 @@ epoll/eventfd fallback. Init probes ring setup and ring core opcodes
 (poll_add, timeout, async_cancel, read/write). Unavailable, blocked, or
 insufficient baseline rings fall back; resource exhaustion and unexpected setup
 errors propagate as typed errors. Tests may force either backend; there is no
-live switch, replay, or mid-loop migration. Accept, connect, and send/recv are
-separate per-kind capabilities: a selected ring missing a socket kind stays
-selected and reports that kind unsupported, so the stream driver chooses
-readiness before acceptance without replay. Direct submission of a missing kind
-returns `NotSupported` without staging an SQE.
+live switch, replay, or mid-loop migration. Accept, connect, send/recv, and
+sendmsg/recvmsg are separate per-kind capabilities: a selected ring missing a
+socket kind stays selected and reports that kind unsupported, so the stream
+driver chooses readiness before acceptance without replay. Direct submission of
+a missing kind returns `NotSupported` without staging an SQE.
 
 The baseline is a polled wake via POLL_ADD on an eventfd, which delivers a poll
 CQE distinct from registering an eventfd as the ring completion notifier, plus
-timeout handling, cancellation, and direct socket accept/connect/send/recv plus
-file reads and writes through supported SQEs. Opcode probes establish operation
+timeout handling, cancellation, and direct socket
+accept/connect/send/recv/sendmsg/recvmsg plus file reads and writes through
+supported SQEs. Opcode probes establish operation
 support, not flag support; flags are checked separately. Descriptors outside the
 ring's set use poll readiness. Unsupported file operations route to bounded
 `std.Io` concurrency before submission, preserving acceptance and callback
@@ -694,7 +727,8 @@ layers:
   token rejection, shared-waiter rearm/teardown rollback, late partial write
   cancellation, loopback lifecycle, bounded accept queues, typed raw errors,
   close drain, and reentrant callbacks; platform tests cover accepted-socket
-  SIGPIPE safety/raw errno and Windows pre-bind validation/cancel/close drain.
+  SIGPIPE safety/raw errno, UDP configure/local-endpoint raw failure capture and
+  validation clearing, and Windows pre-bind validation/cancel/close drain.
   `tests/support/fake_stream_backend.zig` and `socket_pair.zig` provide the
   deterministic stream backend and loopback pair.
 - Contract tests compare handle close, request cancellation, buffer borrowing,
@@ -711,8 +745,8 @@ Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Planned Implementation Order
 
 M0-M5 (steps 1-3) are complete, and step 4 has delivered the generic stream
-core and TCP with local Linux verification. Follow [TESTING.md](TESTING.md) for
-each planned slice in [TODO.md](TODO.md).
+core, TCP, and UDP with local Linux verification. Follow [TESTING.md](TESTING.md)
+for each planned slice in [TODO.md](TODO.md).
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
    completion queue.
@@ -725,11 +759,14 @@ each planned slice in [TODO.md](TODO.md).
    ring capability selection and pre-acceptance readiness fallback without
    replay, token namespace separation, late partial cancellation handling,
    accepted-socket SIGPIPE suppression, Windows AcceptEx/ConnectEx with pre-bind
-   validation, and loopback/deterministic tests. Local Linux Debug and
-   ReleaseSafe runs verify these paths; kqueue and IOCP stream suites are gated
-   to native targets. UDP and other streams, filesystem and DNS requests, then
-   process, signal, fs_event, and platform-specific extended operations remain
-   planned.
+   validation, and loopback/deterministic tests. M7 UDP adds bind/send/one active
+   receive, stable native datagram metadata, source and truncation visibility,
+   independent Linux SENDMSG/RECVMSG probes with direct SQEs or readiness fallback
+   without replay, Windows overlapped WSARecvFrom/WSASendTo with WSAEMSGSIZE, and
+   cancellation/close drain. Local Linux Debug and ReleaseSafe runs verify these
+   paths; kqueue and IOCP stream and UDP suites are gated to native targets.
+   Pipes/TTY, filesystem and DNS requests, then process, signal, fs_event, and
+   platform-specific extended operations remain planned.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
    close ordering, and documentation updates tied to verified behavior.
 6. M15 remains policy-gated. M16 evaluates changes in existing completion, executor and lifecycle modules

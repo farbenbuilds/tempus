@@ -32,6 +32,7 @@ pub const wsa_error_intr: u32 = 10004;
 pub const wsa_error_connection_reset: u32 = 10054;
 pub const wsa_error_connection_refused: u32 = 10061;
 pub const wsa_error_timed_out: u32 = 10060;
+pub const wsa_error_msgsize: u32 = 10040;
 
 /// Win32 OVERLAPPED with the native pointer-sized prefix and offset union.
 pub const Overlapped = extern struct {
@@ -180,6 +181,30 @@ extern "ws2_32" fn WSARecv(
     buffer_count: windows.DWORD,
     bytes_received: ?*windows.DWORD,
     flags: *windows.DWORD,
+    overlapped: ?*Overlapped,
+    completion_routine: ?*anyopaque,
+) callconv(.winapi) i32;
+
+pub extern "ws2_32" fn WSARecvFrom(
+    socket: usize,
+    buffers: [*]Wsabuf,
+    buffer_count: windows.DWORD,
+    bytes_received: ?*windows.DWORD,
+    flags: *windows.DWORD,
+    from: ?*anyopaque,
+    fromlen: ?*i32,
+    overlapped: ?*Overlapped,
+    completion_routine: ?*anyopaque,
+) callconv(.winapi) i32;
+
+pub extern "ws2_32" fn WSASendTo(
+    socket: usize,
+    buffers: [*]Wsabuf,
+    buffer_count: windows.DWORD,
+    bytes_sent: ?*windows.DWORD,
+    flags: windows.DWORD,
+    to: ?*const anyopaque,
+    tolen: i32,
     overlapped: ?*Overlapped,
     completion_routine: ?*anyopaque,
 ) callconv(.winapi) i32;
@@ -476,6 +501,30 @@ pub fn socket_result(socket: Socket, overlapped: *Overlapped) i32 {
     return -@as(i32, @intCast(code));
 }
 
+pub const DatagramCompletion = struct {
+    value: i32,
+    truncated: bool = false,
+};
+
+/// Maps a datagram receive completion, treating WSAEMSGSIZE as truncation.
+pub fn socket_result_datagram_recv(
+    socket: Socket,
+    overlapped: *Overlapped,
+    buffer_len: u32,
+) DatagramCompletion {
+    var bytes: windows.DWORD = 0;
+    var flags: windows.DWORD = 0;
+    if (WSAGetOverlappedResult(socket.raw(), overlapped, &bytes, windows.BOOL.FALSE, &flags).toBool()) {
+        return .{ .value = @intCast(bytes) };
+    }
+    const code = get_wsa_last_error();
+    if (code == wsa_error_msgsize) {
+        const copied = @max(@as(u32, @intCast(bytes)), buffer_len);
+        return .{ .value = @intCast(copied), .truncated = true };
+    }
+    return .{ .value = -@as(i32, @intCast(code)) };
+}
+
 pub fn map_error(code: u32) Err {
     return switch (code) {
         error_file_not_found, error_path_not_found => error.NotFound,
@@ -489,6 +538,7 @@ pub fn map_error(code: u32) Err {
         error_timeout, wsa_error_timed_out => error.Timeout,
         wsa_error_connection_reset => error.ConnectionReset,
         wsa_error_connection_refused => error.ConnectionRefused,
+        wsa_error_msgsize => error.Os,
         else => error.Os,
     };
 }

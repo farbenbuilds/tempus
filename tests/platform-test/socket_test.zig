@@ -200,6 +200,90 @@ fn setup_failure_preserves_raw_errno() !void {
     }
 }
 
+fn datagram_sync_failure_capture() !void {
+    const expected_raw: u32 = @intCast(@backingInt(std.posix.E.NOTSOCK));
+    const sentinel: tempus.Failure = .{
+        .kind = error.Os,
+        .os = .{ .domain = .none, .value = 7 },
+    };
+
+    // A live pipe descriptor is a safe non-socket target that fails setup calls
+    // deterministically without fabricating an invalid handle.
+    const configure_pair = try posix.Runtime.pipe_nonblocking();
+    defer posix.Runtime.close_fd(configure_pair[1]) catch {};
+    var configure_sock: Socket = .{ .fd = configure_pair[0] };
+    var failure: ?tempus.Failure = sentinel;
+    try std.testing.expectError(
+        error.Os,
+        configure_sock.configure_datagram_failure(true, false, &failure),
+    );
+    const configure_failure = failure orelse return error.ExpectedRawFailure;
+    try std.testing.expectEqual(error.Os, configure_failure.kind);
+    try std.testing.expectEqual(tempus.OsDomain.posix, configure_failure.os.domain);
+    try std.testing.expectEqual(expected_raw, configure_failure.os.value);
+
+    // Captured raw failure survives the caller's socket cleanup.
+    configure_sock.close();
+    try std.testing.expect(!configure_sock.is_valid());
+    try std.testing.expectEqual(configure_failure, failure.?);
+
+    // Broadcast configuration takes the same capture path.
+    const broadcast_pair = try posix.Runtime.pipe_nonblocking();
+    defer posix.Runtime.close_fd(broadcast_pair[1]) catch {};
+    var broadcast_sock: Socket = .{ .fd = broadcast_pair[0] };
+    failure = sentinel;
+    try std.testing.expectError(
+        error.Os,
+        broadcast_sock.configure_datagram_failure(false, true, &failure),
+    );
+    try std.testing.expectEqual(configure_failure, failure.?);
+    broadcast_sock.close();
+
+    // Local-endpoint failure captures the same raw error before cleanup.
+    const local_pair = try posix.Runtime.pipe_nonblocking();
+    defer posix.Runtime.close_fd(local_pair[1]) catch {};
+    var local_sock: Socket = .{ .fd = local_pair[0] };
+    failure = sentinel;
+    try std.testing.expectError(error.Os, local_sock.local_endpoint_failure(&failure));
+    const local_failure = failure orelse return error.ExpectedRawFailure;
+    try std.testing.expectEqual(error.Os, local_failure.kind);
+    try std.testing.expectEqual(tempus.OsDomain.posix, local_failure.os.domain);
+    try std.testing.expectEqual(expected_raw, local_failure.os.value);
+    local_sock.close();
+}
+
+fn datagram_failure_validation_and_success_clear() !void {
+    const sentinel: tempus.Failure = .{
+        .kind = error.Os,
+        .os = .{ .domain = .none, .value = 7 },
+    };
+    var invalid_sock: Socket = .invalid;
+    var failure: ?tempus.Failure = sentinel;
+    try std.testing.expectError(
+        error.InvalidArgument,
+        invalid_sock.configure_datagram_failure(true, false, &failure),
+    );
+    try std.testing.expect(failure == null);
+    failure = sentinel;
+    try std.testing.expectError(
+        error.InvalidArgument,
+        invalid_sock.local_endpoint_failure(&failure),
+    );
+    try std.testing.expect(failure == null);
+
+    var sock = try Socket.create_datagram();
+    defer sock.close();
+    failure = sentinel;
+    try sock.configure_datagram_failure(true, true, &failure);
+    try std.testing.expect(failure == null);
+    try sock.bind_endpoint(Endpoint.loopback(0));
+    failure = sentinel;
+    const endpoint = try sock.local_endpoint_failure(&failure);
+    try std.testing.expect(endpoint.port != 0);
+    try std.testing.expectEqual(Endpoint.loopback_addr, endpoint.addr);
+    try std.testing.expect(failure == null);
+}
+
 fn raw_unconfigured_socket() !posix.Fd {
     const fd = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
     errdefer posix.Runtime.close_fd(fd) catch {};
@@ -322,4 +406,12 @@ test "Platform socket: adoption setup failures return typed errors" {
 
 test "Platform socket: large backlog rejects with InvalidArgument" {
     if (comptime posix.is_posix or platform.is_windows) try large_backlog_returns_invalid_argument();
+}
+
+test "Platform socket: UDP configure and local-endpoint failures capture raw errno" {
+    if (comptime posix.is_posix) try datagram_sync_failure_capture();
+}
+
+test "Platform socket: UDP failure validation and success clear captured errors" {
+    if (comptime posix.is_posix or platform.is_windows) try datagram_failure_validation_and_success_clear();
 }

@@ -157,7 +157,6 @@ test "Stream: cancel before read activation hands off one Canceled callback" {
     try fx.stream.close();
     try fx.drain();
 }
-
 test "Stream: cancel before write activation hands off one Canceled callback" {
     var fx: Fixture = .{};
     try fx.setup(.{ .write_queue_max = 2 }, false);
@@ -187,7 +186,6 @@ test "Stream: cancel before write activation hands off one Canceled callback" {
     try fx.stream.close();
     try fx.drain();
 }
-
 test "Stream: cancel before shutdown activation preserves open writes" {
     var fx: Fixture = .{};
     try fx.setup(.{ .write_queue_max = 2 }, false);
@@ -446,6 +444,8 @@ const DirectBackend = struct {
     pub const finish_token = noop2;
     pub const stream_submit_accept = unsupported4;
     pub const stream_submit_recv = unsupported4;
+    pub const stream_submit_sendmsg = unsupported5;
+    pub const stream_submit_recvmsg = support.unsupported_recvmsg;
     pub const stream_watch = unsupported4;
     pub const stream_rearm = unsupported3;
     pub const stream_cancel = noop2;

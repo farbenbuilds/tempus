@@ -1,4 +1,4 @@
-//! Platform socket wrapper for TCP streams and listeners.
+//! Platform socket wrapper for TCP streams/listeners and UDP datagrams.
 //!
 //! POSIX sockets are nonblocking descriptors and Windows sockets keep their
 //! caller-owned BoundSocket completion-port wrapper stable for overlapped I/O.
@@ -37,6 +37,24 @@ pub const IoOutcome = union(enum) {
     would_block,
     failure: errors.Failure,
 };
+
+pub const datagram = @import("datagram.zig");
+pub const DatagramResult = datagram.DatagramResult;
+pub const DatagramSendOutcome = datagram.DatagramSendOutcome;
+pub const DatagramRecvOutcome = datagram.DatagramRecvOutcome;
+pub const PosixSendDatagramState = datagram.PosixSendDatagramState;
+pub const PosixRecvDatagramState = datagram.PosixRecvDatagramState;
+pub const WindowsSendDatagramState = datagram.WindowsSendDatagramState;
+pub const WindowsRecvDatagramState = datagram.WindowsRecvDatagramState;
+pub const DatagramSendState = datagram.DatagramSendState;
+pub const DatagramRecvState = datagram.DatagramRecvState;
+pub const datagram_send_flags = datagram.datagram_send_flags;
+pub const datagram_recv_flags = datagram.datagram_recv_flags;
+pub const validate_datagram_endpoint = datagram.validate_datagram_endpoint;
+pub const validate_datagram_buffer_len = datagram.validate_datagram_buffer_len;
+pub const prepare_datagram_send = datagram.prepare_datagram_send;
+pub const prepare_datagram_recv = datagram.prepare_datagram_recv;
+pub const finish_datagram_recv = datagram.finish_datagram_recv;
 
 pub const Socket = if (is_windows) WindowsSocket else PosixSocket;
 pub const AcceptState = if (is_windows) WindowsAcceptState else PosixAcceptState;
@@ -104,9 +122,17 @@ pub const PosixSocket = struct {
         posix.Runtime.close_fd(fd) catch {};
     }
 
+    pub fn bind_endpoint_failure(
+        self: *PosixSocket,
+        endpoint: contract.Endpoint,
+        failure: *?errors.Failure,
+    ) errors.Error!void {
+        return datagram.posix_datagram_bind(self.fd, endpoint, failure);
+    }
+
     pub fn bind_endpoint(self: *PosixSocket, endpoint: contract.Endpoint) errors.Error!void {
-        var address = posixAddress(endpoint);
-        return posix_net.bind_ipv4(self.fd, &address);
+        var ignored: ?errors.Failure = null;
+        return self.bind_endpoint_failure(endpoint, &ignored);
     }
 
     pub fn bind_any_ephemeral(self: *PosixSocket) errors.Error!void {
@@ -117,12 +143,16 @@ pub const PosixSocket = struct {
         return posix.Runtime.listen(self.fd, backlog);
     }
 
+    pub fn local_endpoint_failure(
+        self: *PosixSocket,
+        failure: *?errors.Failure,
+    ) errors.Error!contract.Endpoint {
+        return datagram.posix_datagram_local_endpoint(self.fd, failure);
+    }
+
     pub fn local_endpoint(self: *PosixSocket) errors.Error!contract.Endpoint {
-        const bound = try posix.Runtime.getsockname(self.fd);
-        return .{
-            .port = std.mem.bigToNative(u16, bound.port),
-            .addr = std.mem.bigToNative(u32, bound.addr),
-        };
+        var ignored: ?errors.Failure = null;
+        return self.local_endpoint_failure(&ignored);
     }
 
     pub fn shutdown_write(self: *PosixSocket) errors.Error!?errors.Failure {
@@ -174,6 +204,65 @@ pub const PosixSocket = struct {
         switch (try posix_net.recv_result(self.fd, buf)) {
             .progress => |amount| return .{ .progress = amount },
             .end_of_stream => return .end_of_stream,
+            .would_block => return .would_block,
+            .failure => |failure| return .{ .failure = failure },
+        }
+    }
+
+    pub fn create_datagram_failure(failure: *?errors.Failure) errors.Error!PosixSocket {
+        return .{ .fd = try datagram.posix_datagram_create(failure) };
+    }
+
+    pub fn create_datagram() errors.Error!PosixSocket {
+        var ignored: ?errors.Failure = null;
+        return create_datagram_failure(&ignored);
+    }
+
+    pub fn configure_datagram_failure(
+        self: *PosixSocket,
+        reuse_address: bool,
+        broadcast: bool,
+        failure: *?errors.Failure,
+    ) errors.Error!void {
+        return datagram.posix_datagram_configure(self.fd, reuse_address, broadcast, failure);
+    }
+
+    pub fn configure_datagram(
+        self: *PosixSocket,
+        reuse_address: bool,
+        broadcast: bool,
+    ) errors.Error!void {
+        var ignored: ?errors.Failure = null;
+        return self.configure_datagram_failure(reuse_address, broadcast, &ignored);
+    }
+
+    pub fn send_datagram_now(
+        self: *PosixSocket,
+        state: *DatagramSendState,
+        buffer: []const u8,
+    ) errors.Error!DatagramSendOutcome {
+        _ = buffer;
+        if (!self.fd.is_valid()) return error.InvalidArgument;
+        const state_ptr: *PosixSendDatagramState = state;
+        switch (try posix_net.sendmsg_datagram(self.fd, &state_ptr.msg_const, datagram_send_flags())) {
+            .progress => |amount| return .{ .progress = amount },
+            .would_block => return .would_block,
+            .failure => |failure| return .{ .failure = failure },
+        }
+    }
+
+    pub fn recv_datagram_now(
+        self: *PosixSocket,
+        state: *DatagramRecvState,
+        buffer: []u8,
+    ) errors.Error!DatagramRecvOutcome {
+        if (!self.fd.is_valid()) return error.InvalidArgument;
+        const state_ptr: *PosixRecvDatagramState = state;
+        switch (try posix_net.recvmsg_datagram(self.fd, &state_ptr.msg, datagram_recv_flags())) {
+            .progress => |raw_len| {
+                const info = try finish_datagram_recv(state, buffer.len, raw_len, false);
+                return .{ .progress = info };
+            },
             .would_block => return .would_block,
             .failure => |failure| return .{ .failure = failure },
         }
@@ -235,20 +324,21 @@ pub const WindowsSocket = struct {
         self.bound_once = false;
     }
 
-    fn toNative(endpoint: contract.Endpoint) if (is_windows) windows_net.SockAddrIn else void {
+    pub fn bind_endpoint_failure(
+        self: *WindowsSocket,
+        endpoint: contract.Endpoint,
+        failure: *?errors.Failure,
+    ) errors.Error!void {
+        failure.* = null;
+        if (comptime !is_windows) return error.NotSupported;
         if (comptime !is_windows) unreachable;
-        return .{
-            .port = std.mem.nativeToBig(u16, endpoint.port),
-            .addr = std.mem.nativeToBig(u32, endpoint.addr),
-        };
+        try datagram.windows_datagram.bind(self.bound.socket, endpoint, failure);
+        self.bound_once = true;
     }
 
     pub fn bind_endpoint(self: *WindowsSocket, endpoint: contract.Endpoint) errors.Error!void {
-        if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
-        var address = toNative(endpoint);
-        try windows_net.socket_bind(self.bound.socket, &address);
-        self.bound_once = true;
+        var ignored: ?errors.Failure = null;
+        return self.bind_endpoint_failure(endpoint, &ignored);
     }
 
     pub fn bind_any_ephemeral(self: *WindowsSocket) errors.Error!void {
@@ -261,14 +351,19 @@ pub const WindowsSocket = struct {
         try windows_net.socket_listen(self.bound.socket, backlog);
     }
 
-    pub fn local_endpoint(self: *WindowsSocket) errors.Error!contract.Endpoint {
+    pub fn local_endpoint_failure(
+        self: *WindowsSocket,
+        failure: *?errors.Failure,
+    ) errors.Error!contract.Endpoint {
+        failure.* = null;
         if (comptime !is_windows) return error.NotSupported;
         if (comptime !is_windows) unreachable;
-        const address = try windows_net.socket_local_address(self.bound.socket);
-        return .{
-            .port = std.mem.bigToNative(u16, address.port),
-            .addr = std.mem.bigToNative(u32, address.addr),
-        };
+        return datagram.windows_datagram.local_endpoint(self.bound.socket, failure);
+    }
+
+    pub fn local_endpoint(self: *WindowsSocket) errors.Error!contract.Endpoint {
+        var ignored: ?errors.Failure = null;
+        return self.local_endpoint_failure(&ignored);
     }
 
     pub fn shutdown_write(self: *WindowsSocket) errors.Error!?errors.Failure {
@@ -302,7 +397,88 @@ pub const WindowsSocket = struct {
     pub fn recv_now(_: *WindowsSocket, _: []u8) errors.Error!IoOutcome {
         return error.NotSupported;
     }
+
+    pub fn create_datagram_failure(failure: *?errors.Failure) errors.Error!WindowsSocket {
+        failure.* = null;
+        if (comptime !is_windows) return error.NotSupported;
+        if (comptime !is_windows) unreachable;
+        const socket = try datagram.windows_datagram.create(failure);
+        return .{ .bound = windows_sys.BoundSocket.init(socket) };
+    }
+
+    pub fn create_datagram() errors.Error!WindowsSocket {
+        var ignored: ?errors.Failure = null;
+        return create_datagram_failure(&ignored);
+    }
+
+    pub fn configure_datagram_failure(
+        self: *WindowsSocket,
+        reuse_address: bool,
+        broadcast: bool,
+        failure: *?errors.Failure,
+    ) errors.Error!void {
+        failure.* = null;
+        if (comptime !is_windows) return error.NotSupported;
+        if (comptime !is_windows) unreachable;
+        return datagram.windows_datagram.configure(self.bound.socket, reuse_address, broadcast, failure);
+    }
+
+    pub fn configure_datagram(
+        self: *WindowsSocket,
+        reuse_address: bool,
+        broadcast: bool,
+    ) errors.Error!void {
+        var ignored: ?errors.Failure = null;
+        return self.configure_datagram_failure(reuse_address, broadcast, &ignored);
+    }
+
+    pub fn send_datagram_now(
+        _: *WindowsSocket,
+        _: *DatagramSendState,
+        _: []const u8,
+    ) errors.Error!DatagramSendOutcome {
+        return error.NotSupported;
+    }
+
+    pub fn recv_datagram_now(
+        _: *WindowsSocket,
+        _: *DatagramRecvState,
+        _: []u8,
+    ) errors.Error!DatagramRecvOutcome {
+        return error.NotSupported;
+    }
 };
+
+pub fn submit_overlapped_datagram_send(
+    socket: *Socket,
+    state: *DatagramSendState,
+    overlapped: *anyopaque,
+) errors.Error!void {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    const sock = socket.bound.socket;
+    const ov: *windows_sys.Overlapped = @ptrCast(@alignCast(overlapped));
+    try windows_net.socket_sendto(sock, &state.wsabuf, &state.address, state.address_len, ov);
+}
+
+pub fn submit_overlapped_datagram_recv(
+    socket: *Socket,
+    state: *DatagramRecvState,
+    overlapped: *anyopaque,
+) errors.Error!contract.DatagramSubmitOutcome {
+    if (comptime !is_windows) return error.NotSupported;
+    if (comptime !is_windows) unreachable;
+    const sock = socket.bound.socket;
+    const ov: *windows_sys.Overlapped = @ptrCast(@alignCast(overlapped));
+    return windows_net.socket_recvfrom(
+        sock,
+        &state.wsabuf,
+        @ptrCast(&state.address),
+        &state.source_len,
+        &state.flags,
+        ov,
+    );
+}
 
 pub fn encode_endpoint(storage: *[16]u8, endpoint: contract.Endpoint) u32 {
     if (comptime is_windows) {
@@ -339,6 +515,17 @@ pub fn take_accepted(state: *AcceptState, listener: *Socket) errors.Error!usize 
 
 pub const AcceptPlan = if (is_windows) windows_net.AcceptExFn else void;
 pub const ConnectPlan = if (is_windows) windows_net.ConnectExFn else void;
+
+/// Request-owned encoded connect endpoint storage for stable overlapping submits.
+pub const ConnectAddressState = struct {
+    bytes: [16]u8 align(datagram.endpoint_address_align) = @splat(0),
+    len: u32 = 0,
+};
+
+pub fn prepare_connect_endpoint(state: *ConnectAddressState, endpoint: contract.Endpoint) void {
+    state.bytes = @splat(0);
+    state.len = encode_endpoint(&state.bytes, endpoint);
+}
 
 pub fn validate_overlapped_accept(listener: *Socket, state: *AcceptState) errors.Error!void {
     if (comptime !is_windows) return error.NotSupported;

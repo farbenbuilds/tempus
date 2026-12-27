@@ -51,6 +51,7 @@ pub const ConnectRequest = struct {
     request: request.Request = .{},
     callback: ?ConnectCallback = null,
     userdata: ?*anyopaque = null,
+    connect_address: socket_mod.ConnectAddressState = .{},
     pending_token: u64 = 0,
 
     pub const ConnectCallback = *const fn (*ConnectRequest) void;
@@ -118,4 +119,6 @@ pub const AcceptRequest = struct {
 comptime {
     std.debug.assert(@offsetOf(ConnectRequest, "request") == 0);
     std.debug.assert(@offsetOf(AcceptRequest, "request") == 0);
+    std.debug.assert(@alignOf(ConnectRequest) == @alignOf(request.Request));
+    std.debug.assert(@alignOf(AcceptRequest) == @alignOf(request.Request));
 }

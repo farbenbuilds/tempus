@@ -149,6 +149,20 @@ pub fn set_nosigpipe_failure(fd: Fd) errors.Error!?errors.Failure {
     return null;
 }
 
+pub fn set_socket_bool_failure(fd: Fd, optname: anytype, enable: bool) errors.Error!?errors.Failure {
+    if (!fd.is_valid()) return error.InvalidArgument;
+    var value: c_int = @intFromBool(enable);
+    const len: std.posix.socklen_t = @intCast(@sizeOf(c_int));
+    const bytes: [*]const u8 = @ptrCast(&value);
+    const rc = if (builtin.link_libc)
+        sys_rc(std.posix.system.setsockopt(fd.value, std.posix.SOL.SOCKET, optname, @ptrCast(bytes), len))
+    else
+        sys_rc(std.posix.system.setsockopt(fd.value, std.posix.SOL.SOCKET, optname, bytes, len));
+    const errno = std.posix.errno(rc);
+    if (errno != .SUCCESS) return failure_from_errno(errno);
+    return null;
+}
+
 pub fn set_nonblocking_failure(fd: Fd) errors.Error!?errors.Failure {
     if (!fd.is_valid()) return error.InvalidArgument;
     const flags_rc = fcntl_call(fd, std.posix.F.GETFL, 0);
@@ -203,6 +217,16 @@ pub const PosixRuntime = struct {
         read,
         write,
         both,
+    };
+
+    pub const SocketOpenResult = union(enum) {
+        fd: Fd,
+        failure: errors.Failure,
+    };
+
+    pub const GetsocknameResult = union(enum) {
+        address: std.posix.sockaddr.in,
+        failure: errors.Failure,
     };
 
     pub const MonotonicClock = struct {
@@ -274,23 +298,34 @@ pub const PosixRuntime = struct {
         return .{ read_fd, write_fd };
     }
 
-    pub fn socket_nonblocking(domain: u32, socket_type: u32, protocol: u32) errors.Error!Fd {
+    pub fn socket_nonblocking_result(domain: u32, socket_type: u32, protocol: u32) errors.Error!SocketOpenResult {
         if (comptime builtin.target.os.tag == .linux) {
             const flags = socket_type | std.os.linux.SOCK.NONBLOCK | std.os.linux.SOCK.CLOEXEC;
             const rc = std.os.linux.socket(domain, flags, protocol);
-            try linux_sys_result(rc);
-            return .{ .value = @intCast(rc) };
+            const errno = std.os.linux.errno(rc);
+            if (errno != .SUCCESS) return .{ .failure = failure_from_errno(errno) };
+            std.debug.assert(@as(isize, @bitCast(rc)) >= 0);
+            return .{ .fd = .{ .value = @intCast(rc) } };
         }
 
         const rc = sys_rc(std.posix.system.socket(domain, socket_type, protocol));
         const errno = std.posix.errno(rc);
-        if (errno != .SUCCESS) return map_errno(errno);
+        if (errno != .SUCCESS) return .{ .failure = failure_from_errno(errno) };
         std.debug.assert(rc >= 0);
         const fd: Fd = .{ .value = @intCast(rc) };
-        errdefer close_fd(fd) catch {};
+        if (try configure_socket_failure(fd)) |failure| {
+            // Capture the raw failure before closing the unconfigured descriptor.
+            close_fd(fd) catch {};
+            return .{ .failure = failure };
+        }
+        return .{ .fd = fd };
+    }
 
-        if (try configure_socket_failure(fd)) |failure| return failure.kind;
-        return fd;
+    pub fn socket_nonblocking(domain: u32, socket_type: u32, protocol: u32) errors.Error!Fd {
+        return switch (try socket_nonblocking_result(domain, socket_type, protocol)) {
+            .fd => |fd| fd,
+            .failure => |failure| failure.kind,
+        };
     }
 
     pub fn bind_ephemeral_loopback(fd: Fd) errors.Error!void {
@@ -357,15 +392,22 @@ pub const PosixRuntime = struct {
         return map_errno(errno);
     }
 
-    pub fn getsockname(fd: Fd) errors.Error!std.posix.sockaddr.in {
+    pub fn getsockname_result(fd: Fd) errors.Error!GetsocknameResult {
         if (!fd.is_valid()) return error.InvalidArgument;
         var address: std.posix.sockaddr.in = .{ .port = 0, .addr = 0 };
         var len: std.posix.socklen_t = @intCast(@sizeOf(std.posix.sockaddr.in));
         const address_ptr: *std.posix.sockaddr = @ptrCast(&address);
         const rc = sys_rc(std.posix.system.getsockname(fd.value, address_ptr, &len));
         const errno = std.posix.errno(rc);
-        if (errno != .SUCCESS) return map_errno(errno);
-        return address;
+        if (errno != .SUCCESS) return .{ .failure = failure_from_errno(errno) };
+        return .{ .address = address };
+    }
+
+    pub fn getsockname(fd: Fd) errors.Error!std.posix.sockaddr.in {
+        return switch (try getsockname_result(fd)) {
+            .address => |address| address,
+            .failure => |failure| failure.kind,
+        };
     }
 
     pub fn get_socket_error(fd: Fd) errors.Error!i32 {
@@ -466,12 +508,16 @@ pub const PosixRuntime = struct {
 
 pub const UnsupportedRuntime = struct {
     pub const ConnectOutcome = PosixRuntime.ConnectOutcome;
-
     pub const IoOutcome = PosixRuntime.IoOutcome;
-
     pub const ShutdownHow = PosixRuntime.ShutdownHow;
+    pub const SocketOpenResult = PosixRuntime.SocketOpenResult;
+    pub const GetsocknameResult = PosixRuntime.GetsocknameResult;
 
     pub fn set_nonblocking(_: Fd) errors.Error!void {
+        return error.NotSupported;
+    }
+
+    pub fn set_socket_bool_failure(_: Fd, _: anytype, _: bool) errors.Error!?errors.Failure {
         return error.NotSupported;
     }
 
@@ -488,6 +534,10 @@ pub const UnsupportedRuntime = struct {
     }
 
     pub fn pipe_nonblocking() errors.Error![2]Fd {
+        return error.NotSupported;
+    }
+
+    pub fn socket_nonblocking_result(_: u32, _: u32, _: u32) errors.Error!SocketOpenResult {
         return error.NotSupported;
     }
 
@@ -508,6 +558,10 @@ pub const UnsupportedRuntime = struct {
     }
 
     pub fn connect_nonblocking(_: Fd, _: *const std.posix.sockaddr.in) errors.Error!ConnectOutcome {
+        return error.NotSupported;
+    }
+
+    pub fn getsockname_result(_: Fd) errors.Error!GetsocknameResult {
         return error.NotSupported;
     }
 

@@ -296,11 +296,12 @@ scenarios.
 
 ## 11. Verification
 
-The M0-M5 tree and M6 generic stream core and TCP provide the verified Zig
-baseline, with local Linux Debug and ReleaseSafe coverage of stream core and
-loopback TCP, deterministic capability/fallback/token/teardown cases, and
-accepted-socket SIGPIPE handling; kqueue and Windows IOCP stream tests are gated
-to native targets and CI results are not asserted. The repository includes
+The M0-M5 tree and M6 stream core, TCP, and M7 UDP provide the verified Zig
+baseline, with local Linux Debug and ReleaseSafe coverage of stream core,
+loopback TCP and UDP, deterministic capability/fallback/token/teardown cases,
+accepted-socket SIGPIPE handling, and UDP datagram bounds/truncation; kqueue and
+Windows IOCP stream and UDP tests are gated to native targets and CI results are
+not asserted. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`

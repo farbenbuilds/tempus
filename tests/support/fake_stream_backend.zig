@@ -33,7 +33,7 @@ pub const FakeStreamBackend = struct {
     last_watch_token: u64 = 0,
     last_submit_token: u64 = 0,
     legacy_supports_direct: bool = true,
-    direct_ops: [4]bool = .{ true, true, true, true },
+    direct_ops: [6]bool = .{ true, true, true, true, true, true },
     fail_watch_remaining: u32 = 0,
     fail_rearm_remaining: u32 = 0,
     fail_finish_remaining: u32 = 0,
@@ -123,6 +123,40 @@ pub const FakeStreamBackend = struct {
 
     pub fn inject(self: *FakeStreamBackend, token: u64, interest: Interest) tempus.Error!void {
         return self.push(token, interest, .{}, 0);
+    }
+
+    /// Repeats one-shot readable injection until `predicate` observes progress.
+    /// Keeps the same monotonic deadline and backoff as support.wait_for so a
+    /// packet delivered after an earlier rearm is observed without hanging.
+    pub fn inject_readable_until(
+        self: *FakeStreamBackend,
+        loop: anytype,
+        io: std.Io,
+        token: u64,
+        context: anytype,
+        comptime predicate: fn (@TypeOf(context)) bool,
+        timeout_ns: u64,
+    ) !void {
+        const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
+            @as(i96, @intCast(timeout_ns));
+        const sleep_ns: u64 = std.time.ns_per_ms;
+        var attempt: usize = 0;
+        while (true) : (attempt += 1) {
+            if (predicate(context)) return;
+            try self.inject(token, .{ .readable = true });
+            try loop.run_now(io);
+            if (predicate(context)) return;
+            if (!loop.alive()) return error.WaitIncomplete;
+            if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return error.WaitTimeout;
+            if (attempt < 8) {
+                std.Thread.yield() catch {};
+            } else {
+                const duration = std.Io.Duration.fromNanoseconds(@intCast(sleep_ns));
+                io.sleep(duration, .awake) catch |err| switch (err) {
+                    error.Canceled => {},
+                };
+            }
+        }
     }
 
     pub fn push(
@@ -266,6 +300,33 @@ pub const FakeStreamBackend = struct {
         return self.direct_submit(3, token);
     }
 
+    pub fn stream_submit_sendmsg(
+        self: *FakeStreamBackend,
+        sock: anytype,
+        state: anytype,
+        buffer: []const u8,
+        token: u64,
+    ) tempus.Error!void {
+        _ = sock;
+        _ = state;
+        _ = buffer;
+        return self.direct_submit(4, token);
+    }
+
+    pub fn stream_submit_recvmsg(
+        self: *FakeStreamBackend,
+        sock: anytype,
+        state: anytype,
+        buffer: []u8,
+        token: u64,
+    ) tempus.Error!tempus.platform.contract.DatagramSubmitOutcome {
+        _ = sock;
+        _ = state;
+        _ = buffer;
+        try self.direct_submit(5, token);
+        return .pending;
+    }
+
     pub fn stream_watch(
         self: *FakeStreamBackend,
         sock: anytype,
@@ -304,7 +365,11 @@ pub const FakeStreamBackend = struct {
     }
 
     pub fn stream_cancel(self: *FakeStreamBackend, token: u64) tempus.Error!void {
-        try unregisterIn(&self.stream_registrations, &self.active_registrations, token);
+        self.cancel_calls += 1;
+        if (self.fail_cancel_remaining > 0) {
+            self.fail_cancel_remaining -= 1;
+            return error.Os;
+        }
         try self.push(token, .{}, .{ .canceled = true }, 0);
     }
 

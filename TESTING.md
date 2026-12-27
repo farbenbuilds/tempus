@@ -49,10 +49,26 @@ tooling stays separate from the library.
   SIGPIPE on Linux and BSD/Darwin. Platform socket tests
   prove accepted-socket `SO_NOSIGPIPE`/`MSG_NOSIGNAL` safety and raw setup errno;
   Windows IOCP stream tests cover pre-bind validation leaving wrappers unbound,
-  canceled accept slot/socket retention, and close drain. Local Linux Debug and
-  ReleaseSafe runs verify the Linux and deterministic suites; kqueue and Windows
-  IOCP stream tests are gated to native targets and CI results are not asserted.
-  UDP, pipe, and TTY test categories remain planned.
+  canceled accept slot/socket retention, and close drain. M7 adds
+  `tests/udp-test/udp_test.zig`, `udp_deterministic_test.zig`,
+  `udp_deterministic_lifecycle_test.zig`, and `udp_ring_capability_test.zig`,
+  plus `tests/platform-test/iocp_udp_test.zig`, covering ephemeral loopback
+  exact, empty, and oversized datagrams with sentinel bounds, source endpoint,
+  OS-dependent message length, and truncation, active send/receive cancel and
+  close drain, endpoint/state/duplicate bind validation, colliding loopback
+  ephemeral bind with reuse off asserting the real raw OS failure before retry
+  and validation clearing, platform socket tests asserting UDP
+  configure/local-endpoint raw failure capture across cleanup plus validation
+  and success clearing, pre-acceptance
+  oversized-buffer rejection, simultaneous sends, zero-length readiness
+  datagrams, deterministic direct and readiness capability selection with EAGAIN
+  rearm and no replay, synthetic cancel with no OS code, raw failure mapping,
+  backend cancel/finish retry, Windows IOCP truncation/source and slot retention,
+  and Linux independent SENDMSG/RECVMSG SQE probes with per-kind readiness
+  fallback. Local Linux Debug and ReleaseSafe runs verify the Linux and
+  deterministic suites; kqueue and Windows IOCP stream and UDP tests are gated to
+  native targets and CI results are not asserted. Pipe and TTY test categories
+  remain planned.
   `tests/check-test/layout_test.zig` keeps the grouped source layout
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
   `src/network/`), the implemented TCP test/helper paths, and removed flattened
@@ -221,8 +237,9 @@ and rerun. Steps:
   its terminal synthetic `Canceled` result asserts `OsDomain.none` value 0.
   Tests run in Debug and ReleaseSafe.
 - `tests/tcp-test/stream_capability_test.zig` uses deterministic probe overrides
-  to prove ring core selection is separate from per-kind accept/connect/send/recv
-  capabilities, missing kinds return `NotSupported` without staging SQEs, and a
+  to prove ring core selection is separate from per-kind
+  accept/connect/send/recv/sendmsg/recvmsg capabilities, missing kinds return
+  `NotSupported` without staging SQEs, and a
   selected ring missing a kind uses ring readiness before acceptance.
   `tests/tcp-test/stream_fallback_test.zig` proves per-kind capability gaps and
   accept fallback through the deterministic `FakeStreamBackend` and connected
@@ -248,7 +265,9 @@ and rerun. Steps:
   `tests/platform-test/socket_test.zig` proves accepted POSIX sockets set
   `SO_NOSIGPIPE` where available, peer-close sends become typed errors,
   `from_raw` and stream adoption configure descriptors, socket option setup
-  failures preserve typed errors plus raw errno, and oversized listen backlogs
+  failures preserve typed errors plus raw errno, UDP configure/local-endpoint
+  failures capture raw errno across cleanup and clear on validation or success,
+  and oversized listen backlogs
   reject with `InvalidArgument`; `tests/platform-test/iocp_stream_test.zig`
   proves Windows invalid connect length/accept state/extension failure leave
   wrappers unbound and rebindable, canceled accept retains slot and socket until

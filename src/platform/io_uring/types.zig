@@ -39,6 +39,8 @@ pub const OpKind = enum(u8) {
     close = 8,
     accept_multishot = 9,
     recv_multishot = 10,
+    sendmsg = 11,
+    recvmsg = 12,
 };
 
 /// Dense slot identity with a generation tag. Generation 0 is always invalid.

@@ -9,6 +9,7 @@ const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const sys = @import("windows/sys.zig");
 const socket_mod = @import("socket.zig");
+const datagram = @import("windows/datagram.zig");
 
 pub const net = @import("windows/net.zig");
 
@@ -64,6 +65,8 @@ pub const OpKind = enum(u8) {
     socket_send = 3,
     socket_accept = 4,
     socket_connect = 5,
+    socket_send_to = 6,
+    socket_recv_from = 7,
 };
 
 /// Stable overlapped slot; OVERLAPPED is first so a packet pointer resolves to
@@ -76,6 +79,7 @@ pub const OpSlot = extern struct {
     kind: u8 = 0,
     state: u8 = 0,
     reserved: u16 = 0,
+    datagram_len: u32 = 0,
 };
 
 comptime {
@@ -83,6 +87,7 @@ comptime {
     if (@sizeOf(usize) == 8) {
         std.debug.assert(@offsetOf(OpSlot, "token") == @sizeOf(Overlapped));
         std.debug.assert(@offsetOf(OpSlot, "generation") == @sizeOf(Overlapped) + 8);
+        std.debug.assert(@offsetOf(OpSlot, "datagram_len") == 60 and @sizeOf(OpSlot) == 64);
     }
 }
 
@@ -167,7 +172,7 @@ pub const IocpBackend = struct {
         return null;
     }
 
-    fn reserve_slot(
+    pub fn reserve_slot(
         self: *IocpBackend,
         token: u64,
         kind: OpKind,
@@ -195,7 +200,7 @@ pub const IocpBackend = struct {
         return slot;
     }
 
-    fn rollback_slot(self: *IocpBackend, slot: *OpSlot) void {
+    pub fn rollback_slot(self: *IocpBackend, slot: *OpSlot) void {
         std.debug.assert(slot_state(slot.*) == .active);
         clear_slot(slot);
         std.debug.assert(self.active_ops > 0);
@@ -337,6 +342,7 @@ pub const IocpBackend = struct {
             if (state != .active and state != .cancel_requested) continue;
             if (entry.completion_key != slot.handle_value) continue;
 
+            var datagram_truncated = false;
             const result_code: i32 = switch (slot_kind(slot.*)) {
                 .handle_read, .handle_write => blk: {
                     const raw_handle: sys.windows.HANDLE = @ptrFromInt(slot.handle_value);
@@ -345,6 +351,20 @@ pub const IocpBackend = struct {
                 .socket_recv, .socket_send, .socket_accept, .socket_connect => blk: {
                     const socket = Socket.from_raw(slot.handle_value);
                     break :blk sys.socket_result(socket, &slot.overlapped);
+                },
+                .socket_send_to => blk: {
+                    const socket = Socket.from_raw(slot.handle_value);
+                    break :blk sys.socket_result(socket, &slot.overlapped);
+                },
+                .socket_recv_from => blk: {
+                    const socket = Socket.from_raw(slot.handle_value);
+                    const completion = sys.socket_result_datagram_recv(
+                        socket,
+                        &slot.overlapped,
+                        slot.datagram_len,
+                    );
+                    datagram_truncated = completion.truncated;
+                    break :blk completion.value;
                 },
             };
             const was_canceled = state == .cancel_requested;
@@ -357,6 +377,7 @@ pub const IocpBackend = struct {
             if (result_code == -@as(i32, @intCast(error_operation_aborted))) {
                 event.set_flags(.{ .canceled = true });
             }
+            if (datagram_truncated) event.set_flags(.{ .datagram_truncated = true });
             std.debug.assert(out_len < self.ready_events.len);
             self.ready_events[out_len] = event;
             out_len += 1;
@@ -535,6 +556,9 @@ pub const IocpBackend = struct {
             return err;
         };
     }
+
+    pub const stream_submit_sendmsg = datagram.stream_submit_sendmsg;
+    pub const stream_submit_recvmsg = datagram.stream_submit_recvmsg;
 
     pub fn stream_watch(
         self: *IocpBackend,

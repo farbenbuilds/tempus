@@ -66,7 +66,7 @@ test "Stream fallback: per-kind capability gap falls back to readiness without r
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
     const backend = FakeBackend{
-        .direct_ops = .{ true, true, false, true },
+        .direct_ops = .{ true, true, false, true, true, true },
         .legacy_supports_direct = true,
     };
     try initLoop(&loop, &clock, backend);
@@ -165,7 +165,7 @@ test "Stream fallback: repeated blocked writes wait until peer drains then progr
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
     const backend = FakeBackend{
-        .direct_ops = .{ true, true, false, true },
+        .direct_ops = .{ true, true, false, true, true, true },
         .legacy_supports_direct = true,
     };
     try initLoop(&loop, &clock, backend);
@@ -270,7 +270,7 @@ test "Stream fallback: accept readiness fallback accepts exactly once" {
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
     const backend = FakeBackend{
-        .direct_ops = .{ false, true, true, true },
+        .direct_ops = .{ false, true, true, true, true, true },
         .legacy_supports_direct = true,
     };
     try initLoop(&loop, &clock, backend);
@@ -335,7 +335,7 @@ test "Stream fallback: canceling ready accept in pending_complete closes accepte
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
     const backend = FakeBackend{
-        .direct_ops = .{ false, true, true, true },
+        .direct_ops = .{ false, true, true, true, true, true },
         .legacy_supports_direct = true,
     };
     try initLoop(&loop, &clock, backend);

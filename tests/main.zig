@@ -36,6 +36,7 @@ test {
     _ = @import("platform-test/iocp_binding_test.zig");
     _ = @import("platform-test/iocp_ops_test.zig");
     _ = @import("platform-test/iocp_test.zig");
+    _ = @import("platform-test/iocp_udp_test.zig");
     _ = @import("platform-test/io_uring_optional_test.zig");
     _ = @import("platform-test/kqueue_ops_test.zig");
     _ = @import("platform-test/kqueue_test.zig");
@@ -55,5 +56,9 @@ test {
     _ = @import("tcp-test/tcp_test.zig");
     _ = @import("tcp-test/token_routing_test.zig");
     _ = @import("timer-test/timer_test.zig");
+    _ = @import("udp-test/udp_deterministic_lifecycle_test.zig");
+    _ = @import("udp-test/udp_deterministic_test.zig");
+    _ = @import("udp-test/udp_ring_capability_test.zig");
+    _ = @import("udp-test/udp_test.zig");
     _ = @import("work-test/work_test.zig");
 }
