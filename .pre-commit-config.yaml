@@ -25,7 +25,7 @@ repos:
         files: \.zig$
 
       - id: nix-flake-check
-        name: nix flake check --no-build
+        name: nix flake check --no-build --no-update-lock-file
         entry: nix flake check --no-build --no-update-lock-file
         language: system
         files: ^flake\.(nix|lock)$

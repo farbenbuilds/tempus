@@ -150,10 +150,12 @@ planned source paths are grouped under `src/network/`, `src/filesystem/`,
 `src/loop/`; no stub files exist yet.
 Signal and process watchers are not implemented.
 GitHub Actions workflows in `.github/workflows/` are configured for formatting,
-native build/check/test on `ubuntu-latest`, `ubuntu-24.04-arm`,
-`macos-15-intel`, `macos-15`, and `windows-latest`, locked Nix checks, a
-FreeBSD x86_64 VM, and compile-only cross build/check on 20 targets including
-macOS, FreeBSD, NetBSD, OpenBSD, Windows, and riscv64 Linux/BSD. Runtime test suites exist for
+native build/check/test on hosted Linux, macOS, and Windows runners
+(`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`, `macos-15`, and
+`windows-latest`), locked Nix checks, FreeBSD 15.1 x86_64 tests in an isolated
+VM hosted on a Linux runner, and compile-only cross build/check on 20 targets
+including macOS, FreeBSD, NetBSD, OpenBSD, Windows, and riscv64 Linux/BSD.
+Runtime test suites exist for
 Linux, Windows IOCP, and kqueue; NetBSD and OpenBSD remain compile-only, and
 DragonFly is not compile-checked because its libc is unavailable in the verified
 toolchain. CI results are not asserted here; local
@@ -459,9 +461,10 @@ Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
 and RISC-V (riscv64). Test suites exist for Linux io_uring/epoll,
 Windows IOCP, and kqueue; Windows IOCP and Linux tests run locally on their
 native targets, while kqueue runtime tests are gated to native targets, with
-macOS and FreeBSD x86_64 VM runners configured in CI and compile checks on
-macOS, FreeBSD, NetBSD, OpenBSD, Windows, and riscv64 Linux/BSD targets. Local verification for this tree is Linux
-Debug and ReleaseSafe and native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe
+macOS tests on hosted macOS runners and FreeBSD x86_64 tests in a VM hosted on
+Linux configured in CI, plus compile checks on macOS, FreeBSD, NetBSD, OpenBSD,
+Windows, and riscv64 Linux/BSD targets. Local verification for this tree is
+Linux Debug and ReleaseSafe and native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe
 (828/894 passed, 66 skipped, 33 per suite on main 4df5f61); CI results are not
 asserted.
 DragonFly is recognized by the kqueue selector but is not compile-checked
@@ -514,10 +517,11 @@ pre-commit run --all-files         # run every hook on the tree
 Cross-target checks use `zig build check -Dtarget=<target>`; CI also runs
 `zig build -Dtarget=<target>` plus the check. Linux, Windows IOCP, and BSD/macOS
 kqueue backends are implemented. Linux and Windows x86_64 tests run locally;
-kqueue runtime tests are gated to native runners, and CI workflows are
-configured for native build/check/test, locked Nix checks, and a FreeBSD x86_64
-VM. CI results are not asserted here; DragonFly is not compile-checked because
-its libc is unavailable in the verified toolchain.
+kqueue runtime tests are gated to native targets, and CI workflows are
+configured for native build/check/test on hosted runners, locked Nix checks, and
+FreeBSD x86_64 tests in a VM hosted on a Linux runner. CI results are not
+asserted here; DragonFly is not compile-checked because its libc is unavailable
+in the verified toolchain.
 
 The hooks check staged whitespace and conflict markers, the 600-line cap on non-documentation
 text files, `zig fmt --check` for Zig files, and

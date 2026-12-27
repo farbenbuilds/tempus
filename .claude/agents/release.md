@@ -31,7 +31,7 @@ exists. No tags or releases in a documentation-only change.
 ## Workflow
 
 Read CONTRIBUTING.md, flake.nix, and the configuration under change. Make the smallest
-reproducible change, run `nix flake check --no-build` and `pre-commit run --all-files` for
+reproducible change, run `nix flake check --no-build --no-update-lock-file` and `pre-commit run --all-files` for
 environment changes, and report generated files, outputs changed, commands run, and required
 secrets. Run the verified Zig gates recorded in CONTRIBUTING.md.
 

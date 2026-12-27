@@ -105,10 +105,13 @@ fn accept_socket_with_budget(listener: *Socket) !Socket {
     return error.AcceptTimedOut;
 }
 
-fn expect_nosigpipe_option(fd: posix.Fd) !void {
+// FreeBSD returns the SO_NOSIGPIPE option bit (0x0800) instead of boolean 1,
+// so the fixture checks enabled/disabled state and the returned option length.
+fn expect_nosigpipe_option(fd: posix.Fd, enabled: bool) !void {
     if (comptime @hasDecl(std.posix.SO, "NOSIGPIPE")) {
-        var value: c_int = 0;
-        var len: std.posix.socklen_t = @intCast(@sizeOf(c_int));
+        const expected_len: std.posix.socklen_t = @intCast(@sizeOf(c_int));
+        var value: c_int = if (enabled) 0 else 1;
+        var len: std.posix.socklen_t = expected_len;
         const rc = if (builtin.link_libc)
             sys_rc(std.posix.system.getsockopt(
                 fd.value,
@@ -126,7 +129,12 @@ fn expect_nosigpipe_option(fd: posix.Fd) !void {
                 &len,
             ));
         try std.testing.expectEqual(std.posix.E.SUCCESS, std.posix.errno(rc));
-        try std.testing.expectEqual(@as(c_int, 1), value);
+        try std.testing.expectEqual(expected_len, len);
+        if (enabled) {
+            try std.testing.expect(value != 0);
+        } else {
+            try std.testing.expectEqual(@as(c_int, 0), value);
+        }
     }
 }
 
@@ -136,17 +144,20 @@ fn accepted_socket_sigpipe_safe() !void {
     try listener.bind_any_ephemeral();
     try listener.listen(4);
     const endpoint = try listener.local_endpoint();
+    try std.testing.expect(endpoint.port != 0);
+    // The wildcard bind address is not a valid connect destination on FreeBSD.
+    const connect_endpoint = Endpoint.loopback(endpoint.port);
 
     var client = try Socket.create();
     defer client.close();
-    switch (try client.connect_start(endpoint)) {
+    switch (try client.connect_start(connect_endpoint)) {
         .connected, .in_progress => {},
         .failure => return error.ConnectFailure,
     }
 
     var peer = try accept_socket_with_budget(&listener);
     defer peer.close();
-    try expect_nosigpipe_option(peer.fd);
+    try expect_nosigpipe_option(peer.fd, true);
 
     client.close();
     var buffer: [8]u8 = @splat(0);
@@ -294,6 +305,7 @@ fn raw_unconfigured_socket() !posix.Fd {
     const cloexec: usize = @intCast(std.posix.FD_CLOEXEC);
     try fcntl_set(fd, std.posix.F.SETFD, fd_flags & ~cloexec);
     try set_nosigpipe_value(fd, 0);
+    try expect_nosigpipe_option(fd, false);
     return fd;
 }
 
@@ -304,7 +316,7 @@ fn expect_adopted_config(fd: posix.Fd) !void {
     const fd_flags = try fcntl_get(fd, std.posix.F.GETFD);
     const cloexec: usize = @intCast(std.posix.FD_CLOEXEC);
     try std.testing.expect((fd_flags & cloexec) != 0);
-    try expect_nosigpipe_option(fd);
+    try expect_nosigpipe_option(fd, true);
 }
 
 fn from_raw_configures_adopted_socket() !void {
