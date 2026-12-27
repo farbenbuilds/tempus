@@ -51,7 +51,7 @@ implementation, generic stream core, and TCP transport:
   `src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
   `src/core/handle.zig`, `src/core/request.zig`, `src/core/completion.zig`, and `src/loop/timer.zig`,
 - M2 platform layer: `src/platform/platform.zig`, `src/platform/contract.zig`,
-  `src/platform/posix.zig`, `src/platform/posix_net.zig`,
+  `src/platform/posix.zig`, `src/platform/posix/net.zig`,
   `src/platform/socket.zig`, `src/platform/epoll.zig`,
   `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
   `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
@@ -71,8 +71,8 @@ implementation, generic stream core, and TCP transport:
 - M6 stream core and TCP: `src/stream/stream.zig`, request types in
   `src/stream/requests.zig`, race-aware admission in `src/stream/admission.zig`,
   loop socket driver in `src/loop/stream_driver.zig` and
-  `src/loop/stream_driver_types.zig`, and TCP in `src/network/tcp.zig` with
-  `tcp_listener.zig`, `tcp_transport.zig`, and `tcp_requests.zig`; one active
+  `src/loop/stream_driver/types.zig`, and TCP in
+  `src/network/tcp/{tcp,listener,transport,requests}.zig`; one active
   read, bounded FIFO write and accept queues, suffix-only partial retries,
   cumulative terminal progress, late partial progress after accepted cancel
   settling once with the accepted prefix retained, shutdown ordering,
@@ -274,12 +274,13 @@ queued work, drains active work asynchronously, closes the transport once, and
 then runs the close callback. Stream cancellations synthesized without a backend
 OS completion report `Canceled` with `OsDomain.none` and value 0; backend
 cancellations and explicit `loop.cancel_operation` calls preserve raw OS codes
-such as `ECANCELED` or 995. `src/network/tcp.zig` exposes `StreamType(Loop)`
+such as `ECANCELED` or 995. `src/network/tcp/tcp.zig` exposes `StreamType(Loop)`
 and `ListenerType(Loop)` with bounded accept queues, adoption, typed errors with
 raw OS codes, and caller-owned accept/connect requests. TCP listen/accept,
 connect, read/write/shutdown, and close drain are implemented in
-`src/network/tcp*.zig` over `src/loop/stream_driver*.zig`. Observer, operation,
-and stream tokens use disjoint bits with isolated generations and a stream wait
+`src/network/tcp/*.zig` over `src/loop/stream_driver.zig` and
+`src/loop/stream_driver/types.zig`. Observer, operation, and stream tokens use
+disjoint bits with isolated generations and a stream wait
 flag, so stale or forged tokens route nowhere. Accepted stream cancellation
 stops suffix resubmission; late partial write progress settles once as
 `Canceled` while `WriteRequest.progress()` retains the accepted prefix.

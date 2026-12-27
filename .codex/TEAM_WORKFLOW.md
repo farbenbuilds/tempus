@@ -5,7 +5,7 @@ Codex custom agents in `.codex/agents/` mirror the specialists in
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
 map remains in `AGENT_DIRECTORY.md`. tempus has M0-M5 complete and the M6
 generic stream core and TCP implemented, including `src/stream/stream.zig`,
-`src/network/tcp*.zig`, `src/loop/stream_driver*.zig`, `src/loop/observers.zig`,
+`src/network/tcp/*.zig`, `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, `src/loop/observers.zig`,
 `src/loop/async.zig`,
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
 `tests/observers-test/`, `tests/stream-test/`, `tests/tcp-test/`,

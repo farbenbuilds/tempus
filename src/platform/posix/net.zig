@@ -2,8 +2,8 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const errors = @import("../core/error.zig");
-const posix = @import("posix.zig");
+const errors = @import("../../core/error.zig");
+const posix = @import("../posix.zig");
 
 pub const IoResult = union(enum) {
     progress: usize,

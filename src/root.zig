@@ -15,7 +15,7 @@ pub const observers = @import("loop/observers.zig");
 pub const platform = @import("platform/platform.zig");
 pub const request = @import("core/request.zig");
 pub const stream = @import("stream/stream.zig");
-pub const tcp = @import("network/tcp.zig");
+pub const tcp = @import("network/tcp/tcp.zig");
 pub const timer = @import("loop/timer.zig");
 pub const work = @import("executor/work.zig");
 

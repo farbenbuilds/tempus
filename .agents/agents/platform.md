@@ -20,7 +20,7 @@ skills:
 
 Own the platform backend layer behind the shared compile-time contract. Platform
 backends exist: `src/platform/platform.zig`, `src/platform/contract.zig`,
-`src/platform/posix.zig`, `src/platform/posix_net.zig`, `src/platform/socket.zig`,
+`src/platform/posix.zig`, `src/platform/posix/net.zig`, `src/platform/socket.zig`,
 `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`,
@@ -41,7 +41,7 @@ results are not asserted.
 ## Scope
 
 `src/platform/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
-`src/platform/posix_net.zig`, `src/platform/socket.zig`, `src/platform/epoll.zig`,
+`src/platform/posix/net.zig`, `src/platform/socket.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,

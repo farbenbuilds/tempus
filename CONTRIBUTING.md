@@ -29,7 +29,7 @@ M2 platform layer (`src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,
-`src/platform/socket.zig`, `src/platform/posix_net.zig`), the M3 backends
+`src/platform/socket.zig`, `src/platform/posix/net.zig`), the M3 backends
 (`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`,
 `src/platform/windows/net.zig`), the M4 executor
@@ -41,9 +41,8 @@ drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/async_driver.zig`, and the M6 generic stream core
 `src/stream/stream.zig` with request types in `src/stream/requests.zig` and
 race-aware admission in `src/stream/admission.zig`, the loop socket driver in
-`src/loop/stream_driver.zig` and `src/loop/stream_driver_types.zig`, and TCP in
-`src/network/tcp.zig` with `tcp_listener.zig`, `tcp_transport.zig`, and
-`tcp_requests.zig`. Tests live under `tests/`
+`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, and TCP in
+`src/network/tcp/{tcp,listener,transport,requests}.zig`. Tests live under `tests/`
 (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
 `tests/loop-test/`, `tests/observers-test/`, `tests/async-test/`,

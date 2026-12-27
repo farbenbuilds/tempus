@@ -1,8 +1,8 @@
 const std = @import("std");
-const errors = @import("../core/error.zig");
-const handle = @import("../core/handle.zig");
-const contract = @import("../platform/contract.zig");
-const socket_mod = @import("../platform/socket.zig");
+const errors = @import("../../core/error.zig");
+const handle = @import("../../core/handle.zig");
+const contract = @import("../../platform/contract.zig");
+const socket_mod = @import("../../platform/socket.zig");
 
 pub const token_flag: u64 = contract.TokenNamespace.stream_flag;
 pub const wait_bit: u64 = contract.TokenNamespace.wait_flag;

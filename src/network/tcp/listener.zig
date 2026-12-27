@@ -1,13 +1,13 @@
 //! Caller-owned TCP listener with a bounded accept queue and loop driver.
 
 const std = @import("std");
-const errors = @import("../core/error.zig");
-const handle = @import("../core/handle.zig");
-const request = @import("../core/request.zig");
-const contract = @import("../platform/contract.zig");
-const socket_mod = @import("../platform/socket.zig");
-const admission = @import("../stream/admission.zig");
-const tcp_requests = @import("tcp_requests.zig");
+const errors = @import("../../core/error.zig");
+const handle = @import("../../core/handle.zig");
+const request = @import("../../core/request.zig");
+const contract = @import("../../platform/contract.zig");
+const socket_mod = @import("../../platform/socket.zig");
+const admission = @import("../../stream/admission.zig");
+const tcp_requests = @import("requests.zig");
 const AcceptRequest = tcp_requests.AcceptRequest;
 
 pub const Config = struct {

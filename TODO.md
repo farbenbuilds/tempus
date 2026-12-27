@@ -375,7 +375,7 @@ tests in `tests/platform-test/iocp_stream_test.zig`.
 
 **Failure evidence:** stream tests first failed on the missing stream module,
 then prove full queues, a second read, truncation, cancel states and close
-ordering; TCP tests first failed on the missing `src/network/tcp.zig` module and
+ordering; TCP tests first failed on the missing `src/network/tcp/tcp.zig` module and
 now pass on io_uring direct SQEs and forced epoll readiness fallback with bounded
 ephemeral loopback traffic. Deterministic driver tests prove per-kind ring
 capability selection before acceptance without replay or staged SQEs, token
@@ -410,7 +410,8 @@ adoption, caller-owned stable accept/connect requests, bounded accept queues,
 typed errors with raw OS codes, one-time descriptor close, cancel races,
 reentrant callbacks, and disjoint observer/operation/stream token namespaces
 with isolated generations and stream wait flag are implemented in
-`src/network/tcp*.zig` and `src/loop/stream_driver*.zig`. Linux ring core
+`src/network/tcp/*.zig` over `src/loop/stream_driver.zig` and
+`src/loop/stream_driver/types.zig`. Linux ring core
 capabilities (poll_add, timeout, async_cancel, read/write) are separate from
 per-kind accept/connect/send/recv support: supported kinds use direct
 accept/connect/send/recv SQEs with stable storage, and unsupported kinds select
@@ -436,15 +437,15 @@ supported sockets with one-shot fallback and no replay, callback on loop thread 
 - [x] src/stream/stream.zig - stream state, one read, bounded queues, shutdown, drain, cancellation.
 - [x] src/stream/requests.zig - stream request wrappers, progress, cancellation state.
 - [x] src/stream/admission.zig - race-aware admission, rollback handoff, close cancellation.
-- [x] src/network/tcp.zig - listen/accept/connect/read/write/shutdown, adoption, typed errors, raw code.
-- [x] src/network/tcp_listener.zig - bounded accept queue, close drain, and listener lifecycle.
-- [x] src/network/tcp_transport.zig - TCP transport hooks, connect flow, read/write/shutdown cancellation.
-- [x] src/network/tcp_requests.zig - caller-owned stable accept/connect request wrappers.
+- [x] src/network/tcp/tcp.zig - listen/accept/connect/read/write/shutdown, adoption, typed errors, raw code.
+- [x] src/network/tcp/listener.zig - bounded accept queue, close drain, and listener lifecycle.
+- [x] src/network/tcp/transport.zig - TCP transport hooks, connect flow, read/write/shutdown cancellation.
+- [x] src/network/tcp/requests.zig - caller-owned stable accept/connect request wrappers.
 - [x] src/loop/stream_driver.zig - generation-tagged direct/readiness socket driver, shared waiters, cancellation.
-- [x] src/loop/stream_driver_types.zig - token/token-namespace helpers, slot/wait state, ready syscalls.
+- [x] src/loop/stream_driver/types.zig - token/token-namespace helpers, slot/wait state, ready syscalls.
 - [x] src/platform/contract.zig - shared token namespaces, ring core vs per-kind capability masks, stream op kinds.
 - [x] src/platform/socket.zig - cross-platform socket wrapper and Windows pre-bind/overlapped helpers.
-- [x] src/platform/posix_net.zig - POSIX socket results, accepted-socket setup, raw errno, SIGPIPE-safe sends.
+- [x] src/platform/posix/net.zig - POSIX socket results, accepted-socket setup, raw errno, SIGPIPE-safe sends.
 - [x] src/platform/windows/net.zig - Winsock declarations, extensions, and socket calls.
 - [x] src/platform/linux.zig - per-kind stream capability queries, direct/readiness fallback, ring waiters.
 - [x] src/platform/windows.zig - overlapped AcceptEx/ConnectEx/send/recv with pre-bind validation.
