@@ -118,4 +118,6 @@ pub const ReceiveRequest = struct {
 comptime {
     std.debug.assert(@offsetOf(SendRequest, "request") == 0);
     std.debug.assert(@offsetOf(ReceiveRequest, "request") == 0);
+    std.debug.assert(@alignOf(SendRequest) == @alignOf(request.Request));
+    std.debug.assert(@alignOf(ReceiveRequest) == @alignOf(request.Request));
 }

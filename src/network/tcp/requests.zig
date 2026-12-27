@@ -119,4 +119,6 @@ pub const AcceptRequest = struct {
 comptime {
     std.debug.assert(@offsetOf(ConnectRequest, "request") == 0);
     std.debug.assert(@offsetOf(AcceptRequest, "request") == 0);
+    std.debug.assert(@alignOf(ConnectRequest) == @alignOf(request.Request));
+    std.debug.assert(@alignOf(AcceptRequest) == @alignOf(request.Request));
 }

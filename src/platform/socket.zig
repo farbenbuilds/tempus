@@ -497,7 +497,7 @@ pub const ConnectPlan = if (is_windows) windows_net.ConnectExFn else void;
 
 /// Request-owned encoded connect endpoint storage for stable overlapping submits.
 pub const ConnectAddressState = struct {
-    bytes: [16]u8 align(8) = @splat(0),
+    bytes: [16]u8 align(datagram.endpoint_address_align) = @splat(0),
     len: u32 = 0,
 };
 

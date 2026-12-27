@@ -292,8 +292,14 @@ test "UDP deterministic: zero-length datagram crosses readiness path" {
     try wait(&loop, &client_probe, sendDone);
     try expectProgress(client_probe.send_result.?, 0);
 
-    try loop.backend.inject(wait_token, .{ .readable = true });
-    try wait(&loop, &server_probe, recvDone);
+    try loop.backend.inject_readable_until(
+        &loop,
+        io,
+        wait_token,
+        &server_probe,
+        recvDone,
+        support.io_wait_timeout_ns,
+    );
     try expectProgress(server_probe.recv_result.?, 0);
     try std.testing.expectEqual(@as(u64, 0), server_probe.message_len);
     try std.testing.expect(!server_probe.truncated);

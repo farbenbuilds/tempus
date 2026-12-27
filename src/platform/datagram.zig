@@ -13,6 +13,14 @@ pub const is_windows: bool = builtin.target.os.tag == .windows;
 const windows_sys = if (is_windows) @import("windows/sys.zig") else struct {};
 const windows_net = if (is_windows) @import("windows/net.zig") else struct {};
 
+/// Native endpoint storage needs only the sockaddr alignment (4 bytes); keeping
+/// it at or below Request alignment preserves request-first wrapper layout on
+/// 32-bit targets and avoids alignment padding.
+pub const endpoint_address_align: usize = blk: {
+    if (is_windows) break :blk @alignOf(windows_net.SockAddrIn);
+    break :blk @alignOf(std.posix.sockaddr.in);
+};
+
 pub const DatagramResult = struct {
     copied: usize,
     message_len: u64,
@@ -58,14 +66,14 @@ pub const PosixSendDatagramState = struct {
         .len = 0,
     },
     msg_const: std.posix.msghdr_const = undefined,
-    address: [16]u8 align(8) = @splat(0),
+    address: [16]u8 align(endpoint_address_align) = @splat(0),
     address_len: u32 = 0,
 };
 
 pub const PosixRecvDatagramState = struct {
     iov: std.posix.iovec = .{ .base = @as([*]u8, @ptrCast(@constCast(&empty_datagram_bytes))), .len = 0 },
     msg: std.posix.msghdr = undefined,
-    address: [16]u8 align(8) = @splat(0),
+    address: [16]u8 align(endpoint_address_align) = @splat(0),
     address_len: u32 = 0,
     source: contract.Endpoint = .{},
     message_len: u64 = 0,
@@ -75,14 +83,14 @@ pub const PosixRecvDatagramState = struct {
 pub const WindowsSendDatagramState = struct {
     wsabuf: if (is_windows) windows_sys.Wsabuf else void =
         if (is_windows) .{ .len = 0, .buf = @as([*]u8, @ptrCast(@constCast(&empty_datagram_bytes))) } else {},
-    address: [16]u8 align(8) = @splat(0),
+    address: [16]u8 align(endpoint_address_align) = @splat(0),
     address_len: u32 = 0,
 };
 
 pub const WindowsRecvDatagramState = struct {
     wsabuf: if (is_windows) windows_sys.Wsabuf else void =
         if (is_windows) .{ .len = 0, .buf = @as([*]u8, @ptrCast(@constCast(&empty_datagram_bytes))) } else {},
-    address: [16]u8 align(8) = @splat(0),
+    address: [16]u8 align(endpoint_address_align) = @splat(0),
     address_len: u32 = 0,
     source_len: i32 = 0,
     flags: u32 = 0,

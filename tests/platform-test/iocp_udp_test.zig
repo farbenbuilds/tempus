@@ -1,6 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const tempus = @import("tempus");
+const support = @import("support");
 
 const platform = tempus.platform;
 const is_windows_target = builtin.target.os.tag == .windows;
@@ -24,18 +25,13 @@ fn initLoop(loop: *WindowsLoop) !void {
         .handle_capacity_max = 16,
         .completion_capacity_max = 32,
         .stream_op_capacity_max = 16,
-        .poll_event_batch_max = 32,
+        .poll_event_batch_max = 64,
         .completion_batch_max = 16,
     });
 }
 
 fn pumpUntil(loop: *WindowsLoop, context: anytype, comptime predicate: fn (@TypeOf(context)) bool) !void {
-    var attempts: usize = 0;
-    while (attempts < 1024 and !predicate(context)) : (attempts += 1) {
-        loop.update_time();
-        try loop.run_now(io);
-    }
-    if (!predicate(context)) return error.WaitTimeout;
+    return support.wait_for(WindowsLoop, loop, io, context, predicate, support.io_wait_timeout_ns);
 }
 
 const Probe = struct {

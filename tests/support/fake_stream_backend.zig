@@ -125,6 +125,40 @@ pub const FakeStreamBackend = struct {
         return self.push(token, interest, .{}, 0);
     }
 
+    /// Repeats one-shot readable injection until `predicate` observes progress.
+    /// Keeps the same monotonic deadline and backoff as support.wait_for so a
+    /// packet delivered after an earlier rearm is observed without hanging.
+    pub fn inject_readable_until(
+        self: *FakeStreamBackend,
+        loop: anytype,
+        io: std.Io,
+        token: u64,
+        context: anytype,
+        comptime predicate: fn (@TypeOf(context)) bool,
+        timeout_ns: u64,
+    ) !void {
+        const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
+            @as(i96, @intCast(timeout_ns));
+        const sleep_ns: u64 = std.time.ns_per_ms;
+        var attempt: usize = 0;
+        while (true) : (attempt += 1) {
+            if (predicate(context)) return;
+            try self.inject(token, .{ .readable = true });
+            try loop.run_now(io);
+            if (predicate(context)) return;
+            if (!loop.alive()) return error.WaitIncomplete;
+            if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return error.WaitTimeout;
+            if (attempt < 8) {
+                std.Thread.yield() catch {};
+            } else {
+                const duration = std.Io.Duration.fromNanoseconds(@intCast(sleep_ns));
+                io.sleep(duration, .awake) catch |err| switch (err) {
+                    error.Canceled => {},
+                };
+            }
+        }
+    }
+
     pub fn push(
         self: *FakeStreamBackend,
         token: u64,

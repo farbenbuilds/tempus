@@ -179,8 +179,14 @@ test "UDP deterministic: capability gap selects readiness and rearms without rep
         .failure => return error.ExpectedProgress,
     }
 
-    try loop.backend.inject(wait_token, .{ .readable = true });
-    try wait(&loop, &server_probe, recvDone);
+    try loop.backend.inject_readable_until(
+        &loop,
+        io,
+        wait_token,
+        &server_probe,
+        recvDone,
+        support.io_wait_timeout_ns,
+    );
     try std.testing.expectEqual(@as(usize, 1), server_probe.recv_calls);
     switch (server_probe.recv_result.?) {
         .progress => |progress| try std.testing.expectEqual(@as(u64, 5), progress.amount),
