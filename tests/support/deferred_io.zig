@@ -38,23 +38,23 @@ pub const DeferredIo = struct {
     pub fn init(gpa: std.mem.Allocator, inner: std.Io, options: Options) Self {
         var self: Self = .{
             .inner = inner,
-            .vtable = buildVtable(),
+            .vtable = build_vtable(),
             .gpa = gpa,
             .concurrent_limit = options.concurrent_limit,
             .before_concurrent_error = options.before_concurrent_error,
             .before_concurrent_error_context = options.before_concurrent_error_context,
         };
-        self.vtable.groupAsync = groupAsync;
-        self.vtable.groupConcurrent = groupConcurrent;
-        self.vtable.groupAwait = groupAwait;
-        self.vtable.groupCancel = groupCancel;
-        self.vtable.futexWait = futexWait;
-        self.vtable.futexWaitUncancelable = futexWaitUncancelable;
-        self.vtable.futexWake = futexWake;
+        self.vtable.groupAsync = group_async;
+        self.vtable.groupConcurrent = group_concurrent;
+        self.vtable.groupAwait = group_await;
+        self.vtable.groupCancel = group_cancel;
+        self.vtable.futexWait = futex_wait;
+        self.vtable.futexWaitUncancelable = futex_wait_uncancelable;
+        self.vtable.futexWake = futex_wake;
         self.vtable.now = now;
-        self.vtable.checkCancel = checkCancel;
-        self.vtable.crashHandler = crashHandler;
-        self.vtable.swapCancelProtection = swapCancelProtection;
+        self.vtable.checkCancel = check_cancel;
+        self.vtable.crashHandler = crash_handler;
+        self.vtable.swapCancelProtection = swap_cancel_protection;
         self.vtable.recancel = recancel;
         self.vtable.sleep = sleep;
         return self;
@@ -65,7 +65,7 @@ pub const DeferredIo = struct {
     }
 
     pub fn deinit(self: *Self) void {
-        while (self.popTask()) |task| self.destroyTask(task);
+        while (self.pop_task()) |task| self.destroy_task(task);
     }
 
     pub fn pending_count(self: *Self) usize {
@@ -75,8 +75,8 @@ pub const DeferredIo = struct {
     }
 
     pub fn run_next(self: *Self) bool {
-        const task = self.popTask() orelse return false;
-        self.runTask(task);
+        const task = self.pop_task() orelse return false;
+        self.run_task(task);
         return true;
     }
 
@@ -90,22 +90,22 @@ pub const DeferredIo = struct {
     }
 
     /// Builds a fail-fast vtable so un-overridden calls never alias inner data.
-    fn buildVtable() std.Io.VTable {
+    fn build_vtable() std.Io.VTable {
         const VTable = std.Io.VTable;
         var vtable: VTable = undefined;
         inline for (@typeInfo(VTable).@"struct".field_names) |name| {
-            @field(&vtable, name) = unsupportedStub(@FieldType(VTable, name), name);
+            @field(&vtable, name) = unsupported_stub(@FieldType(VTable, name), name);
         }
         return vtable;
     }
 
-    fn popTask(self: *Self) ?*Task {
+    fn pop_task(self: *Self) ?*Task {
         self.mutex.lockUncancelable(self.inner);
         defer self.mutex.unlock(self.inner);
-        return self.popTaskLocked();
+        return self.pop_task_locked();
     }
 
-    fn popTaskLocked(self: *Self) ?*Task {
+    fn pop_task_locked(self: *Self) ?*Task {
         const task = self.head orelse return null;
         self.head = task.next;
         if (self.head == null) self.tail = null;
@@ -114,7 +114,7 @@ pub const DeferredIo = struct {
         return task;
     }
 
-    fn takeForGroupLocked(self: *Self, group: *std.Io.Group) ?*Task {
+    fn take_for_group_locked(self: *Self, group: *std.Io.Group) ?*Task {
         var prev: ?*Task = null;
         var current = self.head;
         while (current) |task| : (current = task.next) {
@@ -137,18 +137,18 @@ pub const DeferredIo = struct {
         return null;
     }
 
-    fn runTask(self: *Self, task: *Task) void {
-        defer self.destroyTask(task);
+    fn run_task(self: *Self, task: *Task) void {
+        defer self.destroy_task(task);
         const start = task.start;
         const context: *const anyopaque = @ptrCast(task.allocation.ptr + task.context_offset);
         start(context);
     }
 
-    fn runGroup(self: *Self, group: *std.Io.Group) void {
+    fn run_group(self: *Self, group: *std.Io.Group) void {
         // Group contract drains tasks spawned while the group is running.
         while (true) {
             self.mutex.lockUncancelable(self.inner);
-            const task = self.takeForGroupLocked(group);
+            const task = self.take_for_group_locked(group);
             if (task == null) {
                 group.token.store(null, .release);
                 group.state = 0;
@@ -156,11 +156,11 @@ pub const DeferredIo = struct {
                 return;
             }
             self.mutex.unlock(self.inner);
-            self.runTask(task.?);
+            self.run_task(task.?);
         }
     }
 
-    fn createTask(
+    fn create_task(
         self: *Self,
         group: *std.Io.Group,
         context: []const u8,
@@ -184,13 +184,13 @@ pub const DeferredIo = struct {
         return task;
     }
 
-    fn destroyTask(self: *Self, task: *Task) void {
+    fn destroy_task(self: *Self, task: *Task) void {
         const allocation = task.allocation;
         const alignment = task.context_alignment.max(std.mem.Alignment.of(Task));
         self.gpa.rawFree(allocation, alignment, @returnAddress());
     }
 
-    fn enqueueLocked(self: *Self, task: *Task) void {
+    fn enqueue_locked(self: *Self, task: *Task) void {
         std.debug.assert(task.next == null);
         if (self.tail) |tail| {
             tail.next = task;
@@ -202,121 +202,121 @@ pub const DeferredIo = struct {
         task.group.token.store(@ptrFromInt(1), .release);
     }
 
-    fn notifyConcurrentError(self: *Self) void {
+    fn notify_concurrent_error(self: *Self) void {
         if (self.before_concurrent_error) |hook| hook(self.before_concurrent_error_context);
     }
 
-    fn selfFrom(userdata: ?*anyopaque) *Self {
+    fn self_from(userdata: ?*anyopaque) *Self {
         return @ptrCast(@alignCast(userdata.?));
     }
 
-    fn groupAsync(
+    fn group_async(
         userdata: ?*anyopaque,
         group: *std.Io.Group,
         context: []const u8,
         context_alignment: std.mem.Alignment,
         start: TaskStart,
     ) void {
-        const self = selfFrom(userdata);
+        const self = self_from(userdata);
         self.mutex.lockUncancelable(self.inner);
-        const task = self.createTask(group, context, context_alignment, start) catch {
+        const task = self.create_task(group, context, context_alignment, start) catch {
             self.mutex.unlock(self.inner);
             start(@ptrCast(context.ptr));
             return;
         };
-        self.enqueueLocked(task);
+        self.enqueue_locked(task);
         self.mutex.unlock(self.inner);
     }
 
-    fn groupConcurrent(
+    fn group_concurrent(
         userdata: ?*anyopaque,
         group: *std.Io.Group,
         context: []const u8,
         context_alignment: std.mem.Alignment,
         start: TaskStart,
     ) std.Io.ConcurrentError!void {
-        const self = selfFrom(userdata);
+        const self = self_from(userdata);
         self.mutex.lockUncancelable(self.inner);
         if (self.concurrent_limit) |limit| {
             if (self.len >= limit) {
                 self.mutex.unlock(self.inner);
-                self.notifyConcurrentError();
+                self.notify_concurrent_error();
                 return error.ConcurrencyUnavailable;
             }
         }
-        const task = self.createTask(group, context, context_alignment, start) catch {
+        const task = self.create_task(group, context, context_alignment, start) catch {
             self.mutex.unlock(self.inner);
-            self.notifyConcurrentError();
+            self.notify_concurrent_error();
             return error.ConcurrencyUnavailable;
         };
-        self.enqueueLocked(task);
+        self.enqueue_locked(task);
         self.mutex.unlock(self.inner);
     }
 
-    fn groupAwait(
+    fn group_await(
         userdata: ?*anyopaque,
         group: *std.Io.Group,
         initial_token: *anyopaque,
     ) std.Io.Cancelable!void {
         _ = initial_token;
-        selfFrom(userdata).runGroup(group);
+        self_from(userdata).run_group(group);
     }
 
-    fn groupCancel(userdata: ?*anyopaque, group: *std.Io.Group, initial_token: *anyopaque) void {
+    fn group_cancel(userdata: ?*anyopaque, group: *std.Io.Group, initial_token: *anyopaque) void {
         _ = initial_token;
-        selfFrom(userdata).runGroup(group);
+        self_from(userdata).run_group(group);
     }
 
-    fn futexWait(
+    fn futex_wait(
         userdata: ?*anyopaque,
         ptr: *const u32,
         expected: u32,
         timeout: std.Io.Timeout,
     ) std.Io.Cancelable!void {
-        const self = selfFrom(userdata);
+        const self = self_from(userdata);
         return self.inner.vtable.futexWait(self.inner.userdata, ptr, expected, timeout);
     }
 
-    fn futexWaitUncancelable(userdata: ?*anyopaque, ptr: *const u32, expected: u32) void {
-        const self = selfFrom(userdata);
+    fn futex_wait_uncancelable(userdata: ?*anyopaque, ptr: *const u32, expected: u32) void {
+        const self = self_from(userdata);
         self.inner.vtable.futexWaitUncancelable(self.inner.userdata, ptr, expected);
     }
 
-    fn futexWake(userdata: ?*anyopaque, ptr: *const u32, max_waiters: u32) void {
-        const self = selfFrom(userdata);
+    fn futex_wake(userdata: ?*anyopaque, ptr: *const u32, max_waiters: u32) void {
+        const self = self_from(userdata);
         self.inner.vtable.futexWake(self.inner.userdata, ptr, max_waiters);
     }
 
     fn now(userdata: ?*anyopaque, clock: std.Io.Clock) std.Io.Timestamp {
-        const self = selfFrom(userdata);
+        const self = self_from(userdata);
         return self.inner.vtable.now(self.inner.userdata, clock);
     }
 
-    fn checkCancel(userdata: ?*anyopaque) std.Io.Cancelable!void {
-        const self = selfFrom(userdata);
+    fn check_cancel(userdata: ?*anyopaque) std.Io.Cancelable!void {
+        const self = self_from(userdata);
         return self.inner.vtable.checkCancel(self.inner.userdata);
     }
 
-    fn crashHandler(userdata: ?*anyopaque) void {
-        const self = selfFrom(userdata);
+    fn crash_handler(userdata: ?*anyopaque) void {
+        const self = self_from(userdata);
         self.inner.vtable.crashHandler(self.inner.userdata);
     }
 
-    fn swapCancelProtection(
+    fn swap_cancel_protection(
         userdata: ?*anyopaque,
         new: std.Io.CancelProtection,
     ) std.Io.CancelProtection {
-        const self = selfFrom(userdata);
+        const self = self_from(userdata);
         return self.inner.vtable.swapCancelProtection(self.inner.userdata, new);
     }
 
     fn recancel(userdata: ?*anyopaque) void {
-        const self = selfFrom(userdata);
+        const self = self_from(userdata);
         self.inner.vtable.recancel(self.inner.userdata);
     }
 
     fn sleep(userdata: ?*anyopaque, timeout: std.Io.Timeout) std.Io.Cancelable!void {
-        const self = selfFrom(userdata);
+        const self = self_from(userdata);
         return self.inner.vtable.sleep(self.inner.userdata, timeout);
     }
 };
@@ -325,7 +325,7 @@ fn unsupported(comptime name: []const u8) noreturn {
     @panic("DeferredIo: unsupported std.Io.VTable call: " ++ name);
 }
 
-fn unsupportedStub(comptime Field: type, comptime name: []const u8) Field {
+fn unsupported_stub(comptime Field: type, comptime name: []const u8) Field {
     const fn_info = @typeInfo(@typeInfo(Field).pointer.child).@"fn";
     const params = fn_info.param_types;
     const Result = fn_info.return_type.?;

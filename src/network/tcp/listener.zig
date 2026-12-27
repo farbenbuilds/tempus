@@ -58,7 +58,7 @@ pub fn ListenerType(comptime Loop: type) type {
                 _: void,
                 kind: admission.Transition,
             ) void {
-                if (kind == .activate) listener.linkAccept(req);
+                if (kind == .activate) listener.link_accept(req);
             }
             pub fn admitted(
                 listener: *Self,
@@ -68,7 +68,7 @@ pub fn ListenerType(comptime Loop: type) type {
             ) void {
                 switch (kind) {
                     .activate => listener.accept_active = req,
-                    .enqueue => listener.linkAccept(req),
+                    .enqueue => listener.link_accept(req),
                 }
             }
             pub fn reverted(
@@ -80,7 +80,7 @@ pub fn ListenerType(comptime Loop: type) type {
                 if (kind == .activate and listener.accept_active == req) {
                     listener.accept_active = null;
                 }
-                if (req.linked) listener.unlinkAccept(req);
+                if (req.linked) listener.unlink_accept(req);
             }
             pub fn start(listener: *Self, req: *AcceptRequest, _: void) errors.Error!void {
                 const token = try listener.loop.stream_ops.submit(
@@ -93,7 +93,7 @@ pub fn ListenerType(comptime Loop: type) type {
                     .{},
                     null,
                     req,
-                    completeAccept,
+                    complete_accept,
                 );
                 listener.accept_token = token;
                 req.pending_token = token;
@@ -115,8 +115,8 @@ pub fn ListenerType(comptime Loop: type) type {
                 .config = config,
                 .close_callback = close_callback,
             };
-            self.handle.init_in_place(.stream, dispatchClose, userdata);
-            try self.handle.set_prepare_close(prepareClose);
+            self.handle.init_in_place(.stream, dispatch_close, userdata);
+            try self.handle.set_prepare_close(prepare_close);
         }
 
         pub fn state(self: *const Self) State {
@@ -180,7 +180,7 @@ pub fn ListenerType(comptime Loop: type) type {
                     const outcome = try self.loop.cancel_request(self.io, req);
                     if (outcome == .accepted) {
                         const acc: *AcceptRequest = @fieldParentPtr("request", req);
-                        if (acc != self.accept_active and acc.linked) self.unlinkAccept(acc);
+                        if (acc != self.accept_active and acc.linked) self.unlink_accept(acc);
                     }
                     return outcome;
                 },
@@ -207,7 +207,7 @@ pub fn ListenerType(comptime Loop: type) type {
             return self.loop.close_handle(&self.handle);
         }
 
-        fn linkAccept(self: *Self, req: *AcceptRequest) void {
+        fn link_accept(self: *Self, req: *AcceptRequest) void {
             std.debug.assert(!req.linked);
             std.debug.assert(req.queue_prev == null and req.queue_next == null);
             req.linked = true;
@@ -225,7 +225,7 @@ pub fn ListenerType(comptime Loop: type) type {
             std.debug.assert(self.accept_count <= self.config.accept_queue_max);
         }
 
-        fn unlinkAccept(self: *Self, req: *AcceptRequest) void {
+        fn unlink_accept(self: *Self, req: *AcceptRequest) void {
             std.debug.assert(req.linked);
             if (req.queue_prev) |prev| {
                 std.debug.assert(prev.queue_next == req);
@@ -248,7 +248,7 @@ pub fn ListenerType(comptime Loop: type) type {
             self.accept_count -= 1;
         }
 
-        fn completeAccept(
+        fn complete_accept(
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
@@ -283,7 +283,7 @@ pub fn ListenerType(comptime Loop: type) type {
             );
         }
 
-        fn dispatchAccept(req: *request.Request) void {
+        fn dispatch_accept(req: *request.Request) void {
             const acc: *AcceptRequest = @fieldParentPtr("request", req);
             const h = req.handle orelse {
                 std.debug.assert(false);
@@ -294,9 +294,9 @@ pub fn ListenerType(comptime Loop: type) type {
                 std.debug.assert(acc.linked);
                 listener.accept_active = null;
                 listener.accept_token = 0;
-                listener.unlinkAccept(acc);
+                listener.unlink_accept(acc);
             } else if (acc.linked) {
-                listener.unlinkAccept(acc);
+                listener.unlink_accept(acc);
             }
             acc.pending_token = 0;
             const callback = acc.callback orelse {
@@ -304,26 +304,26 @@ pub fn ListenerType(comptime Loop: type) type {
                 return;
             };
             callback(acc);
-            listener.pumpAccepts();
+            listener.pump_accepts();
         }
 
-        fn pumpAccepts(self: *Self) void {
+        fn pump_accepts(self: *Self) void {
             if (self.state_value != .listening) return;
             if (self.accept_active != null) return;
             while (self.accept_head) |head| {
                 if (head.request.load_control_atomic().state != .queued) {
-                    self.unlinkAccept(head);
+                    self.unlink_accept(head);
                     continue;
                 }
                 const outcome = Admission.advance(self, &head.request, .activate, false) catch {
                     if (Admission.settle_stuck_queued(self, &head.request)) {
-                        self.unlinkAccept(head);
+                        self.unlink_accept(head);
                         continue;
                     }
                     return;
                 };
                 if (outcome == .completion_owned) {
-                    self.unlinkAccept(head);
+                    self.unlink_accept(head);
                     continue;
                 }
                 self.accept_active = head;
@@ -338,7 +338,7 @@ pub fn ListenerType(comptime Loop: type) type {
                     .{},
                     null,
                     head,
-                    completeAccept,
+                    complete_accept,
                 ) catch |err| {
                     head.pending_token = 0;
                     self.loop.post_completion_or_retain(
@@ -354,7 +354,7 @@ pub fn ListenerType(comptime Loop: type) type {
             }
         }
 
-        fn prepareClose(h: *handle.Handle) errors.Error!void {
+        fn prepare_close(h: *handle.Handle) errors.Error!void {
             const listener: *Self = @fieldParentPtr("handle", h);
             if (listener.state_value != .listening) return error.Closing;
             var current = listener.accept_head;
@@ -368,12 +368,12 @@ pub fn ListenerType(comptime Loop: type) type {
             current = listener.accept_head;
             while (current) |acc| {
                 const next = acc.queue_next;
-                if (acc != listener.accept_active) listener.unlinkAccept(acc);
+                if (acc != listener.accept_active) listener.unlink_accept(acc);
                 current = next;
             }
         }
 
-        fn dispatchClose(h: *handle.Handle) void {
+        fn dispatch_close(h: *handle.Handle) void {
             const listener: *Self = @fieldParentPtr("handle", h);
             std.debug.assert(listener.state_value == .closing);
             listener.socket.close();

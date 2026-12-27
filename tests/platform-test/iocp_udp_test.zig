@@ -20,7 +20,7 @@ const Result = tempus.Result;
 const io = std.testing.io;
 const gpa = std.testing.allocator;
 
-fn initLoop(loop: *WindowsLoop) !void {
+fn init_loop(loop: *WindowsLoop) !void {
     const clock = try windows.MonotonicClock.init();
     try loop.init_in_place(gpa, clock, .{
         .handle_capacity_max = 16,
@@ -31,7 +31,7 @@ fn initLoop(loop: *WindowsLoop) !void {
     });
 }
 
-fn pumpUntil(loop: *WindowsLoop, context: *Probe, comptime predicate: fn (*Probe) bool) !void {
+fn pump_until(loop: *WindowsLoop, context: *Probe, comptime predicate: fn (*Probe) bool) !void {
     return support.wait_for(WindowsLoop, loop, io, context, predicate, support.io_wait_timeout_ns);
 }
 
@@ -54,14 +54,14 @@ const Probe = struct {
         self.order_len += 1;
     }
 
-    fn onSend(req: *SendRequest) void {
+    fn on_send(req: *SendRequest) void {
         const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
         self.send_calls += 1;
         self.send_result = req.result();
         self.record('s');
     }
 
-    fn onRecv(req: *ReceiveRequest) void {
+    fn on_recv(req: *ReceiveRequest) void {
         const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
         self.recv_calls += 1;
         self.recv_result = req.result();
@@ -71,7 +71,7 @@ const Probe = struct {
         self.record('r');
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *Probe = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
         self.socket_valid_at_close = @as(*UdpSocket, @fieldParentPtr("handle", h)).socket.is_valid();
@@ -79,19 +79,19 @@ const Probe = struct {
     }
 };
 
-fn sendDone(probe: *Probe) bool {
+fn send_done(probe: *Probe) bool {
     return probe.send_calls >= 1;
 }
 
-fn recvDone(probe: *Probe) bool {
+fn recv_done(probe: *Probe) bool {
     return probe.recv_calls >= 1;
 }
 
-fn closeDone(probe: *Probe) bool {
+fn close_done(probe: *Probe) bool {
     return probe.close_calls >= 1;
 }
 
-fn expectProgress(result: Result, expected: u64) !void {
+fn expect_progress(result: Result, expected: u64) !void {
     switch (result) {
         .progress => |progress| try std.testing.expectEqual(expected, progress.amount),
         .failure => return error.ExpectedProgress,
@@ -100,7 +100,7 @@ fn expectProgress(result: Result, expected: u64) !void {
 
 fn wsa_msgsize_maps_raw_os_code() !void {
     var loop: WindowsLoop = undefined;
-    try initLoop(&loop);
+    try init_loop(&loop);
     defer loop.deinit(gpa);
     const event = tempus.ReadyEvent{ .result_code = -10040 };
     switch (loop.backend.event_result(event)) {
@@ -115,15 +115,15 @@ fn wsa_msgsize_maps_raw_os_code() !void {
 
 fn queued_oversized_receive_reports_truncation() !void {
     var loop: WindowsLoop = undefined;
-    try initLoop(&loop);
+    try init_loop(&loop);
     defer loop.deinit(gpa);
 
     var server: UdpSocket = undefined;
     var client: UdpSocket = undefined;
     var server_probe: Probe = .{};
     var client_probe: Probe = .{};
-    try server.init_in_place(&loop, io, .{}, Probe.onClose, &server_probe);
-    try client.init_in_place(&loop, io, .{}, Probe.onClose, &client_probe);
+    try server.init_in_place(&loop, io, .{}, Probe.on_close, &server_probe);
+    try client.init_in_place(&loop, io, .{}, Probe.on_close, &client_probe);
     try server.bind(Endpoint.loopback(0));
     try client.bind(Endpoint.loopback(0));
     const server_ep = try server.local_endpoint();
@@ -133,17 +133,17 @@ fn queued_oversized_receive_reports_truncation() !void {
     // synchronous WSAEMSGSIZE path instead of the deferred completion path.
     const oversized = "0123456789abcdefghijklmnopqrstuv";
     var send_req: SendRequest = undefined;
-    send_req.init_in_place(Probe.onSend, &client_probe);
+    send_req.init_in_place(Probe.on_send, &client_probe);
     try client.send(&send_req, oversized, server_ep);
-    try pumpUntil(&loop, &client_probe, sendDone);
-    try expectProgress(client_probe.send_result.?, oversized.len);
+    try pump_until(&loop, &client_probe, send_done);
+    try expect_progress(client_probe.send_result.?, oversized.len);
 
     var guard: [16]u8 = @splat(0xA5);
     var recv_req: ReceiveRequest = undefined;
-    recv_req.init_in_place(Probe.onRecv, &server_probe);
+    recv_req.init_in_place(Probe.on_recv, &server_probe);
     try server.receive(&recv_req, guard[0..8]);
-    try pumpUntil(&loop, &server_probe, recvDone);
-    try expectProgress(server_probe.recv_result.?, 8);
+    try pump_until(&loop, &server_probe, recv_done);
+    try expect_progress(server_probe.recv_result.?, 8);
     try std.testing.expectEqual(@as(u64, 8), server_probe.message_len);
     try std.testing.expect(server_probe.truncated);
     try std.testing.expect(server_probe.source.eql(client_ep));
@@ -152,29 +152,29 @@ fn queued_oversized_receive_reports_truncation() !void {
 
     try server.close();
     try client.close();
-    try pumpUntil(&loop, &server_probe, closeDone);
-    try pumpUntil(&loop, &client_probe, closeDone);
+    try pump_until(&loop, &server_probe, close_done);
+    try pump_until(&loop, &client_probe, close_done);
     try std.testing.expect(!server_probe.socket_valid_at_close);
     try std.testing.expect(!loop.alive());
 }
 
 fn canceled_receive_retains_slot_until_packet() !void {
     var loop: WindowsLoop = undefined;
-    try initLoop(&loop);
+    try init_loop(&loop);
     defer loop.deinit(gpa);
 
     var server: UdpSocket = undefined;
     var client: UdpSocket = undefined;
     var server_probe: Probe = .{};
     var client_probe: Probe = .{};
-    try server.init_in_place(&loop, io, .{}, Probe.onClose, &server_probe);
-    try client.init_in_place(&loop, io, .{}, Probe.onClose, &client_probe);
+    try server.init_in_place(&loop, io, .{}, Probe.on_close, &server_probe);
+    try client.init_in_place(&loop, io, .{}, Probe.on_close, &client_probe);
     try server.bind(Endpoint.loopback(0));
     try client.bind(Endpoint.loopback(0));
 
     var buffer: [8]u8 = @splat(0x5A);
     var recv_req: ReceiveRequest = undefined;
-    recv_req.init_in_place(Probe.onRecv, &server_probe);
+    recv_req.init_in_place(Probe.on_recv, &server_probe);
     try server.receive(&recv_req, &buffer);
     try std.testing.expectEqual(@as(u32, 1), loop.backend.active_count());
     try std.testing.expectEqual(@as(u32, 1), loop.stream_ops.active_count());
@@ -204,8 +204,8 @@ fn canceled_receive_retains_slot_until_packet() !void {
     try server.close();
     try client.close();
     try std.testing.expectEqual(@as(usize, 0), server_probe.close_calls);
-    try pumpUntil(&loop, &server_probe, closeDone);
-    try pumpUntil(&loop, &client_probe, closeDone);
+    try pump_until(&loop, &server_probe, close_done);
+    try pump_until(&loop, &client_probe, close_done);
     try std.testing.expectEqual(@as(usize, 1), server_probe.recv_calls);
     try std.testing.expectEqualStrings("rc", server_probe.order[0..server_probe.order_len]);
     try std.testing.expect(!server_probe.socket_valid_at_close);
@@ -226,22 +226,22 @@ fn canceled_receive_retains_slot_until_packet() !void {
 
 fn close_during_send_waits_for_packet() !void {
     var loop: WindowsLoop = undefined;
-    try initLoop(&loop);
+    try init_loop(&loop);
     defer loop.deinit(gpa);
 
     var server: UdpSocket = undefined;
     var client: UdpSocket = undefined;
     var server_probe: Probe = .{};
     var client_probe: Probe = .{};
-    try server.init_in_place(&loop, io, .{}, Probe.onClose, &server_probe);
-    try client.init_in_place(&loop, io, .{}, Probe.onClose, &client_probe);
+    try server.init_in_place(&loop, io, .{}, Probe.on_close, &server_probe);
+    try client.init_in_place(&loop, io, .{}, Probe.on_close, &client_probe);
     try server.bind(Endpoint.loopback(0));
     try client.bind(Endpoint.loopback(0));
     const server_ep = try server.local_endpoint();
 
     var payload: [16]u8 = "0123456789abcdef".*;
     var send_req: SendRequest = undefined;
-    send_req.init_in_place(Probe.onSend, &client_probe);
+    send_req.init_in_place(Probe.on_send, &client_probe);
     try client.send(&send_req, &payload, server_ep);
     try std.testing.expect(send_req.pending_token != 0);
     try std.testing.expectEqual(@as(u32, 1), loop.backend.active_count());
@@ -264,7 +264,7 @@ fn close_during_send_waits_for_packet() !void {
     try std.testing.expectEqual(@as(u32, 1), loop.stream_ops.active_count());
     try std.testing.expectEqualStrings("0123456789abcdef", &payload);
 
-    try pumpUntil(&loop, &client_probe, closeDone);
+    try pump_until(&loop, &client_probe, close_done);
     try std.testing.expectEqual(@as(usize, 1), client_probe.send_calls);
     try std.testing.expectEqualStrings("sc", client_probe.order[0..client_probe.order_len]);
     try std.testing.expect(!client_probe.socket_valid_at_close);
@@ -278,7 +278,7 @@ fn close_during_send_waits_for_packet() !void {
     try std.testing.expectEqual(@as(u32, 0), loop.stream_ops.active_count());
 
     try server.close();
-    try pumpUntil(&loop, &server_probe, closeDone);
+    try pump_until(&loop, &server_probe, close_done);
     try std.testing.expect(!loop.alive());
 }
 

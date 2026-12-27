@@ -19,7 +19,7 @@ const Result = tempus.Result;
 const io = std.testing.io;
 const gpa = std.testing.allocator;
 
-fn initLoop(loop: *Loop) !void {
+fn init_loop(loop: *Loop) !void {
     const config: tempus.LoopConfig = .{
         .handle_capacity_max = 32,
         .completion_capacity_max = 64,
@@ -46,11 +46,11 @@ fn wait(
     return support.wait_for(Loop, loop, io, context, predicate, support.io_wait_timeout_ns);
 }
 
-fn handleClosed(handle: *tempus.Handle) bool {
+fn handle_closed(handle: *tempus.Handle) bool {
     return !handle.slot.is_valid();
 }
 
-fn expectFailure(result: Result, kind: tempus.Error) !tempus.Failure {
+fn expect_failure(result: Result, kind: tempus.Error) !tempus.Failure {
     return switch (result) {
         .failure => |failure| blk: {
             try std.testing.expectEqual(kind, failure.kind);
@@ -66,30 +66,30 @@ const RefusedCtx = struct {
     connect_calls: usize = 0,
     close_calls: usize = 0,
 
-    fn onConnect(req: *ConnectRequest) void {
+    fn on_connect(req: *ConnectRequest) void {
         const self: *RefusedCtx = @ptrCast(@alignCast(req.userdata.?));
         self.connect_calls += 1;
         self.connect_result = req.result();
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *RefusedCtx = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
     }
 };
 
-fn refusedConnectDone(ctx: *RefusedCtx) bool {
+fn refused_connect_done(ctx: *RefusedCtx) bool {
     return ctx.connect_calls >= 1;
 }
 
-fn refusedCloseDone(ctx: *RefusedCtx) bool {
+fn refused_close_done(ctx: *RefusedCtx) bool {
     return ctx.close_calls >= 1;
 }
 
 test "TCP: connect refusal preserves typed error and raw OS code" {
     if (comptime Loop == void) return error.SkipZigTest;
     var loop: Loop = undefined;
-    try initLoop(&loop);
+    try init_loop(&loop);
     defer loop.deinit(gpa);
 
     var listener: Listener = undefined;
@@ -99,19 +99,19 @@ test "TCP: connect refusal preserves typed error and raw OS code" {
     try listener.listen(Endpoint.loopback(0), 4);
     const bound = try listener.local_endpoint();
     try listener.close();
-    try wait(&loop, tempus.Handle, &listener.handle, handleClosed);
+    try wait(&loop, tempus.Handle, &listener.handle, handle_closed);
     try std.testing.expect(!loop.alive());
 
     var ctx: RefusedCtx = .{ .loop = &loop };
     var stream: Stream = undefined;
-    try stream.init_in_place(&loop, io, .{}, RefusedCtx.onClose, &ctx);
+    try stream.init_in_place(&loop, io, .{}, RefusedCtx.on_close, &ctx);
     try stream.start(false);
     var req: ConnectRequest = undefined;
-    req.init_in_place(RefusedCtx.onConnect, &ctx);
+    req.init_in_place(RefusedCtx.on_connect, &ctx);
     try stream.connect(&req, bound);
-    try wait(&loop, RefusedCtx, &ctx, refusedConnectDone);
+    try wait(&loop, RefusedCtx, &ctx, refused_connect_done);
     try std.testing.expectEqual(@as(usize, 1), ctx.connect_calls);
-    const failure = try expectFailure(ctx.connect_result.?, error.ConnectionRefused);
+    const failure = try expect_failure(ctx.connect_result.?, error.ConnectionRefused);
     if (comptime platform.is_windows) {
         try std.testing.expectEqual(tempus.OsDomain.windows, failure.os.domain);
         try std.testing.expectEqual(@as(u32, 10061), failure.os.value);
@@ -120,6 +120,6 @@ test "TCP: connect refusal preserves typed error and raw OS code" {
         try std.testing.expect(failure.os.value != 0);
     }
     try stream.close();
-    try wait(&loop, RefusedCtx, &ctx, refusedCloseDone);
+    try wait(&loop, RefusedCtx, &ctx, refused_close_done);
     try std.testing.expect(!loop.alive());
 }

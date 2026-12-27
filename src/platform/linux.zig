@@ -61,7 +61,7 @@ pub const Backend = struct {
         return init_with_config(gpa, .{});
     }
 
-    fn wrapIoUring(
+    fn wrap_io_uring(
         gpa: std.mem.Allocator,
         config: BackendConfig,
         backend_input: io_uring.IoUringBackend,
@@ -86,7 +86,7 @@ pub const Backend = struct {
         switch (kind) {
             .io_uring => {
                 const backend = try io_uring.IoUringBackend.init_with_config(gpa, config.io_uring);
-                return wrapIoUring(gpa, config, backend);
+                return wrap_io_uring(gpa, config, backend);
             },
             .epoll => {
                 const backend = try epoll.EpollBackend.init_with_config(gpa, config.epoll);
@@ -108,7 +108,7 @@ pub const Backend = struct {
             return init_selected(gpa, config, selected);
         }
         switch (try io_uring.try_init_with_config(gpa, config.io_uring)) {
-            .ready => |backend| return wrapIoUring(gpa, config, backend),
+            .ready => |backend| return wrap_io_uring(gpa, config, backend),
             .probe => |outcome| {
                 const selected = try contract.decide_linux_backend(
                     config.preference,
@@ -345,21 +345,21 @@ pub const Backend = struct {
         };
     }
 
-    fn findStreamWait(self: *Backend, token: u64) ?*StreamWait {
+    fn find_stream_wait(self: *Backend, token: u64) ?*StreamWait {
         for (self.stream_waits) |*wait| {
             if (wait.token == token) return wait;
         }
         return null;
     }
 
-    fn findFreeStreamWait(self: *Backend) ?*StreamWait {
+    fn find_free_stream_wait(self: *Backend) ?*StreamWait {
         for (self.stream_waits) |*wait| {
             if (wait.token == 0) return wait;
         }
         return null;
     }
 
-    fn findPollSlot(backend: *io_uring.IoUringBackend, token: u64) ?io_uring_state.OpId {
+    fn find_poll_slot(backend: *io_uring.IoUringBackend, token: u64) ?io_uring_state.OpId {
         for (backend.state.oneshots, 0..) |slot, index| {
             if (slot.get_state() == .unused or slot.token != token) continue;
             if (slot.op_kind != @backingInt(io_uring_state.OpKind.poll_add)) continue;
@@ -369,8 +369,8 @@ pub const Backend = struct {
         return null;
     }
 
-    fn discardPoll(backend: *io_uring.IoUringBackend, token: u64) errors.Error!void {
-        const id = findPollSlot(backend, token) orelse return;
+    fn discard_poll(backend: *io_uring.IoUringBackend, token: u64) errors.Error!void {
+        const id = find_poll_slot(backend, token) orelse return;
         const slot = &backend.state.oneshots[@intCast(id.index)];
         var flags = slot.get_flags();
         flags.discard_completion = true;
@@ -510,8 +510,8 @@ pub const Backend = struct {
         switch (self.impl) {
             .epoll => return self.watch_fd(sock.fd, interest, token),
             .io_uring => |*backend| {
-                if (self.findStreamWait(token) != null) return error.AlreadyExists;
-                const wait = self.findFreeStreamWait() orelse return error.QueueFull;
+                if (self.find_stream_wait(token) != null) return error.AlreadyExists;
+                const wait = self.find_free_stream_wait() orelse return error.QueueFull;
                 _ = try backend.submit_poll_add(sock.fd, interest, token);
                 wait.* = .{ .token = token, .fd = sock.fd };
             },
@@ -526,8 +526,8 @@ pub const Backend = struct {
         return switch (self.impl) {
             .epoll => |*backend| backend.rearm_token(token, interest),
             .io_uring => |*backend| {
-                const wait = self.findStreamWait(token) orelse return error.InvalidArgument;
-                try discardPoll(backend, token);
+                const wait = self.find_stream_wait(token) orelse return error.InvalidArgument;
+                try discard_poll(backend, token);
                 _ = try backend.submit_poll_add(wait.fd, interest, token);
             },
         };
@@ -542,8 +542,8 @@ pub const Backend = struct {
             .epoll => return self.finish_token(token),
             .io_uring => |*backend| {
                 if ((token & contract.TokenNamespace.wait_flag) == 0) return;
-                const wait = self.findStreamWait(token) orelse return error.InvalidArgument;
-                try discardPoll(backend, token);
+                const wait = self.find_stream_wait(token) orelse return error.InvalidArgument;
+                try discard_poll(backend, token);
                 wait.* = .{};
             },
         }

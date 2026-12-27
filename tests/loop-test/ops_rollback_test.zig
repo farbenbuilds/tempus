@@ -6,7 +6,7 @@ const Loop = tempus.LoopType(support.FakeBackend, *support.Clock);
 const ops = tempus.loop.ops;
 const gpa = std.testing.allocator;
 
-fn noopCallback(_: *tempus.Request) void {}
+fn noop_callback(_: *tempus.Request) void {}
 
 test "Loop ops: rollback_submitted_request returns true unless a cancel won" {
     var clock: support.Clock = .{};
@@ -16,7 +16,7 @@ test "Loop ops: rollback_submitted_request returns true unless a cancel won" {
     const io = std.testing.io;
 
     var submitted: tempus.Request = undefined;
-    submitted.init_in_place(noopCallback, null);
+    submitted.init_in_place(noop_callback, null);
     try loop.submit_request(&submitted);
     try std.testing.expectEqual(
         tempus.RequestState.submitted,
@@ -28,7 +28,7 @@ test "Loop ops: rollback_submitted_request returns true unless a cancel won" {
     try std.testing.expectEqual(@as(u64, 0), submitted.hot.sequence);
 
     var queued: tempus.Request = undefined;
-    queued.init_in_place(noopCallback, null);
+    queued.init_in_place(noop_callback, null);
     try loop.submit_request(&queued);
     try loop.enqueue_request(&queued);
     try std.testing.expectEqual(tempus.RequestState.queued, queued.load_control_atomic().state);
@@ -38,7 +38,7 @@ test "Loop ops: rollback_submitted_request returns true unless a cancel won" {
     try std.testing.expectEqual(@as(u64, 0), queued.hot.sequence);
 
     var canceled: tempus.Request = undefined;
-    canceled.init_in_place(noopCallback, null);
+    canceled.init_in_place(noop_callback, null);
     try loop.submit_request(&canceled);
     try loop.enqueue_request(&canceled);
     const sequence_before = canceled.hot.sequence;

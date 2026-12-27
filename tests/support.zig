@@ -543,9 +543,9 @@ test "Support: wait_for observes immediate predicate with zero poll timeout and 
 const WaitCloseContext = struct {
     closed: bool = false,
 
-    fn onCheck(_: *@import("tempus").Check) void {}
+    fn on_check(_: *@import("tempus").Check) void {}
 
-    fn onClose(h: *@import("tempus").Handle) void {
+    fn on_close(h: *@import("tempus").Handle) void {
         const self: *@This() = @ptrCast(@alignCast(h.userdata.?));
         self.closed = true;
     }
@@ -564,7 +564,7 @@ test "Support: wait_for observes close-phase predicate on the same tick" {
     defer loop.deinit(std.testing.allocator);
     var context: WaitCloseContext = .{};
     var check: tempus.Check = undefined;
-    check.init_in_place(WaitCloseContext.onCheck, WaitCloseContext.onClose, &context);
+    check.init_in_place(WaitCloseContext.on_check, WaitCloseContext.on_close, &context);
     try loop.register_handle(&check.handle, false);
     try loop.close_handle(&check.handle);
     try wait_for(Loop, &loop, std.testing.io, &context, wait_closed, io_wait_timeout_ns);

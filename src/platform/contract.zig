@@ -234,7 +234,7 @@ pub const TokenNamespace = struct {
         return .{ .index = @truncate(raw & index_mask), .generation = generation };
     }
 
-    pub fn namespaceBits(raw: u64) u64 {
+    pub fn namespace_bits(raw: u64) u64 {
         return raw & namespace_mask;
     }
 };

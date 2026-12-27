@@ -86,20 +86,20 @@ pub const FakeStreamBackend = struct {
         } };
     }
 
-    fn findIn(table: *[capacity]Registration, token: u64) ?*Registration {
+    fn find_in(table: *[capacity]Registration, token: u64) ?*Registration {
         for (table) |*registration| {
             if (registration.active and registration.token == token) return registration;
         }
         return null;
     }
 
-    fn registerIn(
+    fn register_in(
         table: *[capacity]Registration,
         active_count: *u32,
         token: u64,
         interest: Interest,
     ) tempus.Error!void {
-        if (findIn(table, token) != null) return error.AlreadyExists;
+        if (find_in(table, token) != null) return error.AlreadyExists;
         if (!interest.readable and !interest.writable) return error.InvalidArgument;
         for (table) |*registration| {
             if (registration.active) continue;
@@ -110,22 +110,22 @@ pub const FakeStreamBackend = struct {
         return error.QueueFull;
     }
 
-    fn unregisterIn(
+    fn unregister_in(
         table: *[capacity]Registration,
         active_count: *u32,
         token: u64,
     ) tempus.Error!void {
-        const registration = findIn(table, token) orelse return error.InvalidArgument;
+        const registration = find_in(table, token) orelse return error.InvalidArgument;
         registration.active = false;
         active_count.* -= 1;
     }
 
     pub fn has_registration(self: *const FakeStreamBackend, token: u64) bool {
-        return findIn(@constCast(&self.stream_registrations), token) != null;
+        return find_in(@constCast(&self.stream_registrations), token) != null;
     }
 
     pub fn interest_for(self: *const FakeStreamBackend, token: u64) ?Interest {
-        const registration = findIn(@constCast(&self.stream_registrations), token) orelse
+        const registration = find_in(@constCast(&self.stream_registrations), token) orelse
             return null;
         return registration.interest;
     }
@@ -158,7 +158,7 @@ pub const FakeStreamBackend = struct {
                 return predicate(wait.context);
             }
 
-            fn beforeTick(wait: *@This()) tempus.Error!void {
+            fn before_tick(wait: *@This()) tempus.Error!void {
                 try wait.backend.inject(wait.token, .{ .readable = true });
             }
         };
@@ -173,7 +173,7 @@ pub const FakeStreamBackend = struct {
             io,
             &wait_context,
             WaitContext.ready,
-            WaitContext.beforeTick,
+            WaitContext.before_tick,
             timeout_ns,
         );
     }
@@ -200,10 +200,10 @@ pub const FakeStreamBackend = struct {
             self.fail_watch_remaining -= 1;
             return error.Os;
         }
-        if (findIn(&self.generic_registrations, token)) |registration| {
+        if (find_in(&self.generic_registrations, token)) |registration| {
             registration.interest = interest;
         } else {
-            try registerIn(
+            try register_in(
                 &self.generic_registrations,
                 &self.generic_registrations_active,
                 token,
@@ -234,7 +234,7 @@ pub const FakeStreamBackend = struct {
             self.fail_cancel_remaining -= 1;
             return error.Os;
         }
-        try unregisterIn(&self.generic_registrations, &self.generic_registrations_active, token);
+        try unregister_in(&self.generic_registrations, &self.generic_registrations_active, token);
         try self.push(token, .{}, .{ .canceled = true }, 0);
     }
 
@@ -244,7 +244,7 @@ pub const FakeStreamBackend = struct {
             self.fail_finish_remaining -= 1;
             return error.Os;
         }
-        try unregisterIn(&self.generic_registrations, &self.generic_registrations_active, token);
+        try unregister_in(&self.generic_registrations, &self.generic_registrations_active, token);
     }
 
     pub fn stream_supports_direct(self: *const FakeStreamBackend) bool {
@@ -265,7 +265,7 @@ pub const FakeStreamBackend = struct {
             return error.Os;
         }
         self.last_submit_token = token;
-        try registerIn(
+        try register_in(
             &self.stream_registrations,
             &self.active_registrations,
             token,
@@ -343,7 +343,7 @@ pub const FakeStreamBackend = struct {
             self.fail_watch_remaining -= 1;
             return error.Os;
         }
-        try registerIn(
+        try register_in(
             &self.stream_registrations,
             &self.active_registrations,
             token,
@@ -362,7 +362,7 @@ pub const FakeStreamBackend = struct {
             self.fail_rearm_remaining -= 1;
             return error.Os;
         }
-        const registration = findIn(&self.stream_registrations, token) orelse
+        const registration = find_in(&self.stream_registrations, token) orelse
             return error.InvalidArgument;
         if (!interest.readable and !interest.writable) return error.InvalidArgument;
         registration.interest = interest;
@@ -383,6 +383,6 @@ pub const FakeStreamBackend = struct {
             self.fail_finish_remaining -= 1;
             return error.Os;
         }
-        try unregisterIn(&self.stream_registrations, &self.active_registrations, token);
+        try unregister_in(&self.stream_registrations, &self.active_registrations, token);
     }
 };

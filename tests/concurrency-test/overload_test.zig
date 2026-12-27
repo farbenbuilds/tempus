@@ -394,7 +394,7 @@ const BurstOutcome = struct {
     work_calls: usize = 0,
 };
 
-fn submitCode(err: tempus.Error) u8 {
+fn submit_code(err: tempus.Error) u8 {
     return switch (err) {
         error.ConcurrencyUnavailable => 'C',
         error.Busy => 'B',
@@ -403,7 +403,7 @@ fn submitCode(err: tempus.Error) u8 {
     };
 }
 
-fn runBurst(seed: u64) !BurstOutcome {
+fn run_burst(seed: u64) !BurstOutcome {
     var clock: support.Clock = .{};
     var tracker: PhaseTracker = .{};
     var loop: Loop = undefined;
@@ -434,7 +434,7 @@ fn runBurst(seed: u64) !BurstOutcome {
                 if (exec.submit(&works[index])) |_| {
                     slot.* = 'A';
                 } else |err| {
-                    slot.* = submitCode(err);
+                    slot.* = submit_code(err);
                 }
             },
             2 => {
@@ -483,8 +483,8 @@ fn runBurst(seed: u64) !BurstOutcome {
 }
 
 test "Concurrency overload: fixed-seed burst replay produces identical outcome arrays" {
-    const first = try runBurst(0x5eed_cafe);
-    const second = try runBurst(0x5eed_cafe);
+    const first = try run_burst(0x5eed_cafe);
+    const second = try run_burst(0x5eed_cafe);
     try expectDeep(first, second);
     try expect(first.callbacks > 0);
     try expect(std.mem.indexOfScalar(u8, &first.outcomes, 'A') != null);

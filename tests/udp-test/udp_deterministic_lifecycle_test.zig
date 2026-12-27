@@ -15,7 +15,7 @@ const SendRequest = tempus.UdpSendRequest;
 const ReceiveRequest = tempus.UdpReceiveRequest;
 const Result = tempus.Result;
 
-fn initLoop(loop: *FakeLoop, clock: *support.Clock, backend: FakeBackend) !void {
+fn init_loop(loop: *FakeLoop, clock: *support.Clock, backend: FakeBackend) !void {
     try loop.init_in_place_with_backend(gpa, clock, backend, .{
         .handle_capacity_max = 16,
         .completion_capacity_max = 32,
@@ -37,7 +37,7 @@ fn wait(loop: *FakeLoop, probe: *Probe, comptime predicate: fn (*Probe) bool) !v
     return support.wait_for(FakeLoop, loop, io, probe, predicate, support.io_wait_timeout_ns);
 }
 
-fn injectReadableUntil(
+fn inject_readable_until(
     loop: *FakeLoop,
     token: u64,
     probe: *Probe,
@@ -74,7 +74,7 @@ const Probe = struct {
         self.order_len += 1;
     }
 
-    fn onSend(req: *SendRequest) void {
+    fn on_send(req: *SendRequest) void {
         const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
         self.send_calls += 1;
         self.send_result = req.result();
@@ -86,7 +86,7 @@ const Probe = struct {
         self.record('s');
     }
 
-    fn onRecv(req: *ReceiveRequest) void {
+    fn on_recv(req: *ReceiveRequest) void {
         const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
         self.recv_calls += 1;
         self.recv_result = req.result();
@@ -96,7 +96,7 @@ const Probe = struct {
         self.record('r');
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *Probe = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
         self.socket_valid_at_close = @as(*UdpSocket, @fieldParentPtr("handle", h)).socket.is_valid();
@@ -104,30 +104,30 @@ const Probe = struct {
     }
 };
 
-fn sendDone(probe: *Probe) bool {
+fn send_done(probe: *Probe) bool {
     return probe.send_calls >= 1;
 }
 
-fn twoSendsDone(probe: *Probe) bool {
+fn two_sends_done(probe: *Probe) bool {
     return probe.send_calls >= 2;
 }
 
-fn recvDone(probe: *Probe) bool {
+fn recv_done(probe: *Probe) bool {
     return probe.recv_calls >= 1;
 }
 
-fn closeDone(probe: *Probe) bool {
+fn close_done(probe: *Probe) bool {
     return probe.close_calls >= 1;
 }
 
-fn expectProgress(result: Result, expected: u64) !void {
+fn expect_progress(result: Result, expected: u64) !void {
     switch (result) {
         .progress => |progress| try std.testing.expectEqual(expected, progress.amount),
         .failure => return error.ExpectedProgress,
     }
 }
 
-fn expectCanceled(result: Result) !void {
+fn expect_canceled(result: Result) !void {
     switch (result) {
         .failure => |failure| {
             try std.testing.expectEqual(error.Canceled, failure.kind);
@@ -143,12 +143,12 @@ test "UDP deterministic: oversized buffer length rejects before acceptance" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
-    try initLoop(&loop, &clock, .{});
+    try init_loop(&loop, &clock, .{});
     defer loop.deinit(gpa);
 
     var probe: Probe = .{};
     var sock: UdpSocket = undefined;
-    try sock.init_in_place(&loop, io, .{}, Probe.onClose, &probe);
+    try sock.init_in_place(&loop, io, .{}, Probe.on_close, &probe);
     try sock.bind(Endpoint.loopback(0));
     const handle_index = sock.handle.slot.index;
     const sequence_before = loop.request_sequence_next;
@@ -161,7 +161,7 @@ test "UDP deterministic: oversized buffer length rejects before acceptance" {
     const huge_recv: []u8 = @as([*]u8, &tiny)[0..too_large];
 
     var send_req: SendRequest = undefined;
-    send_req.init_in_place(Probe.onSend, &probe);
+    send_req.init_in_place(Probe.on_send, &probe);
     try std.testing.expectError(
         error.InvalidArgument,
         sock.send(&send_req, huge_send, Endpoint.loopback(9)),
@@ -176,7 +176,7 @@ test "UDP deterministic: oversized buffer length rejects before acceptance" {
     try std.testing.expectEqual(@as(u32, 0), loop.backend.watch_calls);
 
     var recv_req: ReceiveRequest = undefined;
-    recv_req.init_in_place(Probe.onRecv, &probe);
+    recv_req.init_in_place(Probe.on_recv, &probe);
     try std.testing.expectError(error.InvalidArgument, sock.receive(&recv_req, huge_recv));
     try std.testing.expectEqual(tempus.RequestState.idle, recv_req.request.load_control_atomic().state);
     try std.testing.expect(sock.receive_active == null);
@@ -189,7 +189,7 @@ test "UDP deterministic: oversized buffer length rejects before acceptance" {
     try std.testing.expectEqual(@as(usize, 0), probe.recv_calls);
 
     try sock.close();
-    try wait(&loop, &probe, closeDone);
+    try wait(&loop, &probe, close_done);
     try std.testing.expect(!loop.alive());
 }
 
@@ -197,10 +197,10 @@ test "UDP deterministic: active send cancellation and close drain settle once" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
-    try initLoop(&loop, &clock, .{});
+    try init_loop(&loop, &clock, .{});
     var probe: Probe = .{};
     var sock: UdpSocket = undefined;
-    try sock.init_in_place(&loop, io, .{}, Probe.onClose, &probe);
+    try sock.init_in_place(&loop, io, .{}, Probe.on_close, &probe);
     defer {
         if (sock.state() == .bound) sock.close() catch {};
         pump(&loop, 16) catch {};
@@ -209,7 +209,7 @@ test "UDP deterministic: active send cancellation and close drain settle once" {
     try sock.bind(Endpoint.loopback(0));
 
     var cancel_req: SendRequest = undefined;
-    cancel_req.init_in_place(Probe.onSend, &probe);
+    cancel_req.init_in_place(Probe.on_send, &probe);
     try sock.send(&cancel_req, "abc", Endpoint.loopback(9));
     try std.testing.expect(cancel_req.pending_token != 0);
     try std.testing.expectEqual(@as(u32, 1), loop.stream_ops.active_count());
@@ -217,9 +217,9 @@ test "UDP deterministic: active send cancellation and close drain settle once" {
         tempus.RequestCancelOutcome.accepted,
         try sock.cancel(&cancel_req.request),
     );
-    try wait(&loop, &probe, sendDone);
+    try wait(&loop, &probe, send_done);
     try std.testing.expectEqual(@as(usize, 1), probe.send_calls);
-    try expectCanceled(probe.send_result.?);
+    try expect_canceled(probe.send_result.?);
     try std.testing.expect(probe.send_was_canceled);
     try std.testing.expectEqual(@as(u32, 0), loop.stream_ops.active_count());
 
@@ -227,13 +227,13 @@ test "UDP deterministic: active send cancellation and close drain settle once" {
     probe.send_result = null;
     probe.order_len = 0;
     var drain_req: SendRequest = undefined;
-    drain_req.init_in_place(Probe.onSend, &probe);
+    drain_req.init_in_place(Probe.on_send, &probe);
     try sock.send(&drain_req, "xyz", Endpoint.loopback(9));
     try sock.close();
-    try wait(&loop, &probe, closeDone);
+    try wait(&loop, &probe, close_done);
     try std.testing.expectEqual(@as(usize, 1), probe.send_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try expectCanceled(probe.send_result.?);
+    try expect_canceled(probe.send_result.?);
     try std.testing.expect(!probe.socket_valid_at_close);
     try std.testing.expectEqualStrings("sc", probe.order[0..probe.order_len]);
     try std.testing.expectEqual(@as(u32, 0), loop.stream_ops.active_count());
@@ -244,18 +244,18 @@ test "UDP deterministic: simultaneous sends complete independently" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
-    try initLoop(&loop, &clock, .{});
+    try init_loop(&loop, &clock, .{});
     defer loop.deinit(gpa);
 
     var probe: Probe = .{};
     var sock: UdpSocket = undefined;
-    try sock.init_in_place(&loop, io, .{}, Probe.onClose, &probe);
+    try sock.init_in_place(&loop, io, .{}, Probe.on_close, &probe);
     try sock.bind(Endpoint.loopback(0));
 
     var first: SendRequest = undefined;
     var second: SendRequest = undefined;
-    first.init_in_place(Probe.onSend, &probe);
-    second.init_in_place(Probe.onSend, &probe);
+    first.init_in_place(Probe.on_send, &probe);
+    second.init_in_place(Probe.on_send, &probe);
     try sock.send(&first, "abc", Endpoint.loopback(9));
     try sock.send(&second, "de", Endpoint.loopback(9));
     try std.testing.expectEqual(@as(u32, 2), loop.backend.direct_submit_calls);
@@ -266,13 +266,13 @@ test "UDP deterministic: simultaneous sends complete independently" {
 
     try loop.backend.push(first.pending_token, .{}, .{}, 3);
     try loop.backend.push(second.pending_token, .{}, .{}, 2);
-    try wait(&loop, &probe, twoSendsDone);
+    try wait(&loop, &probe, two_sends_done);
     try std.testing.expectEqual(@as(usize, 2), probe.send_calls);
     try std.testing.expectEqual(@as(u64, 5), probe.send_progress_sum);
     try std.testing.expectEqual(@as(u32, 0), loop.stream_ops.active_count());
 
     try sock.close();
-    try wait(&loop, &probe, closeDone);
+    try wait(&loop, &probe, close_done);
     try std.testing.expect(!loop.alive());
 }
 
@@ -280,7 +280,7 @@ test "UDP deterministic: zero-length datagram crosses readiness path" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
-    try initLoop(&loop, &clock, .{
+    try init_loop(&loop, &clock, .{
         .direct_ops = .{ true, true, true, true, false, false },
     });
     defer loop.deinit(gpa);
@@ -289,8 +289,8 @@ test "UDP deterministic: zero-length datagram crosses readiness path" {
     var client_probe: Probe = .{};
     var server: UdpSocket = undefined;
     var client: UdpSocket = undefined;
-    try server.init_in_place(&loop, io, .{}, Probe.onClose, &server_probe);
-    try client.init_in_place(&loop, io, .{}, Probe.onClose, &client_probe);
+    try server.init_in_place(&loop, io, .{}, Probe.on_close, &server_probe);
+    try client.init_in_place(&loop, io, .{}, Probe.on_close, &client_probe);
     try server.bind(Endpoint.loopback(0));
     try client.bind(Endpoint.loopback(0));
     const server_ep = try server.local_endpoint();
@@ -298,19 +298,19 @@ test "UDP deterministic: zero-length datagram crosses readiness path" {
 
     var buffer: [4]u8 = @splat(0xA5);
     var recv_req: ReceiveRequest = undefined;
-    recv_req.init_in_place(Probe.onRecv, &server_probe);
+    recv_req.init_in_place(Probe.on_recv, &server_probe);
     try server.receive(&recv_req, &buffer);
     const wait_token = loop.backend.last_watch_token;
     try std.testing.expect(wait_token != 0);
 
     var send_req: SendRequest = undefined;
-    send_req.init_in_place(Probe.onSend, &client_probe);
+    send_req.init_in_place(Probe.on_send, &client_probe);
     try client.send(&send_req, "", server_ep);
-    try wait(&loop, &client_probe, sendDone);
-    try expectProgress(client_probe.send_result.?, 0);
+    try wait(&loop, &client_probe, send_done);
+    try expect_progress(client_probe.send_result.?, 0);
 
-    try injectReadableUntil(&loop, wait_token, &server_probe, recvDone);
-    try expectProgress(server_probe.recv_result.?, 0);
+    try inject_readable_until(&loop, wait_token, &server_probe, recv_done);
+    try expect_progress(server_probe.recv_result.?, 0);
     try std.testing.expectEqual(@as(u64, 0), server_probe.message_len);
     try std.testing.expect(!server_probe.truncated);
     try std.testing.expect(server_probe.source.eql(client_ep));
@@ -318,8 +318,8 @@ test "UDP deterministic: zero-length datagram crosses readiness path" {
 
     try server.close();
     try client.close();
-    try wait(&loop, &server_probe, closeDone);
-    try wait(&loop, &client_probe, closeDone);
+    try wait(&loop, &server_probe, close_done);
+    try wait(&loop, &client_probe, close_done);
     try std.testing.expect(!loop.alive());
 }
 
@@ -327,10 +327,10 @@ test "UDP deterministic: backend cancel and finish failures retry once" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
-    try initLoop(&loop, &clock, .{});
+    try init_loop(&loop, &clock, .{});
     var probe: Probe = .{};
     var sock: UdpSocket = undefined;
-    try sock.init_in_place(&loop, io, .{}, Probe.onClose, &probe);
+    try sock.init_in_place(&loop, io, .{}, Probe.on_close, &probe);
     defer {
         if (sock.state() == .bound) sock.close() catch {};
         pump(&loop, 16) catch {};
@@ -339,7 +339,7 @@ test "UDP deterministic: backend cancel and finish failures retry once" {
     try sock.bind(Endpoint.loopback(0));
 
     var send_req: SendRequest = undefined;
-    send_req.init_in_place(Probe.onSend, &probe);
+    send_req.init_in_place(Probe.on_send, &probe);
     try sock.send(&send_req, "abc", Endpoint.loopback(9));
     loop.backend.fail_cancel_remaining = 1;
     try std.testing.expectError(error.Os, sock.cancel(&send_req.request));
@@ -353,16 +353,16 @@ test "UDP deterministic: backend cancel and finish failures retry once" {
         tempus.RequestCancelOutcome.accepted,
         try sock.cancel(&send_req.request),
     );
-    try wait(&loop, &probe, sendDone);
+    try wait(&loop, &probe, send_done);
     try std.testing.expectEqual(@as(usize, 1), probe.send_calls);
-    try expectCanceled(probe.send_result.?);
+    try expect_canceled(probe.send_result.?);
     try std.testing.expectEqual(@as(u32, 0), loop.stream_ops.active_count());
 
     probe.send_calls = 0;
     probe.send_result = null;
     probe.order_len = 0;
     var finish_req: SendRequest = undefined;
-    finish_req.init_in_place(Probe.onSend, &probe);
+    finish_req.init_in_place(Probe.on_send, &probe);
     try sock.send(&finish_req, "xyz", Endpoint.loopback(9));
     loop.backend.fail_finish_remaining = 1;
     try loop.backend.push(finish_req.pending_token, .{}, .{}, 3);
@@ -371,10 +371,10 @@ test "UDP deterministic: backend cancel and finish failures retry once" {
     try std.testing.expect(loop.deferred_len > 0);
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 1), probe.send_calls);
-    try expectProgress(probe.send_result.?, 3);
+    try expect_progress(probe.send_result.?, 3);
     try std.testing.expectEqual(@as(u32, 0), loop.stream_ops.active_count());
 
     try sock.close();
-    try wait(&loop, &probe, closeDone);
+    try wait(&loop, &probe, close_done);
     try std.testing.expect(!loop.alive());
 }

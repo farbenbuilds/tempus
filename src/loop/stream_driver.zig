@@ -116,11 +116,11 @@ pub fn Driver(comptime Backend: type) type {
             return slot;
         }
 
-        fn slotIndex(self: *const Self, slot: *const Slot) u32 {
+        fn slot_index(self: *const Self, slot: *const Slot) u32 {
             return @intCast((@intFromPtr(slot) - @intFromPtr(self.slots.ptr)) / @sizeOf(Slot));
         }
 
-        fn waitIndex(self: *const Self, wait: *const WaitSlot) u32 {
+        fn wait_index(self: *const Self, wait: *const WaitSlot) u32 {
             return @intCast((@intFromPtr(wait) - @intFromPtr(self.waits.ptr)) / @sizeOf(WaitSlot));
         }
 
@@ -147,7 +147,7 @@ pub fn Driver(comptime Backend: type) type {
             return false;
         }
 
-        const directSupported = types.directSupported;
+        const direct_supported = types.direct_supported;
         const direction_matches = types.direction_matches;
 
         fn attach_wait(
@@ -175,7 +175,7 @@ pub fn Driver(comptime Backend: type) type {
             }
             const wait = self.find_free_wait() orelse return error.QueueFull;
             const generation = next_generation(wait.generation);
-            const token = encode_wait_token(self.waitIndex(wait), generation);
+            const token = encode_wait_token(self.wait_index(wait), generation);
             var initial = contract.Interest{ .oneshot = true };
             if (dir.readable) initial.readable = true;
             if (dir.writable) initial.writable = true;
@@ -215,7 +215,7 @@ pub fn Driver(comptime Backend: type) type {
                 if (needs_native != (native != null)) return error.InvalidArgument;
                 const slot = self.find_free() orelse return error.QueueFull;
                 const generation = next_generation(slot.generation);
-                const token = encode_token(self.slotIndex(slot), generation);
+                const token = encode_token(self.slot_index(slot), generation);
                 slot.* = .{
                     .token = token,
                     .generation = generation,
@@ -234,15 +234,15 @@ pub fn Driver(comptime Backend: type) type {
                 }
                 if (kind == .accept) try socket_mod.prepare_accept(&slot.accept_state);
                 if (kind == .sendmsg) {
-                    const state = types.datagramSendState(slot) orelse return error.InvalidArgument;
+                    const state = types.datagram_send_state(slot) orelse return error.InvalidArgument;
                     try socket_mod.prepare_datagram_send(state, buffer, endpoint);
                 }
                 if (kind == .recvmsg) {
-                    const state = types.datagramRecvState(slot) orelse return error.InvalidArgument;
+                    const state = types.datagram_recv_state(slot) orelse return error.InvalidArgument;
                     try socket_mod.prepare_datagram_recv(state, slot.buffer);
                 }
 
-                if (directSupported(Backend, &loop.backend, kind)) {
+                if (direct_supported(Backend, &loop.backend, kind)) {
                     slot.mode = .direct;
                     switch (kind) {
                         .accept => try Backend.stream_submit_accept(
@@ -266,7 +266,7 @@ pub fn Driver(comptime Backend: type) type {
                         .send => try Backend.stream_submit_send(&loop.backend, sock, slot.buffer, token),
                         .recv => try Backend.stream_submit_recv(&loop.backend, sock, slot.buffer, token),
                         .sendmsg => {
-                            const state = types.datagramSendState(slot) orelse return error.InvalidArgument;
+                            const state = types.datagram_send_state(slot) orelse return error.InvalidArgument;
                             try Backend.stream_submit_sendmsg(
                                 &loop.backend,
                                 sock,
@@ -276,7 +276,7 @@ pub fn Driver(comptime Backend: type) type {
                             );
                         },
                         .recvmsg => {
-                            const state = types.datagramRecvState(slot) orelse return error.InvalidArgument;
+                            const state = types.datagram_recv_state(slot) orelse return error.InvalidArgument;
                             const outcome = try Backend.stream_submit_recvmsg(
                                 &loop.backend,
                                 sock,
@@ -521,7 +521,7 @@ pub fn Driver(comptime Backend: type) type {
         ) errors.Error!void {
             _ = self;
             const result = Backend.event_result(&loop.backend, event);
-            const finalized = types.finalizeDirectResult(
+            const finalized = types.finalize_direct_result(
                 slot,
                 result,
                 event.get_flags().datagram_truncated,

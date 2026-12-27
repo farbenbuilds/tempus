@@ -13,7 +13,7 @@ const FakeLoop = tempus.LoopType(FakeBackend, *support.Clock);
 const FakeStream = tempus.tcp.StreamType(FakeLoop);
 const Result = tempus.Result;
 
-fn initLoop(loop: *FakeLoop, clock: *support.Clock) !void {
+fn init_loop(loop: *FakeLoop, clock: *support.Clock) !void {
     try loop.init_in_place_with_backend(gpa, clock, .{
         .legacy_supports_direct = false,
         .direct_ops = .{ false, false, false, false, false, false },
@@ -32,7 +32,7 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
     }
 }
 
-fn closeAdoptedStream(stream: *FakeStream, loop: *FakeLoop, started: bool) void {
+fn close_adopted_stream(stream: *FakeStream, loop: *FakeLoop, started: bool) void {
     if (started or stream.core.handle.slot.is_valid()) {
         // Best-effort cleanup after a failed assertion; ownership stays explicit.
         stream.close() catch {};
@@ -42,7 +42,7 @@ fn closeAdoptedStream(stream: *FakeStream, loop: *FakeLoop, started: bool) void 
     }
 }
 
-fn expectFailure(result: Result, kind: tempus.Error) !void {
+fn expect_failure(result: Result, kind: tempus.Error) !void {
     switch (result) {
         .failure => |failure| try std.testing.expectEqual(kind, failure.kind),
         .progress => return error.ExpectedFailure,
@@ -61,21 +61,21 @@ const Probe = struct {
         self.order_len += 1;
     }
 
-    fn onRead(req: *FakeStream.ReadRequest) void {
+    fn on_read(req: *FakeStream.ReadRequest) void {
         const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
         self.record('r');
     }
 
-    fn onWrite(req: *FakeStream.WriteRequest) void {
+    fn on_write(req: *FakeStream.WriteRequest) void {
         const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
         self.record('w');
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *Probe = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
         self.record('c');
@@ -108,18 +108,18 @@ const DualFixture = struct {
     write_buf: [1]u8 = .{'x'},
     wait_token: u64 = 0,
 
-    fn setupReadWrite(self: *DualFixture, probe: *Probe) !void {
-        return self.setupReadWriteWith(probe, .{});
+    fn setup_read_write(self: *DualFixture, probe: *Probe) !void {
+        return self.setup_read_write_with(probe, .{});
     }
 
-    fn setupReadWriteWith(self: *DualFixture, probe: *Probe, options: SetupOptions) !void {
+    fn setup_read_write_with(self: *DualFixture, probe: *Probe, options: SetupOptions) !void {
         self.* = .{};
         errdefer self.cleanup();
         self.pair = try socket_pair.open_backpressure();
         self.client_fd = self.pair.client.fd;
         self.peer_fd = self.pair.peer.fd;
         try socket_pair.fill_client_send_buffer(self.pair.client.fd);
-        try initLoop(&self.loop, &self.clock);
+        try init_loop(&self.loop, &self.clock);
         self.loop_initialized = true;
         const config: tempus.TcpConfig = if (options.failure == .init_adopted)
             .{ .write_queue_max = 0 }
@@ -130,7 +130,7 @@ const DualFixture = struct {
             io,
             self.pair.client,
             config,
-            Probe.onClose,
+            Probe.on_close,
             probe,
         );
         self.stream_initialized = true;
@@ -139,8 +139,8 @@ const DualFixture = struct {
         try self.stream.start(false);
         self.stream_started = true;
 
-        self.read_req.init_in_place(Probe.onRead, probe);
-        self.write_req.init_in_place(Probe.onWrite, probe);
+        self.read_req.init_in_place(Probe.on_read, probe);
+        self.write_req.init_in_place(Probe.on_write, probe);
         try self.stream.read(&self.read_req, &self.read_buf);
         try std.testing.expectEqual(@as(u32, 1), self.loop.backend.watch_calls);
         try self.stream.write(&self.write_req, &self.write_buf);
@@ -156,7 +156,7 @@ const DualFixture = struct {
     fn cleanup(self: *DualFixture) void {
         if (self.loop_initialized) {
             if (self.stream_initialized) {
-                closeAdoptedStream(&self.stream, &self.loop, self.stream_started);
+                close_adopted_stream(&self.stream, &self.loop, self.stream_started);
             }
             self.loop.deinit(gpa);
             self.loop_initialized = false;
@@ -182,25 +182,25 @@ const SingleFixture = struct {
     read_req: FakeStream.ReadRequest = undefined,
     read_buf: [8]u8 = @splat(0),
 
-    fn setupRead(self: *SingleFixture, probe: *Probe) !void {
+    fn setup_read(self: *SingleFixture, probe: *Probe) !void {
         self.* = .{};
         errdefer self.cleanup();
         self.pair = try socket_pair.open();
-        try initLoop(&self.loop, &self.clock);
+        try init_loop(&self.loop, &self.clock);
         self.loop_initialized = true;
         try self.stream.init_adopted_in_place(
             &self.loop,
             io,
             self.pair.client,
             .{},
-            Probe.onClose,
+            Probe.on_close,
             probe,
         );
         self.stream_initialized = true;
         self.pair.client = .invalid;
         try self.stream.start(false);
         self.stream_started = true;
-        self.read_req.init_in_place(Probe.onRead, probe);
+        self.read_req.init_in_place(Probe.on_read, probe);
         try self.stream.read(&self.read_req, &self.read_buf);
         try std.testing.expectEqual(@as(u32, 1), self.loop.backend.watch_calls);
     }
@@ -208,7 +208,7 @@ const SingleFixture = struct {
     fn cleanup(self: *SingleFixture) void {
         if (self.loop_initialized) {
             if (self.stream_initialized) {
-                closeAdoptedStream(&self.stream, &self.loop, self.stream_started);
+                close_adopted_stream(&self.stream, &self.loop, self.stream_started);
             }
             self.loop.deinit(gpa);
             self.loop_initialized = false;
@@ -234,7 +234,7 @@ test "Readiness teardown: setup failure closes pair before and after adoption" {
             error.InjectedSetupFailure;
         try std.testing.expectError(
             expected,
-            fx.setupReadWriteWith(&probe, .{ .failure = failure }),
+            fx.setup_read_write_with(&probe, .{ .failure = failure }),
         );
         try socket_pair.expect_fd_closed(fx.client_fd);
         try socket_pair.expect_fd_closed(fx.peer_fd);
@@ -247,7 +247,7 @@ test "Readiness teardown: cancel finish failure propagates and rolls back" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var probe: Probe = .{};
     var fx: SingleFixture = .{};
-    try fx.setupRead(&probe);
+    try fx.setup_read(&probe);
     defer fx.teardown();
     const wait_token = fx.loop.backend.last_watch_token;
 
@@ -267,7 +267,7 @@ test "Readiness teardown: cancel finish failure propagates and rolls back" {
     try std.testing.expectEqual(@as(u32, 0), fx.loop.backend.active_registrations);
     try pump(&fx.loop, 2);
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
-    try expectFailure(probe.result.?, error.Canceled);
+    try expect_failure(probe.result.?, error.Canceled);
 
     try fx.loop.backend.inject(wait_token, .{ .readable = true });
     try pump(&fx.loop, 2);
@@ -275,7 +275,7 @@ test "Readiness teardown: cancel finish failure propagates and rolls back" {
 
     var next_req: FakeStream.ReadRequest = undefined;
     var next_buf: [4]u8 = @splat(0);
-    next_req.init_in_place(Probe.onRead, &probe);
+    next_req.init_in_place(Probe.on_read, &probe);
     try fx.stream.read(&next_req, &next_buf);
     const next_token = fx.loop.backend.last_watch_token;
     try std.testing.expect(next_token != wait_token);
@@ -292,7 +292,7 @@ test "Readiness teardown: close with shared wait finish failure retries then clo
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var probe: Probe = .{};
     var fx: DualFixture = .{};
-    try fx.setupReadWrite(&probe);
+    try fx.setup_read_write(&probe);
     defer fx.teardown();
 
     fx.loop.backend.fail_finish_remaining = 2;
@@ -315,7 +315,7 @@ test "Readiness teardown: rearm failure with two waiters rolls back cancel" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var probe: Probe = .{};
     var fx: DualFixture = .{};
-    try fx.setupReadWrite(&probe);
+    try fx.setup_read_write(&probe);
     defer fx.teardown();
     const wait_token = fx.wait_token;
 
@@ -340,7 +340,7 @@ test "Readiness teardown: rearm failure with two waiters rolls back cancel" {
     try std.testing.expect(!narrowed.readable and narrowed.writable);
     try pump(&fx.loop, 2);
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
-    try expectFailure(probe.result.?, error.Canceled);
+    try expect_failure(probe.result.?, error.Canceled);
 
     try std.testing.expectEqual(
         tempus.RequestCancelOutcome.accepted,
@@ -349,10 +349,10 @@ test "Readiness teardown: rearm failure with two waiters rolls back cancel" {
     try pump(&fx.loop, 2);
     try std.testing.expectEqual(@as(u32, 0), fx.loop.backend.active_registrations);
     try std.testing.expectEqual(@as(usize, 2), probe.calls);
-    try expectFailure(probe.result.?, error.Canceled);
+    try expect_failure(probe.result.?, error.Canceled);
 }
 
-fn expectFailureValue(result: Result, kind: tempus.Error) !tempus.Failure {
+fn expect_failure_value(result: Result, kind: tempus.Error) !tempus.Failure {
     return switch (result) {
         .failure => |failure| blk: {
             try std.testing.expectEqual(kind, failure.kind);
@@ -366,7 +366,7 @@ test "Readiness teardown: synthetic readiness cancel reports no raw OS code" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     var probe: Probe = .{};
     var fx: SingleFixture = .{};
-    try fx.setupRead(&probe);
+    try fx.setup_read(&probe);
     defer fx.teardown();
     try std.testing.expectEqual(
         tempus.RequestCancelOutcome.accepted,
@@ -374,7 +374,7 @@ test "Readiness teardown: synthetic readiness cancel reports no raw OS code" {
     );
     try pump(&fx.loop, 2);
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
-    const failure = try expectFailureValue(probe.result.?, error.Canceled);
+    const failure = try expect_failure_value(probe.result.?, error.Canceled);
     try std.testing.expectEqual(tempus.OsDomain.none, failure.os.domain);
     try std.testing.expectEqual(@as(u32, 0), failure.os.value);
 }
@@ -395,7 +395,7 @@ const StalledWriteCtx = struct {
         self.order_len += 1;
     }
 
-    fn onWrite(req: *FakeStream.WriteRequest) void {
+    fn on_write(req: *FakeStream.WriteRequest) void {
         const tag: *StalledWriteTag = @ptrCast(@alignCast(req.userdata.?));
         const self = tag.ctx;
         if (tag.active) {
@@ -409,7 +409,7 @@ const StalledWriteCtx = struct {
         }
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *StalledWriteCtx = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
         self.socket_valid_at_close = self.stream.core.transport.socket.is_valid();
@@ -430,13 +430,13 @@ test "Readiness teardown: close drains a stalled write and queued write before c
 
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
-    try initLoop(&loop, &clock);
+    try init_loop(&loop, &clock);
     var ctx: StalledWriteCtx = .{};
     var stream: FakeStream = undefined;
     var stream_initialized = false;
     var stream_started = false;
     defer {
-        if (stream_initialized) closeAdoptedStream(&stream, &loop, stream_started);
+        if (stream_initialized) close_adopted_stream(&stream, &loop, stream_started);
         loop.deinit(gpa);
     }
 
@@ -445,7 +445,7 @@ test "Readiness teardown: close drains a stalled write and queued write before c
         io,
         pair.client,
         .{ .write_queue_max = 2 },
-        StalledWriteCtx.onClose,
+        StalledWriteCtx.on_close,
         &ctx,
     );
     stream_initialized = true;
@@ -458,8 +458,8 @@ test "Readiness teardown: close drains a stalled write and queued write before c
     var queued_tag = StalledWriteTag{ .ctx = &ctx, .active = false };
     var active_req: FakeStream.WriteRequest = undefined;
     var queued_req: FakeStream.WriteRequest = undefined;
-    active_req.init_in_place(StalledWriteCtx.onWrite, &active_tag);
-    queued_req.init_in_place(StalledWriteCtx.onWrite, &queued_tag);
+    active_req.init_in_place(StalledWriteCtx.on_write, &active_tag);
+    queued_req.init_in_place(StalledWriteCtx.on_write, &queued_tag);
     const active_buf = [_]u8{'a'};
     const queued_buf = [_]u8{'b'};
     try stream.write(&active_req, &active_buf);
@@ -479,10 +479,10 @@ test "Readiness teardown: close drains a stalled write and queued write before c
     try std.testing.expectEqual(@as(usize, 1), ctx.active_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.queued_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
-    const active_failure = try expectFailureValue(ctx.active_result.?, error.Canceled);
+    const active_failure = try expect_failure_value(ctx.active_result.?, error.Canceled);
     try std.testing.expectEqual(tempus.OsDomain.none, active_failure.os.domain);
     try std.testing.expectEqual(@as(u32, 0), active_failure.os.value);
-    _ = try expectFailureValue(ctx.queued_result.?, error.Canceled);
+    _ = try expect_failure_value(ctx.queued_result.?, error.Canceled);
     try std.testing.expectEqual(@as(u32, 0), stream.pending_write_count());
     try std.testing.expectEqual(@as(usize, 3), ctx.order_len);
     try std.testing.expectEqual(@as(u8, 'c'), ctx.order[2]);

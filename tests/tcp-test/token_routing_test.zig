@@ -20,11 +20,11 @@ const observer_flag: u64 = 1 << 63;
 const stream_flag: u64 = 1 << 62;
 const namespace_mask: u64 = observer_flag | stream_flag;
 
-fn noopRequest(_: *tempus.Request) void {}
-fn noopClose(_: *tempus.Handle) void {}
-fn noopPoll(_: *tempus.Poll) void {}
+fn noop_request(_: *tempus.Request) void {}
+fn noop_close(_: *tempus.Handle) void {}
+fn noop_poll(_: *tempus.Poll) void {}
 
-fn initLoop(loop: *FakeLoop, clock: *support.Clock, backend: FakeBackend) !void {
+fn init_loop(loop: *FakeLoop, clock: *support.Clock, backend: FakeBackend) !void {
     try loop.init_in_place_with_backend(gpa, clock, backend, .{
         .stream_op_capacity_max = 16,
         .poll_event_batch_max = 32,
@@ -40,7 +40,7 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
     }
 }
 
-fn withGeneration(token: u64, generation: u32) u64 {
+fn with_generation(token: u64, generation: u32) u64 {
     const mask: u64 = @as(u64, 0x3fff_ffff) << 32;
     return (token & ~mask) | (@as(u64, generation) << 32);
 }
@@ -75,9 +75,9 @@ test "Token isolation: encoders keep disjoint namespace bits and generation mask
     }
 
     const both = observer_flag | stream_flag;
-    const both_observer = withGeneration(observer_token, 11) | both;
-    const both_slot = withGeneration(slot_token, 11) | both;
-    const both_wait = withGeneration(wait_token, 11) | both;
+    const both_observer = with_generation(observer_token, 11) | both;
+    const both_slot = with_generation(slot_token, 11) | both;
+    const both_wait = with_generation(wait_token, 11) | both;
     try std.testing.expect(observers.decode_token(both_observer) == null);
     try std.testing.expect(stream_driver.decode_token(both_slot) == null);
     try std.testing.expect(stream_driver.decode_wait_token(both_wait) == null);
@@ -90,9 +90,9 @@ test "Token isolation: ops table rejects stream namespace directly" {
 
     const reservation = try table.reserve();
     var req: tempus.Request = undefined;
-    req.init_in_place(noopRequest, null);
+    req.init_in_place(noop_request, null);
     var h: tempus.Handle = undefined;
-    h.init_in_place(.stream, noopClose, null);
+    h.init_in_place(.stream, noop_close, null);
     table.commit(reservation, &req, &h);
     try std.testing.expect(ops.Token.decode(reservation.token) != null);
     try std.testing.expect(ops.Token.decode(reservation.token | stream_flag) == null);
@@ -102,7 +102,7 @@ test "Token isolation: ops table rejects stream namespace directly" {
     try std.testing.expect(table.resolve(reservation.token | stream_flag) == null);
     try std.testing.expect(table.resolve(reservation.token | observer_flag) == null);
     try std.testing.expect(table.resolve(reservation.token | stream_flag | observer_flag) == null);
-    try std.testing.expect(table.resolve(withGeneration(reservation.token, 2)) == null);
+    try std.testing.expect(table.resolve(with_generation(reservation.token, 2)) == null);
 }
 
 const RouteProbe = struct {
@@ -114,29 +114,29 @@ const RouteProbe = struct {
     write_result: ?tempus.Result = null,
     close_calls: usize = 0,
 
-    fn onRequest(req: *tempus.Request) void {
+    fn on_request(req: *tempus.Request) void {
         const self: *RouteProbe = @ptrCast(@alignCast(req.userdata.?));
         self.request_calls += 1;
         self.request_result = req.result;
     }
 
-    fn onPoll(p: *tempus.Poll) void {
+    fn on_poll(p: *tempus.Poll) void {
         const self: *RouteProbe = @ptrCast(@alignCast(p.userdata.?));
         self.poll_calls += 1;
     }
 
-    fn onWrite(req: *FakeStream.WriteRequest) void {
+    fn on_write(req: *FakeStream.WriteRequest) void {
         const self: *RouteProbe = @ptrCast(@alignCast(req.userdata.?));
         self.write_calls += 1;
         self.write_result = req.result();
     }
 
-    fn onRead(req: *FakeStream.ReadRequest) void {
+    fn on_read(req: *FakeStream.ReadRequest) void {
         const self: *RouteProbe = @ptrCast(@alignCast(req.userdata.?));
         self.read_calls += 1;
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *RouteProbe = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
     }
@@ -148,7 +148,7 @@ test "Token routing: ops, observer, and direct stream-slot events resolve only i
     defer pair.close();
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
-    try initLoop(&loop, &clock, .{});
+    try init_loop(&loop, &clock, .{});
     var probe: RouteProbe = .{};
     var stream: FakeStream = undefined;
     var stream_started = false;
@@ -166,31 +166,31 @@ test "Token routing: ops, observer, and direct stream-slot events resolve only i
         loop.deinit(gpa);
     }
 
-    ops_handle.init_in_place(.stream, noopClose, &probe);
+    ops_handle.init_in_place(.stream, noop_close, &probe);
     try loop.register_handle(&ops_handle, false);
     ops_registered = true;
     try loop.handle_activate(&ops_handle);
     var target: tempus.Request = undefined;
-    target.init_in_place_on_handle(&ops_handle, RouteProbe.onRequest, &probe);
+    target.init_in_place_on_handle(&ops_handle, RouteProbe.on_request, &probe);
     try loop.submit_request(&target);
     try loop.activate_request(&target);
     try loop.watch_fd(&target, 1, .{ .readable = true });
     const ops_token = loop.backend.last_watch_token;
     try std.testing.expectEqual(@as(u64, 0), ops_token & namespace_mask);
 
-    poll_handle.init_in_place(RouteProbe.onPoll, noopClose, &probe);
+    poll_handle.init_in_place(RouteProbe.on_poll, noop_close, &probe);
     try loop.register_handle(&poll_handle.handle, false);
     poll_registered = true;
     try loop.poll_start(&poll_handle, 2, .{ .readable = true });
     const observer_token = loop.backend.last_watch_token;
     try std.testing.expectEqual(@as(u64, observer_flag), observer_token & namespace_mask);
 
-    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, RouteProbe.onClose, &probe);
+    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, RouteProbe.on_close, &probe);
     pair.client = .invalid;
     try stream.start(false);
     stream_started = true;
     var write_req: FakeStream.WriteRequest = undefined;
-    write_req.init_in_place(RouteProbe.onWrite, &probe);
+    write_req.init_in_place(RouteProbe.on_write, &probe);
     const write_buf = "abcd";
     try stream.write(&write_req, write_buf);
     const slot_token = loop.backend.last_submit_token;
@@ -218,16 +218,16 @@ test "Token routing: ops, observer, and direct stream-slot events resolve only i
     // Forged observer|stream tokens and stale generations belong to no owner.
     try loop.backend.inject(observer_token | stream_flag, .{ .readable = true });
     try loop.backend.push(ops_token | stream_flag, .{ .readable = true }, .{}, 3);
-    try loop.backend.push(withGeneration(ops_token, 2), .{ .readable = true }, .{}, 3);
-    try loop.backend.push(withGeneration(observer_token, 2), .{ .readable = true }, .{}, 0);
-    try loop.backend.push(withGeneration(slot_token, 2), .{}, .{}, 4);
+    try loop.backend.push(with_generation(ops_token, 2), .{ .readable = true }, .{}, 3);
+    try loop.backend.push(with_generation(observer_token, 2), .{ .readable = true }, .{}, 0);
+    try loop.backend.push(with_generation(slot_token, 2), .{}, .{}, 4);
     try pump(&loop, 2);
     try std.testing.expectEqual(@as(usize, 1), probe.request_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.poll_calls);
     try std.testing.expectEqual(@as(usize, 1), probe.write_calls);
 
     var forged_req: FakeStream.WriteRequest = undefined;
-    forged_req.init_in_place(RouteProbe.onWrite, &probe);
+    forged_req.init_in_place(RouteProbe.on_write, &probe);
     try stream.write(&forged_req, write_buf);
     const forged_slot = loop.backend.last_submit_token;
     try loop.backend.push(forged_slot | observer_flag, .{}, .{}, 4);
@@ -244,7 +244,7 @@ test "Token routing: readiness stream-wait events reject forged namespace bits a
     defer pair.close();
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
-    try initLoop(&loop, &clock, .{
+    try init_loop(&loop, &clock, .{
         .legacy_supports_direct = false,
         .direct_ops = .{ false, false, false, false, false, false },
     });
@@ -258,13 +258,13 @@ test "Token routing: readiness stream-wait events reject forged namespace bits a
     }
 
     const client_fd = pair.client.fd;
-    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, RouteProbe.onClose, &probe);
+    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, RouteProbe.on_close, &probe);
     pair.client = .invalid;
     try stream.start(false);
     started = true;
 
     var read_req: FakeStream.ReadRequest = undefined;
-    read_req.init_in_place(RouteProbe.onRead, &probe);
+    read_req.init_in_place(RouteProbe.on_read, &probe);
     var read_buf: [4]u8 = @splat(0);
     try stream.read(&read_req, &read_buf);
     const wait_token = loop.backend.last_watch_token;
@@ -283,7 +283,7 @@ test "Token routing: readiness stream-wait events reject forged namespace bits a
 
     try loop.backend.inject(wait_token | observer_flag, .{ .readable = true });
     try loop.backend.inject(wait_token | observer_flag | stream_flag, .{ .readable = true });
-    try loop.backend.inject(withGeneration(wait_token, 2), .{ .readable = true });
+    try loop.backend.inject(with_generation(wait_token, 2), .{ .readable = true });
     try pump(&loop, 2);
     try std.testing.expectEqual(@as(usize, 0), probe.read_calls);
 
@@ -301,7 +301,7 @@ const MixedOrderProbe = struct {
     stream_amount: u64 = 0,
     close_calls: usize = 0,
 
-    fn onOp(req: *tempus.Request) void {
+    fn on_op(req: *tempus.Request) void {
         const tag: *MixedOpTag = @ptrCast(@alignCast(req.userdata.?));
         const self = tag.probe;
         self.ops_calls[tag.index] += 1;
@@ -311,7 +311,7 @@ const MixedOrderProbe = struct {
         }
     }
 
-    fn onStreamRead(req: *FakeStream.ReadRequest) void {
+    fn on_stream_read(req: *FakeStream.ReadRequest) void {
         const self: *MixedOrderProbe = @ptrCast(@alignCast(req.userdata.?));
         self.stream_calls += 1;
         switch (req.result()) {
@@ -320,12 +320,12 @@ const MixedOrderProbe = struct {
         }
     }
 
-    fn onPoll(p: *tempus.Poll) void {
+    fn on_poll(p: *tempus.Poll) void {
         const tag: *MixedPollTag = @ptrCast(@alignCast(p.userdata.?));
         tag.probe.poll_calls[tag.index] += 1;
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *MixedOrderProbe = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
     }
@@ -347,7 +347,7 @@ test "Token routing: stream event failure defers operations without replaying ob
     defer pair.close();
     var clock: support.Clock = .{};
     var loop: FakeLoop = undefined;
-    try initLoop(&loop, &clock, .{});
+    try init_loop(&loop, &clock, .{});
     var probe: MixedOrderProbe = .{};
     var ops_handle: tempus.Handle = undefined;
     var poll_a: tempus.Poll = undefined;
@@ -363,15 +363,15 @@ test "Token routing: stream event failure defers operations without replaying ob
         loop.deinit(gpa);
     }
 
-    ops_handle.init_in_place(.stream, noopClose, &probe);
+    ops_handle.init_in_place(.stream, noop_close, &probe);
     try loop.register_handle(&ops_handle, false);
     try loop.handle_activate(&ops_handle);
     var op_tag0 = MixedOpTag{ .probe = &probe, .index = 0 };
     var op_tag1 = MixedOpTag{ .probe = &probe, .index = 1 };
     var target0: tempus.Request = undefined;
     var target1: tempus.Request = undefined;
-    target0.init_in_place_on_handle(&ops_handle, MixedOrderProbe.onOp, &op_tag0);
-    target1.init_in_place_on_handle(&ops_handle, MixedOrderProbe.onOp, &op_tag1);
+    target0.init_in_place_on_handle(&ops_handle, MixedOrderProbe.on_op, &op_tag0);
+    target1.init_in_place_on_handle(&ops_handle, MixedOrderProbe.on_op, &op_tag1);
     try loop.submit_request(&target0);
     try loop.activate_request(&target0);
     try loop.watch_fd(&target0, 51, .{ .readable = true });
@@ -383,8 +383,8 @@ test "Token routing: stream event failure defers operations without replaying ob
 
     var poll_tag_a = MixedPollTag{ .probe = &probe, .index = 0 };
     var poll_tag_b = MixedPollTag{ .probe = &probe, .index = 1 };
-    poll_a.init_in_place(MixedOrderProbe.onPoll, noopClose, &poll_tag_a);
-    poll_b.init_in_place(MixedOrderProbe.onPoll, noopClose, &poll_tag_b);
+    poll_a.init_in_place(MixedOrderProbe.on_poll, noop_close, &poll_tag_a);
+    poll_b.init_in_place(MixedOrderProbe.on_poll, noop_close, &poll_tag_b);
     try loop.register_handle(&poll_a.handle, false);
     try loop.poll_start(&poll_a, 61, .{ .readable = true });
     const poll_a_token = loop.backend.last_watch_token;
@@ -392,12 +392,12 @@ test "Token routing: stream event failure defers operations without replaying ob
     try loop.poll_start(&poll_b, 62, .{ .readable = true });
     const poll_b_token = loop.backend.last_watch_token;
 
-    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, MixedOrderProbe.onClose, &probe);
+    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, MixedOrderProbe.on_close, &probe);
     pair.client = .invalid;
     try stream.start(false);
     stream_started = true;
     var read_req: FakeStream.ReadRequest = undefined;
-    read_req.init_in_place(MixedOrderProbe.onStreamRead, &probe);
+    read_req.init_in_place(MixedOrderProbe.on_stream_read, &probe);
     var read_buf: [4]u8 = @splat(0);
     try stream.read(&read_req, &read_buf);
     const stream_token = loop.backend.last_submit_token;

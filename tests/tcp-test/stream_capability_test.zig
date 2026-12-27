@@ -18,7 +18,7 @@ const RingListener = if (RingLoop == void) void else tempus.tcp.ListenerType(Rin
 const io = std.testing.io;
 const gpa = std.testing.allocator;
 
-fn noopClose(_: *tempus.Handle) void {}
+fn noop_close(_: *tempus.Handle) void {}
 
 const Missing = enum { accept, connect, send_recv };
 
@@ -27,19 +27,19 @@ const Probe = struct {
     close_calls: usize = 0,
     result: ?tempus.Result = null,
 
-    fn onRead(req: *RingStream.ReadRequest) void {
+    fn on_read(req: *RingStream.ReadRequest) void {
         const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
     }
 
-    fn onWrite(req: *RingStream.WriteRequest) void {
+    fn on_write(req: *RingStream.WriteRequest) void {
         const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *Probe = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
     }
@@ -53,7 +53,7 @@ fn probe_called_twice(probe: *Probe) bool {
     return probe.calls >= 2;
 }
 
-fn closeAdoptedStream(stream: *RingStream, started: bool) void {
+fn close_adopted_stream(stream: *RingStream, started: bool) void {
     if (started or stream.core.handle.slot.is_valid()) {
         stream.close() catch {};
     } else {
@@ -61,7 +61,7 @@ fn closeAdoptedStream(stream: *RingStream, started: bool) void {
     }
 }
 
-fn baselineCaps() contract.RingCapabilities {
+fn baseline_caps() contract.RingCapabilities {
     return .{
         .poll_add = true,
         .timeout = true,
@@ -73,8 +73,8 @@ fn baselineCaps() contract.RingCapabilities {
     };
 }
 
-fn missingCaps(missing: Missing) contract.RingCapabilities {
-    var caps = baselineCaps();
+fn missing_caps(missing: Missing) contract.RingCapabilities {
+    var caps = baseline_caps();
     switch (missing) {
         .accept => caps.accept = false,
         .connect => caps.connect = false,
@@ -83,7 +83,7 @@ fn missingCaps(missing: Missing) contract.RingCapabilities {
     return caps;
 }
 
-fn supportsKind(backend: *const linux.Backend, raw: u8) bool {
+fn supports_kind(backend: *const linux.Backend, raw: u8) bool {
     if (comptime @hasDecl(linux.Backend, "stream_supports_kind")) {
         const op: contract.StreamOp = @fromBackingInt(raw);
         return backend.stream_supports_kind(op);
@@ -91,7 +91,7 @@ fn supportsKind(backend: *const linux.Backend, raw: u8) bool {
     return backend.stream_supports_direct();
 }
 
-fn initRingLoop(loop: *RingLoop, capabilities: contract.RingCapabilities) !bool {
+fn init_ring_loop(loop: *RingLoop, capabilities: contract.RingCapabilities) !bool {
     const backend = linux.Backend.init_with_config(gpa, .{
         .preference = .force_io_uring,
         .probe_override = .{
@@ -110,8 +110,8 @@ fn initRingLoop(loop: *RingLoop, capabilities: contract.RingCapabilities) !bool 
     return true;
 }
 
-fn initMissingLoop(loop: *RingLoop, missing: Missing) !bool {
-    return initRingLoop(loop, missingCaps(missing));
+fn init_missing_loop(loop: *RingLoop, missing: Missing) !bool {
+    return init_ring_loop(loop, missing_caps(missing));
 }
 
 fn pump(loop: *RingLoop, steps: usize) !void {
@@ -130,7 +130,7 @@ const RingCounts = struct {
     recv: usize,
 };
 
-fn ringOpCounts(backend: *const io_uring.IoUringBackend) RingCounts {
+fn ring_op_counts(backend: *const io_uring.IoUringBackend) RingCounts {
     var counts: RingCounts = .{ .poll_add = 0, .accept = 0, .connect = 0, .send = 0, .recv = 0 };
     for (backend.state.oneshots) |slot| {
         if (slot.get_state() == .unused) continue;
@@ -156,25 +156,25 @@ test "Ring capability: probe-override ring reports per-kind socket capability ga
     };
     for (cases) |case| {
         var loop: RingLoop = undefined;
-        if (!try initMissingLoop(&loop, case.missing)) continue;
+        if (!try init_missing_loop(&loop, case.missing)) continue;
         defer loop.deinit(gpa);
         const backend = &loop.backend;
         try std.testing.expect(!backend.stream_supports_direct());
-        try std.testing.expect(!supportsKind(backend, case.raw));
+        try std.testing.expect(!supports_kind(backend, case.raw));
         switch (case.missing) {
             .accept => {
-                try std.testing.expect(supportsKind(backend, 1));
-                try std.testing.expect(supportsKind(backend, 3));
+                try std.testing.expect(supports_kind(backend, 1));
+                try std.testing.expect(supports_kind(backend, 3));
             },
             .connect => {
-                try std.testing.expect(supportsKind(backend, 0));
-                try std.testing.expect(supportsKind(backend, 3));
+                try std.testing.expect(supports_kind(backend, 0));
+                try std.testing.expect(supports_kind(backend, 3));
             },
             .send_recv => {
-                try std.testing.expect(supportsKind(backend, 0));
-                try std.testing.expect(supportsKind(backend, 1));
-                try std.testing.expect(!supportsKind(backend, 2));
-                try std.testing.expect(!supportsKind(backend, 3));
+                try std.testing.expect(supports_kind(backend, 0));
+                try std.testing.expect(supports_kind(backend, 1));
+                try std.testing.expect(!supports_kind(backend, 2));
+                try std.testing.expect(!supports_kind(backend, 3));
             },
         }
     }
@@ -188,7 +188,7 @@ test "Ring capability: missing socket op fails pre-acceptance without staging an
     const cases = [_]Missing{ .accept, .connect, .send_recv };
     for (cases) |missing| {
         var loop: RingLoop = undefined;
-        if (!try initMissingLoop(&loop, missing)) continue;
+        if (!try init_missing_loop(&loop, missing)) continue;
         defer loop.deinit(gpa);
         const ring = loop.backend.as_io_uring() orelse return error.ExpectedRing;
         const token: u64 = 0x100;
@@ -229,29 +229,29 @@ test "Ring capability: missing recv capability falls back to ring readiness befo
     var pair = try socket_pair.open();
     defer pair.close();
     var loop: RingLoop = undefined;
-    if (!try initMissingLoop(&loop, .send_recv)) return error.SkipZigTest;
+    if (!try init_missing_loop(&loop, .send_recv)) return error.SkipZigTest;
 
     var probe: Probe = .{};
     var stream: RingStream = undefined;
     var stream_initialized = false;
     var stream_started = false;
     defer {
-        if (stream_initialized) closeAdoptedStream(&stream, stream_started);
+        if (stream_initialized) close_adopted_stream(&stream, stream_started);
         pump(&loop, 8) catch {};
         loop.deinit(gpa);
     }
-    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.onClose, &probe);
+    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.on_close, &probe);
     stream_initialized = true;
     pair.client = .invalid;
     try stream.start(false);
     stream_started = true;
 
     var req: RingStream.ReadRequest = undefined;
-    req.init_in_place(Probe.onRead, &probe);
+    req.init_in_place(Probe.on_read, &probe);
     var buf: [4]u8 = @splat(0);
     try stream.read(&req, &buf);
     const ring = loop.backend.as_io_uring() orelse return error.ExpectedRing;
-    const counts = ringOpCounts(ring);
+    const counts = ring_op_counts(ring);
     try std.testing.expectEqual(@as(usize, 1), counts.poll_add);
     try std.testing.expectEqual(@as(usize, 0), counts.recv);
     try std.testing.expectEqual(@as(usize, 0), probe.calls);
@@ -279,7 +279,7 @@ test "Ring capability: forced ring readiness stream_rearm and finish work" {
     var pair = try socket_pair.open();
     defer pair.close();
     var loop: RingLoop = undefined;
-    if (!try initMissingLoop(&loop, .send_recv)) return error.SkipZigTest;
+    if (!try init_missing_loop(&loop, .send_recv)) return error.SkipZigTest;
     defer {
         pump(&loop, 8) catch {};
         loop.deinit(gpa);
@@ -305,17 +305,17 @@ test "Ring capability: forced ring dual readiness waiters rearm on shared socket
     try socket_pair.fill_client_send_buffer(pair.client.fd);
 
     var loop: RingLoop = undefined;
-    if (!try initMissingLoop(&loop, .send_recv)) return error.SkipZigTest;
+    if (!try init_missing_loop(&loop, .send_recv)) return error.SkipZigTest;
     var probe: Probe = .{};
     var stream: RingStream = undefined;
     var stream_initialized = false;
     var stream_started = false;
     defer {
-        if (stream_initialized) closeAdoptedStream(&stream, stream_started);
+        if (stream_initialized) close_adopted_stream(&stream, stream_started);
         pump(&loop, 16) catch {};
         loop.deinit(gpa);
     }
-    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.onClose, &probe);
+    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.on_close, &probe);
     stream_initialized = true;
     pair.client = .invalid;
     try stream.start(false);
@@ -323,15 +323,15 @@ test "Ring capability: forced ring dual readiness waiters rearm on shared socket
 
     var read_req: RingStream.ReadRequest = undefined;
     var write_req: RingStream.WriteRequest = undefined;
-    read_req.init_in_place(Probe.onRead, &probe);
-    write_req.init_in_place(Probe.onWrite, &probe);
+    read_req.init_in_place(Probe.on_read, &probe);
+    write_req.init_in_place(Probe.on_write, &probe);
     var read_buf: [8]u8 = @splat(0);
     const write_buf = "w";
     try stream.read(&read_req, &read_buf);
     try stream.write(&write_req, write_buf);
 
     const ring = loop.backend.as_io_uring() orelse return error.ExpectedRing;
-    const counts = ringOpCounts(ring);
+    const counts = ring_op_counts(ring);
     try std.testing.expect(counts.poll_add > 0);
     try std.testing.expectEqual(@as(usize, 0), counts.send);
     try std.testing.expectEqual(@as(usize, 0), counts.recv);
@@ -369,7 +369,7 @@ const RingAcceptProbe = struct {
     result: ?tempus.Result = null,
     accepted_valid: bool = false,
 
-    fn onAccept(req: *tempus.TcpAcceptRequest) void {
+    fn on_accept(req: *tempus.TcpAcceptRequest) void {
         const self: *RingAcceptProbe = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
@@ -392,7 +392,7 @@ const RingConnectProbe = struct {
     calls: usize = 0,
     result: ?tempus.Result = null,
 
-    fn onConnect(req: *tempus.TcpConnectRequest) void {
+    fn on_connect(req: *tempus.TcpConnectRequest) void {
         const self: *RingConnectProbe = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
@@ -406,7 +406,7 @@ fn ring_connect_probe_called(probe: *RingConnectProbe) bool {
 test "Ring capability: successful direct accept and connect SQEs avoid readiness and replay" {
     if (comptime !platform.is_linux) return error.SkipZigTest;
     var loop: RingLoop = undefined;
-    if (!try initRingLoop(&loop, baselineCaps())) return error.SkipZigTest;
+    if (!try init_ring_loop(&loop, baseline_caps())) return error.SkipZigTest;
     var listener: RingListener = undefined;
     var client: RingStream = undefined;
     var listener_started = false;
@@ -418,27 +418,27 @@ test "Ring capability: successful direct accept and connect SQEs avoid readiness
         loop.deinit(gpa);
     }
 
-    try listener.init_in_place(&loop, io, .{}, noopClose, null);
+    try listener.init_in_place(&loop, io, .{}, noop_close, null);
     try listener.listen(tempus.TcpEndpoint.loopback(0), 8);
     listener_started = true;
     const endpoint = try listener.local_endpoint();
 
     var accept_probe: RingAcceptProbe = .{};
     var accept_req: tempus.TcpAcceptRequest = undefined;
-    accept_req.init_in_place(RingAcceptProbe.onAccept, &accept_probe);
+    accept_req.init_in_place(RingAcceptProbe.on_accept, &accept_probe);
     try listener.accept(&accept_req);
-    var counts = ringOpCounts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
+    var counts = ring_op_counts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
     try std.testing.expectEqual(@as(usize, 1), counts.accept);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
 
     var connect_probe: RingConnectProbe = .{};
     var connect_req: tempus.TcpConnectRequest = undefined;
-    connect_req.init_in_place(RingConnectProbe.onConnect, &connect_probe);
-    try client.init_in_place(&loop, io, .{}, noopClose, null);
+    connect_req.init_in_place(RingConnectProbe.on_connect, &connect_probe);
+    try client.init_in_place(&loop, io, .{}, noop_close, null);
     try client.start(false);
     client_started = true;
     try client.connect(&connect_req, endpoint);
-    counts = ringOpCounts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
+    counts = ring_op_counts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
     try std.testing.expectEqual(@as(usize, 1), counts.accept);
     try std.testing.expectEqual(@as(usize, 1), counts.connect);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
@@ -469,7 +469,7 @@ test "Ring capability: successful direct accept and connect SQEs avoid readiness
         .progress => try std.testing.expect(client.is_connected()),
         .failure => return error.ExpectedConnectProgress,
     }
-    counts = ringOpCounts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
+    counts = ring_op_counts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
     try std.testing.expectEqual(@as(usize, 0), counts.accept);
     try std.testing.expectEqual(@as(usize, 0), counts.connect);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
@@ -484,28 +484,28 @@ test "Ring capability: successful direct send and recv SQEs avoid readiness and 
     var pair = try socket_pair.open();
     defer pair.close();
     var loop: RingLoop = undefined;
-    if (!try initRingLoop(&loop, baselineCaps())) return error.SkipZigTest;
+    if (!try init_ring_loop(&loop, baseline_caps())) return error.SkipZigTest;
     var probe: Probe = .{};
     var stream: RingStream = undefined;
     var stream_initialized = false;
     var stream_started = false;
     defer {
-        if (stream_initialized) closeAdoptedStream(&stream, stream_started);
+        if (stream_initialized) close_adopted_stream(&stream, stream_started);
         pump(&loop, 16) catch {};
         loop.deinit(gpa);
     }
 
-    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.onClose, &probe);
+    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, Probe.on_close, &probe);
     stream_initialized = true;
     pair.client = .invalid;
     try stream.start(false);
     stream_started = true;
 
     var write_req: RingStream.WriteRequest = undefined;
-    write_req.init_in_place(Probe.onWrite, &probe);
+    write_req.init_in_place(Probe.on_write, &probe);
     const payload = "ping";
     try stream.write(&write_req, payload);
-    var counts = ringOpCounts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
+    var counts = ring_op_counts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
     try std.testing.expectEqual(@as(usize, 1), counts.send);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
     try support.wait_for(
@@ -521,7 +521,7 @@ test "Ring capability: successful direct send and recv SQEs avoid readiness and 
         .progress => |progress| try std.testing.expectEqual(@as(u64, 4), progress.amount),
         .failure => return error.ExpectedWriteProgress,
     }
-    counts = ringOpCounts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
+    counts = ring_op_counts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
     try std.testing.expectEqual(@as(usize, 0), counts.send);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
 
@@ -535,10 +535,10 @@ test "Ring capability: successful direct send and recv SQEs avoid readiness and 
     const written = try posix.Runtime.write_nonblocking(pair.peer.fd, "q");
     try std.testing.expectEqual(@as(usize, 1), written.progress);
     var read_req: RingStream.ReadRequest = undefined;
-    read_req.init_in_place(Probe.onRead, &probe);
+    read_req.init_in_place(Probe.on_read, &probe);
     var read_buf: [4]u8 = @splat(0);
     try stream.read(&read_req, &read_buf);
-    counts = ringOpCounts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
+    counts = ring_op_counts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
     try std.testing.expectEqual(@as(usize, 1), counts.recv);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
     try support.wait_for(
@@ -555,7 +555,7 @@ test "Ring capability: successful direct send and recv SQEs avoid readiness and 
         .failure => return error.ExpectedReadProgress,
     }
     try std.testing.expectEqualStrings("q", read_buf[0..1]);
-    counts = ringOpCounts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
+    counts = ring_op_counts(loop.backend.as_io_uring() orelse return error.ExpectedRing);
     try std.testing.expectEqual(@as(usize, 0), counts.recv);
     try std.testing.expectEqual(@as(usize, 0), counts.poll_add);
 

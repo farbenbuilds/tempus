@@ -33,7 +33,7 @@ pub fn TransportType(comptime Loop: type) type {
                 .{},
                 null,
                 req,
-                completeRead,
+                complete_read,
             );
             self.read_token = token;
         }
@@ -50,7 +50,7 @@ pub fn TransportType(comptime Loop: type) type {
                 .{},
                 null,
                 req,
-                completeWrite,
+                complete_write,
             );
             self.write_token = token;
         }
@@ -112,7 +112,7 @@ pub fn TransportType(comptime Loop: type) type {
             self.socket.close();
         }
 
-        fn completeRead(
+        fn complete_read(
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
@@ -127,7 +127,7 @@ pub fn TransportType(comptime Loop: type) type {
             return stream.complete_read(req, result);
         }
 
-        fn completeWrite(
+        fn complete_write(
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
@@ -144,7 +144,7 @@ pub fn TransportType(comptime Loop: type) type {
     };
 }
 
-fn completeConnect(
+fn complete_connect(
     comptime Loop: type,
     context: *anyopaque,
     result: errors.Result,
@@ -178,7 +178,7 @@ pub fn ConnectCompletion(comptime Loop: type) type {
             accepted_raw: usize,
             datagram: @import("../../loop/stream_driver/types.zig").DatagramInfo,
         ) errors.Error!void {
-            return completeConnect(Loop, context, result, accepted_raw, datagram);
+            return complete_connect(Loop, context, result, accepted_raw, datagram);
         }
     };
 }
@@ -239,7 +239,7 @@ pub fn connect(
     req.pending_token = token;
 }
 
-pub fn cancelConnect(
+pub fn cancel_connect(
     comptime Loop: type,
     stream: *TransportType(Loop).Stream,
     req: *ConnectRequest,
