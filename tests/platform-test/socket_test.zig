@@ -276,9 +276,11 @@ fn datagram_failure_validation_and_success_clear() !void {
     failure = sentinel;
     try sock.configure_datagram_failure(true, true, &failure);
     try std.testing.expect(failure == null);
+    try sock.bind_endpoint(Endpoint.loopback(0));
     failure = sentinel;
     const endpoint = try sock.local_endpoint_failure(&failure);
-    try std.testing.expectEqual(@as(u16, 0), endpoint.port);
+    try std.testing.expect(endpoint.port != 0);
+    try std.testing.expectEqual(Endpoint.loopback_addr, endpoint.addr);
     try std.testing.expect(failure == null);
 }
 
