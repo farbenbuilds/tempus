@@ -1,6 +1,6 @@
 ---
 name: filesystem
-description: "Filesystem baseline plus planned fs_poll/fs_event, DNS, and OS entropy requests."
+description: "Filesystem baseline plus fs_poll, with planned fs_event, DNS, and OS entropy requests."
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: inherit
 skills:
@@ -11,8 +11,9 @@ skills:
 
 Own the filesystem, DNS, and OS entropy operations. The M9 filesystem baseline
 (open, close, read, write, stat, access, chmod, chown, utime, link, mkdir,
-rename, unlink) is implemented with admission and platform helpers; fs_poll,
-fs_event, DNS, and OS entropy remain planned.
+rename, unlink) and descriptor `FsPoll` readiness are implemented with
+admission, shared poll registration/driver, and platform helpers; fs_event,
+DNS, and OS entropy remain planned.
 
 ## Scope
 
@@ -26,7 +27,10 @@ core, platform modules, streams, executor, process/signal, build, or CI files.
 Use io_uring for supported Linux file operations with borrowed caller buffers and explicit
 capacity checks; classify unsupported operations before submit and route them onto bounded
 caller-supplied concurrency with no replay. Implemented baseline requests cover open, close, stat, access, chmod, chown,
-utime, link, mkdir, rename, unlink, and read/write; add fs_poll and fs_event
+utime, link, mkdir, rename, unlink, and read/write; `FsPoll` watches
+caller-borrowed pollable descriptors through the shared M5 poll driver with
+update, stop, stale-token rejection, and close drain, without path polling or
+descriptor ownership, and returns `NotSupported` on Windows IOCP. Add fs_event
 with native support or `NotSupported`. Release OS internal storage before callbacks, return typed capacity errors, and
 preserve raw OS errors. Run getaddrinfo/getnameinfo over bounded caller concurrency with caller
 capacity and OS entropy requests into caller buffers. Use deterministic resolver and clock

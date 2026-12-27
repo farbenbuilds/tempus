@@ -68,14 +68,15 @@ pub fn run_phase(
 
 pub fn poll_start(
     comptime Loop: type,
+    comptime kind: handle.HandleKind,
     loop: *Loop,
-    p: *observers.Poll,
+    p: *observers.PollHandle(kind),
     fd: loop_ops.Driver(@TypeOf(loop.backend)).Fd,
     interest: contract.Interest,
 ) errors.Error!void {
     const Backend = @TypeOf(loop.backend);
     const hot = try loop.validated_hot(&p.handle);
-    if (hot.get_kind() != .poll) return error.InvalidArgument;
+    if (hot.get_kind() != kind) return error.InvalidArgument;
     switch (hot.get_state()) {
         .closing, .closed => return error.Closing,
         .unused => return error.InvalidArgument,
@@ -88,6 +89,7 @@ pub fn poll_start(
         return update_existing_poll(
             Loop,
             Backend,
+            kind,
             loop,
             p,
             slot,
@@ -97,14 +99,48 @@ pub fn poll_start(
             persistent,
         );
     }
-    return start_new_poll(Loop, Backend, loop, p, fd, interest, persistent);
+    return start_new_poll(Loop, Backend, kind, loop, p, fd, interest, persistent);
+}
+
+pub fn poll_update(
+    comptime Loop: type,
+    comptime kind: handle.HandleKind,
+    loop: *Loop,
+    p: *observers.PollHandle(kind),
+    interest: contract.Interest,
+) errors.Error!void {
+    const Backend = @TypeOf(loop.backend);
+    const hot = try loop.validated_hot(&p.handle);
+    if (hot.get_kind() != kind) return error.InvalidArgument;
+    switch (hot.get_state()) {
+        .closing, .closed => return error.Closing,
+        .unused => return error.InvalidArgument,
+        .idle, .active => {},
+    }
+    try poll_rearm.validate_interest(interest);
+    const slot = loop.poll_registry.find_handle(&p.handle) orelse return error.InvalidArgument;
+    const fd = slot.fd orelse return error.Busy;
+    const persistent = poll_rearm.uses_persistent(Backend, &loop.backend);
+    return update_existing_poll(
+        Loop,
+        Backend,
+        kind,
+        loop,
+        p,
+        slot,
+        hot.get_state(),
+        fd,
+        interest,
+        persistent,
+    );
 }
 
 fn update_existing_poll(
     comptime Loop: type,
     comptime Backend: type,
+    comptime kind: handle.HandleKind,
     loop: *Loop,
-    p: *observers.Poll,
+    p: *observers.PollHandle(kind),
     slot: *observers.PollRegistry(loop_ops.Driver(Backend).Fd).Slot,
     hot_state: handle.State,
     fd: loop_ops.Driver(Backend).Fd,
@@ -119,6 +155,7 @@ fn update_existing_poll(
         .delivered => return update_delivered_poll(
             Loop,
             Backend,
+            kind,
             loop,
             p,
             slot,
@@ -134,6 +171,7 @@ fn update_existing_poll(
             return update_existing_persistent(
                 Loop,
                 Backend,
+                kind,
                 loop,
                 p,
                 slot,
@@ -143,7 +181,7 @@ fn update_existing_poll(
         }
     }
     if (comptime poll_rearm.has_one_shot_methods(Backend)) {
-        return update_existing_oneshot(Loop, Backend, loop, p, slot, hot_state, fd, interest);
+        return update_existing_oneshot(Loop, Backend, kind, loop, p, slot, hot_state, fd, interest);
     }
     return error.NotSupported;
 }
@@ -151,24 +189,26 @@ fn update_existing_poll(
 fn update_delivered_poll(
     comptime Loop: type,
     comptime Backend: type,
+    comptime kind: handle.HandleKind,
     loop: *Loop,
-    p: *observers.Poll,
+    p: *observers.PollHandle(kind),
     slot: *observers.PollRegistry(loop_ops.Driver(Backend).Fd).Slot,
     hot_state: handle.State,
     interest: contract.Interest,
     persistent: bool,
 ) errors.Error!void {
+    if (hot_state == .idle) try loop.handle_activate(&p.handle);
+    try poll_rearm.rearm_slot(Backend, Loop, loop, slot, interest, persistent);
     slot.interest = interest;
     p.interest = interest;
-    if (hot_state == .idle) try loop.handle_activate(&p.handle);
-    try poll_rearm.rearm_slot(Backend, Loop, loop, slot, p, persistent);
 }
 
 fn update_existing_persistent(
     comptime Loop: type,
     comptime Backend: type,
+    comptime kind: handle.HandleKind,
     loop: *Loop,
-    p: *observers.Poll,
+    p: *observers.PollHandle(kind),
     slot: *observers.PollRegistry(loop_ops.Driver(Backend).Fd).Slot,
     hot_state: handle.State,
     interest: contract.Interest,
@@ -183,34 +223,44 @@ fn update_existing_persistent(
 fn update_existing_oneshot(
     comptime Loop: type,
     comptime Backend: type,
+    comptime kind: handle.HandleKind,
     loop: *Loop,
-    p: *observers.Poll,
+    p: *observers.PollHandle(kind),
     slot: *observers.PollRegistry(loop_ops.Driver(Backend).Fd).Slot,
     hot_state: handle.State,
     fd: loop_ops.Driver(Backend).Fd,
     interest: contract.Interest,
 ) errors.Error!void {
     const old_token = slot.token;
+    const old_interest = slot.interest;
     if (old_token != 0) {
         Backend.cancel_token(&loop.backend, old_token) catch |err| switch (err) {
-            // Already completed registrations leave no pending watch; the new
-            // token below supersedes any stale event from the old generation.
+            // Completed registrations leave no watch; a fresh token supersedes stale events.
             error.InvalidArgument => {},
             error.Busy, error.QueueFull => return err,
             else => return err,
         };
     }
-    const next_generation = observers.next_token_generation(slot.generation);
-    const next_token = observers.encode_token(p.handle.slot.index, next_generation);
-    Backend.watch_fd(&loop.backend, fd, poll_rearm.armed_interest(interest), next_token) catch |err| {
+    var next_generation = observers.next_token_generation(slot.generation);
+    var next_token = observers.encode_token(p.handle.slot.index, next_generation);
+    Backend.watch_fd(&loop.backend, fd, poll_rearm.armed_interest(interest), next_token) catch |update_err| {
+        // Old watch canceled: fresh generation blocks stale events, and old
+        // interest is preserved instead of installing rejected input.
+        next_generation = observers.next_token_generation(next_generation);
+        next_token = observers.encode_token(p.handle.slot.index, next_generation);
         slot.generation = next_generation;
         slot.token = next_token;
         slot.registration = .invalid;
-        slot.interest = interest;
+        slot.interest = old_interest;
         slot.state = .delivered;
-        p.interest = interest;
+        slot.rearm_attempts = 0;
+        p.interest = old_interest;
         if (hot_state == .idle) try loop.handle_activate(&p.handle);
-        return err;
+        Backend.watch_fd(&loop.backend, fd, poll_rearm.armed_interest(old_interest), next_token) catch {
+            return update_err; // Leave old interest and fresh token for retry_rearms.
+        };
+        slot.state = .armed;
+        return update_err;
     };
     slot.generation = next_generation;
     slot.token = next_token;
@@ -225,18 +275,19 @@ fn update_existing_oneshot(
 fn start_new_poll(
     comptime Loop: type,
     comptime Backend: type,
+    comptime kind: handle.HandleKind,
     loop: *Loop,
-    p: *observers.Poll,
+    p: *observers.PollHandle(kind),
     fd: loop_ops.Driver(Backend).Fd,
     interest: contract.Interest,
     persistent: bool,
 ) errors.Error!void {
     const slot = try loop.poll_registry.acquire(&p.handle, fd, interest);
     if (comptime poll_rearm.has_persistent_methods(Backend)) {
-        if (persistent) return start_new_persistent(Loop, Backend, loop, p, slot, fd, interest);
+        if (persistent) return start_new_persistent(Loop, Backend, kind, loop, p, slot, fd, interest);
     }
     if (comptime poll_rearm.has_one_shot_methods(Backend)) {
-        return start_new_oneshot(Loop, Backend, loop, p, slot, fd, interest);
+        return start_new_oneshot(Loop, Backend, kind, loop, p, slot, fd, interest);
     }
     loop.poll_registry.discard(slot);
     return error.NotSupported;
@@ -245,8 +296,9 @@ fn start_new_poll(
 fn start_new_persistent(
     comptime Loop: type,
     comptime Backend: type,
+    comptime kind: handle.HandleKind,
     loop: *Loop,
-    p: *observers.Poll,
+    p: *observers.PollHandle(kind),
     slot: *observers.PollRegistry(loop_ops.Driver(Backend).Fd).Slot,
     fd: loop_ops.Driver(Backend).Fd,
     interest: contract.Interest,
@@ -276,8 +328,9 @@ fn start_new_persistent(
 fn start_new_oneshot(
     comptime Loop: type,
     comptime Backend: type,
+    comptime kind: handle.HandleKind,
     loop: *Loop,
-    p: *observers.Poll,
+    p: *observers.PollHandle(kind),
     slot: *observers.PollRegistry(loop_ops.Driver(Backend).Fd).Slot,
     fd: loop_ops.Driver(Backend).Fd,
     interest: contract.Interest,
@@ -300,12 +353,13 @@ fn start_new_oneshot(
 
 pub fn poll_stop(
     comptime Loop: type,
+    comptime kind: handle.HandleKind,
     loop: *Loop,
-    p: *observers.Poll,
+    p: *observers.PollHandle(kind),
 ) errors.Error!void {
     const Backend = @TypeOf(loop.backend);
     const hot = try loop.validated_hot(&p.handle);
-    if (hot.get_kind() != .poll) return error.InvalidArgument;
+    if (hot.get_kind() != kind) return error.InvalidArgument;
     switch (hot.get_state()) {
         .closing, .closed => return error.Closing,
         .unused => return error.InvalidArgument,
@@ -508,11 +562,29 @@ fn process_poll_event(
     const h = slot.handle orelse return;
     // Stale snapshot after close is best-effort ignored before delivery.
     const hot = loop.validated_hot(h) catch return;
-    if (hot.get_state() != .active or hot.get_kind() != .poll) return;
+    if (hot.get_state() != .active or !observers.is_poll_kind(hot.get_kind())) return;
+    switch (hot.get_kind()) {
+        .poll => try deliver_poll_event(Loop, Backend, .poll, loop, slot, h, event, persistent),
+        .fs_poll => try deliver_poll_event(Loop, Backend, .fs_poll, loop, slot, h, event, persistent),
+        else => return,
+    }
+}
+
+fn deliver_poll_event(
+    comptime Loop: type,
+    comptime Backend: type,
+    comptime kind: handle.HandleKind,
+    loop: *Loop,
+    slot: *observers.PollRegistry(loop_ops.Driver(Backend).Fd).Slot,
+    h: *handle.Handle,
+    event: Backend.Event,
+    persistent: bool,
+) errors.Error!void {
     if (event.get_flags().canceled) return;
     slot.state = .delivered;
     slot.last_iteration = loop.iteration_id;
-    const p: *observers.Poll = @fieldParentPtr("handle", h);
+    const P = observers.PollHandle(kind);
+    const p: *P = @fieldParentPtr("handle", h);
     p.last_event = .{
         .interest = event.get_interest(),
         .flags = event.get_flags(),
@@ -522,6 +594,6 @@ fn process_poll_event(
     if (slot.handle != h or slot.state != .delivered) return;
     // The callback may have closed or unregistered the handle; skip rearm.
     const post_hot = loop.validated_hot(h) catch return;
-    if (post_hot.get_state() != .active or post_hot.get_kind() != .poll) return;
-    try poll_rearm.rearm_or_retry(Backend, Loop, loop, h, slot, p, persistent);
+    if (post_hot.get_state() != .active or post_hot.get_kind() != kind) return;
+    try poll_rearm.rearm_or_retry(Backend, Loop, loop, h, slot, persistent);
 }

@@ -325,7 +325,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
                 .unused => return error.InvalidArgument,
                 .idle, .active => {},
             }
-            if (h.kind == .poll) {
+            if (observers.is_poll_kind(h.kind)) {
                 try observers_driver.prepare_close(Self, self, h);
                 hot = try self.validated_hot(h);
             }
@@ -437,11 +437,36 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             fd: OpDriver.Fd,
             interest: contract.Interest,
         ) errors.Error!void {
-            return observers_driver.poll_start(Self, self, p, fd, interest);
+            return observers_driver.poll_start(Self, .poll, self, p, fd, interest);
+        }
+
+        /// Loop-thread interest update on an already started poll handle.
+        pub fn poll_update(self: *Self, p: *observers.Poll, interest: contract.Interest) errors.Error!void {
+            return observers_driver.poll_update(Self, .poll, self, p, interest);
         }
 
         pub fn poll_stop(self: *Self, p: *observers.Poll) errors.Error!void {
-            return observers_driver.poll_stop(Self, self, p);
+            return observers_driver.poll_stop(Self, .poll, self, p);
+        }
+
+        /// Loop-thread filesystem descriptor readiness start; the borrowed
+        /// descriptor stays caller-owned and callbacks repeat on readiness.
+        pub fn fs_poll_start(
+            self: *Self,
+            p: *observers.FsPoll,
+            fd: OpDriver.Fd,
+            interest: contract.Interest,
+        ) errors.Error!void {
+            return observers_driver.poll_start(Self, .fs_poll, self, p, fd, interest);
+        }
+
+        /// Loop-thread interest update on an already started filesystem poll.
+        pub fn fs_poll_update(self: *Self, p: *observers.FsPoll, interest: contract.Interest) errors.Error!void {
+            return observers_driver.poll_update(Self, .fs_poll, self, p, interest);
+        }
+
+        pub fn fs_poll_stop(self: *Self, p: *observers.FsPoll) errors.Error!void {
+            return observers_driver.poll_stop(Self, .fs_poll, self, p);
         }
 
         /// Initializes, registers, and activates an async handle in one step.

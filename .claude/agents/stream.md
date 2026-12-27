@@ -41,7 +41,7 @@ explicit `NotSupported` for unsupported async consoles and non-terminal
 descriptors. Local Linux Debug and ReleaseSafe checks
 cover the stream core, loopback TCP and UDP, and Linux pipe/TTY lifecycle; Windows
 tests run on native Windows CI runners. Windows main 4df5f61: 828/894 passed, 66
-skipped, 33 per suite; M8 Windows/macOS/BSD cross-target compile checks pass
+skipped, 33 per suite; M8/M9 Windows/macOS/BSD cross-target compile checks pass
 locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets and
 CI results are not asserted.
 

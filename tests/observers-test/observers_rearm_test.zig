@@ -25,12 +25,22 @@ const Probe = struct {
     close_calls: usize = 0,
     phase: u8 = 255,
     ready: tempus.Interest = .{},
+    pending_update: ?tempus.Interest = null,
+    update_calls: usize = 0,
+    update_error: ?tempus.Error = null,
 
     fn callback(p: *Poll) void {
         const self: *Probe = @ptrCast(@alignCast(p.userdata.?));
         self.calls += 1;
         self.phase = self.tracker.current;
         self.ready = p.last_event.interest;
+        if (self.pending_update) |interest| {
+            self.pending_update = null;
+            self.update_calls += 1;
+            self.loop.poll_update(p, interest) catch |err| {
+                self.update_error = err;
+            };
+        }
     }
 
     fn close(h: *Handle) void {
@@ -249,6 +259,106 @@ test "Observers: rearm rollback with pending op preserves registration and error
     try loop.backend.inject(token, .{ .readable = true });
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 2), probe.calls);
+    try loop.close_handle(&p.handle);
+    try loop.run_now(io);
+}
+
+test "Observers: persistent delivered poll_update rejection preserves old interest and retries" {
+    var clock: support.Clock = .{};
+    var tracker: Tracker = .{};
+    var loop: Loop = undefined;
+    var probe: Probe = undefined;
+    var p: Poll = undefined;
+    try setup(&loop, &clock, &tracker, .{}, &probe, &p, 18);
+    defer loop.deinit(gpa);
+    const token = loop.backend.token_for_fd(18).?;
+    probe.pending_update = .{ .writable = true };
+    loop.backend.fail_update_queue_full = 2;
+    try loop.backend.inject(token, .{ .readable = true });
+
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expectEqual(@as(usize, 1), probe.update_calls);
+    try std.testing.expectEqual(@as(?tempus.Error, error.QueueFull), probe.update_error);
+    try std.testing.expect(p.interest.readable);
+    try std.testing.expect(!p.interest.writable);
+    try std.testing.expectEqual(@as(u32, 1), loop.backend.active_registrations);
+    try std.testing.expect(loop.backend.interest_for_fd(18).?.readable);
+    try std.testing.expect(!loop.backend.interest_for_fd(18).?.writable);
+
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expect(p.interest.readable);
+    try std.testing.expect(!p.interest.writable);
+    try std.testing.expect(loop.backend.interest_for_fd(18).?.readable);
+    try std.testing.expect(!loop.backend.interest_for_fd(18).?.writable);
+    try loop.backend.inject(token, .{ .readable = true });
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 2), probe.calls);
+    try std.testing.expect(probe.ready.readable);
+    try std.testing.expect(!probe.ready.writable);
+    try loop.close_handle(&p.handle);
+    try loop.run_now(io);
+}
+
+test "Observers: one-shot poll_update failure after cancel restores old interest and fresh token" {
+    var clock: support.Clock = .{};
+    var tracker: Tracker = .{};
+    var loop: Loop = undefined;
+    var probe: Probe = undefined;
+    var p: Poll = undefined;
+    try setup(&loop, &clock, &tracker, .{ .persistent_mode = false }, &probe, &p, 19);
+    defer loop.deinit(gpa);
+    const old_token = loop.backend.token_for_fd(19).?;
+    loop.backend.fail_watch_queue_full = 1;
+
+    try std.testing.expectError(error.QueueFull, loop.poll_update(&p, .{ .writable = true }));
+    try std.testing.expectEqual(@as(u32, 1), loop.backend.active_registrations);
+    const restored_token = loop.backend.token_for_fd(19).?;
+    try std.testing.expect(restored_token != old_token);
+    try std.testing.expect(p.interest.readable);
+    try std.testing.expect(!p.interest.writable);
+    try std.testing.expect(loop.backend.interest_for_fd(19).?.readable);
+    try std.testing.expect(!loop.backend.interest_for_fd(19).?.writable);
+
+    try loop.backend.inject(old_token, .{ .readable = true });
+    try loop.backend.inject(restored_token, .{ .readable = true });
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expect(probe.ready.readable);
+    try std.testing.expect(!probe.ready.writable);
+    try loop.close_handle(&p.handle);
+    try loop.run_now(io);
+}
+
+test "Observers: one-shot poll_update restore failure retries original interest only" {
+    var clock: support.Clock = .{};
+    var tracker: Tracker = .{};
+    var loop: Loop = undefined;
+    var probe: Probe = undefined;
+    var p: Poll = undefined;
+    try setup(&loop, &clock, &tracker, .{ .persistent_mode = false }, &probe, &p, 20);
+    defer loop.deinit(gpa);
+    const old_token = loop.backend.token_for_fd(20).?;
+    loop.backend.fail_watch_queue_full = 2;
+
+    try std.testing.expectError(error.QueueFull, loop.poll_update(&p, .{ .writable = true }));
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.active_registrations);
+    try std.testing.expect(p.interest.readable);
+    try std.testing.expect(!p.interest.writable);
+
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(u32, 1), loop.backend.active_registrations);
+    const retried_token = loop.backend.token_for_fd(20).?;
+    try std.testing.expect(retried_token != old_token);
+    try std.testing.expect(loop.backend.interest_for_fd(20).?.readable);
+    try std.testing.expect(!loop.backend.interest_for_fd(20).?.writable);
+    try loop.backend.inject(old_token, .{ .readable = true });
+    try loop.backend.inject(retried_token, .{ .readable = true });
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expect(probe.ready.readable);
+    try std.testing.expect(!probe.ready.writable);
     try loop.close_handle(&p.handle);
     try loop.run_now(io);
 }

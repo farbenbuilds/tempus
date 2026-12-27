@@ -52,15 +52,17 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   Limits are IPv4 only, fixed queue/slot bounds, no Windows readiness stream
   fallback, 32-bit kqueue `NotSupported`, no pathname Unix listen/accept surface,
   and opt-in multishot/registered buffers disabled. Local Linux Debug and
-  ReleaseSafe checks verify the stream core, TCP, UDP, pipe/TTY lifecycle, and
-  filesystem baseline; Windows tests run on native Windows CI runners. Windows
-  main 4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8 Windows/macOS/BSD
-  cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY
-  suites remain gated to native targets and CI results are not asserted. M9
-  filesystem baseline is implemented with fs_poll pending; remaining M9+ runtime
-  layers remain planned. Descriptor poll
-  supports Linux epoll/kqueue persistent registration and Linux io_uring
-  one-shot rearm; Windows IOCP returns `error.NotSupported`.
+  ReleaseSafe checks verify the stream core, TCP, UDP,
+pipe/TTY lifecycle, filesystem baseline, and `FsPoll` descriptor readiness;
+Windows tests run on native Windows CI runners. Windows main 4df5f61: 828/894
+passed, 66 skipped, 33 per suite; M8/M9 Windows/macOS/BSD cross-target compile
+checks pass locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to
+native targets and CI results are not asserted. M9 filesystem baseline and
+`FsPoll` descriptor readiness are implemented; M9 correctness work is complete
+with M13/M17 parity and benchmark gates deferred, and fs_event and remaining
+runtime layers remain planned. Descriptor poll supports Linux epoll/kqueue
+persistent registration and Linux io_uring one-shot rearm; Windows IOCP returns
+`error.NotSupported`.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;
   functional core; measured SIMD with scalar fallback; libuv, libxev, zio, and
   c-ares/c-ares (DNS) are design/API references only; never copy, vendor, or link.

@@ -3,9 +3,9 @@
 Codex custom agents in `.codex/agents/` mirror the specialists in
 `.opencode/agents/`, `.claude/agents/`, and `.agents/agents/` and add the four
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
-map remains in `AGENT_DIRECTORY.md`. tempus has M0-M5 complete and the M6
-generic stream core, TCP, M7 UDP, M8 pipes/TTY, and the M9 filesystem baseline
-implemented with fs_poll pending, including
+map remains in `AGENT_DIRECTORY.md`. tempus has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP, M8
+pipes/TTY, and the M9 filesystem baseline plus `FsPoll` readiness implemented,
+including
 `src/stream/stream.zig`, `src/stream/{pipe,tty}.zig`, `src/network/tcp/*.zig`,
 `src/network/udp/udp.zig`, `src/platform/datagram.zig`,
 `src/platform/{pipe,tty}.zig`, `src/platform/windows/{pipe,stream}.zig`,
@@ -35,13 +35,15 @@ sockets, anonymous pipes, Windows overlapped named pipes, and POSIX terminal
 streams with one-shot readiness and no replay, explicit half-close `NotSupported`,
 per-thread or per-descriptor SIGPIPE protection without global changes, and capability-gated TTY/console
 controls with explicit async console `NotSupported`. Local Linux Debug and
-ReleaseSafe checks verify the stream core, loopback TCP and UDP, Linux pipe/TTY
-lifecycle, and filesystem baseline; Windows tests run on native Windows CI
-runners. Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8
-Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
-and pipe/TTY suites remain gated to native targets. The M9 filesystem baseline is
-implemented with fs_poll pending; fs_poll, signal and process watchers, and other
-remaining runtime layers stay planned. CI workflows are configured for native Linux,
+ReleaseSafe checks verify the stream core, loopback TCP
+and UDP, Linux pipe/TTY lifecycle, filesystem baseline, and `FsPoll` readiness
+and close drain; Windows tests run on native Windows CI runners. Windows main
+4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8/M9 Windows/macOS/BSD
+cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY
+suites remain gated to native targets. M9 filesystem baseline and `FsPoll`
+descriptor readiness are implemented; M9 correctness work is complete with
+M13/M17 parity and benchmark gates deferred, and fs_event, signal and process
+watchers, and other remaining runtime layers stay planned. CI workflows are configured for native Linux,
 macOS, Windows, and FreeBSD x86_64 VM tests, locked Nix checks, and compile-only
 cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
 is not compile-checked because its libc is unavailable in the verified toolchain.

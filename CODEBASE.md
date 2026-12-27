@@ -18,24 +18,26 @@ architecture baseline for that work.
 ## Current State
 
 M0 through M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8
-pipes/TTY, and the M9 filesystem baseline request layer are implemented while
-fs_poll remains pending. The repository contains the build graph, public error
-surface, M1 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work, M5
+pipes/TTY, and the M9 filesystem baseline plus `fs_poll` descriptor readiness are
+implemented. M9 correctness work is complete; M13/M17 parity and benchmark gates
+remain deferred. The repository contains the build graph, public error surface,
+M1 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work, M5
 observer/async modules, the transport-agnostic stream core, TCP
 streams/listeners, UDP datagrams, pipe/Unix-socket streams, TTY/console streams,
-filesystem baseline requests, loop socket driver, loop phase drivers, poll
-rearm helpers, tests, and fixtures listed in the tables below. Local Linux Debug
-and ReleaseSafe checks cover the stream core, deterministic
+filesystem baseline requests and `FsPoll` readiness, loop socket driver, loop
+phase drivers, poll rearm helpers, tests, and fixtures listed in the tables below.
+Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
 capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
-lifecycle on io_uring and forced epoll, and filesystem baseline operations and
-plans. Windows tests run on native Windows CI runners; Windows x86_64 Zig 0.17.1
-checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per
+lifecycle on io_uring and forced epoll, filesystem baseline operations and
+plans, and `fs_poll` readiness, update, stop, and close drain on forced epoll and
+io_uring. Windows tests run on native Windows CI runners; Windows x86_64 Zig
+0.17.1 checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per
 Debug/ReleaseSafe suite), including IOCP stream and loopback TCP/UDP tests; M8
 Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
 and pipe/TTY tests remain gated to native targets and CI results are not asserted
-here. Later runtime layers and extensions (fs_poll, fs_event, DNS, random,
-process, signal), SIMD/benchmarks (M13), and examples remain planned; signal and
-process watchers are not implemented. CI workflows are configured for hosted
+here. Later runtime layers and extensions (fs_event, DNS, random, process,
+signal), M13 SIMD/benchmarks, M17 downstream migration, and examples remain
+planned or deferred; signal and process watchers are not implemented. CI workflows are configured for hosted
 Linux (x86_64 and arm64), macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM,
 locked Nix checks, and compile-only cross build/check targets; NetBSD and OpenBSD
 remain compile-only and DragonFly is not compile-checked because its libc is
@@ -222,7 +224,15 @@ result), register only while started, ignore stale generation tokens, and
 automatically rearm after delivery with bounded retry/rollback in
 `src/loop/poll_rearm.zig`. Descriptor poll supports Linux epoll (persistent),
 Linux io_uring (one-shot rearm), and kqueue BSD/macOS (persistent); Windows IOCP
-returns `error.NotSupported` from `poll_start`.
+returns `error.NotSupported` from `poll_start`. Poll and `FsPoll` share one
+per-loop descriptor registry: a duplicate active descriptor across either handle
+kind returns `error.AlreadyExists` before backend registration side effects, and
+stop or close releases it for reuse. Interest updates are transactional: failed
+delivered rearm preserves the old interest, and a one-shot update that canceled
+its old token publishes a fresh generation and restores or retries only the old
+interest, so stale events are ignored and close drain cannot leak. `FsPoll`
+provides descriptor readiness only, with no path polling or descriptor
+ownership.
 
 `loop.async_init` initializes, registers, and activates an async handle; manual
 init uses `init_in_place`, `register_handle`, and `async_start`. `Async.send` and
@@ -302,8 +312,9 @@ bounds returning `QueueFull`, no live backend switch or request replay, no
 Windows readiness stream fallback (`NotSupported`), no 32-bit kqueue generation
 user data (`NotSupported`), and opt-in multishot/registered buffers disabled by
 default. Kqueue runtime suites remain gated to their native targets; local
-evidence covers Linux for M0-M8 and the M9 filesystem baseline, Windows tests
-run on native Windows CI runners, and CI results are not asserted here.
+evidence covers Linux for M0-M8 and the M9 filesystem baseline plus `FsPoll`
+descriptor readiness, Windows tests run on native Windows CI runners, and CI
+results are not asserted here.
 
 ### Pipes and TTY
 
@@ -472,7 +483,7 @@ read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
 paths, behavioral contrasts, and deliberate differences for every row. Short
 aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-### Implemented (M0-M8 through pipes/TTY plus M9 filesystem requests)
+### Implemented (M0-M8 through pipes/TTY plus M9 filesystem and fs_poll)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
@@ -488,7 +499,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/core/request.zig` | State machine, links, cancel | uv include/uv.h; xev backend; zio ev/completion.zig |
 | `src/core/completion.zig` | FIFO splice, callback batch | uv unix/core.c; xev queue.zig; zio ev/loop.zig |
 | `src/loop/timer.zig` | Heap, rearm, poll timeout | uv timer.c; xev watcher/timer.zig; zio ev/loop.zig |
-| `src/loop/observers.zig` | Idle/prepare/check/poll, token registry | uv unix/poll.c; xev stream; zio ev/loop.zig |
+| `src/loop/observers.zig` | Idle/prepare/check/poll/FsPoll registry | uv poll.c; xev stream; zio loop.zig |
 | `src/loop/async.zig` | Async send/wake merge, close drain | uv unix/async.c; xev watcher/async.zig; zio ev/loop.zig |
 | `src/loop/drive.zig` | Driver, retained completions, close batching | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
 | `src/loop/snapshot.zig` | Bounded fair snapshots, state recheck | uv uv-common.c; xev watchers; zio ev/loop.zig |
@@ -534,7 +545,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/stream/tty.zig` | Terminal/console streams and controls | uv unix/tty.c, win/tty.c; xev stream.zig |
 | `src/platform/pipe.zig` | Descriptor/handle wrapper, SIGPIPE-safe I/O | uv unix/pipe.c, win/pipe.c; xev posix.zig |
 | `src/platform/tty.zig` | Terminal/console capabilities and controls | uv unix/tty.c, win/tty.c; xev stream.zig |
-| `src/filesystem/{fs,admission}.zig` | FS requests, plan choice, admission | uv unix/fs.c, fs-common.c; zio fs.zig |
+| `src/filesystem/{fs,admission}.zig` | FS requests, plan, admission, FsPoll | uv fs.c, fs-poll.c; zio fs.zig |
 | `src/platform/fs.zig`, `src/platform/fs/*.zig` | Filesystem facade and native helpers | uv unix/fs.c; zio fs.zig |
 | `src/platform/windows/pipe.zig` | Named-pipe validation, console wrappers | uv win/pipe.c; xev windows.zig |
 | `src/platform/windows/stream.zig` | Stream/pipe IOCP submission helpers | uv win/stream.c, win/pipe.c; xev iocp.zig |
@@ -545,7 +556,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/support/socket_pair.zig` | Connected nonblocking loopback socket pair | tempus readiness stream tests |
 | `tests/loop-test/{ops_admission,ops_write,standalone_ops}_test.zig` | Loop op admission/file tests | tempus tests |
 | `tests/support/ops_write_backend.zig` | Deterministic read/write/rollback/cancel op fixture | tempus op driver tests |
-| `tests/fs-test/{fs,fs_admission,fs_plan}_test.zig` | Filesystem baseline, admission, and plan | tempus fs tests |
+| `tests/fs-test/{fs,fs_admission,fs_plan,fs_poll,fs_poll_update}_test.zig` | FS baseline/poll | tests |
 | `tests/check-test/{layout,root_surface,style,support}_test.zig` | Layout, root, style, support | tempus layout |
 | `tests/check-test/style_{core,naming,rules,tree}.zig` | Syntactic style scan helpers | tempus layout |
 | `tests/async-test/`, `tests/observers-test/`, `tests/stream-test/` | Test suites | uv tests; xev/zio tests |
@@ -583,7 +594,7 @@ flat paths, and listed test/helper paths including
 | `src/loop/staging.zig`, `src/loop/task.zig` | M16 loop retry and continuation adapters | xev queue, zio completion |
 | `examples/shards.zig` | M16 caller-managed loops and Async | uv async, zio LoopGroup |
 | `include/tempus.h`, `src/c_api/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
-| `src/filesystem/fs.zig` (fs_poll/fs_event) | M9 fs_poll, M10 fs_event | uv unix/fs.c; zio fs.zig |
+| `src/filesystem/fs.zig` (fs_event) | M10 fs_event | uv unix/fs.c; zio fs.zig |
 | `src/network/dns.zig` | getaddrinfo/getnameinfo | uv unix/getaddrinfo.c; xev none; zio dns/; c-ares |
 | `src/random/random.zig` | OS entropy to caller buffer | uv random.c; xev none; zio random.zig |
 | `src/process/process.zig` | Spawn, exit, kill, adopt | uv unix/process.c; xev watcher/process.zig; zio process.zig |
@@ -600,8 +611,8 @@ mapping a documented platform difference.
 | Loop and wake | init, close, run, run_now, stop, update_time, now, alive, handle walk, ref, unref, async send |
 | Timers and loop observers | timer start and stop, idle, prepare, check, poll |
 | Streams | TCP/UDP, pipes/Unix sockets, Windows named pipes, TTY/console streams and controls |
-| Filesystem I/O | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
-| Filesystem tree and links | readlink, realpath, copyfile, sendfile; fs_poll and fs_event |
+| Filesystem I/O | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink, fs_poll |
+| Filesystem tree and links | readlink, realpath, copyfile, sendfile; fs_event |
 | Name resolution and entropy | getaddrinfo, getnameinfo, OS random |
 | Process and signals | spawn, exit notification, kill; signal watchers on POSIX and Windows console equivalents |
 | Work requests | generic blocking work request over supplied `std.Io`; bounded, cancellable, completed |
@@ -696,7 +707,9 @@ filesystem requests use bounded concurrency on the supplied `std.Io` executor.
 Linux io_uring filesystem reads and writes select the direct loop read/write
 ops with borrowed buffers and terminal CQEs; every other filesystem request
 selects one bounded executor work plan before submission with no replay or
-post-submit fallback.
+post-submit fallback. `FsPoll` descriptor readiness shares the M5 poll registry
+and driver with the `.fs_poll` handle kind, supports update/stop/close drain,
+and does not poll paths or own the descriptor.
 Timers use the portable heap and poll timeout.
 Signals and child exit notification are planned for M12; when implemented they
 will use signalfd and pidfd where available, with a documented fallback where the
@@ -889,9 +902,10 @@ for each planned slice in [TODO.md](TODO.md).
    suites remain gated to native targets.
    M8 adds pipe/Unix-socket streams and TTY/console capability controls over
    POSIX descriptor readiness and Windows named pipe IOCP slots. M9 filesystem
-   baseline requests are implemented with fs_poll pending; fs_poll, fs_event,
-   DNS, process, signal, and platform-specific extended operations remain
-   planned.
+   baseline requests and `FsPoll` descriptor readiness are implemented; M9
+   correctness work is complete with M13/M17 parity and benchmark gates
+   deferred; fs_event, DNS, process, signal, and platform-specific extended
+   operations remain planned.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
    close ordering, and documentation updates tied to verified behavior.
 6. M15 remains policy-gated. M16 evaluates changes in existing completion, executor and lifecycle modules

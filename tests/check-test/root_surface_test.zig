@@ -493,6 +493,9 @@ test "Root surface: re-exports filesystem baseline types and loop aliases" {
     try std.testing.expect(@hasDecl(tempus, "FsAccessOptions"));
     try std.testing.expect(@hasDecl(tempus, "FsTimespec"));
     try std.testing.expect(@hasDecl(tempus, "FsTimestamps"));
+    try std.testing.expect(@hasDecl(tempus, "FsPoll"));
+    try std.testing.expect(@hasDecl(tempus, "FsPollCallback"));
+    try std.testing.expect(@hasDecl(tempus, "FsPollEvent"));
     try std.testing.expect(@hasDecl(tempus, "LinuxFs"));
     try std.testing.expect(@hasDecl(tempus, "KqueueFs"));
     try std.testing.expect(@hasDecl(tempus, "WindowsFs"));
@@ -501,6 +504,11 @@ test "Root surface: re-exports filesystem baseline types and loop aliases" {
     try std.testing.expect(tempus.FsFile == tempus.fs.File);
     try std.testing.expect(tempus.FsStat == tempus.fs.Stat);
     try std.testing.expect(tempus.FsFileKind == tempus.fs.FileKind);
+    try std.testing.expect(tempus.FsPoll == tempus.fs.FsPoll);
+    try std.testing.expect(tempus.FsPollCallback == tempus.fs.FsPollCallback);
+    try std.testing.expect(tempus.FsPollEvent == tempus.fs.FsPollEvent);
+    try std.testing.expect(tempus.FsPoll == tempus.observers.FsPoll);
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(tempus.FsPoll, "handle"));
     try std.testing.expect(tempus.LinuxFs == tempus.platform.LinuxFs);
     try std.testing.expect(tempus.KqueueFs == tempus.platform.KqueueFs);
     try std.testing.expect(tempus.WindowsFs == tempus.platform.WindowsFs);

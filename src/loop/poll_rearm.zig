@@ -49,9 +49,8 @@ pub fn retry_rearms(
             loop.poll_registry.invalidate(slot);
             continue;
         };
-        if (hot.get_state() != .active or hot.get_kind() != .poll) continue;
-        const p: *observers.Poll = @fieldParentPtr("handle", h);
-        try rearm_or_retry(Backend, Loop, loop, h, slot, p, persistent);
+        if (hot.get_state() != .active or !observers.is_poll_kind(hot.get_kind())) continue;
+        try rearm_or_retry(Backend, Loop, loop, h, slot, persistent);
     }
 }
 
@@ -63,10 +62,9 @@ pub fn rearm_or_retry(
     loop: *Loop,
     h: *handle.Handle,
     slot: *observers.PollRegistry(loop_ops.Driver(Backend).Fd).Slot,
-    p: *observers.Poll,
     persistent: bool,
 ) errors.Error!void {
-    rearm_slot(Backend, Loop, loop, slot, p, persistent) catch |err| {
+    rearm_slot(Backend, Loop, loop, slot, slot.interest, persistent) catch |err| {
         slot.rearm_attempts +|= 1;
         if ((err == error.QueueFull or err == error.Busy) and slot.rearm_attempts < max_rearm_attempts) {
             return;
@@ -90,7 +88,7 @@ fn rollback_poll_slot(
     // snapshots after close are best-effort skipped.
     const hot = loop.validated_hot(h) catch return;
     var transition: ?handle.Transition = null;
-    if (hot.get_state() == .active and hot.get_kind() == .poll) {
+    if (hot.get_state() == .active and observers.is_poll_kind(hot.get_kind())) {
         transition = handle.transition_deactivate(hot.*) catch return;
     }
     if (comptime has_persistent_methods(Backend)) {
@@ -107,15 +105,14 @@ pub fn rearm_slot(
     comptime Loop: type,
     loop: *Loop,
     slot: *observers.PollRegistry(loop_ops.Driver(Backend).Fd).Slot,
-    p: *observers.Poll,
+    interest: contract.Interest,
     persistent: bool,
 ) errors.Error!void {
-    _ = p;
-    try validate_interest(slot.interest);
+    try validate_interest(interest);
     if (comptime has_persistent_methods(Backend)) {
         if (persistent) {
             if (!slot.registration.is_valid()) return error.InvalidArgument;
-            try Backend.update_fd(&loop.backend, slot.registration, armed_interest(slot.interest));
+            try Backend.update_fd(&loop.backend, slot.registration, armed_interest(interest));
             slot.state = .armed;
             slot.rearm_attempts = 0;
             return;
@@ -123,7 +120,7 @@ pub fn rearm_slot(
     }
     if (comptime has_one_shot_methods(Backend)) {
         const fd = slot.fd orelse return error.InvalidArgument;
-        try Backend.watch_fd(&loop.backend, fd, armed_interest(slot.interest), slot.token);
+        try Backend.watch_fd(&loop.backend, fd, armed_interest(interest), slot.token);
         slot.state = .armed;
         slot.registration = .invalid;
         slot.rearm_attempts = 0;

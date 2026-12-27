@@ -1,16 +1,18 @@
 # tempus Implementation and libxev Replacement Roadmap
 
 M0-M5 are complete. The M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, and
-the M9 filesystem baseline request layer are implemented with local Linux Debug
-and ReleaseSafe verification of stream core, deterministic
-capability/fallback/token/teardown cases, loopback TCP and UDP, pipe/TTY
-lifecycle on io_uring and forced epoll, and filesystem baseline operations and
-planning. Windows tests run on native Windows CI runners; CI results are not
-asserted here. M8 Windows/macOS/BSD cross-target compile checks pass locally.
-Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets. See
-[CODEBASE.md](CODEBASE.md) for implemented paths. M9 remains in progress pending
-fs_poll; fs_event, DNS, random, process, signal, examples, and the uWebZockets
-migration remain planned. No released API exists.
+the M9 filesystem baseline plus `fs_poll` descriptor readiness are implemented
+with local Linux Debug and ReleaseSafe verification of stream core,
+deterministic capability/fallback/token/teardown cases, loopback TCP and UDP,
+pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline operations
+and planning, and `fs_poll` readiness, update, stop, and close drain. Windows
+tests run on native Windows CI runners; CI results are not asserted here. M8
+Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
+and pipe/TTY suites remain gated to native targets. See
+[CODEBASE.md](CODEBASE.md) for implemented paths. M9 correctness work is
+complete; M13/M17 parity and benchmark gates remain deferred, and fs_event, DNS,
+random, process, signal, examples, and the uWebZockets migration remain planned.
+No released API exists.
 
 ## Milestone guide
 
@@ -18,11 +20,13 @@ The end goal is to run farbenbuilds/uWebZockets on tempus with the same observab
 First establish how the loop accepts work, who owns borrowed data and when callbacks release it. Then
 exercise those rules across operating systems and measure the result against the pinned alternatives.
 
-**Current work** is [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work):
-the filesystem baseline request layer is implemented and fs_poll remains
-pending. M8 pipes and TTY reuse the stream core's write queue, shutdown ordering,
-cancellation, and close drain over POSIX descriptor readiness and Windows
-overlapped named pipe handles.
+**Completed slice:** [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work)
+is complete for the verified correctness scope, including filesystem requests,
+`FsPoll` descriptor readiness, update/stop/cancel/close-drain wiring, bounded
+capacity, and no per-request Tempus allocation. M13 measured parity/benchmarks
+and M17 downstream migration remain deferred. M8 pipes and TTY reuse the stream
+core's write queue, shutdown ordering, cancellation, and close drain over POSIX
+descriptor readiness and Windows overlapped named pipe handles.
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
@@ -35,7 +39,7 @@ overlapped named pipe handles.
 | [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux verified locally; cross-target checks pass) |
-| [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | In Progress (fs_poll pending) |
+| [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Complete (M13/M17 parity deferred) |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Planned |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Planned |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
@@ -594,7 +598,9 @@ Keep file operations off the loop thread when native asynchronous submission is 
 **Depends on:** M2 ring backend and descriptor/path helpers; M4 caller-supplied executor and work requests.
 
 **Test first (red):** `tests/fs-test/fs_test.zig` and `tests/fs-test/fs_poll_test.zig` fail because
-filesystem requests and fs_poll are absent.
+filesystem requests and fs_poll are absent. Scope note: fs_poll means descriptor readiness on
+caller-borrowed pollable files/descriptors over the shared M5 poll driver; libuv path polling
+(`fs-poll.c`, `fs_poll.rst`) is reference context only and no path polling is implemented.
 
 **Failure evidence:** blocking FS call runs on loop thread, temporary OS storage outlives callback,
 or insufficient caller result capacity silently truncates.
@@ -608,8 +614,9 @@ borrowed until callback and validated before submission; OS internal allocations
 typed capacity errors; raw OS errors preserved; cancellation Busy/Canceled rules; shutdown drains work.
 
 **Gate:** zero per-request allocation in Tempus, bounded concurrency and queue depth, no blocking syscall
-on loop thread, one backend plan per request before submit, no replay, no temp allocation leak; FS parity
-via M13/M17.
+on loop thread, one backend plan per request before submit, no replay, no temp allocation leak; M9
+correctness is complete, while measured FS parity and downstream verification remain deferred to
+M13/M17 and are not claimed here.
 
 ### File tasks for M9
 
@@ -617,8 +624,9 @@ via M13/M17.
 - [x] src/filesystem/fs.zig - unsupported FS operations planned before submit on bounded std.Io executor, no replay.
 - [x] src/filesystem/fs.zig - baseline open/close/stat/metadata requests, paths, typed errors.
 - [x] tests/fs-test/fs_test.zig - prove all baseline ops, errors, capacity, cancel, close, raw code.
-- [ ] src/filesystem/fs.zig - fs_poll readiness and update/cancel/close wiring.
-- [ ] tests/fs-test/fs_poll_test.zig - prove readiness, update, cancel, close, no inline callback.
+- [x] src/filesystem/fs.zig - fs_poll readiness and update/cancel/close wiring.
+- [x] tests/fs-test/fs_poll_test.zig - prove readiness, update, cancel, close, no inline callback.
+- [x] tests/fs-test/fs_poll_update_test.zig - prove transactional updates, duplicate rejection, reuse.
 
 ## M10: Filesystem Tree, Links, Copy, sendfile, and fs_event
 

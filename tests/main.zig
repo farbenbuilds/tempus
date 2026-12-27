@@ -27,6 +27,8 @@ test {
     _ = @import("error-test/error_test.zig");
     _ = @import("fs-test/fs_admission_test.zig");
     _ = @import("fs-test/fs_plan_test.zig");
+    _ = @import("fs-test/fs_poll_test.zig");
+    _ = @import("fs-test/fs_poll_update_test.zig");
     _ = @import("fs-test/fs_test.zig");
     _ = @import("executor-test/executor_state_test.zig");
     _ = @import("executor-test/executor_test.zig");

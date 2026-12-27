@@ -87,7 +87,13 @@ tooling stays separate from the library.
   `tests/platform-test/iocp_binding_test.zig`. Windows tests run on native
   Windows CI runners; macOS/BSD M8 runtime suites remain gated to native
   targets, local cross-target compile checks pass, and CI results are not
-  asserted. Kqueue stream, UDP, and pipe/TTY tests remain gated to native
+  asserted. M9 adds `tests/fs-test/fs_poll_test.zig` covering `FsPoll` root/fs
+  exports and `.fs_poll` kind, deterministic fake readiness/update/stop/stale
+  token/bounded capacity/one-shot cancel close drain, live Linux epoll and
+  io_uring pipe readiness plus borrowed-fd close drain, native-gated kqueue
+  readiness/close drain, and Windows IOCP `NotSupported` rejection; M9
+  correctness work is complete with M13/M17 parity and benchmark gates deferred.
+  Kqueue stream, UDP, and pipe/TTY tests remain gated to native
   targets.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
@@ -264,6 +270,18 @@ and rerun. Steps:
   and platform validation tests reject out-of-range permission bits before
   submission and on direct platform helpers; Windows tests run on native CI and
   probe read/write/execute ACL access and read-only write denial.
+  `tests/fs-test/fs_poll_update_test.zig` proves transactional update failures
+  preserve old interest across delivered rearm rejection and one-shot cancel
+  recovery with fresh generations, duplicate active descriptors across Poll and
+  FsPoll return `AlreadyExists` before backend side effects, and stop/close
+  releases descriptors for reuse on deterministic fake, live Linux epoll and
+  io_uring, and native-gated kqueue paths.
+  `tests/fs-test/fs_poll_test.zig` proves descriptor readiness, interest update,
+  stop, stale-token rejection, no inline callback, one-shot cancel retry and
+  async close drain, bounded registry/handle capacity, borrowed-fd retention,
+  root exports with `.fs_poll` kind, deterministic fake behavior, live Linux
+  epoll/io_uring pipe readiness, native-gated kqueue readiness, and explicit
+  Windows IOCP `NotSupported`; path polling is intentionally absent.
 
 ## Work, executor, and concurrency scenarios
 
