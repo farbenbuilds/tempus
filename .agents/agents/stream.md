@@ -38,9 +38,11 @@ endpoint validation, request-owned native msghdr/iovec or WSABUF/source storage,
 source/message length/truncation reporting (Linux input `MSG_TRUNC` or Windows
 `WSAEMSGSIZE`, copied length where the OS omits original length), independent Linux
 SENDMSG/RECVMSG probes with direct SQEs or readiness fallback without replay, and
-cancel/close drain. Pipe and TTY adapters remain planned. Local Linux Debug and
-ReleaseSafe checks cover the stream core and loopback TCP and UDP; kqueue and Windows
-IOCP stream and UDP suites are gated to native targets and CI results are not asserted.
+cancel/close drain. Pipe and TTY adapters remain planned. Local Linux and native
+Windows x86_64 Debug and ReleaseSafe checks cover the stream core and loopback
+TCP and UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite);
+kqueue stream and UDP suites remain gated to native targets and CI results are
+not asserted.
 
 ## Scope
 

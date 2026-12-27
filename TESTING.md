@@ -66,8 +66,11 @@ tooling stays separate from the library.
   backend cancel/finish retry, Windows IOCP truncation/source and slot retention,
   and Linux independent SENDMSG/RECVMSG SQE probes with per-kind readiness
   fallback. Local Linux Debug and ReleaseSafe runs verify the Linux and
-  deterministic suites; kqueue and Windows IOCP stream and UDP tests are gated to
-  native targets and CI results are not asserted. Pipe and TTY test categories
+  deterministic suites; native Windows x86_64 Zig 0.17.1 runs on main 4df5f61
+  passed 828/894 tests with 66 skipped (33 per suite), verifying IOCP stream
+  and loopback TCP/UDP tests. Kqueue
+  stream and UDP tests remain gated to native targets and CI results are not
+  asserted. Pipe and TTY test categories
   remain planned.
   `tests/check-test/layout_test.zig` keeps the grouped source layout
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
@@ -77,11 +80,12 @@ tooling stays separate from the library.
   process working directory; `build.zig` pins test runs to the repository root
   with `setCwd`, so direct runs must match.
 - Platform and contract tests include deterministic and live Linux cases,
-  live Windows IOCP cases, and kqueue cases gated to kqueue targets; io_uring
-  cases skip only when ring setup or support is unavailable. CI workflows are
-  configured for `zig build test` on Linux, macOS, and Windows; FreeBSD, NetBSD,
-  and OpenBSD are compile-checked only, and DragonFly is not compile-checked
-  because its libc is unavailable in the verified toolchain.
+  live Windows IOCP cases verified on native Windows x86_64, and kqueue cases
+  gated to kqueue targets; io_uring cases skip when not on Linux or when ring
+  setup or support is unavailable. CI workflows are configured for
+  `zig build test` on Linux, macOS, and Windows; FreeBSD, NetBSD, and OpenBSD are
+  compile-checked only, and DragonFly is not compile-checked because its libc is
+  unavailable in the verified toolchain. CI results are not asserted.
 
 ## Red-green loop
 

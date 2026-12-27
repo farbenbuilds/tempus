@@ -24,9 +24,12 @@ modules, the transport-agnostic stream core, TCP streams/listeners, UDP
 datagrams, loop socket driver, loop phase drivers, poll rearm helpers, tests,
 and fixtures listed in the tables below. Local Linux Debug and ReleaseSafe
 checks cover the stream core, deterministic capability/fallback/token and
-teardown cases, and loopback TCP and UDP on io_uring and forced epoll; kqueue and
-Windows IOCP stream and UDP tests are gated to native targets and CI results are
-not asserted here. Later runtime layers (pipes/TTY, filesystem, DNS, random,
+teardown cases, and loopback TCP and UDP on io_uring and forced epoll. Native
+Windows x86_64 Zig 0.17.1 checks on main 4df5f61 passed 828/894 tests with 66
+skipped (33 per Debug/ReleaseSafe suite), including IOCP stream and loopback
+TCP/UDP tests. Kqueue stream and UDP tests
+remain gated to native targets and CI results are not asserted here. Later runtime layers
+(pipes/TTY, filesystem, DNS, random,
 process, signal), SIMD/benchmarks (M13), and examples remain planned; signal and
 process watchers are not implemented. CI workflows are configured for Linux, macOS, and Windows tests;
 FreeBSD, NetBSD, and OpenBSD are compile-checked only and DragonFly is not
@@ -292,8 +295,9 @@ TCP and UDP limits are IPv4 endpoints only, no IPv6/hostnames/Unix
 sockets/pipes/TTY yet, fixed capacity bounds returning `QueueFull`, no live
 backend switch or request replay, no Windows readiness stream fallback
 (`NotSupported`), no 32-bit kqueue generation user data (`NotSupported`), and
-opt-in multishot/registered buffers disabled by default. Non-Linux runtime suites
-are gated to their native targets; only Linux local evidence is asserted here.
+opt-in multishot/registered buffers disabled by default. Kqueue runtime suites
+remain gated to their native targets; local evidence covers Linux and native
+Windows x86_64, while macOS kqueue runtime behavior is not asserted here.
 
 ## Ownership and Lifetime
 
@@ -686,7 +690,9 @@ Runtime test suites exist for Linux and Windows IOCP; macOS kqueue tests are
 configured for the native macOS CI runner, while FreeBSD, NetBSD, and OpenBSD
 remain compile-only, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain. CI results are not asserted here; local
-evidence recorded in this change is Linux Debug and ReleaseSafe.
+evidence recorded in this change is Linux Debug and ReleaseSafe and native
+Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe (828/894 passed, 66 skipped, 33
+per suite on main 4df5f61).
 Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
@@ -745,7 +751,8 @@ Verified commands are recorded in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Planned Implementation Order
 
 M0-M5 (steps 1-3) are complete, and step 4 has delivered the generic stream
-core, TCP, and UDP with local Linux verification. Follow [TESTING.md](TESTING.md)
+core, TCP, and UDP with local Linux and native Windows x86_64 verification.
+Follow [TESTING.md](TESTING.md)
 for each planned slice in [TODO.md](TODO.md).
 
 1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
@@ -763,8 +770,11 @@ for each planned slice in [TODO.md](TODO.md).
    receive, stable native datagram metadata, source and truncation visibility,
    independent Linux SENDMSG/RECVMSG probes with direct SQEs or readiness fallback
    without replay, Windows overlapped WSARecvFrom/WSASendTo with WSAEMSGSIZE, and
-   cancellation/close drain. Local Linux Debug and ReleaseSafe runs verify these
-   paths; kqueue and IOCP stream and UDP suites are gated to native targets.
+   cancellation/close drain. Local Linux Debug and ReleaseSafe runs verify Linux
+   and deterministic paths; native Windows x86_64 Zig 0.17.1 runs on main 4df5f61
+   verify IOCP stream and loopback TCP/UDP paths (828/894 passed, 66 skipped, 33
+   per suite). Kqueue stream and UDP
+   suites remain gated to native targets.
    Pipes/TTY, filesystem and DNS requests, then process, signal, fs_event, and
    platform-specific extended operations remain planned.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and

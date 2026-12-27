@@ -7,9 +7,10 @@ modules, M3 kqueue/IOCP backends, M4 work requests, caller-supplied `std.Io`
 executor, and bounded concurrency, M5 observers, async, loop phase drivers,
 poll rearm helpers, and tests, and the M6 generic stream core and TCP
 implemented, and M7 UDP is implemented in `src/network/udp/udp.zig`. Local Linux
-Debug and ReleaseSafe tests cover stream core and loopback TCP and UDP; kqueue
-and Windows IOCP stream and UDP tests are gated to native targets and CI results
-are not asserted. Pipes/TTY and other runtime layers remain planned, no benchmark
+Debug and ReleaseSafe tests cover stream core and loopback TCP and UDP; native
+Windows x86_64 Zig 0.17.1 tests cover IOCP stream and loopback TCP/UDP paths.
+Kqueue stream and UDP suites remain gated to native targets and CI results are
+not asserted. Pipes/TTY and other runtime layers remain planned, no benchmark
 suite exists yet, and nothing here is a measured guarantee. CI workflows are
 configured for Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are
 compile-checked and DragonFly is not compile-checked

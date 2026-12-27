@@ -12,10 +12,11 @@ M6 generic stream core, TCP, and M7 UDP implemented, including M5 observer/async
 poll rearm, typed send, backend support, ring per-kind capability fallback
 without replay, token separation, late partial cancellation, accepted-socket
 SIGPIPE suppression, Windows pre-bind validation, UDP source/truncation bounds,
-and stated TCP/UDP limits. Local Linux
-Debug and ReleaseSafe checks cover the stream core, TCP, and UDP; kqueue and
-Windows IOCP stream and UDP suites are gated to native targets and CI results are
-not asserted. Pipes/TTY and other M8+ or policy-gated future work remain planned.
+and stated TCP/UDP limits. Local Linux and native Windows x86_64 Debug and
+ReleaseSafe checks cover the stream core, TCP, and UDP (Windows main 4df5f61:
+828/894 passed, 66 skipped, 33 per suite); kqueue stream and UDP suites remain
+gated to native targets and CI results are not asserted. Pipes/TTY and other M8+ or
+policy-gated future work remain planned.
 
 ## Scope
 

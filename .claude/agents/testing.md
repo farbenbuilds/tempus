@@ -35,9 +35,11 @@ sends, zero-length readiness datagrams, deterministic cancel/finish retry and
 capability/fallback selection with rearm without replay, synthetic cancel with no OS code,
 raw failure mapping, bind/configure/local-endpoint capture with validation
 clearing, Linux independent SENDMSG/RECVMSG probes, and Windows IOCP slot
-retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. Local Linux Debug and
-ReleaseSafe runs verify Linux and deterministic suites; kqueue and Windows IOCP stream
-and UDP tests are gated to native targets and CI results are not asserted. Remaining M8+
+retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. Local
+Linux Debug and ReleaseSafe runs verify Linux and deterministic suites; native
+Windows x86_64 Zig 0.17.1 runs on main 4df5f61 verify IOCP stream and loopback
+TCP/UDP tests (828/894 passed, 66 skipped, 33 per suite). Kqueue stream and UDP
+tests remain gated to native targets and CI results are not asserted. Remaining M8+
 test paths are planned from CODEBASE.md and TESTING.md.
 
 ## Scope

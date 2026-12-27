@@ -5,8 +5,10 @@ canonical rule set; this document assigns scopes and describes handoffs. M0-M5
 are complete and the M6 generic stream core, TCP, and M7 UDP are implemented.
 Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
 capability/fallback/token and teardown cases, and loopback TCP and UDP on
-io_uring and forced epoll; kqueue and Windows IOCP stream and UDP tests are gated
-to native targets and CI results are not asserted here. Existing paths include `build.zig`,
+io_uring and forced epoll; native Windows x86_64 Zig 0.17.1 checks on main
+4df5f61 passed 828/894 with 66 skipped (33 per suite), including IOCP stream
+and loopback TCP/UDP paths. Kqueue stream and UDP tests
+remain gated to native targets and CI results are not asserted here. Existing paths include `build.zig`,
 `build.zig.zon`, `src/root.zig`, `src/core/error.zig`, the M1 loop modules
 `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`, `src/core/handle.zig`,
@@ -253,9 +255,11 @@ planned until the corresponding approval and files land.
 The M0-M7 build graph and implementation paths exist, including the generic
 stream core, TCP, and UDP. Local Linux Debug and ReleaseSafe checks cover the
 stream core, deterministic capability/fallback/token and teardown cases, and
-loopback TCP and UDP on io_uring and forced epoll; kqueue and Windows IOCP stream
-and UDP tests are gated to native targets, and CI results are not asserted here.
-Remaining M8+ slices are planned. Code changes use the verified Zig commands recorded in
+loopback TCP and UDP on io_uring and forced epoll; native Windows x86_64 Zig
+0.17.1 checks on main 4df5f61 passed 828/894 with 66 skipped (33 per suite),
+including IOCP stream and loopback TCP/UDP paths.
+Kqueue stream and UDP tests remain gated to native targets, and CI results are
+not asserted here. Remaining M8+ slices are planned. Code changes use the verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not
 observed.

@@ -3,8 +3,11 @@
 M0-M5 are complete. The M6 generic stream core, TCP, and M7 UDP are implemented
 with local Linux Debug and ReleaseSafe verification of stream core,
 deterministic capability/fallback/token/teardown cases, and loopback TCP and UDP
-on io_uring and forced epoll. Kqueue and Windows IOCP stream and UDP tests are
-gated to native targets and CI results are not asserted. See
+on io_uring and forced epoll, plus native Windows x86_64 Zig 0.17.1 verification
+on main 4df5f61 (`zig build test --summary all`: 5/5 steps, 828/894 tests passed,
+66 skipped, 33 per Debug/ReleaseSafe suite). Kqueue stream and UDP suites
+remain gated to native targets and CI
+results are not asserted. See
 [CODEBASE.md](CODEBASE.md) for implemented paths. Pipes/TTY and later slices,
 examples, and the uWebZockets migration remain planned. No released API exists.
 
@@ -28,8 +31,8 @@ shutdown, cancellation and close drain behave across sockets.
 | [M3](#m3-kqueue-and-iocp-backends-behind-one-internal-contract) | kqueue and IOCP | Complete |
 | [M4](#m4-caller-supplied-stdio-executor-work-requests-and-bounded-concurrency) | Bounded executor | Complete |
 | [M5](#m5-observers-async-handle-and-timer-integration) | Observers and Async | Complete |
-| [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux verified locally) |
-| [M7](#m7-udp) | UDP | Implemented (Linux verified locally) |
+| [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux and Windows x86_64 verified locally) |
+| [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Planned |
 | [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Planned |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Planned |
@@ -428,8 +431,11 @@ available; sends use `MSG_NOSIGNAL` where available and setup failures preserve
 raw errno. Known limits: IPv4 endpoints only, fixed queue/slot bounds,
 no Windows readiness stream fallback, `NotSupported` on 32-bit kqueue generation
 user data, and opt-in multishot/registered buffers disabled by default. Local
-Linux Debug/ReleaseSafe tests verify these paths; kqueue and Windows IOCP
-stream tests are gated to native targets and CI results are not claimed.
+Linux Debug/ReleaseSafe tests verify Linux and deterministic paths; native
+Windows x86_64 Zig 0.17.1 tests on main 4df5f61 passed 828/894 with 66 skipped
+(33 per suite), including IOCP stream and loopback TCP tests.
+Kqueue stream tests remain gated to native targets and CI results are not
+claimed.
 
 **Gate:** bounded queues and batches, no per-request allocation, direct SQE network operations on
 supported sockets with one-shot fallback and no replay, callback on loop thread once; TCP parity via M13.
@@ -472,7 +478,7 @@ supported sockets with one-shot fallback and no replay, callback on loop thread 
 
 Preserve datagram boundaries and make truncation visible to the receiver.
 
-**Status:** Implemented (Linux verified locally).
+**Status:** Implemented (Linux and Windows x86_64 verified locally).
 
 **Depends on:** M1 request/handle; M2/M3 readiness; M6 stream error conventions.
 
@@ -511,8 +517,10 @@ truncation, synchronous UDP setup/configure/bind/local-endpoint raw failures
 captured on the socket before cleanup with validation clearing, and
 deterministic, lifecycle, ring capability, platform socket, and native IOCP UDP
 tests in `tests/udp-test/` and `tests/platform-test/{iocp_udp,socket}_test.zig`.
-Local Linux Debug and ReleaseSafe runs pass; kqueue and Windows IOCP UDP suites
-are gated to native targets and CI results are not asserted.
+Local Linux Debug and ReleaseSafe runs pass; native Windows x86_64 Zig 0.17.1
+runs on main 4df5f61 pass 828/894 with 66 skipped (33 per suite), including IOCP
+UDP and loopback UDP tests. Kqueue UDP suites remain gated
+to native targets and CI results are not asserted.
 
 ## M8: Pipes and TTY
 

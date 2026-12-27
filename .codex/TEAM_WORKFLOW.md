@@ -24,9 +24,10 @@ Windows readiness stream fallback, 32-bit kqueue `NotSupported`, and opt-in
 multishot/registered buffers disabled. M7 UDP implements bind/send/one active
 receive with source/truncation, stable datagram metadata, independent Linux
 SENDMSG/RECVMSG probes with direct SQEs or readiness fallback without replay, and
-Windows WSARecvFrom/WSASendTo with WSAEMSGSIZE. Local Linux Debug and ReleaseSafe
-checks verify the stream core and loopback TCP and UDP; kqueue and Windows IOCP
-stream and UDP suites are gated to native targets. Pipes/TTY, signal and process
+Windows WSARecvFrom/WSASendTo with WSAEMSGSIZE. Local Linux and native Windows
+x86_64 Debug and ReleaseSafe checks verify the stream core and loopback TCP and
+UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite); kqueue
+stream and UDP suites remain gated to native targets. Pipes/TTY, signal and process
 watchers, and other remaining runtime layers stay planned. CI workflows are configured for
 Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are compile-checked,
 and DragonFly is not compile-checked because its libc is unavailable in the

@@ -27,9 +27,10 @@ The M6 generic stream core, TCP, and M7 UDP are implemented in
 driven by loop-owned `src/loop/stream_driver.zig` and
 `src/loop/stream_driver/types.zig`. UDP reuses driver slots, tokens, budgets,
 shared one-shot waiters, cancel/close drain, and distinct sendmsg/recvmsg kinds.
-Local Linux Debug and ReleaseSafe checks cover the stream core and loopback TCP
-and UDP; kqueue and Windows IOCP stream and UDP suites are gated to native targets
-and CI results are not asserted. `src/root.zig` re-exports Work, Executor, M5
+Local Linux and native Windows x86_64 Debug and ReleaseSafe checks cover the
+stream core and loopback TCP and UDP (Windows main 4df5f61: 828/894 passed, 66
+skipped, 33 per suite); kqueue stream and UDP suites remain gated to native
+targets and CI results are not asserted. `src/root.zig` re-exports Work, Executor, M5
 observer/async, stream core, TCP, and UDP types. Pipes/TTY and later work stay
 planned.
 
