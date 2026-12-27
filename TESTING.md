@@ -73,26 +73,32 @@ tooling stays separate from the library.
   backend cancel/finish retry, Windows IOCP truncation/source and slot retention,
   and Linux independent SENDMSG/RECVMSG SQE probes with per-kind readiness
   fallback. Local Linux Debug and ReleaseSafe runs verify the Linux and
-  deterministic suites; Windows tests run on native Windows CI runners, and
-  Windows x86_64 Zig 0.17.1 runs on main 4df5f61 passed 828/894 tests with 66
-  skipped (33 per suite), verifying IOCP stream and loopback TCP/UDP tests. M8 adds
+  deterministic suites; native Windows x86_64 Zig 0.17.1 verification on commit
+  d7e2e76 passed 528/567 tests per suite with 39 skipped per suite in Debug and
+  ReleaseSafe (see [Local verification evidence](#local-verification-evidence)),
+  including IOCP stream and loopback TCP/UDP tests. M8 adds
   `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`,
   `tests/tty-test/tty_test.zig`, and `tests/platform-test/iocp_pipe_test.zig`;
   local Linux runs verify anonymous pipe, Unix socket, partial-write
   resumption, shutdown ordering, active-write close drain,
   pending-SIGPIPE/mask restoration, PTY controls, cancellation, close drain,
   and explicit `NotSupported` paths. Named-pipe binding and registration
-  expectations are reserved for native Windows IOCP coverage in
+  expectations are covered by native Windows IOCP tests in
   `tests/platform-test/iocp_pipe_test.zig` and
-  `tests/platform-test/iocp_binding_test.zig`. Windows tests run on native
-  Windows CI runners; macOS/BSD M8 runtime suites remain gated to native
-  targets, local cross-target compile checks pass, and CI results are not
-  asserted. M9 adds `tests/fs-test/fs_poll_test.zig` covering `FsPoll` root/fs
-  exports and `.fs_poll` kind, deterministic fake readiness/update/stop/stale
-  token/bounded capacity/one-shot cancel close drain, live Linux epoll and
-  io_uring pipe readiness plus borrowed-fd close drain, native-gated kqueue
-  readiness/close drain, and Windows IOCP `NotSupported` rejection; M9
-  correctness work is complete with M13/M17 parity and benchmark gates deferred.
+  `tests/platform-test/iocp_binding_test.zig`; Windows TTY coverage uses an
+  isolated named pipe and a console substitute without a physical console, and
+  POSIX pipe/TTY scenarios are not Windows coverage. macOS/BSD M8 runtime suites
+  remain gated to native targets, local cross-target compile checks pass, and
+  CI results are not asserted. M9 adds `tests/fs-test/fs_poll_test.zig`
+  covering `FsPoll` root/fs exports and `.fs_poll` kind, deterministic fake
+  readiness/update/stop/stale token/bounded capacity/one-shot cancel close
+  drain, live Linux epoll and io_uring pipe readiness plus borrowed-fd close
+  drain, native-gated kqueue readiness/close drain, and Windows IOCP
+  `NotSupported` rejection; M9 correctness work is complete with M13/M17 parity
+  and benchmark gates deferred. Native Windows verification covers the
+  temporary-file filesystem baseline, admission and worker-path planning,
+  deterministic `FsPoll` registry cases, and the IOCP `NotSupported` path; it
+  does not claim Linux epoll/io_uring or kqueue `FsPoll` runtime behavior.
   Kqueue stream, UDP, and pipe/TTY tests remain gated to native
   targets.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
@@ -130,6 +136,30 @@ tooling stays separate from the library.
   build/check on 20 targets including riscv64 Linux and BSD triples; NetBSD and
   OpenBSD remain compile-only, and DragonFly is not compile-checked because its
   libc is unavailable in the verified toolchain. CI results are not asserted.
+
+## Local verification evidence
+
+Native Windows x86_64 verification with Zig 0.17.1 at commit `d7e2e76`:
+
+- `zig build test --summary all` succeeded in 5/5 steps with 1056/1134 tests
+  passed (78 skipped); `tempus-test-debug` and `tempus-test-safe` each reported
+  528 passed, 39 skipped, 0 failed (567 total).
+- Direct reruns of the Debug and ReleaseSafe test executables matched, each
+  ending in `528 passed; 39 skipped; 0 failed.`
+
+The 39 skips per suite are target-gated cases: 25 TCP POSIX/readiness/ring
+cases, 13 UDP deterministic/ring cases, and one POSIX TTY ioctl-bit case. Guarded
+non-Windows scenarios (POSIX pipe/TTY paths, Linux-only `fs_plan` cases, and
+Linux/kqueue live `fs_poll` cases) return without executing and still report OK
+in the Zig test log; they are not Windows coverage. Windows coverage in this run includes IOCP
+named-pipe adoption, EOF and broken-write raw codes, cancellation, close drain,
+and synchronous-handle rejection in `iocp_pipe_test.zig` and
+`iocp_binding_test.zig`; TTY named-pipe rejection plus hermetic console
+substitute and bounds conversion without a physical console; filesystem
+baseline requests in temporary files, admission and worker-path planning,
+deterministic `FsPoll` registry behavior, and IOCP `fs_poll_start` returning
+`NotSupported`. POSIX pipe, PTY, epoll, io_uring, and kqueue runtime behavior is
+not claimed from this run, and no CI result is asserted.
 
 ## Red-green loop
 
@@ -268,8 +298,8 @@ and rerun. Steps:
   deterministic cancel between submit and activate without rejection plus
   pending callbacks, admitted completion, and rollback without callback. Mode
   and platform validation tests reject out-of-range permission bits before
-  submission and on direct platform helpers; Windows tests run on native CI and
-  probe read/write/execute ACL access and read-only write denial.
+  submission and on direct platform helpers; native Windows tests probe
+  read/write/execute ACL access and read-only write denial.
   `tests/fs-test/fs_poll_update_test.zig` proves transactional update failures
   preserve old interest across delivered rearm rejection and one-shot cancel
   recovery with fresh generations, duplicate active descriptors across Poll and

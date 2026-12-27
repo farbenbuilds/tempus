@@ -113,14 +113,16 @@ and `tests/platform-test/{socket,iocp_stream}_test.zig`, plus
 `tests/platform-test/iocp_pipe_test.zig`. Local Linux Debug and ReleaseSafe runs
 verify the stream core, deterministic capability/fallback/token and teardown
 paths, loopback TCP and UDP, pipe/TTY lifecycle, filesystem baseline requests,
-and `fs_poll` descriptor readiness plus close drain; Windows tests run on native
-Windows CI runners. Windows x86_64 Zig 0.17.1 runs on main 4df5f61 cover IOCP
-stream and loopback TCP/UDP paths (828/894 passed, 66 skipped, 33 per suite). M8
-Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
-and pipe/TTY suites remain gated to native targets and CI results are not
-asserted. The M9 filesystem baseline and descriptor `fs_poll` are implemented;
-M9 correctness work is complete with M13/M17 parity and benchmark gates deferred;
-fs_event and later paths remain planned. Policy-gated M15 C facade paths are
+and `fs_poll` descriptor readiness plus close drain. Native Windows x86_64 Zig
+0.17.1 verification on commit d7e2e76 passed 528/567 tests per suite with 39
+skipped per suite in Debug and ReleaseSafe, covering IOCP stream/TCP/UDP and
+M8/M9 Windows paths (see
+[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
+guard notes). M8 Windows/macOS/BSD cross-target compile checks pass locally.
+Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets and CI
+results are not asserted. The M9 filesystem baseline and descriptor `fs_poll`
+are implemented; M9 correctness work is complete with M13/M17 parity and
+benchmark gates deferred; fs_event and later paths remain planned. Policy-gated M15 C facade paths are
 documented below without changing the current no-C-ABI policy.
 
 ### Build, public surface, and errors
@@ -572,13 +574,17 @@ documented below without changing the current no-C-ABI policy.
   safety/raw errno, UDP configure/local-endpoint raw failure capture and
   validation clearing, and Windows pre-bind validation/cancel/close drain. Local
   Linux Debug and ReleaseSafe runs verify the Linux and deterministic suites;
-  native Windows x86_64 Zig 0.17.1 runs on main 4df5f61 verify the Windows IOCP
-  stream and loopback TCP/UDP suites (828/894 passed, 66 skipped, 33 per suite).
+  native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567
+  tests per suite with 39 skipped per suite in both modes, covering Windows IOCP
+  stream/TCP/UDP and M8/M9 paths (see
+  [TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
+  guard notes).
   M8 adds `tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
   `tests/platform-test/iocp_pipe_test.zig`, with named-pipe adoption/rejection
   coverage extended in `tests/platform-test/iocp_binding_test.zig`; local Linux
-  runs cover pipe/Unix-socket and PTY behavior, while Windows tests run on native
-  Windows CI runners and macOS/BSD M8 runtime suites remain gated. Kqueue stream,
+  runs cover pipe/Unix-socket and PTY behavior, while native Windows coverage uses
+  IOCP named pipes and hermetic TTY tests without a physical console, and
+  macOS/BSD M8 runtime suites remain gated. Kqueue stream,
   UDP, and pipe/TTY tests remain gated to native targets. CI workflows are
   configured for native Linux, macOS, Windows, and FreeBSD x86_64 VM tests,
   locked Nix checks, and compile-only cross build/check targets; NetBSD and

@@ -11,9 +11,10 @@ planned. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline operations
 and plans, and `fs_poll` readiness, update, stop, and close drain on forced epoll
-and io_uring. Windows tests run on native Windows CI runners; Windows x86_64 Zig
-0.17.1 checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per
-suite), including IOCP stream and loopback TCP/UDP test paths; M8/M9 Windows/macOS/BSD
+and io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76
+passed 528/567 tests per suite with 39 skipped per suite in Debug and
+ReleaseSafe, including IOCP stream/TCP/UDP and M8/M9 Windows paths; see
+TESTING.md for central evidence and guard notes. M8/M9 Windows/macOS/BSD
 cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY tests
 remain gated to native targets. CI workflows are configured for hosted Linux
 (x86_64 and arm64), macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM, locked

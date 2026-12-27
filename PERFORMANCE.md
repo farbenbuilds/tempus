@@ -11,9 +11,12 @@ pipes/TTY are implemented in `src/stream/{pipe,tty}.zig`, and the M9 filesystem
 baseline request layer plus `fs_poll` descriptor readiness are implemented. Local
 Linux Debug and ReleaseSafe tests cover stream core, loopback TCP and UDP,
 pipe/TTY lifecycle, filesystem baseline operations/plans, and `fs_poll`
-readiness/close drain; Windows tests run on native Windows CI runners, with M8
-Windows/macOS/BSD cross-target compile checks passing locally. Kqueue stream, UDP,
-and pipe/TTY suites remain gated and CI results are not asserted. M9 correctness
+readiness/close drain; native Windows x86_64 Zig 0.17.1 verification on commit
+d7e2e76 passed 528/567 tests per suite with 39 skipped per suite in Debug and
+ReleaseSafe, including M8/M9 Windows paths (see TESTING.md for central evidence
+and guard notes), with M8 Windows/macOS/BSD cross-target compile checks passing
+locally. Kqueue stream, UDP, and pipe/TTY suites remain gated and CI results are
+not asserted. M9 correctness
 work is complete; M13/M17 parity and benchmark gates remain deferred, no benchmark
 suite exists yet, and nothing here is a measured guarantee. CI workflows are
 configured for hosted Linux, macOS, Windows, a FreeBSD x86_64 VM, locked Nix

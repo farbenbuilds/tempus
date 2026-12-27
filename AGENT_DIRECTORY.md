@@ -8,12 +8,13 @@ correctness work is complete; M13/M17 parity and benchmark gates remain
 deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and
 UDP, pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline
-requests, and `fs_poll` readiness, update, stop, and close drain. Windows tests
-run on native Windows CI runners; Windows x86_64 Zig 0.17.1 checks
-on main 4df5f61 passed 828/894 with 66 skipped (33 per suite), including IOCP
-stream and loopback TCP/UDP paths. M8/M9 Windows/macOS/BSD cross-target compile
-checks pass locally, and CI results are not asserted here. Kqueue stream, UDP,
-and pipe/TTY tests remain gated to native targets. Existing paths include `build.zig`,
+requests, and `fs_poll` readiness, update, stop, and close drain. Native Windows
+x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests per suite
+with 39 skipped per suite in Debug and ReleaseSafe, including IOCP
+stream/TCP/UDP and M8/M9 Windows paths; see TESTING.md for central evidence and
+guard notes. M8/M9 Windows/macOS/BSD cross-target compile checks pass locally,
+and CI results are not asserted here. Kqueue stream, UDP, and pipe/TTY tests
+remain gated to native targets. Existing paths include `build.zig`,
 `build.zig.zon`, `src/root.zig`, `src/core/error.zig`, the M1 loop modules
 `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`, `src/core/handle.zig`,
@@ -310,11 +311,14 @@ and `fs_poll` descriptor readiness. Local Linux Debug and ReleaseSafe checks
 cover the stream core, deterministic capability/fallback/token and teardown
 cases, loopback TCP and UDP, pipe/TTY lifecycle on io_uring and forced epoll,
 filesystem baseline planning/admission/cancellation, and `fs_poll` fake plus live
-epoll/io_uring readiness and close drain. Windows tests run on native Windows CI
-runners; M8/M9 Windows/macOS/BSD cross-target compile checks pass locally, and CI
-results are not asserted here. Kqueue stream, UDP, and pipe/TTY tests remain
-gated to native targets. M9 correctness work is complete; M13/M17 parity and
-benchmark gates remain deferred, and later M10+ slices are planned. Code changes use the
+epoll/io_uring readiness and close drain. Native Windows x86_64 Zig 0.17.1
+verification on commit d7e2e76 passed 528/567 tests per suite with 39 skipped
+per suite in Debug and ReleaseSafe, including M8/M9 Windows paths; see
+TESTING.md for central evidence and guard notes. M8/M9 Windows/macOS/BSD
+cross-target compile checks pass locally, and CI results are not asserted here.
+Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets. M9
+correctness work is complete; M13/M17 parity and benchmark gates remain
+deferred, and later M10+ slices are planned. Code changes use the
 verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not
