@@ -34,9 +34,9 @@ kqueue and Windows IOCP backends, the M4 executor and work layer
 observer/async layer (`src/loop/observers.zig`, `src/loop/async.zig`,
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`) and
 the M6 generic stream core (`src/stream/{stream,requests,admission}.zig`), loop
-socket driver (`src/loop/stream_driver*.zig`), platform socket helpers
-(`src/platform/{socket,posix_net,windows/net}.zig`), and TCP
-(`src/network/tcp*.zig`) with deterministic and local live tests including
+socket driver (`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`), platform socket helpers
+(`src/platform/{socket,posix/net,windows/net}.zig`), and TCP
+(`src/network/tcp/*.zig`) with deterministic and local live tests including
 `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,
 `tests/tcp-test/`, fixtures `FakeObserverBackend`, `BlockingWakeBackend`,
 `FakeStreamTransport`, `FakeStreamBackend`, and `socket_pair.zig`. Local Linux

@@ -230,7 +230,7 @@ release handle memory only after that callback.
 
 ### TCP and socket driver
 
-`src/loop/stream_driver.zig` and `stream_driver_types.zig` hold bounded
+`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig` hold bounded
 generation-tagged socket operation slots and one shared one-shot readiness waiter
 per socket. Direct submissions use stable operation storage until the terminal
 completion; readiness submissions try nonblocking syscalls immediately, merge
@@ -240,10 +240,10 @@ bits in `contract.TokenNamespace` (observer bit 63, stream bit 62, core
 operations in namespace 0), a shared 30-bit generation mask, and a stream wait
 flag; decoders reject forged namespace combinations and stale generations.
 
-`src/network/tcp.zig`, `tcp_listener.zig`, `tcp_transport.zig`, and
-`tcp_requests.zig` provide IPv4 listen, accept, connect, read, write, shutdown,
-socket adoption, caller-owned stable accept/connect requests, bounded accept and
-write queues, typed errors with raw OS codes, and asynchronous close drain. Linux
+`src/network/tcp/{tcp,listener,transport,requests}.zig` provide IPv4 listen,
+accept, connect, read, write, shutdown, socket adoption, caller-owned stable
+accept/connect requests, bounded accept and write queues, typed errors with raw
+OS codes, and asynchronous close drain. Linux
 ring selection requires only ring core capabilities (poll_add, timeout,
 async_cancel, read/write); per-kind accept/connect/send/recv support is queried
 separately. A supported kind uses direct io_uring SQEs, while an unsupported kind
@@ -420,7 +420,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/loop/poll_rearm.zig` | Poll rearm retry/rollback, capability | uv unix/poll.c; xev epoll.zig |
 | `src/loop/async_driver.zig` | Async phases, wake, close drain | uv unix/async.c; xev async.zig; zio completion.zig |
 | `src/loop/stream_driver.zig` | Socket ops, waiters | uv unix/stream.c; xev backend ops; zio net.zig |
-| `src/loop/stream_driver_types.zig` | Socket slot/token types, ready syscalls | xev backend ops; zio net.zig |
+| `src/loop/stream_driver/types.zig` | Socket slot/token types, ready syscalls | xev backend ops; zio net.zig |
 | `src/platform/platform.zig` | Platform export/select/alias | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/contract.zig` | Shared events, selection policy | uv uv.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
@@ -437,17 +437,17 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/windows/sys.zig` | Win32 declarations, wrappers, clock | uv win/winsock.c; xev windows.zig |
 | `src/platform/windows/net.zig` | Winsock socket APIs and extension lookup | uv win/winsock.c; xev windows.zig |
 | `src/platform/socket.zig` | Cross-platform TCP socket wrapper | uv unix/tcp.c; xev watcher/tcp.zig |
-| `src/platform/posix_net.zig` | POSIX socket result helpers and raw errno | uv unix/tcp.c; xev posix.zig |
+| `src/platform/posix/net.zig` | POSIX socket result helpers and raw errno | uv unix/tcp.c; xev posix.zig |
 | `src/executor/executor.zig` | `std.Io`, slots, posting | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/executor/state.zig` | Lifecycle and slot states | uv threadpool.c; xev ThreadPool.zig; zio ev/thread_pool.zig |
 | `src/executor/work.zig` | Generic work, loop callback | uv threadpool.c; xev ThreadPool.Task; zio completion.zig |
 | `src/stream/stream.zig` | Generic stream core, bounds, retry | uv unix/stream.c; xev stream.zig; zio net.zig |
 | `src/stream/requests.zig` | Stream requests, progress | uv include/uv.h; xev stream.zig; zio completion.zig |
 | `src/stream/admission.zig` | Race-aware admission, close cancel | xev stream; zio completion.zig |
-| `src/network/tcp.zig` | TCP stream/listener API and endpoints | uv unix/tcp.c; xev watcher/tcp.zig; zio net.zig |
-| `src/network/tcp_requests.zig` | Stable accept/connect requests | uv uv.h; xev tcp.zig; zio completion.zig |
-| `src/network/tcp_transport.zig` | TCP transport hooks and connect flow | uv unix/stream.c; xev tcp.zig |
-| `src/network/tcp_listener.zig` | Listener, bounded accept queue, close drain | uv unix/tcp.c; xev tcp.zig |
+| `src/network/tcp/tcp.zig` | TCP stream/listener API and endpoints | uv unix/tcp.c; xev watcher/tcp.zig; zio net.zig |
+| `src/network/tcp/requests.zig` | Stable accept/connect requests | uv uv.h; xev tcp.zig; zio completion.zig |
+| `src/network/tcp/transport.zig` | TCP transport hooks and connect flow | uv unix/stream.c; xev tcp.zig |
+| `src/network/tcp/listener.zig` | Listener, bounded accept queue, close drain | uv unix/tcp.c; xev tcp.zig |
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
 | `tests/support/fake_stream_backend.zig` | Deterministic direct/readiness stream backend | tempus stream driver tests |
 | `tests/support/socket_pair.zig` | Connected nonblocking loopback socket pair | tempus readiness stream tests |

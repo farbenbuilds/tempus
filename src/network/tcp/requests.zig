@@ -5,9 +5,9 @@
 //! take_socket and close through the adopting stream or explicit close.
 
 const std = @import("std");
-const errors = @import("../core/error.zig");
-const request = @import("../core/request.zig");
-const socket_mod = @import("../platform/socket.zig");
+const errors = @import("../../core/error.zig");
+const request = @import("../../core/request.zig");
+const socket_mod = @import("../../platform/socket.zig");
 
 fn Base(
     comptime Self: type,

@@ -10,7 +10,7 @@ const errors = @import("../core/error.zig");
 const handle = @import("../core/handle.zig");
 const contract = @import("../platform/contract.zig");
 const socket_mod = @import("../platform/socket.zig");
-const types = @import("stream_driver_types.zig");
+const types = @import("stream_driver/types.zig");
 
 pub const token_flag = types.token_flag;
 pub const wait_bit = types.wait_bit;

@@ -23,8 +23,8 @@ async notification. M0-M5 loop modules are complete, including `src/loop/observe
 `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`.
 The M6 generic stream core and TCP are implemented in `src/stream/stream.zig` and
-`src/network/tcp.zig`, driven by loop-owned `src/loop/stream_driver.zig` and
-`src/loop/stream_driver_types.zig`; UDP and later work stay planned. Local Linux
+`src/network/tcp/tcp.zig`, driven by loop-owned `src/loop/stream_driver.zig` and
+`src/loop/stream_driver/types.zig`; UDP and later work stay planned. Local Linux
 Debug and ReleaseSafe checks cover the stream core and loopback TCP; kqueue and
 Windows IOCP stream suites are gated to native targets and CI results are not
 asserted. `src/root.zig` re-exports Work, Executor, M5 observer/async, stream
@@ -35,7 +35,7 @@ core, and TCP types.
 `src/root.zig`, `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`,
-`src/loop/stream_driver.zig`, `src/loop/stream_driver_types.zig`,
+`src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
 `src/core/handle.zig`, `src/core/request.zig`, `src/core/error.zig`, `src/core/completion.zig`,
 `src/loop/timer.zig`, `src/loop/observers.zig`, and `src/loop/async.zig`.
 Tests belong to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit

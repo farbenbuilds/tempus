@@ -8,7 +8,8 @@ temperature: 0.1
 
 Own the stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. The generic core
 in `src/stream/stream.zig` is implemented with comptime transport hooks; TCP in
-`src/network/tcp*.zig` is implemented over loop-owned `src/loop/stream_driver*.zig`.
+`src/network/tcp/*.zig` is implemented over loop-owned `src/loop/stream_driver.zig`
+and `src/loop/stream_driver/types.zig`.
 Linux exposes ring core capabilities separately from per-kind accept/connect/send/recv
 capabilities and selects direct io_uring SQEs or pre-acceptance readiness fallback with
 no replay or staged SQE. Epoll/kqueue use one-shot readiness with nonblocking syscalls,
@@ -26,10 +27,10 @@ native targets and CI results are not asserted.
 ## Scope
 
 `src/stream/stream.zig`, `src/stream/requests.zig`, `src/stream/admission.zig`,
-`src/network/tcp.zig`, `src/network/tcp_listener.zig`, `src/network/tcp_transport.zig`,
-`src/network/tcp_requests.zig`, `src/network/udp.zig`, `src/stream/pipe.zig`, and
+`src/network/tcp/tcp.zig`, `src/network/tcp/listener.zig`, `src/network/tcp/transport.zig`,
+`src/network/tcp/requests.zig`, `src/network/udp.zig`, `src/stream/pipe.zig`, and
 `src/stream/tty.zig`. Coordinate protocol-facing changes with loop-owned
-`src/loop/stream_driver.zig` and `src/loop/stream_driver_types.zig`, and hand platform
+`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, and hand platform
 contract changes to the platform owner. Tests belong to the `testing` agent; hand test
 changes there instead of editing `tests/`. Never edit loop core, platform modules,
 filesystem, executor, process/signal, build, or CI files.

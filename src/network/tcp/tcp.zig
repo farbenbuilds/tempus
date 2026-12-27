@@ -5,15 +5,15 @@
 //! module adds listen/accept, connect, socket adoption, and TCP transport hooks.
 
 const std = @import("std");
-const errors = @import("../core/error.zig");
-const handle = @import("../core/handle.zig");
-const request = @import("../core/request.zig");
-const contract = @import("../platform/contract.zig");
-const socket_mod = @import("../platform/socket.zig");
-const stream_mod = @import("../stream/stream.zig");
-const tcp_listener = @import("tcp_listener.zig");
-const tcp_requests = @import("tcp_requests.zig");
-const tcp_transport = @import("tcp_transport.zig");
+const errors = @import("../../core/error.zig");
+const handle = @import("../../core/handle.zig");
+const request = @import("../../core/request.zig");
+const contract = @import("../../platform/contract.zig");
+const socket_mod = @import("../../platform/socket.zig");
+const stream_mod = @import("../../stream/stream.zig");
+const tcp_listener = @import("listener.zig");
+const tcp_requests = @import("requests.zig");
+const tcp_transport = @import("transport.zig");
 
 pub const Config = tcp_listener.Config;
 pub const Endpoint = contract.Endpoint;

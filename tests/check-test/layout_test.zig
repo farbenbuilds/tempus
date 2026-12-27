@@ -17,7 +17,7 @@ const implemented_paths = [_][]const u8{
     "src/loop/poll_rearm.zig",
     "src/loop/async_driver.zig",
     "src/loop/stream_driver.zig",
-    "src/loop/stream_driver_types.zig",
+    "src/loop/stream_driver/types.zig",
     "src/loop/timer.zig",
     "src/loop/observers.zig",
     "src/loop/async.zig",
@@ -27,7 +27,7 @@ const implemented_paths = [_][]const u8{
     "src/platform/platform.zig",
     "src/platform/contract.zig",
     "src/platform/posix.zig",
-    "src/platform/posix_net.zig",
+    "src/platform/posix/net.zig",
     "src/platform/socket.zig",
     "src/platform/epoll.zig",
     "src/platform/io_uring.zig",
@@ -44,10 +44,10 @@ const implemented_paths = [_][]const u8{
     "src/stream/stream.zig",
     "src/stream/requests.zig",
     "src/stream/admission.zig",
-    "src/network/tcp.zig",
-    "src/network/tcp_requests.zig",
-    "src/network/tcp_transport.zig",
-    "src/network/tcp_listener.zig",
+    "src/network/tcp/listener.zig",
+    "src/network/tcp/requests.zig",
+    "src/network/tcp/tcp.zig",
+    "src/network/tcp/transport.zig",
 };
 
 const implemented_test_paths = [_][]const u8{
@@ -80,6 +80,12 @@ const removed_paths = [_][]const u8{
     "src/executor.zig",
     "src/work.zig",
     "src/platform.zig",
+    "src/loop/stream_driver_types.zig",
+    "src/network/tcp.zig",
+    "src/network/tcp_listener.zig",
+    "src/network/tcp_requests.zig",
+    "src/network/tcp_transport.zig",
+    "src/platform/posix_net.zig",
 };
 
 fn path_exists(io: std.Io, path: []const u8) bool {

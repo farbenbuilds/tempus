@@ -8,7 +8,7 @@ const builtin = @import("builtin");
 const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const posix = @import("posix.zig");
-const posix_net = @import("posix_net.zig");
+const posix_net = @import("posix/net.zig");
 
 pub const is_windows: bool = builtin.target.os.tag == .windows;
 const windows_sys = if (is_windows) @import("windows/sys.zig") else struct {};

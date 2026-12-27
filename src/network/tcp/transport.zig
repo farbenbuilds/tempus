@@ -1,13 +1,13 @@
 //! TCP transport hooks over the generic stream core and loop socket driver.
 
 const std = @import("std");
-const errors = @import("../core/error.zig");
-const handle = @import("../core/handle.zig");
-const contract = @import("../platform/contract.zig");
-const socket_mod = @import("../platform/socket.zig");
-const stream_mod = @import("../stream/stream.zig");
-const admit = @import("../stream/admission.zig");
-const tcp_requests = @import("tcp_requests.zig");
+const errors = @import("../../core/error.zig");
+const handle = @import("../../core/handle.zig");
+const contract = @import("../../platform/contract.zig");
+const socket_mod = @import("../../platform/socket.zig");
+const stream_mod = @import("../../stream/stream.zig");
+const admit = @import("../../stream/admission.zig");
+const tcp_requests = @import("requests.zig");
 const ConnectRequest = tcp_requests.ConnectRequest;
 
 pub fn TransportType(comptime Loop: type) type {
@@ -230,7 +230,7 @@ pub fn cancelConnect(
     comptime Loop: type,
     stream: anytype,
     req: *ConnectRequest,
-) errors.Error!@import("../core/request.zig").CancelOutcome {
+) errors.Error!@import("../../core/request.zig").CancelOutcome {
     const stream_handle = &stream.handle;
     if (req.request.handle) |bound| {
         if (bound != stream_handle) return error.InvalidArgument;

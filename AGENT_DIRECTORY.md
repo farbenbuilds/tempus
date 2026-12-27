@@ -15,7 +15,7 @@ M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and loop drivers
 `src/loop/drive.zig`, `src/loop/snapshot.zig`, `src/loop/observers_driver.zig`,
 `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`, the M2 platform layer
 `src/platform/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
-`src/platform/socket.zig`, `src/platform/posix_net.zig`, `src/platform/epoll.zig`,
+`src/platform/socket.zig`, `src/platform/posix/net.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, the M3 kqueue
@@ -25,11 +25,11 @@ and IOCP backends `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/executor/executor.zig`, and `src/executor/state.zig` with platform executor
 aliases, the M6 generic stream core `src/stream/stream.zig` with request types in
 `src/stream/requests.zig`, admission in `src/stream/admission.zig`, loop socket
-driver in `src/loop/stream_driver.zig` and `src/loop/stream_driver_types.zig`, and
-TCP in `src/network/tcp.zig` with `tcp_listener.zig`, `tcp_transport.zig`, and
-`tcp_requests.zig`, tests including `tests/tcp-test/`, platform socket/IOCP
-stream tests, `tests/support/{fake_stream_backend,socket_pair}.zig`, and
-lint/test workflows in `.github/workflows/`. UDP, pipes/TTY, filesystem, DNS,
+driver in `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, and
+TCP in `src/network/tcp/{tcp,listener,transport,requests}.zig`, tests including
+`tests/tcp-test/`, platform socket/IOCP stream tests,
+`tests/support/{fake_stream_backend,socket_pair}.zig`, and lint/test workflows
+in `.github/workflows/`. UDP, pipes/TTY, filesystem, DNS,
 random, process, and signal layers and examples remain planned; signal and
 process watchers are not implemented. Remaining planned paths are grouped under
 `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`, `src/c_api/`,
@@ -83,7 +83,7 @@ tools only.
 | --- | --- | --- |
 | `loop` | Loop core | `src/root.zig`, `src/core/*.zig`, `src/loop/*.zig` |
 | `executor` | Caller `std.Io`, work requests, concurrency | `src/executor/*.zig` |
-| `stream` | Stream core, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/tcp*.zig`, `src/network/udp.zig` |
+| `stream` | Stream core, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/tcp/*.zig`, `src/network/udp.zig` |
 | `filesystem` | Filesystem, DNS, OS entropy | `src/filesystem/*.zig`, `src/network/dns.zig`, `src/random/*.zig` |
 | `process` | Process lifecycle and signal watchers | `src/process/*.zig` |
 | `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform/*.zig`, `src/platform/**/*.zig` |
@@ -123,7 +123,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
   `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
   `src/loop/async_driver.zig`, `src/loop/stream_driver.zig`, and
-  `src/loop/stream_driver_types.zig`. It enforces the single loop thread,
+  `src/loop/stream_driver/types.zig`. It enforces the single loop thread,
   eight-phase order, pure transitions plus explicit effects, bounded fair
   snapshots, caller-owned stable storage, borrowed buffers, async close ordering,
   typed async send outcomes, disjoint observer/operation/stream token namespaces
@@ -139,7 +139,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   loop work.
 - `stream` owns stream ordering, TCP, UDP, pipes, and TTY in
   `src/stream/{stream,requests,admission,pipe,tty}.zig` and
-  `src/network/tcp*.zig` and `src/network/udp.zig`. The generic core in
+  `src/network/tcp/*.zig` and `src/network/udp.zig`. The generic core in
   `src/stream/stream.zig` is implemented with comptime transport hooks, one
   active read, bounded FIFO write queues with `QueueFull`, partial writes that
   retain the FIFO head and resubmit only the unsent suffix with cumulative
@@ -151,8 +151,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   types live in `src/stream/requests.zig`. TCP listen, accept, connect, read,
   write, shutdown, adoption, bounded accept queues, caller-owned stable
   accept/connect requests, typed raw errors, and asynchronous close drain live in
-  `src/network/tcp.zig`, `tcp_listener.zig`, `tcp_transport.zig`, and
-  `tcp_requests.zig`, driven by loop-owned `src/loop/stream_driver*.zig`.
+  `src/network/tcp/{tcp,listener,transport,requests}.zig`, driven by loop-owned
+  `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`.
   Direct Linux SQEs are chosen per operation kind before acceptance; readiness
   fallback uses the selected backend with no replay, and Windows IOCP uses
   overlapped AcceptEx/ConnectEx with pre-bind validation. Accepted POSIX sockets
@@ -172,7 +172,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   only self-owned children and signals.
 - `platform` owns the shared POSIX layer, socket helpers, and Linux, kqueue, and
   Windows backends in `src/platform/platform.zig`, `src/platform/**/*.zig`,
-  `src/platform/socket.zig`, `src/platform/posix_net.zig`, and
+  `src/platform/socket.zig`, `src/platform/posix/net.zig`, and
   `src/platform/windows/net.zig`. It uses compile-time dispatch, per-loop Linux
   ring setup and opcode probes with typed forced selection and documented epoll
   fallback, bounded SQ/CQ batches, stable target storage until the terminal

@@ -19,7 +19,7 @@ loop and lifecycle modules in `src/loop/loop.zig`, `src/loop/config.zig`,
 `src/loop/drive.zig`, `src/loop/snapshot.zig`, `src/loop/observers_driver.zig`,
 `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`, the M2 platform layer
 in `src/platform/platform.zig`, `src/platform/contract.zig`,
-`src/platform/posix.zig`, `src/platform/posix_net.zig`, `src/platform/socket.zig`,
+`src/platform/posix.zig`, `src/platform/posix/net.zig`, `src/platform/socket.zig`,
 `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`, and
@@ -27,7 +27,7 @@ in `src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`,
 `src/platform/windows/sys.zig`, and `src/platform/windows/net.zig`, the M6 loop
 socket driver in `src/loop/stream_driver.zig` and
-`src/loop/stream_driver_types.zig`, the M4 executor in `src/executor/work.zig`,
+`src/loop/stream_driver/types.zig`, the M4 executor in `src/executor/work.zig`,
 `src/executor/executor.zig`, and `src/executor/state.zig` with loop ops
 rollback/cancel helpers and `LinuxExecutor`/`KqueueExecutor`/`WindowsExecutor`
 aliases, and the M6 generic stream core in `src/stream/stream.zig` with request
@@ -37,8 +37,8 @@ FIFO write queues that retain the head and resubmit only unsent suffix bytes
 across partial progress until one cumulative terminal callback, shutdown
 ordering, cancellation, and asynchronous close drain.
 
-TCP lives in `src/network/tcp.zig` with `tcp_listener.zig`, `tcp_transport.zig`,
-and `tcp_requests.zig`: listen, accept, connect, read, write, shutdown,
+TCP lives in `src/network/tcp/{tcp,listener,transport,requests}.zig`: listen,
+accept, connect, read, write, shutdown,
 caller-owned stable accept/connect requests, bounded accept queues, socket
 adoption, typed errors with raw OS codes, and asynchronous close drain. The
 driver exposes disjoint observer/operation/stream token namespaces with isolated

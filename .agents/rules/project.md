@@ -18,11 +18,11 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   work requests, bounded concurrency, and observers/async with poll rearm and
   typed send): `src/loop/observers.zig`, `src/loop/async.zig`,
   `src/loop/{config,handles,close,ops,drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
-  `src/loop/stream_driver.zig`, `src/loop/stream_driver_types.zig`,
+  `src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
   `tests/{work,executor,concurrency,observers,async}-test/`, `tests/platform-test/`,
   `tests/contract-test/`, and fixtures under `tests/support/`. The M6 generic
   stream core is implemented in `src/stream/{stream,requests,admission}.zig` and
-  TCP in `src/network/tcp*.zig` over `src/loop/stream_driver*.zig`, with
+  TCP in `src/network/tcp/*.zig` over `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, with
   `tests/stream-test/`, `tests/tcp-test/`,
   `tests/support/{stream_transport,stream_fixture}.zig`,
   `tests/support/{fake_stream_backend,socket_pair}.zig`, and platform

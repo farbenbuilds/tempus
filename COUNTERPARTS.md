@@ -80,7 +80,7 @@ Each entry names the matching upstream files for a path in
 position. M0-M6 paths exist, including the generic stream core and TCP:
 `src/stream/stream.zig`, request types in `src/stream/requests.zig`,
 admission helpers in `src/stream/admission.zig`, loop socket driver
-`src/loop/stream_driver.zig`, and `src/network/tcp*.zig`: the build
+`src/loop/stream_driver.zig`, and `src/network/tcp/*.zig`: the build
 graph and error surface, loop helpers
 (`src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the M4
@@ -89,7 +89,7 @@ the platform layer (`src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/state.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`,
-`src/platform/linux.zig`, `src/platform/socket.zig`, `src/platform/posix_net.zig`,
+`src/platform/linux.zig`, `src/platform/socket.zig`, `src/platform/posix/net.zig`,
 `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`, and
 `src/platform/windows/net.zig`), and M5 observer/async source, loop drivers,
@@ -251,16 +251,15 @@ changing the current no-C-ABI policy.
   close drain. Request types live in `src/stream/requests.zig` and race-aware
   admission in `src/stream/admission.zig`.
   UDP, pipe, and TTY adapters remain planned. TCP is implemented in
-  `src/network/tcp.zig`, `tcp_listener.zig`, `tcp_transport.zig`, and
-  `tcp_requests.zig`, driven by `src/loop/stream_driver.zig` and
-  `stream_driver_types.zig`.
-- `src/network/tcp.zig`
+  `src/network/tcp/{tcp,listener,transport,requests}.zig`, driven by
+  `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`.
+- `src/network/tcp/tcp.zig`
   libuv: `src/unix/tcp.c`, `src/win/tcp.c`, `src/inet.c`, `docs/src/tcp.rst`;
   libxev: `src/watcher/tcp.zig` and backend accept/connect/send/recv operations;
   zio: `src/net.zig`, `src/ev/completion.zig` `NetOpen`/`Bind`/`Listen`/`Connect`/
   `Accept`/`Send`/`Recv`/`Shutdown`/`Close`, `src/ev/backends/linux/io_uring.zig`.
-  Tempus: implemented in `src/network/tcp.zig` with `tcp_listener.zig`,
-  `tcp_transport.zig`, and `tcp_requests.zig`: listener, bounded accept queue,
+  Tempus: implemented in `src/network/tcp/{tcp,listener,transport,requests}.zig`:
+  listener, bounded accept queue,
   stream core transport, caller-owned stable accept/connect requests, direct
   `std.os.linux.IoUring` SQEs selected per operation kind when supported, ring
   core capabilities separate from per-kind socket capabilities, pre-acceptance
@@ -374,7 +373,7 @@ changing the current no-C-ABI policy.
   error mapping behind compile-time platform modules; no C ABI surface. Socket
   setup sets nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available and keeps
   typed failures plus raw errno on setup error.
-- `src/platform/posix_net.zig`
+- `src/platform/posix/net.zig`
   libuv: `src/unix/tcp.c`, `src/unix/stream.c`, `src/unix/internal.h`; libxev:
   `src/posix.zig`, shared helpers in `src/backend/epoll.zig`/`src/backend/kqueue.zig`;
   zio: `src/os/posix.zig`, `src/net.zig`.
