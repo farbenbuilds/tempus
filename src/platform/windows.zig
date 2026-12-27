@@ -87,6 +87,7 @@ comptime {
     if (@sizeOf(usize) == 8) {
         std.debug.assert(@offsetOf(OpSlot, "token") == @sizeOf(Overlapped));
         std.debug.assert(@offsetOf(OpSlot, "generation") == @sizeOf(Overlapped) + 8);
+        std.debug.assert(@offsetOf(OpSlot, "datagram_len") == 60 and @sizeOf(OpSlot) == 64);
     }
 }
 

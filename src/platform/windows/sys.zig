@@ -538,6 +538,7 @@ pub fn map_error(code: u32) Err {
         error_timeout, wsa_error_timed_out => error.Timeout,
         wsa_error_connection_reset => error.ConnectionReset,
         wsa_error_connection_refused => error.ConnectionRefused,
+        wsa_error_msgsize => error.Os,
         else => error.Os,
     };
 }

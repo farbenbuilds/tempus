@@ -86,10 +86,12 @@ UDP transports:
 - M7 UDP: `src/network/udp.zig` with request wrappers in
   `src/network/udp/requests.zig` and datagram metadata in
   `src/platform/datagram.zig`; bind, send, and one active receive per socket
-  state; stable native msghdr/iovec or WSABUF/source storage; source endpoint,
-  message length, and truncation (`MSG_TRUNC`/`WSAEMSGSIZE`); independent Linux
-  SENDMSG/RECVMSG probes with direct SQEs or one-shot readiness fallback without
-  replay; Windows overlapped WSARecvFrom/WSASendTo; cancellation and close drain,
+  state; request-owned stable native msghdr/iovec or WSABUF/source storage;
+  source endpoint, message length, and truncation (`MSG_TRUNC` on Linux and
+  `WSAEMSGSIZE` on Windows, copied length where the OS omits original length);
+  independent Linux SENDMSG/RECVMSG probes with direct SQEs or one-shot
+  readiness fallback without replay; Windows overlapped WSARecvFrom/WSASendTo;
+  cancellation and close drain,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
@@ -208,9 +210,11 @@ stream core adds one active read, bounded FIFO write backpressure, shutdown
 ordering, cancellation, and asynchronous close drain over comptime transport
 hooks; TCP drives it with direct Linux SQEs, epoll/kqueue readiness fallback,
 and Windows overlapped AcceptEx/ConnectEx. M7 UDP reuses the loop socket driver
-with distinct sendmsg/recvmsg kinds, stable datagram metadata, one active
-receive per socket state, independent Linux SENDMSG/RECVMSG probes, POSIX
-`MSG_TRUNC`, and Windows overlapped WSARecvFrom/WSASendTo with `WSAEMSGSIZE`.
+with distinct sendmsg/recvmsg kinds, request-owned datagram metadata, one active
+receive per socket state, independent Linux SENDMSG/RECVMSG probes, Linux input
+`MSG_TRUNC` original-length reporting with copied-length truncation elsewhere,
+and Windows overlapped WSARecvFrom/WSASendTo with synchronous or deferred
+`WSAEMSGSIZE`.
 Observer and timer callbacks may repeat, while accepted-request and close
 callbacks run exactly once.
 

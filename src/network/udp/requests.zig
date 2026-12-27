@@ -1,13 +1,15 @@
 //! Caller-owned UDP send and receive request wrappers.
 //!
 //! Each wrapper starts with the loop request record so completions can recover
-//! it with @fieldParentPtr. Callers keep the request, borrowed buffer, and
-//! endpoint storage stable until the once-only loop-thread callback returns.
+//! it with @fieldParentPtr. Callers keep the request, borrowed buffer, endpoint
+//! storage, and native datagram metadata stable until the once-only loop-thread
+//! callback returns.
 
 const std = @import("std");
 const errors = @import("../../core/error.zig");
 const request = @import("../../core/request.zig");
 const contract = @import("../../platform/contract.zig");
+const socket_mod = @import("../../platform/socket.zig");
 
 fn RequestBase(
     comptime Self: type,
@@ -53,6 +55,7 @@ pub const SendRequest = struct {
     callback: ?SendCallback = null,
     userdata: ?*anyopaque = null,
     buffer: []const u8 = &.{},
+    datagram: socket_mod.DatagramSendState = .{},
     pending_token: u64 = 0,
 
     pub const SendCallback = *const fn (*SendRequest) void;
@@ -77,6 +80,7 @@ pub const ReceiveRequest = struct {
     callback: ?ReceiveCallback = null,
     userdata: ?*anyopaque = null,
     buffer: []u8 = &.{},
+    datagram: socket_mod.DatagramRecvState = .{},
     pending_token: u64 = 0,
     source: contract.Endpoint = .{},
     message_len: u64 = 0,

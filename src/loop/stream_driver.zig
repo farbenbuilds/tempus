@@ -203,6 +203,7 @@ pub fn Driver(comptime Backend: type) type {
             bound: *handle.Handle,
             buffer: []const u8,
             endpoint: contract.Endpoint,
+            native: ?*anyopaque,
             context: *anyopaque,
             callback: CompletionCallback,
         ) errors.Error!u64 {
@@ -210,6 +211,8 @@ pub fn Driver(comptime Backend: type) type {
             if (comptime has_stream) {
                 if (!sock.is_valid()) return error.InvalidArgument;
                 if ((kind == .send or kind == .recv) and buffer.len == 0) return error.InvalidArgument;
+                const needs_native = kind == .connect or kind == .sendmsg or kind == .recvmsg;
+                if (needs_native != (native != null)) return error.InvalidArgument;
                 const slot = self.find_free() orelse return error.QueueFull;
                 const generation = next_generation(slot.generation);
                 const token = encode_token(self.slotIndex(slot), generation);
@@ -223,78 +226,84 @@ pub fn Driver(comptime Backend: type) type {
                     .context = context,
                     .callback = callback,
                     .buffer = @constCast(buffer),
-                    .endpoint = endpoint,
+                    .native = native,
                 };
-                if (kind == .accept) {
-                    socket_mod.prepare_accept(&slot.accept_state) catch |err| {
-                        clear_slot(slot);
-                        return err;
-                    };
+                errdefer {
+                    if (kind == .accept) socket_mod.cleanup_accept(&slot.accept_state);
+                    clear_slot(slot);
                 }
-                if (kind == .connect) {
-                    slot.address_len = socket_mod.encode_endpoint(&slot.address, endpoint);
-                }
+                if (kind == .accept) try socket_mod.prepare_accept(&slot.accept_state);
                 if (kind == .sendmsg) {
-                    socket_mod.prepare_datagram_send(&slot.datagram, buffer, endpoint) catch |err| {
-                        clear_slot(slot);
-                        return err;
-                    };
+                    const state = types.datagramSendState(slot) orelse return error.InvalidArgument;
+                    try socket_mod.prepare_datagram_send(state, buffer, endpoint);
                 }
                 if (kind == .recvmsg) {
-                    socket_mod.prepare_datagram_recv(&slot.datagram, slot.buffer) catch |err| {
-                        clear_slot(slot);
-                        return err;
-                    };
+                    const state = types.datagramRecvState(slot) orelse return error.InvalidArgument;
+                    try socket_mod.prepare_datagram_recv(state, slot.buffer);
                 }
 
                 if (directSupported(Backend, &loop.backend, kind)) {
                     slot.mode = .direct;
-                    const submit_result = switch (kind) {
-                        .accept => Backend.stream_submit_accept(&loop.backend, sock, &slot.accept_state, token),
-                        .connect => Backend.stream_submit_connect(
+                    switch (kind) {
+                        .accept => try Backend.stream_submit_accept(
                             &loop.backend,
                             sock,
-                            &slot.address,
-                            slot.address_len,
+                            &slot.accept_state,
                             token,
                         ),
-                        .send => Backend.stream_submit_send(&loop.backend, sock, slot.buffer, token),
-                        .recv => Backend.stream_submit_recv(&loop.backend, sock, slot.buffer, token),
-                        .sendmsg => Backend.stream_submit_sendmsg(
-                            &loop.backend,
-                            sock,
-                            &slot.datagram,
-                            slot.buffer,
-                            token,
-                        ),
-                        .recvmsg => Backend.stream_submit_recvmsg(
-                            &loop.backend,
-                            sock,
-                            &slot.datagram,
-                            slot.buffer,
-                            token,
-                        ),
-                    };
-                    submit_result catch |err| {
-                        if (kind == .accept) socket_mod.cleanup_accept(&slot.accept_state);
-                        clear_slot(slot);
-                        return err;
-                    };
+                        .connect => {
+                            const address: *socket_mod.ConnectAddressState =
+                                @ptrCast(@alignCast(native orelse return error.InvalidArgument));
+                            const address_ptr: *const anyopaque = @ptrCast(&address.bytes);
+                            try Backend.stream_submit_connect(
+                                &loop.backend,
+                                sock,
+                                address_ptr,
+                                address.len,
+                                token,
+                            );
+                        },
+                        .send => try Backend.stream_submit_send(&loop.backend, sock, slot.buffer, token),
+                        .recv => try Backend.stream_submit_recv(&loop.backend, sock, slot.buffer, token),
+                        .sendmsg => {
+                            const state = types.datagramSendState(slot) orelse return error.InvalidArgument;
+                            try Backend.stream_submit_sendmsg(
+                                &loop.backend,
+                                sock,
+                                state,
+                                slot.buffer,
+                                token,
+                            );
+                        },
+                        .recvmsg => {
+                            const state = types.datagramRecvState(slot) orelse return error.InvalidArgument;
+                            const outcome = try Backend.stream_submit_recvmsg(
+                                &loop.backend,
+                                sock,
+                                state,
+                                slot.buffer,
+                                token,
+                            );
+                            if (outcome == .immediate_truncated) {
+                                const buffer_len = slot.buffer.len;
+                                const info = try socket_mod.finish_datagram_recv(
+                                    state,
+                                    buffer_len,
+                                    buffer_len,
+                                    true,
+                                );
+                                slot.result = .{ .progress = .{ .amount = @intCast(info.copied) } };
+                                slot.state = .pending_complete;
+                            }
+                        },
+                    }
                     return token;
                 }
 
                 slot.mode = .readiness;
-                if (comptime socket_mod.is_windows) {
-                    if (kind == .accept) socket_mod.cleanup_accept(&slot.accept_state);
-                    clear_slot(slot);
-                    return error.NotSupported;
-                }
+                if (comptime socket_mod.is_windows) return error.NotSupported;
                 if (kind == .connect) {
-                    const outcome = sock.connect_start(endpoint) catch |err| {
-                        clear_slot(slot);
-                        return err;
-                    };
-                    switch (outcome) {
+                    switch (try sock.connect_start(endpoint)) {
                         .connected => {
                             slot.result = .{ .progress = .{ .amount = 0 } };
                             slot.state = .pending_complete;
@@ -306,10 +315,7 @@ pub fn Driver(comptime Backend: type) type {
                             return token;
                         },
                         .in_progress => {
-                            self.attach_wait(Loop, loop, slot) catch |err| {
-                                clear_slot(slot);
-                                return err;
-                            };
+                            try self.attach_wait(Loop, loop, slot);
                             return token;
                         },
                     }
@@ -318,10 +324,7 @@ pub fn Driver(comptime Backend: type) type {
                     slot.state = .pending_complete;
                     return token;
                 }
-                self.attach_wait(Loop, loop, slot) catch |err| {
-                    clear_slot(slot);
-                    return err;
-                };
+                try self.attach_wait(Loop, loop, slot);
                 return token;
             }
             unreachable;

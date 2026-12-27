@@ -3,9 +3,9 @@
 //! Datagram operations reuse the shared stream-driver slots, tokens, budgets,
 //! and one-shot readiness waiter, with distinct sendmsg/recvmsg operation kinds.
 //! Linux uses direct sendmsg/recvmsg SQEs where probed independently; otherwise
-//! one-shot readiness is selected before acceptance with no replay. Endpoint
-//! storage and native msghdr/iovec metadata stay stable in the driver slot until
-//! the single terminal callback.
+//! one-shot readiness is selected before acceptance with no replay. Native
+//! msghdr/iovec or WSABUF/source and endpoint storage lives in the caller-owned
+//! request until the single terminal callback.
 
 const std = @import("std");
 const errors = @import("../core/error.zig");
@@ -117,6 +117,7 @@ pub fn SocketType(comptime Loop: type) type {
             try self.requireBound();
             try socket_mod.validate_datagram_endpoint(endpoint);
             try req.validate_submission();
+            try socket_mod.validate_datagram_buffer_len(buffer.len);
             req.buffer = buffer;
             req.request.handle = &self.handle;
             try self.loop.submit_request(&req.request);
@@ -132,6 +133,7 @@ pub fn SocketType(comptime Loop: type) type {
                 &self.handle,
                 buffer,
                 endpoint,
+                &req.datagram,
                 req,
                 completeSend,
             ) catch |err| {
@@ -149,6 +151,7 @@ pub fn SocketType(comptime Loop: type) type {
             try self.requireBound();
             try req.validate_submission();
             if (self.receive_active != null) return error.Busy;
+            try socket_mod.validate_datagram_buffer_len(buffer.len);
             req.buffer = buffer;
             req.source = .{};
             req.message_len = 0;
@@ -168,6 +171,7 @@ pub fn SocketType(comptime Loop: type) type {
                 &self.handle,
                 buffer,
                 .{},
+                &req.datagram,
                 req,
                 completeReceive,
             ) catch |err| {
@@ -189,22 +193,22 @@ pub fn SocketType(comptime Loop: type) type {
                 return error.InvalidArgument;
             }
             const callback = req.callback orelse return error.InvalidArgument;
-            const is_send = callback == SendRequest.dispatch_send;
-            const is_receive = callback == ReceiveRequest.dispatch_receive;
-            if (!is_send and !is_receive) return error.InvalidArgument;
+            if (callback != SendRequest.dispatch_send and callback != ReceiveRequest.dispatch_receive) {
+                return error.InvalidArgument;
+            }
             switch (ctrl.state) {
                 .idle => return .not_submitted,
                 .submitted, .queued => return self.loop.cancel_request(self.io, req),
                 .active => {
-                    var token: u64 = 0;
-                    if (is_receive) {
-                        const recv: *ReceiveRequest = @fieldParentPtr("request", req);
-                        if (self.receive_active != recv) return error.InvalidArgument;
-                        token = recv.pending_token;
-                    } else {
+                    // Optimized builds may merge identical dispatch wrappers, so
+                    // the active receive pointer identifies a receive request.
+                    const recv_req: *ReceiveRequest = @fieldParentPtr("request", req);
+                    const token = if (self.receive_active == recv_req)
+                        recv_req.pending_token
+                    else blk: {
                         const send_req: *SendRequest = @fieldParentPtr("request", req);
-                        token = send_req.pending_token;
-                    }
+                        break :blk send_req.pending_token;
+                    };
                     if (token == 0) return error.InvalidArgument;
                     const outcome = try self.loop.stream_ops.cancel(Loop, self.loop, token);
                     return switch (outcome) {

@@ -69,9 +69,11 @@ const implemented_test_paths = [_][]const u8{
     "tests/tcp-test/token_routing_test.zig",
     "tests/udp-test/udp_test.zig",
     "tests/udp-test/udp_deterministic_test.zig",
+    "tests/udp-test/udp_deterministic_lifecycle_test.zig",
     "tests/udp-test/udp_ring_capability_test.zig",
     "tests/platform-test/socket_test.zig",
     "tests/platform-test/iocp_stream_test.zig",
+    "tests/platform-test/iocp_udp_test.zig",
     "tests/support/fake_stream_backend.zig",
     "tests/support/socket_pair.zig",
 };

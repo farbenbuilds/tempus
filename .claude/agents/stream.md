@@ -25,8 +25,9 @@ sends use `MSG_NOSIGNAL` where available. Limits are IPv4 endpoints only, fixed 
 bounds returning `QueueFull`, no Windows readiness stream fallback (`NotSupported`),
 32-bit kqueue `NotSupported`, and opt-in multishot/registered buffers disabled. UDP
 binds, sends, and admits one active receive per socket state with caller buffer and
-endpoint validation, stable native msghdr/iovec or WSABUF/source storage, source/message
-length/truncation reporting (`MSG_TRUNC`/`WSAEMSGSIZE`), independent Linux
+endpoint validation, request-owned native msghdr/iovec or WSABUF/source storage,
+source/message length/truncation reporting (Linux input `MSG_TRUNC` or Windows
+`WSAEMSGSIZE`, copied length where the OS omits original length), independent Linux
 SENDMSG/RECVMSG probes with direct SQEs or readiness fallback without replay, and
 cancel/close drain. Pipe and TTY adapters remain planned. Local Linux Debug and
 ReleaseSafe checks cover the stream core and loopback TCP and UDP; kqueue and Windows
@@ -50,7 +51,8 @@ active read per stream and one active UDP receive per socket state unless a docu
 states otherwise, keep buffers and endpoint storage borrowed through callback and cancellation,
 and drain descriptors once on close after backend references end. UDP preserves datagram
 boundaries without suffix retry; never over-read the caller buffer, and report source endpoint,
-message length, and truncation (`MSG_TRUNC`/`WSAEMSGSIZE`) explicitly.
+message length, and truncation (Linux input `MSG_TRUNC` or Windows `WSAEMSGSIZE`, copied
+length where the OS omits original length) explicitly.
 Keep end of stream, cancellation, timeout, and transport failure distinct with typed errors and
 preserved raw OS codes. On Linux query per-kind socket capabilities separately from ring core,
 probe SENDMSG and RECVMSG independently, use direct `std.os.linux.IoUring` SQEs when

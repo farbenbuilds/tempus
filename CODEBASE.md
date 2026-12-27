@@ -267,16 +267,21 @@ UDP lives in `src/network/udp.zig` with request wrappers in
 `src/platform/datagram.zig`. It reuses the loop socket driver's slots, tokens,
 budgets, shared one-shot readiness waiter, cancellation, and close drain with
 distinct sendmsg/recvmsg operation kinds. Stable native msghdr/iovec or
-WSABUF/source storage and endpoint storage stay live until the terminal callback.
-Linux probes SENDMSG and RECVMSG independently in
+WSABUF/source and endpoint storage is owned by the caller request and stays live
+until the terminal callback. Linux probes SENDMSG and RECVMSG independently in
 `src/platform/io_uring/sys.zig`, submits direct SQEs where supported, and selects
 one-shot readiness before acceptance with no replay otherwise. Epoll and kqueue
-use nonblocking recvmsg/sendmsg with `MSG_TRUNC` and EAGAIN rearm; Windows IOCP
-uses overlapped WSARecvFrom/WSASendTo with WSAEMSGSIZE reported as truncation.
-Bind, send, and receive preserve typed errors and raw OS codes; one active
-receive is allowed per socket state. Empty, exact, and oversized datagrams expose
-source endpoint, message length (original where the OS reports it), and
-truncation without over-reading the caller buffer.
+use nonblocking recvmsg/sendmsg with EAGAIN rearm; Linux passes input `MSG_TRUNC`
+so truncated datagrams report the original length, while other POSIX targets
+report copied bytes with truncation because input `MSG_TRUNC` is unsupported.
+Windows IOCP uses overlapped WSARecvFrom/WSASendTo with `WSAEMSGSIZE` reported as
+truncation from either synchronous or deferred completion. Async send and
+receive completions and cancellation preserve typed errors and raw OS codes;
+synchronous bind and socket-configuration failures return typed errors without a
+raw-code channel. One active receive is allowed per socket state. Empty, exact,
+and oversized datagrams expose source endpoint, message length (original only
+where the OS reports it, otherwise copied bytes), and truncation without
+over-reading the caller buffer.
 
 TCP and UDP limits are IPv4 endpoints only, no IPv6/hostnames/Unix
 sockets/pipes/TTY yet, fixed capacity bounds returning `QueueFull`, no live
@@ -479,10 +484,10 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 M6 TCP test files are `tests/tcp-test/tcp_test.zig`,
 `tcp_refusal_test.zig`, `stream_capability_test.zig`,
 `stream_fallback_test.zig`, `stream_teardown_test.zig`, and
-`token_routing_test.zig`; `socket_test.zig` and `iocp_stream_test.zig` are
-under `tests/platform-test/`. M7 UDP test files are
-`tests/udp-test/udp_test.zig`, `udp_deterministic_test.zig`, and
-`udp_ring_capability_test.zig`.
+`token_routing_test.zig`; `socket_test.zig`, `iocp_stream_test.zig`, and
+`iocp_udp_test.zig` are under `tests/platform-test/`. M7 UDP test files are
+`tests/udp-test/udp_test.zig`, `udp_deterministic_test.zig`,
+`udp_deterministic_lifecycle_test.zig`, and `udp_ring_capability_test.zig`.
 
 ### Planned (M6+; M15 C facade is policy-gated only)
 

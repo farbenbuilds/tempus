@@ -29,9 +29,11 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   `tests/stream-test/`, `tests/tcp-test/`, `tests/udp-test/`,
   `tests/support/{stream_transport,stream_fixture}.zig`,
   `tests/support/{fake_stream_backend,socket_pair}.zig`, and platform
-  `socket_test.zig`/`iocp_stream_test.zig`. UDP uses one active receive per
-  socket state, stable native msghdr/iovec or WSABUF/source storage, source and
-  truncation visibility (`MSG_TRUNC`/`WSAEMSGSIZE`), independent Linux
+  `socket_test.zig`/`iocp_stream_test.zig`/`iocp_udp_test.zig`. UDP uses one
+  active receive per socket state, request-owned native msghdr/iovec or
+  WSABUF/source storage, source and truncation visibility (Linux input `MSG_TRUNC`
+  or Windows `WSAEMSGSIZE`, copied length where the OS omits original length),
+  independent Linux
   SENDMSG/RECVMSG probes with direct SQEs or readiness fallback without replay,
   and Windows overlapped WSARecvFrom/WSASendTo. Ring core capabilities
   are separate from per-kind socket capabilities with pre-acceptance fallback

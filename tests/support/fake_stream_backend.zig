@@ -285,11 +285,12 @@ pub const FakeStreamBackend = struct {
         state: anytype,
         buffer: []u8,
         token: u64,
-    ) tempus.Error!void {
+    ) tempus.Error!tempus.platform.contract.DatagramSubmitOutcome {
         _ = sock;
         _ = state;
         _ = buffer;
-        return self.direct_submit(5, token);
+        try self.direct_submit(5, token);
+        return .pending;
     }
 
     pub fn stream_watch(
@@ -330,7 +331,11 @@ pub const FakeStreamBackend = struct {
     }
 
     pub fn stream_cancel(self: *FakeStreamBackend, token: u64) tempus.Error!void {
-        try unregisterIn(&self.stream_registrations, &self.active_registrations, token);
+        self.cancel_calls += 1;
+        if (self.fail_cancel_remaining > 0) {
+            self.fail_cancel_remaining -= 1;
+            return error.Os;
+        }
         try self.push(token, .{}, .{ .canceled = true }, 0);
     }
 

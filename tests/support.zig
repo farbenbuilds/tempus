@@ -537,6 +537,17 @@ fn wait_closed(context: *WaitCloseContext) bool {
     return context.closed;
 }
 
+/// Shared stub for test backends that never support direct datagram receive.
+pub fn unsupported_recvmsg(
+    _: anytype,
+    _: anytype,
+    _: anytype,
+    _: anytype,
+    _: anytype,
+) @import("tempus").Error!@import("tempus").platform.contract.DatagramSubmitOutcome {
+    return error.NotSupported;
+}
+
 test "Support: wait_for observes close-phase predicate on the same tick" {
     const tempus = @import("tempus");
     const Loop = tempus.LoopType(FakeBackend, *Clock);

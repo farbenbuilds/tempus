@@ -202,12 +202,13 @@ fn loopbackScenario(force_epoll: bool) !void {
     try wait(&loop, &ctx, exchangeDone);
     try expectProgress(ctx.send_result.?, oversized.len);
     try expectProgress(ctx.recv_result.?, 8);
-    if (comptime platform.is_windows) {
-        try std.testing.expectEqual(@as(u64, 8), ctx.message_len);
-    } else {
+    if (comptime platform.is_linux) {
         try std.testing.expectEqual(@as(u64, oversized.len), ctx.message_len);
+    } else {
+        try std.testing.expectEqual(@as(u64, 8), ctx.message_len);
     }
     try std.testing.expect(ctx.truncated);
+    try std.testing.expect(ctx.source.eql(client_ep));
     try std.testing.expectEqualStrings(oversized[0..8], ctx.guard.data[0..8]);
     for (ctx.guard.sentinel) |byte| try std.testing.expectEqual(@as(u8, 0xA5), byte);
 

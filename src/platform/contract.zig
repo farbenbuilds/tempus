@@ -274,6 +274,13 @@ pub const UserDataTag = enum(u8) {
     multishot = 4,
 };
 
+/// Direct datagram receive submission outcome: pending completion or an
+/// immediate synchronous truncated result that needs no completion packet.
+pub const DatagramSubmitOutcome = enum(u8) {
+    pending = 0,
+    immediate_truncated = 1,
+};
+
 /// Packs slot index, generation, and tag into one 64-bit user_data word.
 pub const UserData = struct {
     pub const Decoded = struct {

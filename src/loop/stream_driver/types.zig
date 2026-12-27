@@ -149,8 +149,12 @@ pub fn finalizeDirectResult(
         .sendmsg => {},
         .recvmsg => switch (result) {
             .progress => |progress| {
+                const state = datagramRecvState(slot) orelse {
+                    final_result = .{ .failure = .{ .kind = error.InvalidArgument } };
+                    return .{ .result = final_result, .accepted_raw = accepted_raw };
+                };
                 if (socket_mod.finish_datagram_recv(
-                    &slot.datagram,
+                    state,
                     slot.buffer.len,
                     @intCast(progress.amount),
                     truncated_hint,
@@ -196,16 +200,38 @@ pub const Slot = struct {
     context: ?*anyopaque = null,
     callback: ?CompletionCallback = null,
     buffer: []u8 = &.{},
-    endpoint: contract.Endpoint = .{},
-    address: [16]u8 align(8) = @splat(0),
-    address_len: u32 = 0,
-    datagram: socket_mod.DatagramState = .{},
+    /// Request-owned native datagram or connect metadata; null for accept/read/write.
+    native: ?*anyopaque = null,
     accept_state: socket_mod.AcceptState = .{},
     result: errors.Result = .{ .progress = .{ .amount = 0 } },
     accepted_raw: usize = 0,
     waiting: bool = false,
     wait: ?*WaitSlot = null,
 };
+
+pub fn datagramSendState(slot: *const Slot) ?*socket_mod.DatagramSendState {
+    if (slot.kind != .sendmsg) return null;
+    const raw = slot.native orelse return null;
+    return @ptrCast(@alignCast(raw));
+}
+
+pub fn datagramRecvState(slot: *const Slot) ?*socket_mod.DatagramRecvState {
+    if (slot.kind != .recvmsg) return null;
+    const raw = slot.native orelse return null;
+    return @ptrCast(@alignCast(raw));
+}
+
+comptime {
+    // Request-owned native storage keeps the hot slot below the pre-UDP size
+    // (128 bytes on 64-bit POSIX, 304 on 64-bit Windows) without embedded msghdr storage.
+    if (@sizeOf(usize) == 8) {
+        if (socket_mod.is_windows) {
+            std.debug.assert(@sizeOf(Slot) == 280);
+        } else {
+            std.debug.assert(@sizeOf(Slot) == 104);
+        }
+    }
+}
 
 pub const WaitSlot = struct {
     token: u64 = 0,
@@ -332,7 +358,11 @@ pub fn try_ready_syscall(slot: *Slot) errors.Error!bool {
             }
         },
         .sendmsg => {
-            const outcome = sock.send_datagram_now(&slot.datagram, slot.buffer) catch |err| {
+            const state = datagramSendState(slot) orelse {
+                slot.result = .{ .failure = .{ .kind = error.InvalidArgument } };
+                return true;
+            };
+            const outcome = sock.send_datagram_now(state, slot.buffer) catch |err| {
                 slot.result = .{ .failure = .{ .kind = err } };
                 return true;
             };
@@ -349,7 +379,11 @@ pub fn try_ready_syscall(slot: *Slot) errors.Error!bool {
             }
         },
         .recvmsg => {
-            const outcome = sock.recv_datagram_now(&slot.datagram, slot.buffer) catch |err| {
+            const state = datagramRecvState(slot) orelse {
+                slot.result = .{ .failure = .{ .kind = error.InvalidArgument } };
+                return true;
+            };
+            const outcome = sock.recv_datagram_now(state, slot.buffer) catch |err| {
                 slot.result = .{ .failure = .{ .kind = err } };
                 return true;
             };
@@ -378,11 +412,14 @@ pub fn deliver(
     _ = Loop;
     const callback = slot.callback orelse return error.InvalidArgument;
     const context = slot.context orelse return error.InvalidArgument;
-    const datagram: DatagramInfo = .{
-        .source = slot.datagram.source,
-        .message_len = slot.datagram.message_len,
-        .truncated = slot.datagram.truncated,
-    };
+    const datagram: DatagramInfo = if (slot.kind == .recvmsg) blk: {
+        const state = datagramRecvState(slot) orelse break :blk .{};
+        break :blk .{
+            .source = state.source,
+            .message_len = state.message_len,
+            .truncated = state.truncated,
+        };
+    } else .{};
     slot.waiting = false;
     slot.wait = null;
     clear_slot(slot);

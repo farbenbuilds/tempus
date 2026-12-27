@@ -59,9 +59,10 @@ with `tests/main.zig`, `tests/support.zig`, and
 capability and pre-acceptance fallback without replay, token namespace
 isolation, readiness teardown rollback, late partial cancellation progress,
 accepted-socket SIGPIPE safety, and Windows pre-bind validation. UDP tests cover
-loopback exchange, empty/exact/oversized truncation bounds, cancellation and
-close drain, deterministic capability/fallback selection, and Linux direct and
-readiness per-kind probes. Pipe, TTY, filesystem, DNS, random, process, and signal
+loopback exchange, empty/exact/oversized truncation bounds, active send and
+receive cancellation with close drain, deterministic cancellation/finish retry,
+simultaneous sends, capability/fallback selection, Windows IOCP slot retention,
+and Linux direct and readiness per-kind probes. Pipe, TTY, filesystem, DNS, random, process, and signal
 layers and examples remain planned; remaining source paths are grouped under
 `src/network/` for DNS, `src/filesystem/`,
 `src/process/`, `src/random/`, `src/c_api/`, and remaining stream drivers under

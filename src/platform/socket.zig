@@ -42,12 +42,16 @@ pub const datagram = @import("datagram.zig");
 pub const DatagramResult = datagram.DatagramResult;
 pub const DatagramSendOutcome = datagram.DatagramSendOutcome;
 pub const DatagramRecvOutcome = datagram.DatagramRecvOutcome;
-pub const PosixDatagramState = datagram.PosixDatagramState;
-pub const WindowsDatagramState = datagram.WindowsDatagramState;
-pub const DatagramState = datagram.DatagramState;
+pub const PosixSendDatagramState = datagram.PosixSendDatagramState;
+pub const PosixRecvDatagramState = datagram.PosixRecvDatagramState;
+pub const WindowsSendDatagramState = datagram.WindowsSendDatagramState;
+pub const WindowsRecvDatagramState = datagram.WindowsRecvDatagramState;
+pub const DatagramSendState = datagram.DatagramSendState;
+pub const DatagramRecvState = datagram.DatagramRecvState;
 pub const datagram_send_flags = datagram.datagram_send_flags;
 pub const datagram_recv_flags = datagram.datagram_recv_flags;
 pub const validate_datagram_endpoint = datagram.validate_datagram_endpoint;
+pub const validate_datagram_buffer_len = datagram.validate_datagram_buffer_len;
 pub const prepare_datagram_send = datagram.prepare_datagram_send;
 pub const prepare_datagram_recv = datagram.prepare_datagram_recv;
 pub const finish_datagram_recv = datagram.finish_datagram_recv;
@@ -230,12 +234,12 @@ pub const PosixSocket = struct {
 
     pub fn send_datagram_now(
         self: *PosixSocket,
-        state: *DatagramState,
+        state: *DatagramSendState,
         buffer: []const u8,
     ) errors.Error!DatagramSendOutcome {
         _ = buffer;
         if (!self.fd.is_valid()) return error.InvalidArgument;
-        const state_ptr: *PosixDatagramState = state;
+        const state_ptr: *PosixSendDatagramState = state;
         switch (try posix_net.sendmsg_datagram(self.fd, &state_ptr.msg_const, datagram_send_flags())) {
             .progress => |amount| return .{ .progress = amount },
             .would_block => return .would_block,
@@ -245,11 +249,11 @@ pub const PosixSocket = struct {
 
     pub fn recv_datagram_now(
         self: *PosixSocket,
-        state: *DatagramState,
+        state: *DatagramRecvState,
         buffer: []u8,
     ) errors.Error!DatagramRecvOutcome {
         if (!self.fd.is_valid()) return error.InvalidArgument;
-        const state_ptr: *PosixDatagramState = state;
+        const state_ptr: *PosixRecvDatagramState = state;
         switch (try posix_net.recvmsg_datagram(self.fd, &state_ptr.msg, datagram_recv_flags())) {
             .progress => |raw_len| {
                 const info = try finish_datagram_recv(state, buffer.len, raw_len, false);
@@ -409,7 +413,7 @@ pub const WindowsSocket = struct {
 
     pub fn send_datagram_now(
         _: *WindowsSocket,
-        _: *DatagramState,
+        _: *DatagramSendState,
         _: []const u8,
     ) errors.Error!DatagramSendOutcome {
         return error.NotSupported;
@@ -417,7 +421,7 @@ pub const WindowsSocket = struct {
 
     pub fn recv_datagram_now(
         _: *WindowsSocket,
-        _: *DatagramState,
+        _: *DatagramRecvState,
         _: []u8,
     ) errors.Error!DatagramRecvOutcome {
         return error.NotSupported;
@@ -426,7 +430,7 @@ pub const WindowsSocket = struct {
 
 pub fn submit_overlapped_datagram_send(
     socket: *Socket,
-    state: *DatagramState,
+    state: *DatagramSendState,
     overlapped: *anyopaque,
 ) errors.Error!void {
     if (comptime !is_windows) return error.NotSupported;
@@ -438,14 +442,14 @@ pub fn submit_overlapped_datagram_send(
 
 pub fn submit_overlapped_datagram_recv(
     socket: *Socket,
-    state: *DatagramState,
+    state: *DatagramRecvState,
     overlapped: *anyopaque,
-) errors.Error!void {
+) errors.Error!contract.DatagramSubmitOutcome {
     if (comptime !is_windows) return error.NotSupported;
     if (comptime !is_windows) unreachable;
     const sock = socket.bound.socket;
     const ov: *windows_sys.Overlapped = @ptrCast(@alignCast(overlapped));
-    try windows_net.socket_recvfrom(
+    return windows_net.socket_recvfrom(
         sock,
         &state.wsabuf,
         @ptrCast(&state.address),
@@ -490,6 +494,17 @@ pub fn take_accepted(state: *AcceptState, listener: *Socket) errors.Error!usize 
 
 pub const AcceptPlan = if (is_windows) windows_net.AcceptExFn else void;
 pub const ConnectPlan = if (is_windows) windows_net.ConnectExFn else void;
+
+/// Request-owned encoded connect endpoint storage for stable overlapping submits.
+pub const ConnectAddressState = struct {
+    bytes: [16]u8 align(8) = @splat(0),
+    len: u32 = 0,
+};
+
+pub fn prepare_connect_endpoint(state: *ConnectAddressState, endpoint: contract.Endpoint) void {
+    state.bytes = @splat(0);
+    state.len = encode_endpoint(&state.bytes, endpoint);
+}
 
 pub fn validate_overlapped_accept(listener: *Socket, state: *AcceptState) errors.Error!void {
     if (comptime !is_windows) return error.NotSupported;

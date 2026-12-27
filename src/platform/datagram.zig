@@ -1,14 +1,13 @@
 //! Platform datagram metadata and endpoint storage for UDP.
 //!
-//! Native msghdr/iovec or WSABUF/sockaddr storage stays in the caller-owned
-//! driver slot until the terminal completion. Endpoint decoding validates the
-//! native family and length before exposing contract endpoints.
+//! Native msghdr/iovec or WSABUF/sockaddr storage is owned by the caller's UDP
+//! request and stays valid until the terminal completion. Endpoint decoding
+//! validates the native family and length before exposing contract endpoints.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
-const posix = @import("posix.zig");
 
 pub const is_windows: bool = builtin.target.os.tag == .windows;
 const windows_sys = if (is_windows) @import("windows/sys.zig") else struct {};
@@ -53,11 +52,19 @@ fn encodeDatagramEndpoint(storage: *[16]u8, endpoint: contract.Endpoint) u32 {
     }
 }
 
-pub const PosixDatagramState = struct {
-    iov: std.posix.iovec = .{ .base = @as([*]u8, @ptrCast(@constCast(&empty_datagram_bytes))), .len = 0 },
-    iov_const: std.posix.iovec_const = .{ .base = @as([*]const u8, @ptrCast(&empty_datagram_bytes)), .len = 0 },
-    msg: std.posix.msghdr = undefined,
+pub const PosixSendDatagramState = struct {
+    iov_const: std.posix.iovec_const = .{
+        .base = @as([*]const u8, @ptrCast(&empty_datagram_bytes)),
+        .len = 0,
+    },
     msg_const: std.posix.msghdr_const = undefined,
+    address: [16]u8 align(8) = @splat(0),
+    address_len: u32 = 0,
+};
+
+pub const PosixRecvDatagramState = struct {
+    iov: std.posix.iovec = .{ .base = @as([*]u8, @ptrCast(@constCast(&empty_datagram_bytes))), .len = 0 },
+    msg: std.posix.msghdr = undefined,
     address: [16]u8 align(8) = @splat(0),
     address_len: u32 = 0,
     source: contract.Endpoint = .{},
@@ -65,7 +72,14 @@ pub const PosixDatagramState = struct {
     truncated: bool = false,
 };
 
-pub const WindowsDatagramState = struct {
+pub const WindowsSendDatagramState = struct {
+    wsabuf: if (is_windows) windows_sys.Wsabuf else void =
+        if (is_windows) .{ .len = 0, .buf = @as([*]u8, @ptrCast(@constCast(&empty_datagram_bytes))) } else {},
+    address: [16]u8 align(8) = @splat(0),
+    address_len: u32 = 0,
+};
+
+pub const WindowsRecvDatagramState = struct {
     wsabuf: if (is_windows) windows_sys.Wsabuf else void =
         if (is_windows) .{ .len = 0, .buf = @as([*]u8, @ptrCast(@constCast(&empty_datagram_bytes))) } else {},
     address: [16]u8 align(8) = @splat(0),
@@ -77,7 +91,8 @@ pub const WindowsDatagramState = struct {
     truncated: bool = false,
 };
 
-pub const DatagramState = if (is_windows) WindowsDatagramState else PosixDatagramState;
+pub const DatagramSendState = if (is_windows) WindowsSendDatagramState else PosixSendDatagramState;
+pub const DatagramRecvState = if (is_windows) WindowsRecvDatagramState else PosixRecvDatagramState;
 
 fn msgTruncFlag() u32 {
     if (comptime @hasDecl(std.posix.MSG, "TRUNC")) return @intCast(std.posix.MSG.TRUNC);
@@ -89,26 +104,41 @@ fn msgNosignalFlag() u32 {
     return 0;
 }
 
+fn recvInputTruncSupported() bool {
+    // Only Linux treats MSG_TRUNC as a recvmsg input flag that returns the
+    // original datagram length; BSD/macOS report it only in output flags.
+    return builtin.target.os.tag == .linux and msgTruncFlag() != 0;
+}
+
+fn recvReportsOriginalLength() bool {
+    return recvInputTruncSupported();
+}
+
 pub fn datagram_send_flags() u32 {
     return msgNosignalFlag();
 }
 
 pub fn datagram_recv_flags() u32 {
-    return msgTruncFlag();
+    if (recvInputTruncSupported()) return msgTruncFlag();
+    return 0;
 }
 
 pub fn validate_datagram_endpoint(endpoint: contract.Endpoint) errors.Error!void {
     if (endpoint.port == 0) return error.InvalidArgument;
 }
 
-/// Prepares stable native sendmsg metadata in the caller-owned state.
+pub fn validate_datagram_buffer_len(len: usize) errors.Error!void {
+    if (len > std.math.maxInt(u32)) return error.InvalidArgument;
+}
+
+/// Prepares stable native sendmsg metadata in the caller-owned request state.
 pub fn prepare_datagram_send(
-    state: *DatagramState,
+    state: *DatagramSendState,
     buffer: []const u8,
     endpoint: contract.Endpoint,
 ) errors.Error!void {
     try validate_datagram_endpoint(endpoint);
-    if (buffer.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    try validate_datagram_buffer_len(buffer.len);
     if (comptime is_windows) {
         state.address = @splat(0);
         state.address_len = encodeDatagramEndpoint(&state.address, endpoint);
@@ -135,8 +165,8 @@ pub fn prepare_datagram_send(
 }
 
 /// Prepares stable native recvmsg metadata and clears source storage.
-pub fn prepare_datagram_recv(state: *DatagramState, buffer: []u8) errors.Error!void {
-    if (buffer.len > std.math.maxInt(u32)) return error.InvalidArgument;
+pub fn prepare_datagram_recv(state: *DatagramRecvState, buffer: []u8) errors.Error!void {
+    try validate_datagram_buffer_len(buffer.len);
     state.source = .{};
     state.message_len = 0;
     state.truncated = false;
@@ -163,7 +193,7 @@ pub fn prepare_datagram_recv(state: *DatagramState, buffer: []u8) errors.Error!v
     }
 }
 
-fn decodePosixSource(state: *const PosixDatagramState) errors.Error!contract.Endpoint {
+fn decodePosixSource(state: *const PosixRecvDatagramState) errors.Error!contract.Endpoint {
     const len: usize = @intCast(state.msg.namelen);
     if (len != @sizeOf(std.posix.sockaddr.in)) return error.InvalidArgument;
     const raw: *const std.posix.sockaddr.in = @ptrCast(@alignCast(&state.address));
@@ -174,7 +204,7 @@ fn decodePosixSource(state: *const PosixDatagramState) errors.Error!contract.End
     };
 }
 
-fn decodeWindowsSource(state: *const WindowsDatagramState) errors.Error!contract.Endpoint {
+fn decodeWindowsSource(state: *const WindowsRecvDatagramState) errors.Error!contract.Endpoint {
     if (comptime !is_windows) return error.NotSupported;
     if (comptime !is_windows) unreachable;
     const len: usize = @intCast(state.source_len);
@@ -187,9 +217,11 @@ fn decodeWindowsSource(state: *const WindowsDatagramState) errors.Error!contract
     };
 }
 
-/// Finalizes one datagram receive into copied bytes, original length, and source.
+/// Finalizes one datagram receive into copied bytes, message length, and source.
+/// Original length is reported only where the OS returns it; otherwise message
+/// length is the copied bytes and truncation is still visible.
 pub fn finish_datagram_recv(
-    state: *DatagramState,
+    state: *DatagramRecvState,
     buffer_len: usize,
     raw_amount: usize,
     truncated_hint: bool,
@@ -198,12 +230,13 @@ pub fn finish_datagram_recv(
         const source = try decodeWindowsSource(state);
         const copied = @min(raw_amount, buffer_len);
         const truncated = truncated_hint or raw_amount > buffer_len;
+        const message_len = copied;
         state.source = source;
-        state.message_len = @intCast(raw_amount);
+        state.message_len = @intCast(message_len);
         state.truncated = truncated;
         return .{
             .copied = copied,
-            .message_len = @intCast(raw_amount),
+            .message_len = @intCast(message_len),
             .truncated = truncated,
             .source = source,
         };
@@ -212,12 +245,7 @@ pub fn finish_datagram_recv(
         const flag_trunc = msgTruncFlag() != 0 and (state.msg.flags & msgTruncFlag()) != 0;
         const truncated = truncated_hint or flag_trunc or raw_amount > buffer_len;
         const copied = @min(raw_amount, buffer_len);
-        const message_len: usize = if (raw_amount > buffer_len)
-            raw_amount
-        else if (truncated)
-            @max(raw_amount, buffer_len)
-        else
-            raw_amount;
+        const message_len = if (recvReportsOriginalLength()) raw_amount else copied;
         state.source = source;
         state.message_len = @intCast(message_len);
         state.truncated = truncated;

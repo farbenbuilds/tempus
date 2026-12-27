@@ -289,7 +289,8 @@ changing the current no-C-ABI policy.
   `src/network/udp/requests.zig` and platform metadata in
   `src/platform/datagram.zig`: bind/send and one active receive per socket state
   with caller-owned endpoint and buffer validation, source endpoint, message
-  length, and truncation (`MSG_TRUNC` or `WSAEMSGSIZE`) without over-reading the
+  length, and truncation (Linux input `MSG_TRUNC` or Windows `WSAEMSGSIZE`,
+  copied length where the OS omits original length) without over-reading the
   caller buffer; direct Linux sendmsg/recvmsg SQEs only when SENDMSG and RECVMSG
   are independently probed, otherwise one-shot readiness fallback with no replay;
   epoll/kqueue nonblocking recvmsg with EAGAIN rearm; Windows overlapped

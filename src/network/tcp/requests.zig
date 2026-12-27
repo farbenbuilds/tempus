@@ -51,6 +51,7 @@ pub const ConnectRequest = struct {
     request: request.Request = .{},
     callback: ?ConnectCallback = null,
     userdata: ?*anyopaque = null,
+    connect_address: socket_mod.ConnectAddressState = .{},
     pending_token: u64 = 0,
 
     pub const ConnectCallback = *const fn (*ConnectRequest) void;

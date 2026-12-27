@@ -159,13 +159,15 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   overlapped AcceptEx/ConnectEx with pre-bind validation. Accepted POSIX sockets
   suppress SIGPIPE through `SO_NOSIGPIPE` where available and send paths use
   `MSG_NOSIGNAL` where available. UDP reuses the loop socket driver with distinct
-  sendmsg/recvmsg kinds and stable native metadata in `src/platform/datagram.zig`,
+  sendmsg/recvmsg kinds and request-owned native metadata in `src/platform/datagram.zig`,
   probes Linux SENDMSG/RECVMSG independently, selects direct SQEs or one-shot
   readiness fallback without replay, enforces one active receive per socket
   state, exposes source/message length/truncation, and uses Windows overlapped
-  WSARecvFrom/WSASendTo with WSAEMSGSIZE truncation. Pipe and TTY adapters remain
-  planned and must keep `NotSupported` where platform behavior cannot be
-  emulated.
+  WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE truncation.
+  Input `MSG_TRUNC` is used on Linux so original length is reported there; other
+  POSIX targets and Windows report copied bytes with truncation. Pipe and TTY
+  adapters remain planned and must keep `NotSupported` where platform behavior
+  cannot be emulated.
 - `filesystem` owns filesystem requests, fs_poll, fs_event, DNS, and random
   entropy in `src/filesystem/fs.zig`, `src/network/dns.zig`, and
   `src/random/random.zig`. Unsupported file operations are classified before
@@ -186,9 +188,11 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   capabilities (poll_add, timeout, async_cancel, read/write) are separate from
   per-kind accept/connect/send/recv/sendmsg/recvmsg support; unsupported kinds
   report `NotSupported` without staging an SQE or replay, and select readiness
-  before acceptance. Linux probes SENDMSG and RECVMSG independently; POSIX
-  recvmsg uses MSG_TRUNC and Windows overlapped datagram receive maps WSAEMSGSIZE
-  to truncation. Shared observer, operation, and stream tokens keep disjoint
+  before acceptance. Linux probes SENDMSG and RECVMSG independently; Linux
+  recvmsg uses input `MSG_TRUNC` for original length while other POSIX targets
+  report the output flag with copied length, and Windows overlapped datagram
+  receive maps synchronous or deferred WSAEMSGSIZE to truncation. Shared
+  observer, operation, and stream tokens keep disjoint
   namespace bits and generation masks. Windows stream submission validates
   arguments and probes AcceptEx/ConnectEx before binding, leaving pre-bind
   rejections unbound and rebindable while retaining post-bind wrapper

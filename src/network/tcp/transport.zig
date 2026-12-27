@@ -31,6 +31,7 @@ pub fn TransportType(comptime Loop: type) type {
                 &stream.handle,
                 req.buffer,
                 .{},
+                null,
                 req,
                 completeRead,
             );
@@ -47,6 +48,7 @@ pub fn TransportType(comptime Loop: type) type {
                 &stream.handle,
                 req.buffer,
                 .{},
+                null,
                 req,
                 completeWrite,
             );
@@ -191,6 +193,7 @@ pub fn connect(
     if (stream.transport.connect_in_flight or stream.transport.connected or
         stream.transport.socket.is_valid()) return error.Busy;
     try req.validate_submission();
+    socket_mod.prepare_connect_endpoint(&req.connect_address, endpoint);
 
     req.request.handle = &stream.handle;
     try stream.loop.submit_request(&req.request);
@@ -218,6 +221,7 @@ pub fn connect(
         &stream.handle,
         &.{},
         endpoint,
+        &req.connect_address,
         req,
         ConnectCompletion(Loop).callback,
     ) catch |err| {

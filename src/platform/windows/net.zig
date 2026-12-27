@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const errors = @import("../../core/error.zig");
+const contract = @import("../contract.zig");
 const sys = @import("sys.zig");
 
 const Err = errors.Error;
@@ -219,7 +220,7 @@ pub fn socket_recvfrom(
     from_len: *i32,
     flags: *u32,
     overlapped: *sys.Overlapped,
-) Err!void {
+) Err!contract.DatagramSubmitOutcome {
     if (!socket.is_valid()) return error.InvalidArgument;
     overlapped.* = .{};
     const rc = sys.WSARecvFrom(
@@ -233,9 +234,10 @@ pub fn socket_recvfrom(
         overlapped,
         null,
     );
-    if (rc == 0) return;
+    if (rc == 0) return .pending;
     const code = sys.get_wsa_last_error();
-    if (code == sys.error_io_pending) return;
+    if (code == sys.error_io_pending) return .pending;
+    if (code == sys.wsa_error_msgsize) return .immediate_truncated;
     return sys.map_error(code);
 }
 

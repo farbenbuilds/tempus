@@ -22,16 +22,19 @@ stop, and close drain. M6 adds `tests/stream-test/` (`stream_test.zig`,
 `cancel_race_test.zig`, `write_progress_test.zig`) with `FakeStreamTransport`, plus
 `tests/tcp-test/` (`tcp_test.zig`, `tcp_refusal_test.zig`, `stream_capability_test.zig`,
 `stream_fallback_test.zig`, `stream_teardown_test.zig`, `token_routing_test.zig`) with `FakeStreamBackend` and
-`socket_pair.zig`, and platform `socket_test.zig`/`iocp_stream_test.zig`. Coverage includes
+`socket_pair.zig`, and platform `socket_test.zig`/`iocp_stream_test.zig`/`iocp_udp_test.zig`. Coverage includes
 ring per-kind capability gaps, pre-acceptance readiness fallback without replay or staged
 SQEs, token namespace isolation and stale/forged rejection, rearm/finish teardown rollback,
 late partial write progress after accepted cancel, accepted-socket SIGPIPE suppression and
 raw setup errno, and Windows pre-bind validation/cancel/close drain. M7 adds
 `tests/udp-test/` (`udp_test.zig`, `udp_deterministic_test.zig`,
-`udp_ring_capability_test.zig`) covering loopback exact/empty/oversized sentinel datagrams,
-source/message length/truncation, active receive cancel and close drain, deterministic
-capability/fallback selection and rearm without replay, synthetic cancel with no OS code,
-raw failure mapping, and Linux independent SENDMSG/RECVMSG probes. Local Linux Debug and
+`udp_deterministic_lifecycle_test.zig`, `udp_ring_capability_test.zig`) covering loopback
+exact/empty/oversized sentinel datagrams, source/message length/truncation, active send and
+receive cancel and close drain, pre-acceptance oversized-buffer rejection, simultaneous
+sends, zero-length readiness datagrams, deterministic cancel/finish retry and
+capability/fallback selection with rearm without replay, synthetic cancel with no OS code,
+raw failure mapping, Linux independent SENDMSG/RECVMSG probes, and Windows IOCP slot
+retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. Local Linux Debug and
 ReleaseSafe runs verify Linux and deterministic suites; kqueue and Windows IOCP stream
 and UDP tests are gated to native targets and CI results are not asserted. Remaining M8+
 test paths are planned from CODEBASE.md and TESTING.md.

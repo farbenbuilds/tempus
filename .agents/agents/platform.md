@@ -34,9 +34,10 @@ kqueue, one-shot rearm on Linux io_uring, and returns `error.NotSupported` on
 Windows IOCP. M6 adds shared token namespaces, per-kind ring socket capabilities
 separate from ring core, Linux socket readiness fallback, POSIX accepted-socket
 SIGPIPE suppression, and Windows AcceptEx/ConnectEx submission with pre-bind
-validation. M7 adds `src/platform/datagram.zig` native datagram metadata, POSIX
-recvmsg MSG_TRUNC and sendmsg, independent Linux SENDMSG/RECVMSG probes, and
-Windows overlapped WSARecvFrom/WSASendTo with WSAEMSGSIZE truncation. Local Linux
+validation. M7 adds `src/platform/datagram.zig` request-owned native datagram
+metadata, Linux input MSG_TRUNC for original length with copied-length truncation
+elsewhere, independent Linux SENDMSG/RECVMSG probes, and Windows overlapped
+WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE truncation. Local Linux
 Debug and ReleaseSafe checks cover the stream core and TCP and UDP; kqueue and
 Windows IOCP stream and UDP suites are gated to native targets and CI results are
 not asserted.
@@ -76,8 +77,9 @@ set nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available; sends suppress SIG
 accept state/address length and probes AcceptEx/ConnectEx before binding so pre-bind rejections
 leave wrappers unbound and rebindable; post-bind OS submission failure retains association
 after slot rollback, and Windows has no readiness stream fallback (`NotSupported`). UDP keeps
-stable msghdr/iovec or WSABUF/source endpoint storage until the terminal completion, validates
-native endpoint family and length, reports truncation through MSG_TRUNC or WSAEMSGSIZE, probes
+request-owned msghdr/iovec or WSABUF/source endpoint storage until the terminal completion,
+validates native endpoint family and length, reports truncation through input MSG_TRUNC on
+Linux, output truncation flags elsewhere, or WSAEMSGSIZE on Windows, probes
 Linux SENDMSG/RECVMSG independently, and uses one-shot readiness fallback without replay.
 `contract.validate_full_backend` checks the shared registration, ops, and cancellation surface
 at comptime. Unavailable features return `NotSupported`.

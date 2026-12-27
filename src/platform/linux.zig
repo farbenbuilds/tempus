@@ -454,7 +454,7 @@ pub const Backend = struct {
     pub fn stream_submit_sendmsg(
         self: *Backend,
         sock: *socket_mod.Socket,
-        state: *socket_mod.DatagramState,
+        state: *socket_mod.DatagramSendState,
         buf: []const u8,
         token: u64,
     ) errors.Error!void {
@@ -478,10 +478,10 @@ pub const Backend = struct {
     pub fn stream_submit_recvmsg(
         self: *Backend,
         sock: *socket_mod.Socket,
-        state: *socket_mod.DatagramState,
+        state: *socket_mod.DatagramRecvState,
         buf: []const u8,
         token: u64,
-    ) errors.Error!void {
+    ) errors.Error!contract.DatagramSubmitOutcome {
         _ = buf;
         if (!sock.is_valid()) return error.InvalidArgument;
         switch (self.impl) {
@@ -494,6 +494,7 @@ pub const Backend = struct {
                     socket_mod.datagram_recv_flags(),
                     token,
                 );
+                return .pending;
             },
             .epoll => return error.NotSupported,
         }

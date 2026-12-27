@@ -90,6 +90,7 @@ pub fn ListenerType(comptime Loop: type) type {
                     &listener.handle,
                     &.{},
                     .{},
+                    null,
                     req,
                     completeAccept,
                 );
@@ -334,6 +335,7 @@ pub fn ListenerType(comptime Loop: type) type {
                     &self.handle,
                     &.{},
                     .{},
+                    null,
                     head,
                     completeAccept,
                 ) catch |err| {

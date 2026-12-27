@@ -403,3 +403,13 @@ pub fn stream_unsupported_datagram(
 ) errors.Error!void {
     return error.NotSupported;
 }
+
+pub fn stream_unsupported_recvmsg(
+    _: anytype,
+    _: anytype,
+    _: anytype,
+    _: anytype,
+    _: u64,
+) errors.Error!contract.DatagramSubmitOutcome {
+    return error.NotSupported;
+}
