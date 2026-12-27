@@ -42,7 +42,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux/Windows verified) |
-| [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Complete (Linux/Windows verified) |
+| [M9][m9-status] | File I/O | Complete (Linux/Windows verified, M13/M17 parity deferred) |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Planned |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Planned |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
@@ -51,6 +51,8 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M15](#m15-future-c-facade-opaque-caller-storage-and-versioned-c11-abi) | C facade | Policy change required |
 | [M16](#m16-completion-and-executor-scaling-lifetime-checks-and-optional-loop-adapters) | Scaling | Planned |
 | [M17](#m17-replace-libxev-in-farbenbuildsuwebzockets) | Downstream migration | Planned in uWebZockets |
+
+[m9-status]: #m9-filesystem-baseline-fs_poll-and-bounded-blocking-work
 
 ### How to use a milestone
 
