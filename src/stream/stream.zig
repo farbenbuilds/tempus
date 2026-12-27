@@ -7,11 +7,10 @@
 //! callbacks run on the loop thread after submit returns, never inline. Callers
 //! keep handles, requests, and borrowed buffers stable and unmodified until the
 //! terminal callback returns, including after cancellation and close drain.
-//! Transport hooks: start/cancel read, write, and shutdown plus close. Accepted
-//! cancels promise a later `complete_*`; a canceled write never resubmits, and
-//! partial progress settles as terminal `Canceled` retaining the prefix. Write
-//! completions reject zero progress and deliver one deferred callback with
-//! cumulative success or failure and prefix progress; shutdown follows writes.
+//! Transport hooks: start/cancel read, write, and shutdown plus close. Accepted cancels promise a later `complete_*`;
+//! a canceled write never resubmits, and partial progress settles as terminal `Canceled` retaining the prefix. Write
+//! completions reject zero progress and deliver one deferred callback with cumulative success or failure and prefix
+//! progress; shutdown follows writes.
 
 const std = @import("std");
 const errors = @import("../core/error.zig");
@@ -53,6 +52,7 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
 
     return struct {
         const Self = @This();
+        const Admission = admit.Admission(Loop, Self);
 
         handle: handle.Handle = .{},
         loop: *Loop = undefined,
@@ -200,7 +200,7 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
             if (buffer.len == 0) return error.InvalidArgument;
             try req.validate_submission();
             if (self.read_active != null) return error.Busy;
-            _ = try admit.activate(Loop, self, req, ReadHooks, buffer);
+            _ = try Admission.activate(ReadRequest, ReadHooks, []u8, self, req, buffer);
         }
 
         /// Loop-thread bounded FIFO write admission; a full queue reports
@@ -213,10 +213,10 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
             try req.validate_submission();
             if (self.write_count >= self.config.write_queue_max) return error.QueueFull;
             if (self.write_active == null and self.write_head == null) {
-                _ = try admit.activate(Loop, self, req, WriteHooks, buffer);
+                _ = try Admission.activate(WriteRequest, WriteHooks, []const u8, self, req, buffer);
                 return;
             }
-            _ = try admit.enqueue(Loop, self, req, WriteHooks, buffer);
+            _ = try Admission.enqueue(WriteRequest, WriteHooks, []const u8, self, req, buffer);
         }
 
         /// Loop-thread shutdown admission; queues behind accepted writes and
@@ -228,10 +228,10 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
             if (self.shutdown_req != null) return error.Busy;
             try req.validate_submission();
             if (self.write_head == null) {
-                _ = try admit.activate(Loop, self, req, ShutdownHooks, {});
+                _ = try Admission.activate(ShutdownRequest, ShutdownHooks, void, self, req, {});
                 return;
             }
-            _ = try admit.enqueue(Loop, self, req, ShutdownHooks, {});
+            _ = try Admission.enqueue(ShutdownRequest, ShutdownHooks, void, self, req, {});
         }
 
         /// Loop-thread cancellation only: mutates queues and invokes transport
@@ -447,8 +447,8 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
                     self.unlink_write(head);
                     continue;
                 }
-                const outcome = admit.advance(Loop, self, &head.request, .activate, false) catch {
-                    if (admit.settle_stuck_queued(self, &head.request)) {
+                const outcome = Admission.advance(self, &head.request, .activate, false) catch {
+                    if (Admission.settle_stuck_queued(self, &head.request)) {
                         self.unlink_write(head);
                         continue;
                     }
@@ -466,8 +466,8 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
             const sh = self.shutdown_req orelse return;
             if (sh.started) return;
             if (sh.request.load_control_atomic().state != .queued) return;
-            const outcome = admit.advance(Loop, self, &sh.request, .activate, false) catch {
-                _ = admit.settle_stuck_queued(self, &sh.request);
+            const outcome = Admission.advance(self, &sh.request, .activate, false) catch {
+                _ = Admission.settle_stuck_queued(self, &sh.request);
                 return;
             };
             if (outcome == .completion_owned) return;
@@ -487,11 +487,11 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
             // Decide all queued cancels before committing state/links for safe retry.
             var current = stream.write_head;
             while (current) |wr| {
-                if (stream.write_active != wr) try admit.cancel_queued(stream, &wr.request);
+                if (stream.write_active != wr) try Admission.cancel_queued(stream, &wr.request);
                 current = wr.queue_next;
             }
             if (stream.shutdown_req) |sh| {
-                if (!sh.started) try admit.cancel_queued(stream, &sh.request);
+                if (!sh.started) try Admission.cancel_queued(stream, &sh.request);
             }
             stream.state_value = .closing;
             current = stream.write_head;

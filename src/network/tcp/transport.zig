@@ -153,7 +153,7 @@ fn completeConnect(
 ) errors.Error!void {
     _ = accepted_raw;
     _ = datagram;
-    const Stream = stream_mod.StreamType(Loop, TransportType(Loop));
+    const Stream = TransportType(Loop).Stream;
     const req: *ConnectRequest = @ptrCast(@alignCast(context));
     const h = req.request.handle orelse return error.InvalidArgument;
     const stream: *Stream = @fieldParentPtr("handle", h);
@@ -185,10 +185,12 @@ pub fn ConnectCompletion(comptime Loop: type) type {
 
 pub fn connect(
     comptime Loop: type,
-    stream: anytype,
+    stream: *TransportType(Loop).Stream,
     req: *ConnectRequest,
     endpoint: contract.Endpoint,
 ) errors.Error!void {
+    const Stream = TransportType(Loop).Stream;
+    const Admission = admit.Admission(Loop, Stream);
     if (stream.state() != .open) return error.Closing;
     if (stream.transport.connect_in_flight or stream.transport.connected or
         stream.transport.socket.is_valid()) return error.Busy;
@@ -197,7 +199,7 @@ pub fn connect(
 
     req.request.handle = &stream.handle;
     try stream.loop.submit_request(&req.request);
-    const admission = admit.advance(Loop, stream, &req.request, .activate, true) catch |err| {
+    const admission = Admission.advance(stream, &req.request, .activate, true) catch |err| {
         return err;
     };
     if (admission == .completion_owned) return;
@@ -205,7 +207,7 @@ pub fn connect(
     stream.transport.connect_in_flight = true;
     const sock = socket_mod.Socket.create() catch |err| {
         stream.transport.connect_in_flight = false;
-        const owned = admit.resolve_failure(Loop, stream, &req.request, err) catch |resolve_err| {
+        const owned = Admission.resolve_failure(stream, &req.request, err) catch |resolve_err| {
             return resolve_err;
         };
         if (owned) return;
@@ -228,7 +230,7 @@ pub fn connect(
         stream.transport.socket.close();
         stream.transport.socket = .invalid;
         stream.transport.connect_in_flight = false;
-        const owned = admit.resolve_failure(Loop, stream, &req.request, err) catch |resolve_err| {
+        const owned = Admission.resolve_failure(stream, &req.request, err) catch |resolve_err| {
             return resolve_err;
         };
         if (owned) return;
@@ -239,7 +241,7 @@ pub fn connect(
 
 pub fn cancelConnect(
     comptime Loop: type,
-    stream: anytype,
+    stream: *TransportType(Loop).Stream,
     req: *ConnectRequest,
 ) errors.Error!@import("../../core/request.zig").CancelOutcome {
     const stream_handle = &stream.handle;

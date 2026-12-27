@@ -31,6 +31,7 @@ pub const State = enum(u8) {
 pub fn ListenerType(comptime Loop: type) type {
     return struct {
         const Self = @This();
+        const Admission = admission.Admission(Loop, Self);
 
         handle: handle.Handle = .{},
         loop: *Loop = undefined,
@@ -158,10 +159,10 @@ pub fn ListenerType(comptime Loop: type) type {
             try req.validate_submission();
             if (self.accept_count >= self.config.accept_queue_max) return error.QueueFull;
             if (self.accept_active == null and self.accept_head == null) {
-                _ = try admission.activate(Loop, self, req, AcceptHooks, {});
+                _ = try Admission.activate(AcceptRequest, AcceptHooks, void, self, req, {});
                 return;
             }
-            _ = try admission.enqueue(Loop, self, req, AcceptHooks, {});
+            _ = try Admission.enqueue(AcceptRequest, AcceptHooks, void, self, req, {});
         }
 
         pub fn cancel(self: *Self, req: *request.Request) errors.Error!request.CancelOutcome {
@@ -314,8 +315,8 @@ pub fn ListenerType(comptime Loop: type) type {
                     self.unlinkAccept(head);
                     continue;
                 }
-                const outcome = admission.advance(Loop, self, &head.request, .activate, false) catch {
-                    if (admission.settle_stuck_queued(self, &head.request)) {
+                const outcome = Admission.advance(self, &head.request, .activate, false) catch {
+                    if (Admission.settle_stuck_queued(self, &head.request)) {
                         self.unlinkAccept(head);
                         continue;
                     }
@@ -359,7 +360,7 @@ pub fn ListenerType(comptime Loop: type) type {
             var current = listener.accept_head;
             while (current) |acc| {
                 if (acc != listener.accept_active) {
-                    try admission.cancel_queued(listener, &acc.request);
+                    try Admission.cancel_queued(listener, &acc.request);
                 }
                 current = acc.queue_next;
             }
