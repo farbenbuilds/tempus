@@ -222,6 +222,27 @@ and rerun. Steps:
   repeated normal `run_now` without manual `splice_batch` or extra poll for
   single and paired target/cancel events, including retained close, release, and
   raw OS error mapping without busy waiting.
+- Loop write operation tests in `tests/loop-test/ops_write_test.zig` use the
+  deterministic `tests/support/ops_write_backend.zig` fixture to prove const
+  buffer, descriptor, offset, and terminal CQE progress plumbing, raw OS
+  failure preservation, reservation abort and retry, explicit cancellation and
+  close drain, terminal-CQE-over-cancel races, and read-only backends returning
+  `NotSupported` before acceptance. `tests/platform-test/io_uring_ops_test.zig`
+  adds live Linux io_uring regular-file writes at nonzero offsets plus raw
+  failure codes, and `tests/contract-test/platform_hardening_live_test.zig`
+  proves forced epoll rejects direct writes before acceptance.
+- Handle-less file operation tests in `tests/loop-test/standalone_ops_test.zig`
+  cover standalone read/write terminal CQEs, duplicate request rejection,
+  rejected operation rollback with unchanged pending accounting, standalone
+  target/cancel completion, rejected cancel rollback, mismatched handle
+  rejection in both directions, handle-required `watch_fd` validation with
+  bound watcher drain, and closing-handle validation; the loop-level live Linux
+  regular-file test also exercises standalone read and write requests.
+- `tests/loop-test/ops_admission_test.zig` proves standalone requests reject
+  foreign-loop operations without mutating loop B, ownership survives operation
+  rollback and cancellation before clearing for reuse, explicit submission
+  rollback releases ownership, and pending standalone or bound cancel requests
+  reject new operations and watcher admission until completion clears the slot.
 
 ## Work, executor, and concurrency scenarios
 

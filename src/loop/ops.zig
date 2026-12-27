@@ -91,7 +91,7 @@ pub const Table = struct {
         return error.QueueFull;
     }
 
-    pub fn commit(self: *Table, r: Reservation, req: *request.Request, h: *handle.Handle) void {
+    pub fn commit(self: *Table, r: Reservation, req: *request.Request, h: ?*handle.Handle) void {
         std.debug.assert(r.index < self.slots.len);
         const slot = &self.slots[r.index];
         std.debug.assert(slot.state == .reserved);
@@ -195,6 +195,7 @@ fn release_rolled_back_request(
     }
     loop.pending_requests -= 1;
     req.hot.sequence = 0;
+    req.owner_loop = null;
 }
 
 /// Removes a rejected submission before any executor task starts.
@@ -315,6 +316,7 @@ pub fn Driver(comptime Backend: type) type {
     return struct {
         const Self = @This();
         const has_ops = loop_config.has_all_ops(Backend);
+        const has_write_ops = loop_config.has_write_ops(Backend);
 
         comptime {
             if (loop_config.has_any_ops(Backend) and !has_ops) {
@@ -349,20 +351,22 @@ pub fn Driver(comptime Backend: type) type {
             comptime Loop: type,
             loop: *Loop,
             req: *request.Request,
-        ) errors.Error!*handle.Handle {
+        ) errors.Error!?*handle.Handle {
             for (self.table.slots) |slot| {
-                if (slot.state != .unused and slot.request == req) return error.Busy;
+                if (slot.state != .unused and (slot.request == req or slot.cancel == req)) return error.Busy;
             }
 
-            const h = req.handle orelse return error.InvalidArgument;
-            const hot = try loop.validated_hot(h);
-            switch (hot.get_state()) {
-                .closing, .closed => return error.Closing,
-                .active => {},
-                .idle, .unused => return error.InvalidArgument,
-            }
+            const owner_loop: ?*anyopaque = @ptrCast(loop);
+            if (req.handle) |h| {
+                const hot = try loop.validated_hot(h);
+                switch (hot.get_state()) {
+                    .closing, .closed => return error.Closing,
+                    .active => {},
+                    .idle, .unused => return error.InvalidArgument,
+                }
+            } else if (req.owner_loop != owner_loop) return error.InvalidArgument;
             if (req.load_control_atomic().state != .active) return error.InvalidArgument;
-            return h;
+            return req.handle;
         }
 
         pub fn watch_fd(
@@ -374,12 +378,10 @@ pub fn Driver(comptime Backend: type) type {
             interest: Interest,
         ) errors.Error!void {
             if (comptime has_ops) {
-                const h = try self.validate_request_op(Loop, loop, req);
+                const h = (try self.validate_request_op(Loop, loop, req)) orelse return error.InvalidArgument;
                 const reservation = try self.table.reserve();
-                Backend.watch_fd(&loop.backend, fd, interest, reservation.token) catch |err| {
-                    self.table.abort(reservation);
-                    return err;
-                };
+                errdefer self.table.abort(reservation);
+                try Backend.watch_fd(&loop.backend, fd, interest, reservation.token);
                 self.table.commit(reservation, req, h);
                 return;
             }
@@ -398,10 +400,28 @@ pub fn Driver(comptime Backend: type) type {
             if (comptime has_ops) {
                 const h = try self.validate_request_op(Loop, loop, req);
                 const reservation = try self.table.reserve();
-                Backend.submit_read(&loop.backend, fd, buf, offset, reservation.token) catch |err| {
-                    self.table.abort(reservation);
-                    return err;
-                };
+                errdefer self.table.abort(reservation);
+                try Backend.submit_read(&loop.backend, fd, buf, offset, reservation.token);
+                self.table.commit(reservation, req, h);
+                return;
+            }
+            return error.NotSupported;
+        }
+
+        pub fn submit_write(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            req: *request.Request,
+            fd: Fd,
+            buf: []const u8,
+            offset: u64,
+        ) errors.Error!void {
+            if (comptime has_ops and has_write_ops) {
+                const h = try self.validate_request_op(Loop, loop, req);
+                const reservation = try self.table.reserve();
+                errdefer self.table.abort(reservation);
+                try Backend.submit_write(&loop.backend, fd, buf, offset, reservation.token);
                 self.table.commit(reservation, req, h);
                 return;
             }
@@ -433,32 +453,25 @@ pub fn Driver(comptime Backend: type) type {
             const index = self.table.find_by_request(target) orelse return .busy;
             const slot = &self.table.slots[index];
             if (slot.state != .active or slot.cancel != null) return .busy;
-            const target_handle = target.handle orelse return error.InvalidArgument;
-            if (cancel.handle == null or cancel.handle != target_handle) return error.InvalidArgument;
+            if (cancel.handle != target.handle) return error.InvalidArgument;
             if (cancel.load_control_atomic().state != .idle) return error.Busy;
 
             const previous_hot = cancel.hot;
             const previous_result = cancel.result;
             loop.submit_request(cancel) catch |err| return err;
-            loop.activate_request(cancel) catch |err| {
+            errdefer {
+                slot.cancel = null;
+                slot.state = .active;
                 self.rollback_cancel_request(Loop, loop, cancel, previous_hot, previous_result);
-                return err;
-            };
+            }
+            try loop.activate_request(cancel);
             slot.cancel = cancel;
             slot.state = .cancel_pending;
             const token = Token.encode(index, slot.generation);
             Backend.cancel_token(&loop.backend, token) catch |err| switch (err) {
                 error.QueueFull => return .accepted,
-                error.Busy => {
-                    slot.state = .cancel_requested;
-                    return .accepted;
-                },
-                else => {
-                    slot.cancel = null;
-                    slot.state = .active;
-                    self.rollback_cancel_request(Loop, loop, cancel, previous_hot, previous_result);
-                    return err;
-                },
+                error.Busy => slot.state = .cancel_requested,
+                else => return err,
             };
             slot.state = .cancel_requested;
             return .accepted;
@@ -482,6 +495,7 @@ pub fn Driver(comptime Backend: type) type {
             loop.pending_requests -= 1;
             cancel.hot = previous_hot;
             cancel.result = previous_result;
+            cancel.owner_loop = null;
             cancel.store_control_atomic(previous_hot.get_control());
         }
 
@@ -498,10 +512,7 @@ pub fn Driver(comptime Backend: type) type {
                     slot.state = .cancel_pending;
                     const token = Token.encode(@intCast(raw_index), slot.generation);
                     Backend.cancel_token(&loop.backend, token) catch |err| switch (err) {
-                        error.Busy => {
-                            slot.state = .cancel_requested;
-                            continue;
-                        },
+                        error.Busy => slot.state = .cancel_requested,
                         else => continue,
                     };
                     slot.state = .cancel_requested;
@@ -516,10 +527,7 @@ pub fn Driver(comptime Backend: type) type {
                     const token = Token.encode(@intCast(raw_index), slot.generation);
                     Backend.cancel_token(&loop.backend, token) catch |err| switch (err) {
                         error.QueueFull => continue,
-                        error.Busy => {
-                            slot.state = .cancel_requested;
-                            continue;
-                        },
+                        error.Busy => slot.state = .cancel_requested,
                         else => return err,
                     };
                     slot.state = .cancel_requested;

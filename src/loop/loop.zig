@@ -360,7 +360,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             return self.ops.watch_fd(Self, self, req, fd, interest);
         }
 
-        /// Submits a backend read for a bound request through optional ops.
+        /// Submits a backend read for a bound or standalone file request through optional ops.
         pub fn submit_read(
             self: *Self,
             req: *request.Request,
@@ -369,6 +369,17 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             offset: u64,
         ) errors.Error!void {
             return self.ops.submit_read(Self, self, req, fd, buf, offset);
+        }
+
+        /// Submits a backend write for a bound or standalone file request through optional ops.
+        pub fn submit_write(
+            self: *Self,
+            req: *request.Request,
+            fd: OpDriver.Fd,
+            buf: []const u8,
+            offset: u64,
+        ) errors.Error!void {
+            return self.ops.submit_write(Self, self, req, fd, buf, offset);
         }
 
         /// Arms or rearms a registered timer from the loop's cached monotonic time.

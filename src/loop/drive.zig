@@ -69,6 +69,7 @@ pub fn submit_request(
         const handle_tr = try handle.transition_begin_op(hot.*);
         loop.request_sequence_next +%= 1;
         req.hot.sequence = sequence;
+        req.owner_loop = null;
         req.store_control_atomic(req_tr.hot.get_control());
         loop.pending_requests += 1;
         loop.apply_handle_transition(h, handle_tr);
@@ -79,6 +80,7 @@ pub fn submit_request(
     const tr = try request.transition_submit(req.hot_snapshot(), sequence);
     loop.request_sequence_next +%= 1;
     req.hot.sequence = sequence;
+    req.owner_loop = @ptrCast(loop);
     req.store_control_atomic(tr.hot.get_control());
     loop.pending_requests += 1;
 }
@@ -376,6 +378,7 @@ fn deliver_completion(
     const finished = try request.transition_finish_callback(req.hot_snapshot());
     req.hot.generation = finished.hot.generation;
     req.hot.sequence = 0;
+    req.owner_loop = null;
     req.store_control_atomic(finished.hot.get_control());
     std.debug.assert(loop.pending_requests > 0);
     loop.pending_requests -= 1;

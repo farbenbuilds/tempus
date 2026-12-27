@@ -258,6 +258,19 @@ pub const Backend = struct {
         }
     }
 
+    pub fn submit_write(
+        self: *Backend,
+        fd: Fd,
+        buf: []const u8,
+        offset: u64,
+        token: u64,
+    ) errors.Error!void {
+        switch (self.impl) {
+            .io_uring => |*backend| _ = try backend.submit_write(fd, buf, offset, token),
+            .epoll => return error.NotSupported,
+        }
+    }
+
     pub fn cancel_token(self: *Backend, token: u64) errors.Error!void {
         switch (self.impl) {
             .epoll => |*backend| {

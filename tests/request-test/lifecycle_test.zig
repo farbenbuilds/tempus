@@ -94,12 +94,16 @@ test "Request: layout matches the fixed control word and hot record" {
 
 test "Request: init_in_place resets cold fields and starts idle at generation one" {
     var probe: RequestProbe = .{};
+    var dirty_handle: tempus.Handle = .{};
+    var dirty_owner: u8 = 0;
     var req: Request = undefined;
     req.hot = hot_with_state(.active);
     req.result = .{ .failure = .{ .kind = error.Busy } };
     req.callback = null;
     req.next = &req;
     req.userdata = null;
+    req.handle = &dirty_handle;
+    req.owner_loop = @ptrCast(&dirty_owner);
 
     req.init_in_place(RequestProbe.callback, &probe);
 
@@ -108,6 +112,8 @@ test "Request: init_in_place resets cold fields and starts idle at generation on
     try std.testing.expect(!req.hot.is_in_flight());
     try std.testing.expect(req.callback != null and req.callback.? == RequestProbe.callback);
     try std.testing.expect(req.next == null);
+    try std.testing.expect(req.handle == null);
+    try std.testing.expect(req.owner_loop == null);
     try std.testing.expect(req.matches_generation(1));
     try std.testing.expect(!req.matches_generation(0));
     try std.testing.expectEqual(@as(u64, 0), req.result.progress.amount);

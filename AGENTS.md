@@ -90,7 +90,14 @@ default. M5 supports persistent descriptor poll on Linux epoll and kqueue,
 one-shot rearm on Linux io_uring, and returns `error.NotSupported` for Windows
 IOCP poll; `Async.send` is thread-safe and returns typed
 `Closing`/`Busy`/`QueueFull` outcomes, with close waiting for in-flight senders
-before its once-only callback.
+before its once-only callback. Loop optional ops expose `submit_read` plus
+compile-time optional `submit_write` for bound or handle-less file requests,
+with matching standalone cancellation and unchanged handle-required `watch_fd`
+validation; standalone ownership is loop-bound through rollback, cancellation,
+and callback, and duplicate admission rejects pending cancel requests. Linux
+io_uring routes direct read/write SQEs with borrowed buffers and terminal CQEs,
+read-only backends compile and return `NotSupported` before acceptance, and
+forced epoll rejects direct writes after rolling back its reservation.
 
 Pipes and TTY live in `src/stream/pipe.zig` and `src/stream/tty.zig` over the
 generic stream core and loop token driver. Connected or adopted Unix socket
@@ -131,8 +138,10 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`, `tests/tty-test/tty_test.zig`,
 `tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,socket,winsock_startup}_test.zig`,
 `tests/work-test/`,
-`tests/executor-test/`, `tests/concurrency-test/`, fixtures
-`tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend,stream_transport,stream_fixture}.zig`,
+`tests/executor-test/`, `tests/concurrency-test/`,
+`tests/loop-test/{ops_admission,ops_write,standalone_ops}_test.zig`, fixtures
+`tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend}.zig`,
+`tests/support/{ops_write_backend,stream_transport,stream_fixture}.zig`,
 and platform, contract, and live OS-backend wake suites. Fixtures also include
 `fake_stream_backend.zig`, `stream_stubs.zig` (`support.UnsupportedStreamBackend`),
 and `socket_pair.zig` for TCP and UDP driver and readiness tests. Planned paths
