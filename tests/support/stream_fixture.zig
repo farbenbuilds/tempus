@@ -1,11 +1,11 @@
 const std = @import("std");
 const tempus = @import("tempus");
 const transport_mod = @import("stream_transport.zig");
-const FakeStreamTransport = transport_mod.FakeStreamTransport;
+const FakeStreamTransportState = transport_mod.FakeStreamTransportState;
 
 /// Builds stream test fixtures specialized to one loop type.
 pub fn StreamFixture(comptime Loop: type, comptime Clock: type) type {
-    const Stream = tempus.stream.StreamType(Loop, FakeStreamTransport);
+    const Stream = transport_mod.Transport(Loop).Stream;
     const Handle = tempus.Handle;
     const Phase = tempus.LoopPhase;
     const Result = tempus.Result;
@@ -29,7 +29,7 @@ pub fn StreamFixture(comptime Loop: type, comptime Clock: type) type {
             close_calls: usize = 0,
             close_phase: u8 = 255,
             transport_close_calls_at_callback: usize = 0,
-            transport_state: ?*FakeStreamTransport.State = null,
+            transport_state: ?*FakeStreamTransportState = null,
             read_results: [8]Result = @splat(.{ .progress = .{ .amount = 0 } }),
             read_len: usize = 0,
             read_canceled: [8]bool = @splat(false),
@@ -94,7 +94,7 @@ pub fn StreamFixture(comptime Loop: type, comptime Clock: type) type {
         pub const Fixture = struct {
             clock: Clock = .{},
             rec: Probe = .{},
-            transport_state: FakeStreamTransport.State = .{},
+            transport_state: FakeStreamTransportState = .{},
             loop: Loop = undefined,
             stream: Stream = undefined,
             loop_ready: bool = false,

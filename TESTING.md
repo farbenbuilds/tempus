@@ -31,9 +31,9 @@ tooling stays separate from the library.
   `tests/support/`. M6 adds `tests/stream-test/stream_test.zig`,
   `tests/stream-test/cancel_race_test.zig`, and
   `tests/stream-test/write_progress_test.zig` with the deterministic
-  `FakeStreamTransport`/stream fixture under `tests/support/`, plus
+  `FakeStreamTransportState`/`Transport` stream fixture under `tests/support/`, plus
   `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
-  and `tests/support/{fake_stream_backend,socket_pair}.zig`. TCP coverage proves
+  and `tests/support/{fake_stream_backend,stream_stubs,socket_pair}.zig`. TCP coverage proves
   bounded ephemeral loopback listen, accept, connect, read, write, shutdown,
   EOF, bounded accept queues, cancellation including late partial progress after
   accepted cancel, close drain, adoption, typed raw errors, reentrant callbacks,
@@ -233,12 +233,14 @@ and rerun. Steps:
   `tests/stream-test/cancel_race_test.zig`, and
   `tests/stream-test/write_progress_test.zig` drive the generic
   `src/stream/stream.zig` core and `src/stream/admission.zig` helper through
-  `FakeStreamTransport`, `tests/support/stream_transport.zig`, and
-  `tests/support/stream_fixture.zig`, without wall-clock or OS descriptor
+  `FakeStreamTransportState`/`Transport`, `tests/support/stream_transport.zig`,
+  and `tests/support/stream_fixture.zig`, without wall-clock or OS descriptor
   dependence. `cancel_race_test.zig` also has one direct-backend adapter case
   that adopts a freshly created real socket so production socket-adoption
   validation is exercised while partial completion is injected deterministically;
   its terminal synthetic `Canceled` result asserts `OsDomain.none` value 0.
+  That adapter reuses the concrete unsupported hook stubs from
+  `tests/support/stream_stubs.zig` via `support.UnsupportedStreamBackend`.
   Tests run in Debug and ReleaseSafe.
 - `tests/tcp-test/stream_capability_test.zig` uses deterministic probe overrides
   to prove ring core selection is separate from per-kind

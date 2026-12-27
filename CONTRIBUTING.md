@@ -56,7 +56,8 @@ Tests live under `tests/`
 `tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`)
 with `tests/main.zig`, `tests/support.zig`, and
 `DeferredIo`/`GatedIo`/`FakeObserverBackend`/`BlockingWakeBackend`/
-`FakeStreamTransport`/`FakeStreamBackend` plus `socket_pair.zig` fixtures under
+`FakeStreamTransportState`/`FakeStreamBackend` plus `stream_stubs.zig`
+(`support.UnsupportedStreamBackend`) and `socket_pair.zig` fixtures under
 `tests/support/`. TCP tests include loopback lifecycle, per-kind ring
 capability and pre-acceptance fallback without replay, token namespace
 isolation, readiness teardown rollback, late partial cancellation progress,

@@ -97,8 +97,9 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/executor-test/`, `tests/concurrency-test/`, fixtures
 `tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend,stream_transport,stream_fixture}.zig`,
 and platform, contract, and live OS-backend wake suites. Fixtures also include
-`fake_stream_backend.zig` and `socket_pair.zig` for TCP and UDP driver and
-readiness tests. Planned paths are grouped under `src/network/` for DNS,
+`fake_stream_backend.zig`, `stream_stubs.zig` (`support.UnsupportedStreamBackend`),
+and `socket_pair.zig` for TCP and UDP driver and readiness tests. Planned paths
+are grouped under `src/network/` for DNS,
 `src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with pipe/TTY
 and remaining stream drivers under `src/stream/`, and M16 adapters under
 `src/loop/`; no empty stub files exist. CI workflows are configured for Linux, macOS, and Windows tests;

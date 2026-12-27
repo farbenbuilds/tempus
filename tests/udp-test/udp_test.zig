@@ -46,7 +46,12 @@ fn initLoop(loop: *Loop, force_epoll: bool) !void {
     }
 }
 
-fn wait(loop: *Loop, context: anytype, comptime predicate: fn (@TypeOf(context)) bool) !void {
+fn wait(
+    loop: *Loop,
+    comptime Context: type,
+    context: *Context,
+    comptime predicate: fn (*Context) bool,
+) !void {
     return support.wait_for(Loop, loop, io, context, predicate, support.io_wait_timeout_ns);
 }
 
@@ -161,7 +166,7 @@ fn loopbackScenario(force_epoll: bool) !void {
     recv_req.init_in_place(ExchangeCtx.onRecv, &ctx);
     try server.receive(&recv_req, &ctx.guard.data);
     try client.send(&send_req, "ping", server_ep);
-    try wait(&loop, &ctx, exchangeDone);
+    try wait(&loop, ExchangeCtx, &ctx, exchangeDone);
     try expectProgress(ctx.send_result.?, 4);
     try expectProgress(ctx.recv_result.?, 4);
     try std.testing.expect(ctx.source.eql(client_ep));
@@ -181,7 +186,7 @@ fn loopbackScenario(force_epoll: bool) !void {
     recv_req.init_in_place(ExchangeCtx.onRecv, &ctx);
     try server.receive(&recv_req, &ctx.guard.data);
     try client.send(&send_req, "", server_ep);
-    try wait(&loop, &ctx, exchangeDone);
+    try wait(&loop, ExchangeCtx, &ctx, exchangeDone);
     try expectProgress(ctx.send_result.?, 0);
     try expectProgress(ctx.recv_result.?, 0);
     try std.testing.expectEqual(@as(u64, 0), ctx.message_len);
@@ -199,7 +204,7 @@ fn loopbackScenario(force_epoll: bool) !void {
     const oversized = "0123456789abcdefghijklmnopqrstuv";
     try server.receive(&recv_req, ctx.guard.data[0..8]);
     try client.send(&send_req, oversized, server_ep);
-    try wait(&loop, &ctx, exchangeDone);
+    try wait(&loop, ExchangeCtx, &ctx, exchangeDone);
     try expectProgress(ctx.send_result.?, oversized.len);
     try expectProgress(ctx.recv_result.?, 8);
     if (comptime platform.is_linux) {
@@ -214,7 +219,7 @@ fn loopbackScenario(force_epoll: bool) !void {
 
     try server.close();
     try client.close();
-    try wait(&loop, &ctx, closeDone);
+    try wait(&loop, ExchangeCtx, &ctx, closeDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.server_close_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.client_close_calls);
     try std.testing.expect(!ctx.socket_valid_at_close);
@@ -293,7 +298,7 @@ test "UDP: active receive cancellation settles once with backend code" {
     var buf: [8]u8 = @splat(0);
     try server.receive(&req, &buf);
     try std.testing.expectEqual(tempus.RequestCancelOutcome.accepted, try server.cancel(&req.request));
-    try wait(&loop, &ctx, recvDone);
+    try wait(&loop, CancelCtx, &ctx, recvDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.recv_calls);
     const failure = try expectFailure(ctx.recv_result.?, error.Canceled);
     switch (loop.backend.active_kind()) {
@@ -315,7 +320,7 @@ test "UDP: active receive cancellation settles once with backend code" {
 
     try server.close();
     try client.close();
-    try wait(&loop, &ctx, cancelCloseDone);
+    try wait(&loop, CancelCtx, &ctx, cancelCloseDone);
     try std.testing.expect(!loop.alive());
 }
 
@@ -339,7 +344,7 @@ test "UDP: close drains active receive with Canceled before close callback" {
     try server.receive(&req, &buf);
     try server.close();
     try client.close();
-    try wait(&loop, &ctx, cancelCloseDone);
+    try wait(&loop, CancelCtx, &ctx, cancelCloseDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.recv_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.server_close_calls);
     _ = try expectFailure(ctx.recv_result.?, error.Canceled);

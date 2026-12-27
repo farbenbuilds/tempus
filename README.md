@@ -102,8 +102,9 @@ UDP transports:
   `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
   `tests/tcp-test/`, `tests/udp-test/`, and `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`,
   `DeferredIo`/`GatedIo`, `FakeObserverBackend`, `BlockingWakeBackend`,
-  `FakeStreamTransport`, `FakeStreamBackend`, and `socket_pair.zig` fixtures
-  under `tests/support/`, including live kqueue and IOCP suites, explicit
+  `FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
+  (`support.UnsupportedStreamBackend`), and `socket_pair.zig` fixtures under
+  `tests/support/`, including live kqueue and IOCP suites, explicit
   operation cancellation with distinct target and cancel callbacks, retained
   ready-event batches with atomic completion reservation, transactional kqueue
   updates, explicit IOCP binding validation, live executor poller-wake tests, M5

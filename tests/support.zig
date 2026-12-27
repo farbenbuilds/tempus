@@ -4,8 +4,11 @@ pub const DeferredIo = @import("support/deferred_io.zig").DeferredIo;
 pub const GatedIo = @import("support/gated_io.zig").GatedIo;
 pub const BlockingWakeBackend = @import("support/blocking_wake_backend.zig").BlockingWakeBackend;
 pub const FakeObserverBackend = @import("support/observer_backend.zig").FakeObserverBackend;
-pub const FakeStreamTransport = @import("support/stream_transport.zig").FakeStreamTransport;
+pub const FakeStreamTransportState =
+    @import("support/stream_transport.zig").FakeStreamTransportState;
 pub const stream_fixture = @import("support/stream_fixture.zig");
+pub const stream_stubs = @import("support/stream_stubs.zig");
+pub const UnsupportedStreamBackend = stream_stubs.UnsupportedBackend;
 
 /// Deterministic monotonic clock seam in nanoseconds.
 pub const Clock = struct {
@@ -450,7 +453,8 @@ fn wait_pause(io: std.Io, attempt: usize) void {
 }
 
 /// Runs nonblocking loop ticks until a predicate observes progress, including
-/// completions and close callbacks, bounded by a monotonic deadline.
+/// completions and close callbacks, bounded by a monotonic deadline. The
+/// context stays generic and the predicate receives its concrete type.
 pub fn wait_for(
     comptime Loop: type,
     loop: *Loop,
@@ -459,10 +463,24 @@ pub fn wait_for(
     comptime predicate: fn (@TypeOf(context)) bool,
     timeout_ns: u64,
 ) !void {
-    if (comptime @TypeOf(loop) != *Loop) @compileError("wait_for loop type mismatch");
+    return wait_until(Loop, loop, io, context, predicate, null, timeout_ns);
+}
+
+/// Shared bounded wait loop for `wait_for` and readiness-injecting fixtures.
+/// When present, `before_tick` runs with `context` before each loop tick.
+pub fn wait_until(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    context: anytype,
+    comptime predicate: fn (@TypeOf(context)) bool,
+    comptime before_tick: ?fn (@TypeOf(context)) @import("tempus").Error!void,
+    timeout_ns: u64,
+) !void {
     const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds + @as(i96, @intCast(timeout_ns));
     var attempt: usize = 0;
     while (true) : (attempt += 1) {
+        if (before_tick) |tick| try tick(context);
         try loop.run_now(io);
         if (predicate(context)) return;
         if (!loop.alive()) return error.WaitIncomplete;
@@ -481,9 +499,9 @@ pub const PhaseRecorder = struct {
     recorded: [capacity]u8 = @splat(0),
     len: usize = 0,
 
-    pub fn record(self: *PhaseRecorder, phase: anytype) void {
+    pub fn record(self: *PhaseRecorder, phase: u8) void {
         std.debug.assert(self.len < capacity);
-        self.recorded[self.len] = @backingInt(phase);
+        self.recorded[self.len] = phase;
         self.len += 1;
     }
 
@@ -498,7 +516,7 @@ pub fn phase_recorder_hook(comptime Phase: type) type {
         pub fn hook(context: ?*anyopaque, phase: Phase) void {
             std.debug.assert(context != null);
             const recorder: *PhaseRecorder = @ptrCast(@alignCast(context.?));
-            recorder.record(phase);
+            recorder.record(@backingInt(phase));
         }
     };
 }
@@ -535,17 +553,6 @@ const WaitCloseContext = struct {
 
 fn wait_closed(context: *WaitCloseContext) bool {
     return context.closed;
-}
-
-/// Shared stub for test backends that never support direct datagram receive.
-pub fn unsupported_recvmsg(
-    _: anytype,
-    _: anytype,
-    _: anytype,
-    _: anytype,
-    _: anytype,
-) @import("tempus").Error!@import("tempus").platform.contract.DatagramSubmitOutcome {
-    return error.NotSupported;
 }
 
 test "Support: wait_for observes close-phase predicate on the same tick" {

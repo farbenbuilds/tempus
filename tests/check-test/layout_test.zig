@@ -76,6 +76,7 @@ const implemented_test_paths = [_][]const u8{
     "tests/platform-test/iocp_udp_test.zig",
     "tests/support/fake_stream_backend.zig",
     "tests/support/socket_pair.zig",
+    "tests/support/stream_stubs.zig",
 };
 
 const removed_paths = [_][]const u8{

@@ -373,7 +373,7 @@ accept queue, typed-error, close drain, and reentrant tests live in
 coverage lives in `tests/tcp-test/tcp_refusal_test.zig`, and deterministic
 driver coverage lives in
 `tests/tcp-test/{stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`
-and fixtures `tests/support/{fake_stream_backend,socket_pair}.zig`. Platform
+and fixtures `tests/support/{fake_stream_backend,stream_stubs,socket_pair}.zig`. Platform
 socket tests live in `tests/platform-test/socket_test.zig` and Windows stream
 tests in `tests/platform-test/iocp_stream_test.zig`.
 
@@ -471,6 +471,7 @@ supported sockets with one-shot fallback and no replay, callback on loop thread 
   errno, and UDP configure/local-endpoint failure capture with validation clearing.
 - [x] tests/platform-test/iocp_stream_test.zig - prove Windows pre-bind validation, cancel slot retention, close drain.
 - [x] tests/support/fake_stream_backend.zig - deterministic direct/readiness stream backend fixture.
+- [x] tests/support/stream_stubs.zig - concretely typed unsupported stream hooks (`support.UnsupportedStreamBackend`).
 - [x] tests/support/socket_pair.zig - connected nonblocking loopback socket pair fixture.
 - [x] tests/check-test/layout_test.zig - verify implemented source and TCP/UDP test/helper paths.
 
