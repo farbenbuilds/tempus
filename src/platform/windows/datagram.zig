@@ -6,8 +6,10 @@ const contract = @import("../contract.zig");
 const socket_mod = @import("../socket.zig");
 const sys = @import("sys.zig");
 
+const IocpBackend = @import("../windows.zig").IocpBackend;
+
 pub fn stream_submit_sendmsg(
-    self: anytype,
+    self: *IocpBackend,
     sock: *socket_mod.Socket,
     state: *socket_mod.DatagramSendState,
     buf: []const u8,
@@ -26,7 +28,7 @@ pub fn stream_submit_sendmsg(
 }
 
 pub fn stream_submit_recvmsg(
-    self: anytype,
+    self: *IocpBackend,
     sock: *socket_mod.Socket,
     state: *socket_mod.DatagramRecvState,
     buf: []const u8,

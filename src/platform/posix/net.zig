@@ -30,8 +30,8 @@ pub const DatagramIoOutcome = union(enum) {
     failure: errors.Failure,
 };
 
-fn sys_rc(raw: anytype) isize {
-    if (builtin.link_libc) return @intCast(raw);
+fn sys_rc(raw: if (builtin.link_libc) isize else usize) isize {
+    if (builtin.link_libc) return raw;
     return @bitCast(raw);
 }
 

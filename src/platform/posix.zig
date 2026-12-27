@@ -104,8 +104,8 @@ pub fn timeout_ns_to_poll_ms(timeout_ns: ?u64) i32 {
     return @intCast(rounded);
 }
 
-fn sys_rc(raw: anytype) isize {
-    if (builtin.link_libc) return @intCast(raw);
+fn sys_rc(raw: if (builtin.link_libc) isize else usize) isize {
+    if (builtin.link_libc) return raw;
     return @bitCast(raw);
 }
 
@@ -149,7 +149,7 @@ pub fn set_nosigpipe_failure(fd: Fd) errors.Error!?errors.Failure {
     return null;
 }
 
-pub fn set_socket_bool_failure(fd: Fd, optname: anytype, enable: bool) errors.Error!?errors.Failure {
+pub fn set_socket_bool_failure(fd: Fd, optname: u32, enable: bool) errors.Error!?errors.Failure {
     if (!fd.is_valid()) return error.InvalidArgument;
     var value: c_int = @intFromBool(enable);
     const len: std.posix.socklen_t = @intCast(@sizeOf(c_int));
@@ -517,7 +517,7 @@ pub const UnsupportedRuntime = struct {
         return error.NotSupported;
     }
 
-    pub fn set_socket_bool_failure(_: Fd, _: anytype, _: bool) errors.Error!?errors.Failure {
+    pub fn set_socket_bool_failure(_: Fd, _: u32, _: bool) errors.Error!?errors.Failure {
         return error.NotSupported;
     }
 

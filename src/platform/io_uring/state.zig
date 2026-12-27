@@ -296,7 +296,7 @@ pub const RingState = struct {
         std.debug.assert(slot.get_state() == .staged);
         std.debug.assert(slot.generation == id.generation);
 
-        types.clear_slot(slot);
+        slot.clear();
         self.in_flight_oneshot -= 1;
         self.staged_sqes -= 1;
         std.debug.assert(self.staged_order_len == self.staged_sqes);
@@ -428,7 +428,7 @@ pub const RingState = struct {
         std.debug.assert(slot.get_state() == .active);
         std.debug.assert(slot.generation == id.generation);
 
-        types.clear_slot(slot);
+        slot.clear();
         self.active_multishot -= 1;
         self.staged_sqes -= 1;
         std.debug.assert(self.staged_order_len == self.staged_sqes);
@@ -526,7 +526,7 @@ pub const RingState = struct {
 
         const token = slot.token;
         const discard = slot.get_flags().discard_completion;
-        types.clear_slot(slot);
+        slot.clear();
         std.debug.assert(self.in_flight_oneshot > 0);
         self.in_flight_oneshot -= 1;
         if (discard) return .ignore;
@@ -537,7 +537,7 @@ pub const RingState = struct {
     }
 
     fn release_multishot(self: *RingState, slot: *MultishotSlot) void {
-        types.clear_slot(slot);
+        slot.clear();
         std.debug.assert(self.active_multishot > 0);
         self.active_multishot -= 1;
     }

@@ -483,6 +483,15 @@ test "Platform posix: send_nonblocking suppresses SIGPIPE on closed peers" {
     }
 }
 
+test "Platform signatures: POSIX option helpers take concrete option names" {
+    comptime {
+        std.debug.assert(@TypeOf(posix.set_socket_bool_failure) ==
+            fn (posix.Fd, u32, bool) tempus.Error!?tempus.Failure);
+        std.debug.assert(@TypeOf(posix.UnsupportedRuntime.set_socket_bool_failure) ==
+            fn (posix.Fd, u32, bool) tempus.Error!?tempus.Failure);
+    }
+}
+
 test {
     _ = @import("socket_test.zig");
 }

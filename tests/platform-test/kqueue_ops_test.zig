@@ -32,12 +32,12 @@ fn close_quiet(fd: posix.Fd) void {
     posix.Runtime.close_fd(fd) catch {};
 }
 
-fn unregister_quiet(backend: anytype, id: anytype) void {
+fn unregister_quiet(backend: *kqueue.KqueueBackend, id: contract.RegistrationId) void {
     // Best-effort test cleanup: deinit asserts that no active registrations remain.
     backend.unregister_fd(id) catch {};
 }
 
-fn drain_backend_quiet(backend: anytype) void {
+fn drain_backend_quiet(backend: *kqueue.KqueueBackend) void {
     // Best-effort test cleanup: deinit asserts that deferred events drained.
     var attempts: usize = 0;
     while (attempts < 64) : (attempts += 1) {
