@@ -26,10 +26,11 @@ Own the test suite and deterministic fixtures. M0-M4 categories exist under `tes
 (`async_test.zig`, `async_race_test.zig`), and `FakeObserverBackend`/`BlockingWakeBackend`
 fixtures, covering phases, poll rearm/rollback, kqueue/IOCP poll behavior, typed send, races,
 stop, and close drain. M6 adds `tests/stream-test/` (`stream_test.zig`,
-`cancel_race_test.zig`, `write_progress_test.zig`) with `FakeStreamTransport`, plus
+`cancel_race_test.zig`, `write_progress_test.zig`) with `FakeStreamTransportState`/`Transport`, plus
 `tests/tcp-test/` (`tcp_test.zig`, `tcp_refusal_test.zig`, `stream_capability_test.zig`,
-`stream_fallback_test.zig`, `stream_teardown_test.zig`, `token_routing_test.zig`) with `FakeStreamBackend` and
-`socket_pair.zig`, and platform `socket_test.zig`/`iocp_stream_test.zig`/`iocp_udp_test.zig`. Coverage includes
+`stream_fallback_test.zig`, `stream_teardown_test.zig`, `token_routing_test.zig`) with `FakeStreamBackend`,
+`stream_stubs.zig` (`support.UnsupportedStreamBackend`), and `socket_pair.zig`, and platform
+`socket_test.zig`/`iocp_stream_test.zig`/`iocp_udp_test.zig`. Coverage includes
 ring per-kind capability gaps, pre-acceptance readiness fallback without replay or staged
 SQEs, token namespace isolation and stale/forged rejection, rearm/finish teardown rollback,
 late partial write progress after accepted cancel, accepted-socket SIGPIPE suppression and

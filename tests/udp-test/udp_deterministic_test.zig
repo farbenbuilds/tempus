@@ -33,8 +33,25 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
     }
 }
 
-fn wait(loop: *FakeLoop, context: anytype, comptime predicate: fn (@TypeOf(context)) bool) !void {
-    return support.wait_for(FakeLoop, loop, io, context, predicate, support.io_wait_timeout_ns);
+fn wait(loop: *FakeLoop, probe: *Probe, comptime predicate: fn (*Probe) bool) !void {
+    return support.wait_for(FakeLoop, loop, io, probe, predicate, support.io_wait_timeout_ns);
+}
+
+fn injectReadableUntil(
+    loop: *FakeLoop,
+    token: u64,
+    probe: *Probe,
+    comptime predicate: fn (*Probe) bool,
+) !void {
+    return loop.backend.inject_readable_until(
+        FakeLoop,
+        loop,
+        io,
+        token,
+        probe,
+        predicate,
+        support.io_wait_timeout_ns,
+    );
 }
 
 const Probe = struct {
@@ -179,14 +196,7 @@ test "UDP deterministic: capability gap selects readiness and rearms without rep
         .failure => return error.ExpectedProgress,
     }
 
-    try loop.backend.inject_readable_until(
-        &loop,
-        io,
-        wait_token,
-        &server_probe,
-        recvDone,
-        support.io_wait_timeout_ns,
-    );
+    try injectReadableUntil(&loop, wait_token, &server_probe, recvDone);
     try std.testing.expectEqual(@as(usize, 1), server_probe.recv_calls);
     switch (server_probe.recv_result.?) {
         .progress => |progress| try std.testing.expectEqual(@as(u64, 5), progress.amount),

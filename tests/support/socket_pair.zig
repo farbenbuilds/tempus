@@ -18,13 +18,15 @@ pub const Pair = struct {
     }
 };
 
-fn closeQuiet(fd: posix.Fd) void {
-    posix.Runtime.close_fd(fd) catch {};
-}
+const SysResult = if (builtin.link_libc) c_int else usize;
 
-fn sys_rc(raw: anytype) isize {
+fn sys_rc(raw: SysResult) isize {
     if (builtin.link_libc) return @intCast(raw);
     return @bitCast(raw);
+}
+
+fn closeQuiet(fd: posix.Fd) void {
+    posix.Runtime.close_fd(fd) catch {};
 }
 
 fn remaining_poll_ms(io: std.Io, deadline_ns: i96) ?i32 {

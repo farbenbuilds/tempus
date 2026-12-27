@@ -48,7 +48,12 @@ fn initLoop(loop: *Loop, force_epoll: bool) !void {
     }
 }
 
-fn wait(loop: *Loop, context: anytype, comptime predicate: fn (@TypeOf(context)) bool) !void {
+fn wait(
+    loop: *Loop,
+    comptime Context: type,
+    context: *Context,
+    comptime predicate: fn (*Context) bool,
+) !void {
     return support.wait_for(Loop, loop, io, context, predicate, support.io_wait_timeout_ns);
 }
 
@@ -265,18 +270,18 @@ fn basicScenario(force_epoll: bool) !void {
     ctx.connect_req.init_in_place(Basic.onConnect, &ctx);
     try ctx.client.connect(&ctx.connect_req, bound);
 
-    try wait(&loop, &ctx, basicSessionReady);
+    try wait(&loop, Basic, &ctx, basicSessionReady);
     try std.testing.expect(ctx.connect_error == null);
     try std.testing.expect(ctx.accept_error == null);
     try std.testing.expect(ctx.accept_took_socket);
     try std.testing.expect(ctx.client.is_connected());
 
     try ctx.client.write(&ctx.client_write_req, "ping");
-    try wait(&loop, &ctx, basicWriteDone);
+    try wait(&loop, Basic, &ctx, basicWriteDone);
     try std.testing.expect(ctx.client_write_ok);
 
     try ctx.client.read(&ctx.client_read_req, &ctx.client_buf);
-    try wait(&loop, &ctx, basicPingPongDone);
+    try wait(&loop, Basic, &ctx, basicPingPongDone);
     try std.testing.expect(ctx.server_read_len == 1);
     try expectProgress(ctx.server_read_results[0], 4);
     try std.testing.expectEqualStrings("ping", ctx.server_buf[0..4]);
@@ -286,7 +291,7 @@ fn basicScenario(force_epoll: bool) !void {
     try std.testing.expectEqualStrings("pong", ctx.client_buf[0..4]);
 
     try ctx.client.shutdown(&ctx.client_shutdown_req);
-    try wait(&loop, &ctx, basicShutdownDone);
+    try wait(&loop, Basic, &ctx, basicShutdownDone);
     try std.testing.expect(ctx.shutdown_error == null);
     try std.testing.expect(ctx.server_read_len == 2);
     const eof_failure = try expectFailure(ctx.server_read_results[1], error.EndOfStream);
@@ -295,7 +300,7 @@ fn basicScenario(force_epoll: bool) !void {
     try ctx.client.close();
     try ctx.server.close();
     try ctx.listener.close();
-    try wait(&loop, &ctx, basicCloseDone);
+    try wait(&loop, Basic, &ctx, basicCloseDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.client_close_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.server_close_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.listener_close_calls);
@@ -379,7 +384,7 @@ test "TCP: bounded accept queue returns QueueFull without loss and cancels queue
         tempus.RequestCancelOutcome.accepted,
         try ctx.listener.cancel(&reqs[0].request),
     );
-    try wait(&loop, &ctx, queueCancelDone);
+    try wait(&loop, QueueCtx, &ctx, queueCancelDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.calls[0]);
     try std.testing.expectEqual(@as(usize, 1), ctx.calls[1]);
     try std.testing.expectEqual(@as(usize, 0), ctx.calls[2]);
@@ -387,7 +392,7 @@ test "TCP: bounded accept queue returns QueueFull without loss and cancels queue
     _ = try expectFailure(ctx.results[1].?, error.Canceled);
 
     try ctx.listener.close();
-    try wait(&loop, &ctx, queueCloseDone);
+    try wait(&loop, QueueCtx, &ctx, queueCloseDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
     try std.testing.expect(!loop.alive());
 }
@@ -462,7 +467,7 @@ test "TCP: close drains an active read with Canceled and closes descriptor once"
     var connect_req: ConnectRequest = undefined;
     connect_req.init_in_place(CloseDrainCtx.onConnect, &ctx);
     try client.connect(&connect_req, bound);
-    try wait(&loop, &ctx, closeDrainConnectDone);
+    try wait(&loop, CloseDrainCtx, &ctx, closeDrainConnectDone);
     try std.testing.expect(client.is_connected());
 
     var read_req: Stream.ReadRequest = undefined;
@@ -470,7 +475,7 @@ test "TCP: close drains an active read with Canceled and closes descriptor once"
     var buffer: [8]u8 = @splat(0);
     try client.read(&read_req, &buffer);
     try client.close();
-    try wait(&loop, &ctx, closeDrainReadCloseDone);
+    try wait(&loop, CloseDrainCtx, &ctx, closeDrainReadCloseDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.read_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
     const failure = try expectFailure(ctx.read_result.?, error.Canceled);
@@ -493,7 +498,7 @@ test "TCP: close drains an active read with Canceled and closes descriptor once"
     try std.testing.expectEqualStrings("RC", ctx.order[0..ctx.order_len]);
 
     try listener.close();
-    try wait(&loop, &listener.handle, handleClosed);
+    try wait(&loop, tempus.Handle, &listener.handle, handleClosed);
     try std.testing.expect(!loop.alive());
 }
 
@@ -552,7 +557,7 @@ test "TCP: active connect cancellation settles once with a consistent state" {
     try std.testing.expect(
         outcome == .accepted or outcome == .busy or outcome == .already_completed,
     );
-    try wait(&loop, &ctx, connectCancelDone);
+    try wait(&loop, ConnectCancelCtx, &ctx, connectCancelDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.calls);
     const result = ctx.result orelse return error.ExpectedConnectCompletion;
     switch (result) {
@@ -566,7 +571,7 @@ test "TCP: active connect cancellation settles once with a consistent state" {
     }
     try client.close();
     try listener.close();
-    try wait(&loop, &ctx, connectCancelCloseDone);
+    try wait(&loop, ConnectCancelCtx, &ctx, connectCancelCloseDone);
     try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
     try std.testing.expect(!loop.alive());
 }

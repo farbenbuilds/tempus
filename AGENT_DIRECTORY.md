@@ -30,7 +30,7 @@ aliases, the M6 generic stream core `src/stream/stream.zig` with request types i
 driver in `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, and
 TCP in `src/network/tcp/{tcp,listener,transport,requests}.zig`, tests including
 `tests/tcp-test/`, `tests/udp-test/`, platform socket/IOCP stream tests,
-`tests/support/{fake_stream_backend,socket_pair}.zig`, and lint/test workflows
+`tests/support/{fake_stream_backend,stream_stubs,socket_pair}.zig`, and lint/test workflows
 in `.github/workflows/`. Pipes/TTY, filesystem, DNS, random, process, and signal
 layers and examples remain planned; signal and process watchers are not
 implemented. Remaining planned paths are grouped under `src/network/` for DNS,
@@ -207,8 +207,9 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   one-shot io_uring rearm, and returns `error.NotSupported` on Windows IOCP.
 - `testing` owns `tests/`, including the deterministic fake backend, injected
   clock, manual gates, `DeferredIo`/`GatedIo`/`FakeObserverBackend`/
-  `BlockingWakeBackend`/`FakeStreamTransport`/`FakeStreamBackend` fixtures,
-  `socket_pair.zig`, bounded waits, loopback and self-owned process fixtures, the
+  `BlockingWakeBackend`/`FakeStreamTransportState`/`FakeStreamBackend` fixtures,
+  `stream_stubs.zig` (`support.UnsupportedStreamBackend`), `socket_pair.zig`,
+  bounded waits, loopback and self-owned process fixtures, the
   `tests/check-test/layout_test.zig` source and TCP test/helper layout check, and
   stream core, TCP loopback, capability/fallback/no-replay, token isolation,
   teardown/rearm rollback, synthetic no-OS-code and late partial cancellation,

@@ -392,17 +392,9 @@ test "Stream: close contention exhaustion leaves stream open for retry" {
 
 const E = tempus.Error;
 const R = tempus.Result;
-fn unsupported3(_: anytype, _: anytype, _: anytype) E!void {
-    return error.NotSupported;
-}
-fn unsupported4(_: anytype, _: anytype, _: anytype, _: anytype) E!void {
-    return error.NotSupported;
-}
-fn unsupported5(_: anytype, _: anytype, _: anytype, _: anytype, _: anytype) E!void {
-    return error.NotSupported;
-}
-fn noop2(_: anytype, _: anytype) E!void {}
+
 const DirectBackend = struct {
+    const Stubs = support.UnsupportedStreamBackend(@This());
     events: [1]tempus.ReadyEvent = @splat(.{}),
     len: usize = 0,
     token: u64 = 0,
@@ -434,23 +426,28 @@ const DirectBackend = struct {
     pub fn stream_supports_direct(_: *const @This()) bool {
         return true;
     }
-    pub fn stream_submit_send(self: *@This(), _: anytype, _: []const u8, token: u64) E!void {
+    pub fn stream_submit_send(
+        self: *@This(),
+        _: *tempus.TcpSocket,
+        _: []const u8,
+        token: u64,
+    ) E!void {
         self.token = token;
         self.send_calls += 1;
     }
-    pub const watch_fd = unsupported4;
-    pub const submit_read = unsupported5;
-    pub const cancel_token = noop2;
-    pub const finish_token = noop2;
-    pub const stream_submit_accept = unsupported4;
-    pub const stream_submit_recv = unsupported4;
-    pub const stream_submit_sendmsg = unsupported5;
-    pub const stream_submit_recvmsg = support.unsupported_recvmsg;
-    pub const stream_watch = unsupported4;
-    pub const stream_rearm = unsupported3;
-    pub const stream_cancel = noop2;
-    pub const stream_finish = noop2;
-    pub const stream_submit_connect = unsupported5;
+    pub const watch_fd = Stubs.watch_fd;
+    pub const submit_read = Stubs.submit_read;
+    pub const cancel_token = Stubs.noop_token;
+    pub const finish_token = Stubs.noop_token;
+    pub const stream_submit_accept = Stubs.stream_submit_accept;
+    pub const stream_submit_recv = Stubs.stream_submit_recv;
+    pub const stream_submit_sendmsg = Stubs.stream_submit_sendmsg;
+    pub const stream_submit_recvmsg = Stubs.stream_submit_recvmsg;
+    pub const stream_watch = Stubs.stream_watch;
+    pub const stream_rearm = Stubs.stream_rearm;
+    pub const stream_cancel = Stubs.noop_token;
+    pub const stream_finish = Stubs.noop_token;
+    pub const stream_submit_connect = Stubs.stream_submit_connect;
 };
 
 const DirectLoop = tempus.LoopType(DirectBackend, *support.Clock);

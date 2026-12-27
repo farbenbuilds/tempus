@@ -102,7 +102,7 @@ poll rearm, and tests (`src/loop/observers.zig`, `src/loop/async.zig`,
 `tests/support/observer_backend.zig`, and
 `tests/support/blocking_wake_backend.zig`), plus `tests/stream-test/stream_test.zig`,
 `tests/stream-test/cancel_race_test.zig`, `tests/stream-test/write_progress_test.zig`,
-`tests/support/{stream_transport,stream_fixture,fake_stream_backend,socket_pair}.zig`,
+`tests/support/{stream_transport,stream_fixture,fake_stream_backend,stream_stubs,socket_pair}.zig`,
 `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
 and `tests/platform-test/{socket,iocp_stream}_test.zig`, plus
 `tests/udp-test/{udp,udp_deterministic,udp_ring_capability}_test.zig`. Local
@@ -521,7 +521,8 @@ changing the current no-C-ABI policy.
   deterministic phase, poll rearm/rollback, kqueue live poll, Windows IOCP
   NotSupported, typed send, race, stop, close-drain, mutation, and gated live
   wake coverage. M6 adds `tests/stream-test/` and `tests/tcp-test/` with
-  `FakeStreamTransport`, `FakeStreamBackend`, and `socket_pair.zig` fixtures;
+  `FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
+  (`support.UnsupportedStreamBackend`), and `socket_pair.zig` fixtures;
   TCP tests cover loopback lifecycle, per-kind ring capabilities and
   pre-acceptance fallback without replay, token namespace isolation and
   stale/forged rejection, readiness teardown rollback, synthetic no-OS-code and

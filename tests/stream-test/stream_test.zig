@@ -20,7 +20,7 @@ test "Stream: init validates config and starts with caller-owned storage" {
     try loop.init_in_place(gpa, &clock, .{});
     defer loop.deinit(gpa);
 
-    var transport_state: support.FakeStreamTransport.State = .{};
+    var transport_state: support.FakeStreamTransportState = .{};
     var stream: Stream = undefined;
     try std.testing.expectError(error.InvalidArgument, stream.init_in_place(
         &loop,

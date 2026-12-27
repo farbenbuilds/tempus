@@ -12,7 +12,8 @@ generic stream core, TCP, and M7 UDP implemented, including
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
 `tests/observers-test/`, `tests/stream-test/`, `tests/tcp-test/`,
 `tests/udp-test/`, `tests/async-test/`, `FakeObserverBackend`, `BlockingWakeBackend`,
-`FakeStreamTransport`, `FakeStreamBackend`, and `socket_pair.zig`. M5 descriptor
+`FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
+(`support.UnsupportedStreamBackend`), and `socket_pair.zig`. M5 descriptor
 poll uses persistent Linux epoll/kqueue, one-shot Linux io_uring rearm, and
 returns `error.NotSupported` on Windows IOCP; `Async.send` returns typed
 `Closing`/`Busy`/`QueueFull` outcomes. M6 TCP uses per-kind ring capabilities

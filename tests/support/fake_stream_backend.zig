@@ -1,5 +1,13 @@
 const std = @import("std");
+const support = @import("support");
 const tempus = @import("tempus");
+
+const contract = tempus.platform.contract;
+const stream_stubs = support.stream_stubs;
+const Socket = stream_stubs.Socket;
+const AcceptState = stream_stubs.AcceptState;
+const SendState = stream_stubs.SendState;
+const RecvState = stream_stubs.RecvState;
 
 /// Deterministic readiness and direct stream backend for socket-driver tests.
 ///
@@ -30,6 +38,7 @@ pub const FakeStreamBackend = struct {
     finish_calls: u32 = 0,
     cancel_calls: u32 = 0,
     direct_submit_calls: u32 = 0,
+    inject_calls: u32 = 0,
     last_watch_token: u64 = 0,
     last_submit_token: u64 = 0,
     legacy_supports_direct: bool = true,
@@ -122,41 +131,51 @@ pub const FakeStreamBackend = struct {
     }
 
     pub fn inject(self: *FakeStreamBackend, token: u64, interest: Interest) tempus.Error!void {
+        self.inject_calls += 1;
         return self.push(token, interest, .{}, 0);
     }
 
     /// Repeats one-shot readable injection until `predicate` observes progress.
-    /// Keeps the same monotonic deadline and backoff as support.wait_for so a
-    /// packet delivered after an earlier rearm is observed without hanging.
+    /// Shares the monotonic deadline and backoff loop with support.wait_for.
     pub fn inject_readable_until(
         self: *FakeStreamBackend,
-        loop: anytype,
+        comptime Loop: type,
+        loop: *Loop,
         io: std.Io,
         token: u64,
         context: anytype,
         comptime predicate: fn (@TypeOf(context)) bool,
         timeout_ns: u64,
     ) !void {
-        const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
-            @as(i96, @intCast(timeout_ns));
-        const sleep_ns: u64 = std.time.ns_per_ms;
-        var attempt: usize = 0;
-        while (true) : (attempt += 1) {
-            if (predicate(context)) return;
-            try self.inject(token, .{ .readable = true });
-            try loop.run_now(io);
-            if (predicate(context)) return;
-            if (!loop.alive()) return error.WaitIncomplete;
-            if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return error.WaitTimeout;
-            if (attempt < 8) {
-                std.Thread.yield() catch {};
-            } else {
-                const duration = std.Io.Duration.fromNanoseconds(@intCast(sleep_ns));
-                io.sleep(duration, .awake) catch |err| switch (err) {
-                    error.Canceled => {},
-                };
+        if (predicate(context)) return;
+        const Context = @TypeOf(context);
+        const WaitContext = struct {
+            backend: *FakeStreamBackend,
+            token: u64,
+            context: Context,
+
+            fn ready(wait: *@This()) bool {
+                return predicate(wait.context);
             }
-        }
+
+            fn beforeTick(wait: *@This()) tempus.Error!void {
+                try wait.backend.inject(wait.token, .{ .readable = true });
+            }
+        };
+        var wait_context: WaitContext = .{
+            .backend = self,
+            .token = token,
+            .context = context,
+        };
+        return support.wait_until(
+            Loop,
+            loop,
+            io,
+            &wait_context,
+            WaitContext.ready,
+            WaitContext.beforeTick,
+            timeout_ns,
+        );
     }
 
     pub fn push(
@@ -232,7 +251,7 @@ pub const FakeStreamBackend = struct {
         return self.legacy_supports_direct;
     }
 
-    pub fn stream_supports_kind(self: *const FakeStreamBackend, kind: anytype) bool {
+    pub fn stream_supports_kind(self: *const FakeStreamBackend, kind: contract.StreamOp) bool {
         const raw: usize = @backingInt(kind);
         if (raw >= self.direct_ops.len) return false;
         return self.direct_ops[raw];
@@ -256,80 +275,65 @@ pub const FakeStreamBackend = struct {
 
     pub fn stream_submit_accept(
         self: *FakeStreamBackend,
-        sock: anytype,
-        state: anytype,
+        _: *Socket,
+        _: *AcceptState,
         token: u64,
     ) tempus.Error!void {
-        _ = sock;
-        _ = state;
         return self.direct_submit(0, token);
     }
 
     pub fn stream_submit_connect(
         self: *FakeStreamBackend,
-        sock: anytype,
-        address: anytype,
-        address_len: u32,
+        _: *Socket,
+        _: *const anyopaque,
+        _: u32,
         token: u64,
     ) tempus.Error!void {
-        _ = sock;
-        _ = address;
-        _ = address_len;
         return self.direct_submit(1, token);
     }
 
     pub fn stream_submit_send(
         self: *FakeStreamBackend,
-        sock: anytype,
-        buffer: []const u8,
+        _: *Socket,
+        _: []const u8,
         token: u64,
     ) tempus.Error!void {
-        _ = sock;
-        _ = buffer;
         return self.direct_submit(2, token);
     }
 
     pub fn stream_submit_recv(
         self: *FakeStreamBackend,
-        sock: anytype,
-        buffer: []u8,
+        _: *Socket,
+        _: []u8,
         token: u64,
     ) tempus.Error!void {
-        _ = sock;
-        _ = buffer;
         return self.direct_submit(3, token);
     }
 
     pub fn stream_submit_sendmsg(
         self: *FakeStreamBackend,
-        sock: anytype,
-        state: anytype,
-        buffer: []const u8,
+        _: *Socket,
+        _: *SendState,
+        _: []const u8,
         token: u64,
     ) tempus.Error!void {
-        _ = sock;
-        _ = state;
-        _ = buffer;
         return self.direct_submit(4, token);
     }
 
     pub fn stream_submit_recvmsg(
         self: *FakeStreamBackend,
-        sock: anytype,
-        state: anytype,
-        buffer: []u8,
+        _: *Socket,
+        _: *RecvState,
+        _: []const u8,
         token: u64,
-    ) tempus.Error!tempus.platform.contract.DatagramSubmitOutcome {
-        _ = sock;
-        _ = state;
-        _ = buffer;
+    ) tempus.Error!contract.DatagramSubmitOutcome {
         try self.direct_submit(5, token);
         return .pending;
     }
 
     pub fn stream_watch(
         self: *FakeStreamBackend,
-        sock: anytype,
+        sock: *Socket,
         interest: Interest,
         token: u64,
     ) tempus.Error!void {
