@@ -119,6 +119,7 @@ fn registered_buffers_fixed_io() !void {
     var backend = try open_backend(gpa, .{ .enable_registered_buffers = true });
     defer backend.deinit();
     try require_capability(backend.capabilities().registered_buffers);
+    try std.testing.expectError(error.InvalidArgument, optional.register_buffers(&backend, &.{}));
     var source: [8]u8 = @splat(0);
     @memcpy(source[0..6], "fixed!");
     var destination: [8]u8 = @splat(0);
@@ -317,5 +318,24 @@ fn oversized_file_table_rejects_before_walk() !void {
 test "Platform io_uring optional: registered files reject oversized count before walk" {
     if (comptime platform.is_linux) {
         try oversized_file_table_rejects_before_walk();
+    }
+}
+
+fn registered_buffer_count_boundaries() !void {
+    try std.testing.expectEqual(@as(u32, 1), try optional.checked_buffer_count(1));
+    try std.testing.expectEqual(
+        @as(u32, std.math.maxInt(u32)),
+        try optional.checked_buffer_count(std.math.maxInt(u32)),
+    );
+    try std.testing.expectError(error.InvalidArgument, optional.checked_buffer_count(0));
+    if (comptime @sizeOf(usize) > @sizeOf(u32)) {
+        const too_many: usize = @as(usize, std.math.maxInt(u32)) + 1;
+        try std.testing.expectError(error.InvalidArgument, optional.checked_buffer_count(too_many));
+    }
+}
+
+test "Platform io_uring optional: registered buffer count rejects zero and overflow" {
+    if (comptime platform.is_linux) {
+        try registered_buffer_count_boundaries();
     }
 }

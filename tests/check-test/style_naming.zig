@@ -72,7 +72,21 @@ fn is_primitive_type_name(name: []const u8) bool {
     return false;
 }
 
+fn is_import_bound(tokens: []const std.zig.Token, source: []const u8, name: []const u8) bool {
+    var index: usize = 0;
+    while (index + 3 < tokens.len) : (index += 1) {
+        if (tokens[index].tag != .keyword_const) continue;
+        if (tokens[index + 1].tag != .identifier) continue;
+        if (!std.mem.eql(u8, token_text(source, tokens[index + 1]), name)) continue;
+        if (tokens[index + 2].tag != .equal) continue;
+        if (tokens[index + 3].tag != .builtin) continue;
+        if (std.mem.eql(u8, token_text(source, tokens[index + 3]), "@import")) return true;
+    }
+    return false;
+}
+
 fn is_type_start(
+    scan: *const core.Scan,
     tokens: []const std.zig.Token,
     source: []const u8,
     index: usize,
@@ -101,20 +115,38 @@ fn is_type_start(
         .builtin,
         => return true,
         .identifier => {
-            const text = token_text(source, tokens[index]);
-            if (text.len > 0 and std.ascii.isUpper(text[0])) return true;
-            if (is_primitive_type_name(text)) return true;
-            if (index + 1 < tokens.len) {
-                const next = tokens[index + 1].tag;
-                if (next == .period or next == .l_paren) return true;
+            const first_text = token_text(source, tokens[index]);
+            if (is_primitive_type_name(first_text)) return true;
+            var cursor = index;
+            var last_text = first_text;
+            while (cursor + 2 < tokens.len and tokens[cursor + 1].tag == .period and
+                tokens[cursor + 2].tag == .identifier)
+            {
+                cursor += 2;
+                last_text = token_text(source, tokens[cursor]);
             }
-            return false;
+            const next_index = cursor + 1;
+            const next_tag = if (next_index < tokens.len) tokens[next_index].tag else .eof;
+            if (next_tag == .l_paren) {
+                if (std.ascii.isUpper(last_text[0])) return true;
+                if (is_primitive_type_name(last_text)) return true;
+                return scan.has_type_factory(last_text);
+            }
+            if (std.ascii.isUpper(last_text[0])) return true;
+            if (is_primitive_type_name(last_text)) return true;
+            if (next_tag == .period and next_index + 1 < tokens.len and
+                tokens[next_index + 1].tag == .question_mark)
+            {
+                return true;
+            }
+            return cursor != index and is_import_bound(tokens, source, first_text);
         },
         else => return false,
     }
 }
 
 fn is_type_valued_const(
+    scan: *const core.Scan,
     tokens: []const std.zig.Token,
     source: []const u8,
     name_index: usize,
@@ -133,7 +165,7 @@ fn is_type_valued_const(
         }
     }
     if (cursor >= tokens.len or tokens[cursor].tag != .equal) return true;
-    return is_type_start(tokens, source, cursor + 1);
+    return is_type_start(scan, tokens, source, cursor + 1);
 }
 
 fn is_const_type_qualifier(tokens: []const std.zig.Token, const_index: usize) bool {
@@ -385,12 +417,54 @@ fn check_capture(
     }
 }
 
+pub fn collect_type_factories(
+    scan: *core.Scan,
+    source: []const u8,
+    tokens: []const std.zig.Token,
+) !void {
+    var index: usize = 0;
+    while (index < tokens.len) : (index += 1) {
+        if (tokens[index].tag != .keyword_fn) continue;
+        const name_index = index + 1;
+        if (name_index >= tokens.len or tokens[name_index].tag != .identifier) continue;
+        var cursor = name_index + 1;
+        while (cursor < tokens.len and tokens[cursor].tag != .l_paren) : (cursor += 1) {
+            if (tokens[cursor].tag == .semicolon or tokens[cursor].tag == .l_brace) break;
+        }
+        if (cursor >= tokens.len or tokens[cursor].tag != .l_paren) continue;
+        var depth: usize = 0;
+        while (cursor < tokens.len) : (cursor += 1) {
+            if (tokens[cursor].tag == .l_paren) {
+                depth += 1;
+            } else if (tokens[cursor].tag == .r_paren) {
+                if (depth == 0) break;
+                depth -= 1;
+                if (depth == 0) {
+                    cursor += 1;
+                    break;
+                }
+            }
+        }
+        if (depth != 0 or cursor >= tokens.len) continue;
+        var returns_type = false;
+        while (cursor < tokens.len) : (cursor += 1) {
+            const tag = tokens[cursor].tag;
+            if (tag == .l_brace or tag == .semicolon) break;
+            if (tag == .identifier and std.mem.eql(u8, token_text(source, tokens[cursor]), "type")) {
+                returns_type = true;
+            }
+        }
+        if (returns_type) try scan.add_type_factory(token_text(source, tokens[name_index]));
+    }
+}
+
 pub fn check_names(
     scan: *core.Scan,
     path: []const u8,
     source: []const u8,
     tokens: []const std.zig.Token,
 ) !void {
+    try collect_type_factories(scan, source, tokens);
     var index: usize = 0;
     while (index < tokens.len) : (index += 1) {
         switch (tokens[index].tag) {
@@ -403,7 +477,7 @@ pub fn check_names(
                 const valid = if (tokens[index].tag == .keyword_var)
                     is_snake_case(name)
                 else if (is_pascal_case(name))
-                    is_type_valued_const(tokens, source, name_index)
+                    is_type_valued_const(scan, tokens, source, name_index)
                 else
                     is_snake_case(name);
                 if (!valid) {

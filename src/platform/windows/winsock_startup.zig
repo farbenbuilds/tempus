@@ -25,8 +25,8 @@ pub fn magnitude(value: i32) u32 {
 /// startup writes a failed start's captured failure into it. On success or Busy
 /// the output is null, and on failure the state returns to `uninitialized` so a
 /// later call may retry. Acquire loads pair with release stores to publish
-/// `ready` and `uninitialized`; the starter's acq_rel compare-exchange orders
-/// startup work before publication.
+/// `ready` and `uninitialized`; the starter's acq_rel compare-exchange only
+/// claims initialization, and the release store of `ready` publishes startup effects.
 pub fn ensure_with_budget(
     state: *std.atomic.Value(u32),
     failure: *?errors.Failure,

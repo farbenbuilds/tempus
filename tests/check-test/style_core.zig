@@ -13,6 +13,7 @@ pub const Rule = enum {
     naming,
     catch_reason,
     loop_reason,
+    test_name,
     test_block_import,
     test_aggregation,
     support_test,
@@ -32,6 +33,7 @@ pub const Summary = struct {
 pub const Scan = struct {
     allocator: std.mem.Allocator,
     items: std.ArrayList(Diagnostic) = .empty,
+    type_factories: std.ArrayList([]u8) = .empty,
 
     pub fn init(allocator: std.mem.Allocator) Scan {
         return .{ .allocator = allocator };
@@ -43,6 +45,22 @@ pub const Scan = struct {
             self.allocator.free(item.message);
         }
         self.items.deinit(self.allocator);
+        for (self.type_factories.items) |name| self.allocator.free(name);
+        self.type_factories.deinit(self.allocator);
+    }
+
+    pub fn has_type_factory(self: *const Scan, name: []const u8) bool {
+        for (self.type_factories.items) |known| {
+            if (std.mem.eql(u8, known, name)) return true;
+        }
+        return false;
+    }
+
+    pub fn add_type_factory(self: *Scan, name: []const u8) !void {
+        if (self.has_type_factory(name)) return;
+        const owned = try self.allocator.dupe(u8, name);
+        errdefer self.allocator.free(owned);
+        try self.type_factories.append(self.allocator, owned);
     }
 
     pub fn report(

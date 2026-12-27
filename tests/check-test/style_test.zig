@@ -125,6 +125,55 @@ test "Style rules: declaration naming follows declaration kind" {
     try expect_rule("fn snake_case(items: []const u8) void { for (items) |badItem| { _ = badItem; } }\n", .naming);
 }
 
+test "Style rules: type-valued constants reject value calls and paths" {
+    try expect_rule("const BadValue = std.mem.zeroes(T);\n", .naming);
+    try expect_rule("const BadValue = helper();\n", .naming);
+    try expect_rule("const BadValue = foo.bar;\n", .naming);
+    try expect_rule("fn helper() u32 { return 0; }\nconst BadValue = helper();\n", .naming);
+
+    const valid_types =
+        \\const std = @import("std");
+        \\const tempus = @import("tempus");
+        \\const Allocator = std.mem.Allocator;
+        \\const Io = std.Io;
+        \\const Imported = @import("std").mem.Allocator;
+        \\const Aligned = align(4) u8;
+        \\const Function = fn (u8) void;
+        \\const Pointer = *u8;
+        \\const Slice = []const u8;
+        \\const Optional = ?u32;
+        \\const Array = [4]u8;
+        \\const Record = struct { value: u8 };
+        \\const TypeOfValue = @TypeOf(@as(u32, 1));
+        \\const Integer = std.meta.Int(.unsigned, 8);
+        \\const Alias = SomeType.Child;
+        \\const Generic = SomeType(u32);
+        \\const OptionalField = fn_info.return_type.?;
+        \\const Platform = tempus.platform;
+    ;
+    try expect_clean(valid_types);
+
+    const local_factory =
+        \\fn make_context(comptime T: type) type {
+        \\    return T;
+        \\}
+        \\const Context = make_context(u32);
+    ;
+    try expect_clean(local_factory);
+}
+
+test "Style rules: named tests use Area: behavior format" {
+    try expect_clean("test \"Area: behavior\" {}\n");
+    try expect_clean("test {}\n");
+    try expect_clean("test { _ = 1; }\n");
+
+    try expect_rule("test \"Area\" {}\n", .test_name);
+    try expect_rule("test \"Area:behavior\" {}\n", .test_name);
+    try expect_rule("test \": behavior\" {}\n", .test_name);
+    try expect_rule("test \"Area: \" {}\n", .test_name);
+    try expect_rule("test \" Area: behavior\" {}\n", .test_name);
+}
+
 test "Style rules: file names and paths are checked" {
     try expect_rule_path("src/BadName.zig", "const value = 1;\n", .file_name);
     try expect_clean_path("src/good_name.zig", "const value = 1;\n");

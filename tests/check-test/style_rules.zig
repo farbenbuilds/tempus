@@ -127,6 +127,40 @@ fn check_while(
     }
 }
 
+fn valid_test_name(raw: []const u8) bool {
+    if (raw.len < 2 or raw[0] != '"' or raw[raw.len - 1] != '"') return false;
+    const name = raw[1 .. raw.len - 1];
+    const separator = std.mem.indexOf(u8, name, ": ") orelse return false;
+    if (separator == 0) return false;
+    const behavior_start = separator + 2;
+    if (behavior_start >= name.len) return false;
+    const area = name[0..separator];
+    const behavior = name[behavior_start..];
+    if (std.mem.trim(u8, area, " \t").len != area.len) return false;
+    if (std.mem.trim(u8, behavior, " \t").len != behavior.len) return false;
+    return true;
+}
+
+fn check_test_name(
+    scan: *Scan,
+    path: []const u8,
+    source: []const u8,
+    tokens: []const std.zig.Token,
+    index: usize,
+) !void {
+    if (index + 1 >= tokens.len or tokens[index + 1].tag != .string_literal) return;
+    const token = tokens[index + 1];
+    const raw = source[token.loc.start..token.loc.end];
+    if (!valid_test_name(raw)) {
+        try scan.report(
+            path,
+            core.line_of_offset(source, token.loc.start),
+            .test_name,
+            "named test must use '<Area>: <behavior>' format",
+        );
+    }
+}
+
 fn check_statements(
     scan: *Scan,
     path: []const u8,
@@ -139,6 +173,7 @@ fn check_statements(
         switch (tokens[index].tag) {
             .keyword_catch => try check_catch(scan, path, source, tokens, comments, index),
             .keyword_while => try check_while(scan, path, source, tokens, comments, index),
+            .keyword_test => try check_test_name(scan, path, source, tokens, index),
             else => {},
         }
     }
@@ -241,6 +276,12 @@ pub fn check_aggregation(
             "test file must be directly aggregated by tests/main.zig",
         );
     }
+}
+
+pub fn collect_type_factories(scan: *Scan, source: [:0]const u8) !void {
+    const tokens = try core.tokenize(scan.allocator, source);
+    defer scan.allocator.free(tokens);
+    try naming.collect_type_factories(scan, source, tokens);
 }
 
 pub fn check_source(scan: *Scan, path: []const u8, source: [:0]const u8) !Summary {

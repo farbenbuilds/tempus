@@ -7,7 +7,7 @@
 const std = @import("std");
 const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
-const sys = @import("windows/sys.zig");
+pub const sys = @import("windows/sys.zig");
 const socket_mod = @import("socket.zig");
 const datagram = @import("windows/datagram.zig");
 

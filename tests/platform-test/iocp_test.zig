@@ -476,6 +476,31 @@ fn duplicate_tokens_rejected() !void {
     try std.testing.expectEqual(@as(u32, 0), backend.active_count());
 }
 
+fn poll_entries_boundaries() !void {
+    var empty: [0]windows.sys.OverlappedEntry = .{};
+    try std.testing.expectError(
+        error.InvalidArgument,
+        windows.sys.poll_entries(win.INVALID_HANDLE_VALUE, empty[0..], null),
+    );
+    try std.testing.expectEqual(@as(win.DWORD, 1), try windows.sys.checked_poll_entry_count(1));
+    const max_count: usize = std.math.maxInt(win.DWORD);
+    try std.testing.expectEqual(
+        @as(win.DWORD, std.math.maxInt(win.DWORD)),
+        try windows.sys.checked_poll_entry_count(max_count),
+    );
+    if (comptime @sizeOf(usize) > @sizeOf(win.DWORD)) {
+        try std.testing.expectError(
+            error.InvalidArgument,
+            windows.sys.checked_poll_entry_count(max_count + 1),
+        );
+    }
+    try std.testing.expectError(error.InvalidArgument, windows.sys.checked_poll_entry_count(0));
+}
+
+test "Platform IOCP: poll entries reject empty and oversized counts" {
+    if (comptime is_windows_target) try poll_entries_boundaries();
+}
+
 test "Platform IOCP: duplicate tokens are rejected until the slot is finished" {
     if (comptime is_windows_target) try duplicate_tokens_rejected();
 }

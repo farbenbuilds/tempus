@@ -134,11 +134,59 @@ fn scan_tests(scan: *rules.Scan, io: std.Io, check_content: bool) !void {
     try scan_tests_tree(scan, io, tests_dir, "", 0, main_imports, check_content);
 }
 
+fn collect_root_type_factories(scan: *rules.Scan, io: std.Io, path: []const u8) !void {
+    const source = try std.Io.Dir.cwd().readFileAllocOptions(
+        io,
+        path,
+        scan.allocator,
+        .limited(max_source_bytes),
+        .of(u8),
+        0,
+    );
+    defer scan.allocator.free(source);
+    try rules.collect_type_factories(scan, source);
+}
+
+fn collect_tree_type_factories(
+    scan: *rules.Scan,
+    io: std.Io,
+    dir: std.Io.Dir,
+    depth: usize,
+) !void {
+    if (depth > max_scan_depth) return error.SourceTreeTooDeep;
+    var iterator = dir.iterate();
+    while (try iterator.next(io)) |entry| {
+        if (entry.kind == .directory) {
+            var sub = try dir.openDir(io, entry.name, .{ .iterate = true });
+            defer sub.close(io);
+            try collect_tree_type_factories(scan, io, sub, depth + 1);
+            continue;
+        }
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".zig")) continue;
+        const source = try read_source(scan.allocator, io, dir, entry.name);
+        defer scan.allocator.free(source);
+        try rules.collect_type_factories(scan, source);
+    }
+}
+
 pub fn scan_repository(scan: *rules.Scan, io: std.Io) !void {
+    try collect_root_type_factories(scan, io, "build.zig");
+    {
+        var src_dir = try std.Io.Dir.cwd().openDir(io, "src", .{ .iterate = true });
+        defer src_dir.close(io);
+        try collect_tree_type_factories(scan, io, src_dir, 0);
+    }
+    {
+        var tests_dir = try std.Io.Dir.cwd().openDir(io, "tests", .{ .iterate = true });
+        defer tests_dir.close(io);
+        try collect_tree_type_factories(scan, io, tests_dir, 0);
+    }
     try scan_root_file(scan, io, "build.zig");
-    var src_dir = try std.Io.Dir.cwd().openDir(io, "src", .{ .iterate = true });
-    defer src_dir.close(io);
-    try scan_source_tree(scan, io, src_dir, "", "src", 0);
+    {
+        var src_dir = try std.Io.Dir.cwd().openDir(io, "src", .{ .iterate = true });
+        defer src_dir.close(io);
+        try scan_source_tree(scan, io, src_dir, "", "src", 0);
+    }
     try scan_tests(scan, io, true);
 }
 

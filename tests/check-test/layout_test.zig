@@ -70,6 +70,7 @@ const implemented_test_paths = [_][]const u8{
     "tests/stream-test/write_progress_test.zig",
     "tests/support/stream_transport.zig",
     "tests/support/stream_fixture.zig",
+    "tests/tcp-test/accept_queue_test.zig",
     "tests/tcp-test/tcp_refusal_test.zig",
     "tests/tcp-test/tcp_test.zig",
     "tests/tcp-test/stream_capability_test.zig",

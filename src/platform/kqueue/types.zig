@@ -181,12 +181,18 @@ pub fn submit_user_change(kq_fd: posix.Fd, flags: ChangeFlags, fflags: ChangeFfl
     return error.Interrupted;
 }
 
+pub fn checked_change_count(count: usize) errors.Error!c_int {
+    const max_count: usize = @intCast(std.math.maxInt(c_int));
+    if (count > max_count) return error.InvalidArgument;
+    return @intCast(count);
+}
+
 pub fn apply_changes(kq_fd: posix.Fd, changes: []const Change) errors.Error!void {
-    if (changes.len > std.math.maxInt(c_int)) return error.InvalidArgument;
+    const count = try checked_change_count(changes.len);
     var dummy = [1]Change{std.mem.zeroes(Change)};
     var attempt: usize = 0;
     while (attempt < retry_max) : (attempt += 1) {
-        const rc = c.kevent(kq_fd.raw(), changes.ptr, @intCast(changes.len), dummy[0..].ptr, 0, null);
+        const rc = c.kevent(kq_fd.raw(), changes.ptr, count, dummy[0..].ptr, 0, null);
         if (rc >= 0) return;
         const errno = std.posix.errno(rc);
         if (errno == .INTR) continue;
@@ -370,15 +376,26 @@ pub fn remove_oneshot_filters(
     };
 }
 
+pub const TimespecParts = struct {
+    sec: u64,
+    nsec: u64,
+};
+
+/// Splits nanoseconds, saturating when whole seconds exceed `max_seconds`.
+pub fn split_timeout_ns(ns: u64, max_seconds: u64) TimespecParts {
+    const seconds = ns / std.time.ns_per_s;
+    if (seconds > max_seconds) {
+        return .{ .sec = max_seconds, .nsec = std.time.ns_per_s - 1 };
+    }
+    return .{ .sec = seconds, .nsec = ns % std.time.ns_per_s };
+}
+
 /// Converts nanoseconds to a saturated kqueue timespec.
 pub fn timespec_from_ns(ns: u64) c.timespec {
     const second_type = @TypeOf(@as(c.timespec, undefined).sec);
     const max_seconds: u64 = @intCast(std.math.maxInt(second_type));
-    const seconds = ns / std.time.ns_per_s;
-    if (seconds > max_seconds) {
-        return .{ .sec = std.math.maxInt(second_type), .nsec = std.time.ns_per_s - 1 };
-    }
-    return .{ .sec = @intCast(seconds), .nsec = @intCast(ns % std.time.ns_per_s) };
+    const parts = split_timeout_ns(ns, max_seconds);
+    return .{ .sec = @intCast(parts.sec), .nsec = @intCast(parts.nsec) };
 }
 
 pub fn wait_raw(

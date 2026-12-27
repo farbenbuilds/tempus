@@ -538,12 +538,13 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
 | `tests/support/fake_stream_backend.zig` | Deterministic direct/readiness stream backend | tempus stream driver tests |
 | `tests/support/socket_pair.zig` | Connected nonblocking loopback socket pair | tempus readiness stream tests |
-| `tests/check-test/{layout,style}_test.zig` | Layout, test style, import checks | tempus repository layout |
+| `tests/check-test/{layout,root_surface,style,support}_test.zig` | Layout, root, style, support | tempus layout |
+| `tests/check-test/style_{core,naming,rules,tree}.zig` | Syntactic style scan helpers | tempus layout |
 | `tests/async-test/`, `tests/observers-test/`, `tests/stream-test/` | Test suites | uv tests; xev/zio tests |
 | `tests/{tcp,udp,pipe,tty,platform}-test/` | Transport and platform tests | uv tests; xev/zio tests |
 
-M6 TCP test files are `tests/tcp-test/tcp_test.zig`,
-`tcp_refusal_test.zig`, `stream_capability_test.zig`,
+M6 TCP test files are `tests/tcp-test/accept_queue_test.zig`,
+`tcp_test.zig`, `tcp_refusal_test.zig`, `stream_capability_test.zig`,
 `stream_fallback_test.zig`, `stream_teardown_test.zig`, and
 `token_routing_test.zig`; `socket_test.zig`, `iocp_stream_test.zig`, and
 `iocp_udp_test.zig` are under `tests/platform-test/`. M7 UDP test files are
@@ -553,8 +554,19 @@ pipe/TTY test files are `tests/pipe-test/pipe_test.zig`,
 `tests/tty-test/tty_test.zig`, and `tests/platform-test/iocp_pipe_test.zig`,
 with Windows binding coverage in `tests/platform-test/iocp_binding_test.zig`.
 Winsock startup state coverage lives in
-`tests/platform-test/winsock_startup_test.zig`, and `tests/check-test/style_test.zig`
-scans test naming, loop-bound comments, marker, builtin, and catch conventions.
+`tests/platform-test/winsock_startup_test.zig`. The syntactic style scanner in
+`tests/check-test/style_test.zig` with helpers `style_core.zig`,
+`style_naming.zig`, `style_rules.zig`, and `style_tree.zig` scans `build.zig`,
+`src/**/*.zig`, and `tests/**/*.zig` for snake_case file names, 120-column
+lines, 600-line files, naming, type-valued constants, named test strings
+`<Area>: <behavior>`, markers, builtins, catch reasons, literal `while (true)`
+reasons, and direct `tests/main.zig` aggregation. It is syntactic: it does not
+prove types or bounds, accepts lowercase type-factory calls only from declared
+or repository `type`-returning names, and requires a reason comment only for
+literal `while (true)` without checking the stated bound or other loop forms.
+`tests/check-test/layout_test.zig` verifies grouped source directories, removed
+flat paths, and listed test/helper paths including
+`tests/tcp-test/accept_queue_test.zig`.
 
 ### Planned (M6+; M15 C facade is policy-gated only)
 

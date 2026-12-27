@@ -59,6 +59,7 @@ test {
     _ = @import("stream-test/cancel_race_test.zig");
     _ = @import("stream-test/stream_test.zig");
     _ = @import("stream-test/write_progress_test.zig");
+    _ = @import("tcp-test/accept_queue_test.zig");
     _ = @import("tcp-test/stream_capability_test.zig");
     _ = @import("tcp-test/stream_fallback_test.zig");
     _ = @import("tcp-test/stream_teardown_test.zig");

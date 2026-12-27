@@ -9,6 +9,10 @@ const contract = platform.contract;
 
 const posix = platform.posix;
 
+const is_kqueue_target = platform.is_kqueue and @sizeOf(usize) >= 8;
+
+const kqueue = if (is_kqueue_target) platform.kqueue else struct {};
+
 const accept_budget: usize = 100_000;
 
 const recv_budget: usize = 4096;
@@ -485,4 +489,45 @@ test "Platform signatures: POSIX option helpers take concrete option names" {
         std.debug.assert(@TypeOf(posix.UnsupportedRuntime.set_socket_bool_failure) ==
             fn (posix.Fd, u32, bool) tempus.Error!?tempus.Failure);
     }
+}
+
+fn kqueue_change_count_bounds() !void {
+    try std.testing.expectEqual(@as(c_int, 0), try kqueue.types.checked_change_count(0));
+    const max_count: usize = @intCast(std.math.maxInt(c_int));
+    try std.testing.expectEqual(
+        @as(c_int, std.math.maxInt(c_int)),
+        try kqueue.types.checked_change_count(max_count),
+    );
+    try std.testing.expectError(
+        error.InvalidArgument,
+        kqueue.types.checked_change_count(max_count + 1),
+    );
+}
+
+fn kqueue_timespec_boundaries() !void {
+    const ns_per_s = std.time.ns_per_s;
+    const max_ns = std.math.maxInt(u64);
+    const saturated = kqueue.types.split_timeout_ns(max_ns, 5);
+    try std.testing.expectEqual(@as(u64, 5), saturated.sec);
+    try std.testing.expectEqual(@as(u64, ns_per_s - 1), saturated.nsec);
+    const exact_second = kqueue.types.split_timeout_ns(5 * ns_per_s + ns_per_s - 1, 5);
+    try std.testing.expectEqual(@as(u64, 5), exact_second.sec);
+    try std.testing.expectEqual(@as(u64, ns_per_s - 1), exact_second.nsec);
+    const over = kqueue.types.split_timeout_ns(6 * ns_per_s, 5);
+    try std.testing.expectEqual(@as(u64, 5), over.sec);
+    try std.testing.expectEqual(@as(u64, ns_per_s - 1), over.nsec);
+    const second_type = @TypeOf(@as(std.c.timespec, undefined).sec);
+    const max_seconds: u64 = @intCast(std.math.maxInt(second_type));
+    const expected = kqueue.types.split_timeout_ns(max_ns, max_seconds);
+    const actual = kqueue.types.timespec_from_ns(max_ns);
+    try std.testing.expectEqual(@as(@TypeOf(actual.sec), @intCast(expected.sec)), actual.sec);
+    try std.testing.expectEqual(@as(@TypeOf(actual.nsec), @intCast(expected.nsec)), actual.nsec);
+}
+
+test "Platform kqueue types: apply_changes count rejects c_int overflow" {
+    if (comptime is_kqueue_target) try kqueue_change_count_bounds();
+}
+
+test "Platform kqueue types: timespec_from_ns saturates and handles max u64" {
+    if (comptime is_kqueue_target) try kqueue_timespec_boundaries();
 }

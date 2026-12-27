@@ -240,11 +240,9 @@ extern "kernel32" fn QueryPerformanceFrequency(frequency: *windows.LARGE_INTEGER
 pub fn get_last_error() u32 {
     return GetLastError();
 }
-
 pub fn get_wsa_last_error() u32 {
     return winsock_startup.magnitude(WSAGetLastError());
 }
-
 pub fn create_completion_port() Err!windows.HANDLE {
     const port = CreateIoCompletionPort(windows.INVALID_HANDLE_VALUE, null, 0, 1) orelse {
         return map_error(get_last_error());
@@ -382,14 +380,16 @@ pub fn post_wake(port: windows.HANDLE) void {
     std.debug.assert(ok.toBool());
 }
 
+pub fn checked_poll_entry_count(entries_len: usize) Err!windows.DWORD {
+    if (entries_len == 0 or entries_len > @as(usize, std.math.maxInt(windows.DWORD))) return error.InvalidArgument;
+    return @intCast(entries_len);
+}
 pub fn poll_entries(
     port: windows.HANDLE,
     entries: []OverlappedEntry,
     timeout_ns: ?u64,
 ) Err!usize {
-    if (entries.len == 0 or entries.len > std.math.maxInt(windows.DWORD)) {
-        return error.InvalidArgument;
-    }
+    const entry_count = try checked_poll_entry_count(entries.len);
     const timeout_ms: windows.DWORD = if (timeout_ns) |ns|
         @intCast(posix_timeout_ms(ns))
     else
@@ -398,13 +398,13 @@ pub fn poll_entries(
     const ok = GetQueuedCompletionStatusEx(
         port,
         entries.ptr,
-        @intCast(entries.len),
+        entry_count,
         &removed,
         timeout_ms,
         windows.BOOL.FALSE,
     );
     if (ok.toBool()) {
-        std.debug.assert(removed <= entries.len);
+        std.debug.assert(removed <= entry_count);
         return @intCast(removed);
     }
     const code = get_last_error();
@@ -508,7 +508,7 @@ pub fn socket_result_datagram_recv(
     overlapped: *Overlapped,
     buffer_len: u32,
 ) DatagramCompletion {
-    std.debug.assert(buffer_len <= max_transfer_len);
+    std.debug.assert(@as(usize, buffer_len) <= max_transfer_len);
     var bytes: windows.DWORD = 0;
     var flags: windows.DWORD = 0;
     if (WSAGetOverlappedResult(socket.raw(), overlapped, &bytes, windows.BOOL.FALSE, &flags).toBool()) {
