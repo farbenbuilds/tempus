@@ -8,13 +8,13 @@
 //! request until the single terminal callback.
 
 const std = @import("std");
-const errors = @import("../core/error.zig");
-const handle = @import("../core/handle.zig");
-const request = @import("../core/request.zig");
-const contract = @import("../platform/contract.zig");
-const socket_mod = @import("../platform/socket.zig");
-const admission = @import("../stream/admission.zig");
-const udp_requests = @import("udp/requests.zig");
+const errors = @import("../../core/error.zig");
+const handle = @import("../../core/handle.zig");
+const request = @import("../../core/request.zig");
+const contract = @import("../../platform/contract.zig");
+const socket_mod = @import("../../platform/socket.zig");
+const admission = @import("../../stream/admission.zig");
+const udp_requests = @import("requests.zig");
 
 pub const Config = struct {
     reuse_address: bool = false,
@@ -229,7 +229,7 @@ pub fn SocketType(comptime Loop: type) type {
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
-            datagram: @import("../loop/stream_driver/types.zig").DatagramInfo,
+            datagram: @import("../../loop/stream_driver/types.zig").DatagramInfo,
         ) errors.Error!void {
             _ = accepted_raw;
             _ = datagram;
@@ -244,7 +244,7 @@ pub fn SocketType(comptime Loop: type) type {
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
-            datagram: @import("../loop/stream_driver/types.zig").DatagramInfo,
+            datagram: @import("../../loop/stream_driver/types.zig").DatagramInfo,
         ) errors.Error!void {
             _ = accepted_raw;
             const req: *ReceiveRequest = @ptrCast(@alignCast(context));

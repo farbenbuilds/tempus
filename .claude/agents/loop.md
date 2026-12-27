@@ -14,7 +14,7 @@ async notification. M0-M5 loop modules are complete, including `src/loop/observe
 `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`.
 The M6 generic stream core, TCP, and M7 UDP are implemented in
-`src/stream/stream.zig`, `src/network/tcp/tcp.zig`, and `src/network/udp.zig`,
+`src/stream/stream.zig`, `src/network/tcp/tcp.zig`, and `src/network/udp/udp.zig`,
 driven by loop-owned `src/loop/stream_driver.zig` and
 `src/loop/stream_driver/types.zig`. UDP reuses driver slots, tokens, budgets,
 shared one-shot waiters, cancel/close drain, and distinct sendmsg/recvmsg kinds.

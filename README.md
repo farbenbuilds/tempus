@@ -83,7 +83,7 @@ UDP transports:
   fallback and no replay, one-shot readiness on epoll/kqueue/ring, Windows
   overlapped AcceptEx/ConnectEx with pre-bind validation, accepted-socket
   SIGPIPE suppression, and asynchronous close drain,
-- M7 UDP: `src/network/udp.zig` with request wrappers in
+- M7 UDP: `src/network/udp/udp.zig` with request wrappers in
   `src/network/udp/requests.zig` and datagram metadata in
   `src/platform/datagram.zig`; bind, send, and one active receive per socket
   state; request-owned stable native msghdr/iovec or WSABUF/source storage;

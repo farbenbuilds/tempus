@@ -83,7 +83,7 @@ tools only.
 | --- | --- | --- |
 | `loop` | Loop core | `src/root.zig`, `src/core/*.zig`, `src/loop/*.zig` |
 | `executor` | Caller `std.Io`, work requests, concurrency | `src/executor/*.zig` |
-| `stream` | Streams, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/tcp/*.zig`, `src/network/udp*` |
+| `stream` | Streams, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/tcp/*.zig`, `src/network/udp/*.zig` |
 | `filesystem` | Filesystem, DNS, OS entropy | `src/filesystem/*.zig`, `src/network/dns.zig`, `src/random/*.zig` |
 | `process` | Process lifecycle and signal watchers | `src/process/*.zig` |
 | `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform/*.zig`, `src/platform/**/*.zig` |
@@ -139,7 +139,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   loop work.
 - `stream` owns stream ordering, TCP, UDP, pipes, and TTY in
   `src/stream/{stream,requests,admission,pipe,tty}.zig` and
-  `src/network/tcp/*.zig`, `src/network/udp.zig`, and
+  `src/network/tcp/*.zig`, `src/network/udp/udp.zig`, and
   `src/network/udp/requests.zig`. The generic core in
   `src/stream/stream.zig` is implemented with comptime transport hooks, one
   active read, bounded FIFO write queues with `QueueFull`, partial writes that

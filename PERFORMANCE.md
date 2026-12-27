@@ -6,7 +6,7 @@ modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and selection
 modules, M3 kqueue/IOCP backends, M4 work requests, caller-supplied `std.Io`
 executor, and bounded concurrency, M5 observers, async, loop phase drivers,
 poll rearm helpers, and tests, and the M6 generic stream core and TCP
-implemented, and M7 UDP is implemented in `src/network/udp.zig`. Local Linux
+implemented, and M7 UDP is implemented in `src/network/udp/udp.zig`. Local Linux
 Debug and ReleaseSafe tests cover stream core and loopback TCP and UDP; kqueue
 and Windows IOCP stream and UDP tests are gated to native targets and CI results
 are not asserted. Pipes/TTY and other runtime layers remain planned, no benchmark

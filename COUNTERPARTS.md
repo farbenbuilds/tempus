@@ -82,7 +82,7 @@ position. M0-M7 paths exist, including the generic stream core, TCP, and UDP:
 admission helpers in `src/stream/admission.zig`, loop socket driver
 `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`,
 `src/platform/datagram.zig`, `src/network/tcp/*.zig`, and
-`src/network/udp.zig` with `src/network/udp/requests.zig`: the build
+`src/network/udp/udp.zig` with `src/network/udp/requests.zig`: the build
 graph and error surface, loop helpers
 (`src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the M4
@@ -256,7 +256,7 @@ changing the current no-C-ABI policy.
   Pipe and TTY adapters remain planned. TCP is implemented in
   `src/network/tcp/{tcp,listener,transport,requests}.zig`, driven by
   `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`. UDP is
-  implemented in `src/network/udp.zig` and `src/network/udp/requests.zig` over
+  implemented in `src/network/udp/udp.zig` and `src/network/udp/requests.zig` over
   the same driver with distinct sendmsg/recvmsg operation kinds and
   `src/platform/datagram.zig` metadata.
 - `src/network/tcp/tcp.zig`
@@ -280,12 +280,12 @@ changing the current no-C-ABI policy.
   or replay, no Windows readiness stream fallback (`NotSupported`), 32-bit kqueue
   `NotSupported`, and opt-in multishot/registered buffers disabled by default;
   kqueue and Windows IOCP stream tests are gated to native targets.
-- `src/network/udp.zig`
+- `src/network/udp/udp.zig`
   libuv: `src/unix/udp.c`, `src/win/udp.c`, `docs/src/udp.rst`; libxev:
   `src/watcher/udp.zig` and backend sendto/recvfrom/sendmsg/recvmsg operations;
   zio: `src/net.zig`, `src/ev/completion.zig`
   `NetSendTo`/`RecvFrom`/`SendMsg`/`RecvMsg`/`Mmsg`.
-  Tempus: implemented in `src/network/udp.zig` with request wrappers in
+  Tempus: implemented in `src/network/udp/udp.zig` with request wrappers in
   `src/network/udp/requests.zig` and platform metadata in
   `src/platform/datagram.zig`: bind/send and one active receive per socket state
   with caller-owned endpoint and buffer validation, source endpoint, message

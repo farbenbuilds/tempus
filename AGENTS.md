@@ -44,7 +44,7 @@ TCP lives in `src/network/tcp/{tcp,listener,transport,requests}.zig`: listen,
 accept, connect, read, write, shutdown,
 caller-owned stable accept/connect requests, bounded accept queues, socket
 adoption, typed errors with raw OS codes, and asynchronous close drain. UDP
-lives in `src/network/udp.zig` with request wrappers in
+lives in `src/network/udp/udp.zig` with request wrappers in
 `src/network/udp/requests.zig`: bind, send, and one active receive per socket
 state, caller-owned endpoint and buffer validation, source endpoint, message
 length, and truncation visibility, stable native msghdr/iovec or WSABUF/source

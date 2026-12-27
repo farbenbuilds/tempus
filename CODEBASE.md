@@ -262,7 +262,7 @@ OS code (`OsDomain.none`, value 0); backend cancellation completions and explici
 `loop.cancel_operation` cancellations preserve the backend's raw code such as
 `ECANCELED` or 995.
 
-UDP lives in `src/network/udp.zig` with request wrappers in
+UDP lives in `src/network/udp/udp.zig` with request wrappers in
 `src/network/udp/requests.zig` and platform datagram metadata in
 `src/platform/datagram.zig`. It reuses the loop socket driver's slots, tokens,
 budgets, shared one-shot readiness waiter, cancellation, and close drain with
@@ -472,7 +472,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/network/tcp/requests.zig` | Stable accept/connect requests | uv uv.h; xev tcp.zig; zio completion.zig |
 | `src/network/tcp/transport.zig` | TCP transport hooks and connect flow | uv unix/stream.c; xev tcp.zig |
 | `src/network/tcp/listener.zig` | Listener, bounded accept queue, close drain | uv unix/tcp.c; xev tcp.zig |
-| `src/network/udp.zig` | UDP bind/send/receive, state, cancel/close | uv unix/udp.c; xev watcher/udp.zig; zio net.zig |
+| `src/network/udp/udp.zig` | UDP bind/send/receive, cancel/close | uv unix/udp.c; xev watcher/udp.zig; zio net.zig |
 | `src/network/udp/requests.zig` | UDP requests, source/truncation | uv uv.h; xev udp.zig; zio completion.zig |
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
 | `tests/support/fake_stream_backend.zig` | Deterministic direct/readiness stream backend | tempus stream driver tests |

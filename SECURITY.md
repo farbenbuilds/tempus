@@ -36,7 +36,7 @@ observer/async layer (`src/loop/observers.zig`, `src/loop/async.zig`,
 the M6 generic stream core (`src/stream/{stream,requests,admission}.zig`), loop
 socket driver (`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`), platform socket helpers
 (`src/platform/{socket,posix/net,windows/net}.zig`), and TCP
-(`src/network/tcp/*.zig`), and M7 UDP (`src/network/udp.zig`,
+(`src/network/tcp/*.zig`), and M7 UDP (`src/network/udp/udp.zig`,
 `src/network/udp/requests.zig`, with datagram metadata in
 `src/platform/datagram.zig`) with deterministic and local live tests including
 `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,

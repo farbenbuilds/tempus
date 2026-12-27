@@ -11,7 +11,7 @@ skills:
 
 Own the stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. The generic core
 in `src/stream/stream.zig` is implemented with comptime transport hooks; TCP in
-`src/network/tcp/*.zig` and UDP in `src/network/udp.zig` with request wrappers in
+`src/network/tcp/*.zig` and UDP in `src/network/udp/udp.zig` with request wrappers in
 `src/network/udp/requests.zig` are implemented over loop-owned
 `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`.
 Linux exposes ring core capabilities separately from per-kind accept/connect/send/recv
@@ -37,7 +37,7 @@ IOCP stream and UDP suites are gated to native targets and CI results are not as
 
 `src/stream/stream.zig`, `src/stream/requests.zig`, `src/stream/admission.zig`,
 `src/network/tcp/tcp.zig`, `src/network/tcp/listener.zig`, `src/network/tcp/transport.zig`,
-`src/network/tcp/requests.zig`, `src/network/udp.zig`, `src/network/udp/requests.zig`, `src/stream/pipe.zig`, and
+`src/network/tcp/requests.zig`, `src/network/udp/udp.zig`, `src/network/udp/requests.zig`, `src/stream/pipe.zig`, and
 `src/stream/tty.zig`. Coordinate protocol-facing changes with loop-owned
 `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, and hand platform
 contract changes to the platform owner. Tests belong to the `testing` agent; hand test

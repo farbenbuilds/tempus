@@ -491,9 +491,9 @@ supported sockets with one-shot fallback, no replay, no over-read of caller buff
 
 ### File tasks for M7
 
-- [x] src/network/udp.zig - bind/send/receive, address conversion, state, cancel/close, platform options.
-- [x] src/network/udp.zig - direct SQE send/receive on supported sockets, caller endpoint storage.
-- [x] src/network/udp.zig - one-shot readiness fallback where direct SQE is unsupported, no replay.
+- [x] src/network/udp/udp.zig - bind/send/receive, address conversion, state, cancel/close, platform options.
+- [x] src/network/udp/udp.zig - direct SQE send/receive on supported sockets, caller endpoint storage.
+- [x] src/network/udp/udp.zig - one-shot readiness fallback where direct SQE is unsupported, no replay.
 - [x] tests/udp-test/udp_test.zig - loopback exchange, boundary datagrams, cancel, close, errors.
 - [x] tests/udp-test/udp_deterministic_lifecycle_test.zig - pre-acceptance bounds, send cancel/close,
   simultaneous sends, zero-length datagrams, retry.
@@ -684,7 +684,7 @@ keeps the scalar path.
 ### File tasks for M13
 
 - [ ] src/stream/stream.zig - scalar oracle and gated vector scan, framing, validation, copy with tails.
-- [ ] src/network/udp.zig - scalar-oracle address/endpoint compare behind comptime ISA checks.
+- [ ] src/network/udp/udp.zig - scalar-oracle address/endpoint compare behind comptime ISA checks.
 - [ ] tests/simd-test/differential_test.zig - fixed seeds, boundaries, alignments, no-overread.
 - [ ] tests/perf-test/perf_gate_test.zig - zero per-request alloc, batch/queue/syscall invariants.
 - [ ] tests/perf-test/linux_backend_test.zig - forced epoll vs ring, fixed seeds, recorded parity.

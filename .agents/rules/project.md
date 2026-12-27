@@ -22,7 +22,7 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   `tests/{work,executor,concurrency,observers,async}-test/`, `tests/platform-test/`,
   `tests/contract-test/`, and fixtures under `tests/support/`. The M6 generic
   stream core is implemented in `src/stream/{stream,requests,admission}.zig`,
-  TCP in `src/network/tcp/*.zig`, and UDP in `src/network/udp.zig` with request
+  TCP in `src/network/tcp/*.zig`, and UDP in `src/network/udp/udp.zig` with request
   wrappers in `src/network/udp/requests.zig` and datagram metadata in
   `src/platform/datagram.zig`, over `src/loop/stream_driver.zig` and
   `src/loop/stream_driver/types.zig`, with

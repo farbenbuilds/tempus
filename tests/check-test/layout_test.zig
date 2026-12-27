@@ -51,7 +51,7 @@ const implemented_paths = [_][]const u8{
     "src/network/tcp/requests.zig",
     "src/network/tcp/tcp.zig",
     "src/network/tcp/transport.zig",
-    "src/network/udp.zig",
+    "src/network/udp/udp.zig",
     "src/network/udp/requests.zig",
 };
 
@@ -95,6 +95,7 @@ const removed_paths = [_][]const u8{
     "src/network/tcp_listener.zig",
     "src/network/tcp_requests.zig",
     "src/network/tcp_transport.zig",
+    "src/network/udp.zig",
     "src/platform/posix_net.zig",
 };
 

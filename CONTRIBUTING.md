@@ -44,7 +44,7 @@ drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 race-aware admission in `src/stream/admission.zig`, the loop socket driver in
 `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, TCP in
 `src/network/tcp/{tcp,listener,transport,requests}.zig`, and UDP in
-`src/network/udp.zig` with request wrappers in `src/network/udp/requests.zig`.
+`src/network/udp/udp.zig` with request wrappers in `src/network/udp/requests.zig`.
 Tests live under `tests/`
 (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
