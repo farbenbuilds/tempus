@@ -4,6 +4,7 @@ pub const DeferredIo = @import("support/deferred_io.zig").DeferredIo;
 pub const GatedIo = @import("support/gated_io.zig").GatedIo;
 pub const BlockingWakeBackend = @import("support/blocking_wake_backend.zig").BlockingWakeBackend;
 pub const FakeObserverBackend = @import("support/observer_backend.zig").FakeObserverBackend;
+pub const WriteOpsBackend = @import("support/ops_write_backend.zig").WriteOpsBackend;
 pub const FakeStreamTransportState =
     @import("support/stream_transport.zig").FakeStreamTransportState;
 pub const stream_fixture = @import("support/stream_fixture.zig");

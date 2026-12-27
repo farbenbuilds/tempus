@@ -14,6 +14,14 @@ const io_uring = if (platform.is_linux) platform.io_uring else struct {};
 
 const ecanceled: i32 = -@as(i32, @intCast(@backingInt(std.posix.E.CANCELED)));
 
+const io = std.testing.io;
+
+const Handle = tempus.Handle;
+
+const Request = tempus.Request;
+
+const LinuxLoop = if (platform.is_linux) tempus.LinuxLoop else void;
+
 fn open_ring(gpa: std.mem.Allocator, config: io_uring.Config) !io_uring.IoUringBackend {
     return io_uring.IoUringBackend.init_with_config(gpa, config) catch |err| switch (err) {
         error.AccessDenied, error.NotSupported => return error.SkipZigTest,
@@ -227,6 +235,210 @@ fn cancel_races_and_backpressure() !void {
     try std.testing.expect(limited.is_buffer_pinned(op_b));
 }
 
+const LoopWriteProbe = struct {
+    loop: *LinuxLoop,
+    handle: Handle = undefined,
+    request: Request = undefined,
+    request_calls: usize = 0,
+    close_calls: usize = 0,
+    progress: u64 = 0,
+    failure: ?tempus.Failure = null,
+    close_error: ?tempus.Error = null,
+
+    fn on_request(req: *Request) void {
+        const self: *LoopWriteProbe = @ptrCast(@alignCast(req.userdata.?));
+        self.request_calls += 1;
+        switch (req.result) {
+            .progress => |progress| self.progress = progress.amount,
+            .failure => |failure| self.failure = failure,
+        }
+        if (self.request_calls == 1) {
+            self.loop.close_handle(&self.handle) catch |err| {
+                self.close_error = err;
+            };
+        }
+    }
+
+    fn on_close(h: *Handle) void {
+        const self: *LoopWriteProbe = @ptrCast(@alignCast(h.userdata.?));
+        self.close_calls += 1;
+    }
+
+    fn done(self: *const LoopWriteProbe) bool {
+        return self.request_calls == 1 and self.close_calls == 1;
+    }
+};
+
+fn start_loop_write(
+    probe: *LoopWriteProbe,
+    loop: *LinuxLoop,
+    fd: posix.Fd,
+    buf: []const u8,
+    offset: u64,
+) !void {
+    probe.* = .{ .loop = loop };
+    probe.handle.init_in_place(.stream, LoopWriteProbe.on_close, probe);
+    probe.request.init_in_place_on_handle(&probe.handle, LoopWriteProbe.on_request, probe);
+    try loop.register_handle(&probe.handle, false);
+    try loop.handle_activate(&probe.handle);
+    try loop.submit_request(&probe.request);
+    try loop.activate_request(&probe.request);
+    try loop.submit_write(&probe.request, fd, buf, offset);
+}
+
+const FileOpProbe = struct {
+    request: Request = undefined,
+    calls: usize = 0,
+    progress: u64 = 0,
+    failure: ?tempus.Failure = null,
+
+    fn on_request(req: *Request) void {
+        const self: *FileOpProbe = @ptrCast(@alignCast(req.userdata.?));
+        self.calls += 1;
+        switch (req.result) {
+            .progress => |progress| self.progress = progress.amount,
+            .failure => |failure| self.failure = failure,
+        }
+    }
+
+    fn done(self: *const FileOpProbe) bool {
+        return self.calls == 1;
+    }
+};
+
+fn loop_standalone_file_io() !void {
+    const gpa = std.testing.allocator;
+    var loop: LinuxLoop = undefined;
+    loop.init_in_place_with_backend_config(
+        gpa,
+        posix.MonotonicClock{},
+        .{ .preference = .force_io_uring },
+        .{},
+    ) catch |err| switch (err) {
+        error.AccessDenied, error.NotSupported => return error.SkipZigTest,
+        else => return err,
+    };
+    defer loop.deinit(gpa);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var file = try tmp.dir.createFile(io, "standalone.bin", .{ .read = true });
+    defer file.close(io);
+    try file.writePositionalAll(io, "0123456789", 0);
+
+    var write_probe: FileOpProbe = .{};
+    write_probe.request.init_in_place(FileOpProbe.on_request, &write_probe);
+    try std.testing.expect(write_probe.request.handle == null);
+    try loop.submit_request(&write_probe.request);
+    try loop.activate_request(&write_probe.request);
+    try loop.submit_write(&write_probe.request, .{ .value = file.handle }, "abc", 4);
+    try support.wait_for(
+        LinuxLoop,
+        &loop,
+        io,
+        &write_probe,
+        FileOpProbe.done,
+        support.io_wait_timeout_ns,
+    );
+    try std.testing.expectEqual(@as(usize, 1), write_probe.calls);
+    try std.testing.expect(write_probe.failure == null);
+    try std.testing.expectEqual(@as(u64, 3), write_probe.progress);
+    try std.testing.expect(!loop.alive());
+
+    var read_buf: [10]u8 = @splat(0);
+    var read_probe: FileOpProbe = .{};
+    read_probe.request.init_in_place(FileOpProbe.on_request, &read_probe);
+    try std.testing.expect(read_probe.request.handle == null);
+    try loop.submit_request(&read_probe.request);
+    try loop.activate_request(&read_probe.request);
+    try loop.submit_read(&read_probe.request, .{ .value = file.handle }, &read_buf, 0);
+    try support.wait_for(
+        LinuxLoop,
+        &loop,
+        io,
+        &read_probe,
+        FileOpProbe.done,
+        support.io_wait_timeout_ns,
+    );
+    try std.testing.expectEqual(@as(usize, 1), read_probe.calls);
+    try std.testing.expect(read_probe.failure == null);
+    try std.testing.expectEqual(@as(u64, 10), read_probe.progress);
+    try std.testing.expectEqualStrings("0123abc789", read_buf[0..]);
+    try std.testing.expect(!loop.alive());
+}
+
+fn loop_regular_file_write() !void {
+    const gpa = std.testing.allocator;
+    var loop: LinuxLoop = undefined;
+    loop.init_in_place_with_backend_config(
+        gpa,
+        posix.MonotonicClock{},
+        .{ .preference = .force_io_uring },
+        .{},
+    ) catch |err| switch (err) {
+        error.AccessDenied, error.NotSupported => return error.SkipZigTest,
+        else => return err,
+    };
+    defer loop.deinit(gpa);
+    try std.testing.expectEqual(contract.BackendKind.io_uring, loop.backend.active_kind());
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var file = try tmp.dir.createFile(io, "write.bin", .{ .read = true });
+    defer file.close(io);
+    try file.writePositionalAll(io, "0123456789", 0);
+
+    var probe: LoopWriteProbe = undefined;
+    try start_loop_write(&probe, &loop, .{ .value = file.handle }, "abc", 4);
+    try std.testing.expectEqual(@as(usize, 0), probe.request_calls);
+    try support.wait_for(
+        LinuxLoop,
+        &loop,
+        io,
+        &probe,
+        LoopWriteProbe.done,
+        support.io_wait_timeout_ns,
+    );
+    try std.testing.expectEqual(@as(usize, 1), probe.request_calls);
+    try std.testing.expect(probe.failure == null);
+    try std.testing.expectEqual(@as(u64, 3), probe.progress);
+    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+    try std.testing.expect(probe.close_error == null);
+
+    var contents: [10]u8 = @splat(0);
+    const count = try file.readPositionalAll(io, &contents, 0);
+    try std.testing.expectEqual(@as(usize, 10), count);
+    try std.testing.expectEqualStrings("0123abc789", contents[0..]);
+
+    var readonly = try tmp.dir.openFile(io, "write.bin", .{ .mode = .read_only });
+    defer readonly.close(io);
+    var failed: LoopWriteProbe = undefined;
+    try start_loop_write(&failed, &loop, .{ .value = readonly.handle }, "x", 0);
+    try support.wait_for(
+        LinuxLoop,
+        &loop,
+        io,
+        &failed,
+        LoopWriteProbe.done,
+        support.io_wait_timeout_ns,
+    );
+    const failure = failed.failure orelse return error.ExpectedWriteFailure;
+    try std.testing.expectEqual(error.Os, failure.kind);
+    try std.testing.expectEqual(tempus.OsDomain.posix, failure.os.domain);
+    try std.testing.expectEqual(
+        @as(u32, @intCast(@backingInt(std.posix.E.BADF))),
+        failure.os.value,
+    );
+    try std.testing.expectEqual(@as(usize, 1), failed.request_calls);
+    try std.testing.expectEqual(@as(usize, 1), failed.close_calls);
+    try std.testing.expectEqual(@as(u64, 0), failed.progress);
+    try std.testing.expect(failed.close_error == null);
+
+    var unchanged: [10]u8 = @splat(0);
+    _ = try file.readPositionalAll(io, &unchanged, 0);
+    try std.testing.expectEqualStrings("0123abc789", unchanged[0..]);
+}
+
 test "Platform io_uring: nop, timeouts, coalesced wake, and cross-thread wake" {
     if (comptime platform.is_linux) {
         try nop_timeouts_and_wake();
@@ -242,5 +454,17 @@ test "Platform io_uring: poll_add and direct pipe SQE operations" {
 test "Platform io_uring: cancel races, pinned buffers, and reserved CQ headroom" {
     if (comptime platform.is_linux) {
         try cancel_races_and_backpressure();
+    }
+}
+
+test "Platform io_uring: loop regular file write preserves offset bytes and raw errors" {
+    if (comptime platform.is_linux) {
+        try loop_regular_file_write();
+    }
+}
+
+test "Platform io_uring: standalone regular file read and write use terminal CQEs" {
+    if (comptime platform.is_linux) {
+        try loop_standalone_file_io();
     }
 }

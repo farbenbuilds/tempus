@@ -151,6 +151,8 @@ pub const Request = struct {
     userdata: ?*anyopaque = null,
     next: ?*Request = null,
     handle: ?*Handle = null,
+    /// Owning loop for handle-less submissions; cleared on release back to idle.
+    owner_loop: ?*anyopaque = null,
 
     /// Initializes a caller-owned request in place and clears prior lifecycle
     /// state. Keep the request at one stable address from submission until its
@@ -163,6 +165,7 @@ pub const Request = struct {
             .userdata = userdata,
             .next = null,
             .handle = null,
+            .owner_loop = null,
         };
         std.debug.assert(self.hot.generation == HotRecord.initial_generation);
     }

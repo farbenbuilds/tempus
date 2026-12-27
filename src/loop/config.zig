@@ -72,9 +72,14 @@ pub fn has_all_ops(comptime Backend: type) bool {
         @hasDecl(Backend, "event_result") and @hasDecl(Backend, "poll_event_limit");
 }
 
+pub fn has_write_ops(comptime Backend: type) bool {
+    return @hasDecl(Backend, "submit_write");
+}
+
 pub fn has_any_ops(comptime Backend: type) bool {
     return @hasDecl(Backend, "Fd") or @hasDecl(Backend, "Interest") or
         @hasDecl(Backend, "watch_fd") or @hasDecl(Backend, "submit_read") or
+        @hasDecl(Backend, "submit_write") or
         @hasDecl(Backend, "cancel_token") or @hasDecl(Backend, "finish_token") or
         @hasDecl(Backend, "event_result");
 }

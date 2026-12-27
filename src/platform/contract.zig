@@ -413,11 +413,13 @@ pub fn validate_backend(comptime Backend: type) void {
         const wake_return = wake_info.return_type orelse @compileError("loop Backend.wake must be concrete");
         if (wake_return != void) @compileError("loop Backend.wake must return void");
 
+        // The low-level io_uring ring shares submit_write naming but is not a loop op driver.
+        const is_low_level_ring = @hasDecl(Backend, "submit_poll_add");
         const has_any_ops = @hasDecl(Backend, "Fd") or @hasDecl(Backend, "Interest") or
-            @hasDecl(Backend, "watch_fd") or
+            @hasDecl(Backend, "watch_fd") or @hasDecl(Backend, "submit_write") or
             @hasDecl(Backend, "cancel_token") or @hasDecl(Backend, "finish_token") or
             @hasDecl(Backend, "event_result");
-        if (has_any_ops) {
+        if (has_any_ops and !is_low_level_ring) {
             if (!@hasDecl(Backend, "Fd")) @compileError("loop Backend ops must declare Fd");
             if (!@hasDecl(Backend, "Interest")) @compileError("loop Backend ops must declare Interest");
             if (!@hasDecl(Backend, "watch_fd")) @compileError("loop Backend ops must declare watch_fd");
@@ -435,6 +437,11 @@ pub fn validate_backend(comptime Backend: type) void {
             }
             if (@TypeOf(Backend.submit_read) != fn (*Backend, FdType, []u8, u64, u64) errors.Error!void) {
                 @compileError("loop Backend.submit_read has the wrong signature");
+            }
+            if (@hasDecl(Backend, "submit_write")) {
+                if (@TypeOf(Backend.submit_write) != fn (*Backend, FdType, []const u8, u64, u64) errors.Error!void) {
+                    @compileError("loop Backend.submit_write has the wrong signature");
+                }
             }
             if (@TypeOf(Backend.cancel_token) != fn (*Backend, u64) errors.Error!void) {
                 @compileError("loop Backend.cancel_token has the wrong signature");

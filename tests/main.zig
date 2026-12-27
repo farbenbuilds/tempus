@@ -28,7 +28,10 @@ test {
     _ = @import("executor-test/executor_state_test.zig");
     _ = @import("executor-test/executor_test.zig");
     _ = @import("handle-test/handle_test.zig");
+    _ = @import("loop-test/ops_admission_test.zig");
     _ = @import("loop-test/ops_rollback_test.zig");
+    _ = @import("loop-test/ops_write_test.zig");
+    _ = @import("loop-test/standalone_ops_test.zig");
     _ = @import("loop-test/phase_order_test.zig");
     _ = @import("loop-test/timer_order_test.zig");
     _ = @import("observers-test/observers_oneshot_test.zig");

@@ -259,3 +259,44 @@ test "Platform hardening live: epoll cancel discards already ready target readin
 test "Platform hardening live: epoll loop retains consumed events across QueueFull retry" {
     if (comptime platform.is_linux) try epoll_loop_retains_unprocessed_events();
 }
+
+fn epoll_loop_rejects_direct_write() !void {
+    var loop: LinuxLoop = undefined;
+    try init_epoll_loop(&loop, .{});
+    defer loop.deinit(gpa);
+
+    var probe: CancelProbe = .{};
+    var h: Handle = undefined;
+    h.init_in_place_with_release(.stream, CancelProbe.close, CancelProbe.release, &probe);
+    var req: Request = undefined;
+    req.init_in_place_on_handle(&h, CancelProbe.target_callback, &probe);
+    try loop.register_handle(&h, true);
+    try loop.handle_activate(&h);
+    try loop.submit_request(&req);
+    try loop.activate_request(&req);
+
+    const pending_before = loop.pending_requests;
+    const sequence_before = req.hot.sequence;
+    try std.testing.expectError(error.NotSupported, loop.submit_write(&req, .{ .value = 7 }, "abc", 4));
+    try std.testing.expectEqual(@as(u32, 0), loop.ops.active_count());
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.active_count());
+    try std.testing.expectEqual(pending_before, loop.pending_requests);
+    try std.testing.expectEqual(sequence_before, req.hot.sequence);
+    try std.testing.expectEqual(tempus.RequestState.active, req.load_control_atomic().state);
+    try std.testing.expectEqual(@as(u32, 1), loop.handle_hot[h.slot.index].pending_ops);
+    try std.testing.expectEqual(@as(usize, 0), probe.target_calls);
+    try std.testing.expectEqual(@as(usize, 0), probe.release_calls);
+    try std.testing.expectEqual(@as(usize, 0), probe.close_calls);
+
+    try loop.post_completion(io, &req, .{ .failure = .{ .kind = error.NotSupported } });
+    try loop.close_handle(&h);
+    try loop.run(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.target_calls);
+    try std.testing.expectEqual(@as(usize, 1), probe.release_calls);
+    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+    try std.testing.expect(!loop.alive());
+}
+
+test "Platform hardening live: epoll loop rejects direct write before acceptance" {
+    if (comptime platform.is_linux) try epoll_loop_rejects_direct_write();
+}

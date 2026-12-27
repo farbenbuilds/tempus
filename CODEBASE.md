@@ -384,10 +384,11 @@ hiding it:
   completion leaves the raw OS code unset (`OsDomain.none`, value 0) rather than
   inventing an `ECANCELED`-style code.
 - Explicit operation cancellation through `loop.cancel_operation(io, target,
-  cancel)` uses a distinct caller-owned cancel request bound to the same handle.
-  The target callback runs first and
-  the cancel callback runs once after it; both settle before handle release and
-  close. A canceled target reports `Canceled` with the backend's raw OS code
+  cancel)` uses a distinct caller-owned cancel request bound to the same handle,
+  or both handle-less for standalone file requests; mismatched handle ownership
+  is rejected. The target callback runs first and the cancel callback runs once
+  after it; both settle before bound-handle release and close. A canceled target
+  reports `Canceled` with the backend's raw OS code
   (`ECANCELED` or 995) because the backend cancellation completion supplies it,
   while a target whose readiness the backend can observe
   or flush before withdrawal keeps its real result and the cancel callback
@@ -538,6 +539,8 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
 | `tests/support/fake_stream_backend.zig` | Deterministic direct/readiness stream backend | tempus stream driver tests |
 | `tests/support/socket_pair.zig` | Connected nonblocking loopback socket pair | tempus readiness stream tests |
+| `tests/loop-test/{ops_admission,ops_write,standalone_ops}_test.zig` | Loop op admission/file tests | tempus tests |
+| `tests/support/ops_write_backend.zig` | Deterministic read/write/rollback/cancel op fixture | tempus op driver tests |
 | `tests/check-test/{layout,root_surface,style,support}_test.zig` | Layout, root, style, support | tempus layout |
 | `tests/check-test/style_{core,naming,rules,tree}.zig` | Syntactic style scan helpers | tempus layout |
 | `tests/async-test/`, `tests/observers-test/`, `tests/stream-test/` | Test suites | uv tests; xev/zio tests |
@@ -642,9 +645,13 @@ timeout handling, cancellation, and direct socket
 accept/connect/send/recv/sendmsg/recvmsg plus file reads and writes through
 supported SQEs. Opcode probes establish operation
 support, not flag support; flags are checked separately. Descriptors outside the
-ring's set use poll readiness. Unsupported file operations route to bounded
-`std.Io` concurrency before submission, preserving acceptance and callback
-contracts.
+ring's set use poll readiness. Loop optional ops expose `submit_read` and a
+compile-time optional `submit_write` for bound or handle-less file requests,
+with matching standalone cancellation and handle-required `watch_fd`; read-only
+backends omit the write hook and return `NotSupported` before acceptance, while
+epoll rejects direct writes after rolling back its reservation. Unsupported file
+operations route to bounded `std.Io` concurrency before submission, preserving
+acceptance and callback contracts.
 
 TCP uses direct accept/connect/send/recv SQEs with stable operation storage
 through terminal CQEs when the selected ring supports that operation kind, and
