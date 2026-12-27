@@ -5,10 +5,13 @@ the M9 filesystem baseline plus `fs_poll` descriptor readiness are implemented
 with local Linux Debug and ReleaseSafe verification of stream core,
 deterministic capability/fallback/token/teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline operations
-and planning, and `fs_poll` readiness, update, stop, and close drain. Windows
-tests run on native Windows CI runners; CI results are not asserted here. M8
-Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
-and pipe/TTY suites remain gated to native targets. See
+and planning, and `fs_poll` readiness, update, stop, and close drain. Native
+Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests
+per suite with 39 skipped per suite in Debug and ReleaseSafe, including IOCP
+stream/TCP/UDP and M8/M9 Windows paths; see [TESTING.md](TESTING.md) for central
+evidence and guard notes. M8/M9 Windows/macOS/BSD cross-target compile checks
+pass locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to native
+targets. CI results are not asserted here. See
 [CODEBASE.md](CODEBASE.md) for implemented paths. M9 correctness work is
 complete; M13/M17 parity and benchmark gates remain deferred, and fs_event, DNS,
 random, process, signal, examples, and the uWebZockets migration remain planned.
@@ -38,8 +41,8 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M5](#m5-observers-async-handle-and-timer-integration) | Observers and Async | Complete |
 | [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
-| [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux verified locally; cross-target checks pass) |
-| [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Complete (M13/M17 parity deferred) |
+| [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux/Windows verified) |
+| [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Complete (Linux/Windows verified) |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Planned |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Planned |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
@@ -437,10 +440,11 @@ raw errno. Known limits: IPv4 endpoints only, fixed queue/slot bounds,
 no Windows readiness stream fallback, `NotSupported` on 32-bit kqueue generation
 user data, and opt-in multishot/registered buffers disabled by default. Local
 Linux Debug/ReleaseSafe tests verify Linux and deterministic paths; native
-Windows x86_64 Zig 0.17.1 tests on main 4df5f61 passed 828/894 with 66 skipped
-(33 per suite), including IOCP stream and loopback TCP tests.
-Kqueue stream tests remain gated to native targets and CI results are not
-claimed.
+Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 per
+suite with 39 skipped per suite in both modes, including IOCP stream and
+loopback TCP tests (see [TESTING.md](TESTING.md) for central evidence and guard
+notes). Kqueue stream tests remain gated to native targets and CI results are
+not claimed.
 
 **Gate:** bounded queues and batches, no per-request allocation, direct SQE network operations on
 supported sockets with one-shot fallback and no replay, callback on loop thread once; TCP parity via M13.
@@ -523,19 +527,21 @@ truncation, synchronous UDP setup/configure/bind/local-endpoint raw failures
 captured on the socket before cleanup with validation clearing, and
 deterministic, lifecycle, ring capability, platform socket, and native IOCP UDP
 tests in `tests/udp-test/` and `tests/platform-test/{iocp_udp,socket}_test.zig`.
-Local Linux Debug and ReleaseSafe runs pass; Windows tests run on native
-Windows CI runners, and Windows x86_64 Zig 0.17.1 runs on main 4df5f61 pass
-828/894 with 66 skipped (33 per suite), including IOCP UDP and loopback UDP
-tests. Kqueue UDP suites remain gated to native targets and CI results are not
-asserted.
+Local Linux Debug and ReleaseSafe runs pass; native Windows x86_64 Zig 0.17.1
+verification on commit d7e2e76 passed 528/567 per suite with 39 skipped per
+suite in both modes, including IOCP UDP and loopback UDP tests (see
+[TESTING.md](TESTING.md) for central evidence and guard notes). Kqueue UDP
+suites remain gated to native targets and CI results are not asserted.
 
 ## M8: Pipes and TTY
 
 Reuse stream ownership rules for pipes and make terminal capability limits explicit.
 
-**Status:** Implemented (Linux Debug and ReleaseSafe verified locally; Windows
-tests run on native Windows CI runners; Windows/macOS/BSD cross-target checks
-pass; CI results are not asserted here).
+**Status:** Implemented (Linux and Windows x86_64 Debug and ReleaseSafe verified
+locally; Windows coverage is IOCP named pipes and hermetic TTY tests without a
+physical console, not POSIX pipe/PTY; Windows/macOS/BSD cross-target checks
+pass; kqueue pipe/TTY remains native-target gated; CI results are not asserted
+here).
 
 **Depends on:** M6 generic stream; M2/M3 descriptor backends.
 
@@ -594,6 +600,11 @@ cancellation, close drain, and synchronous-handle rejection.
 ## M9: Filesystem Baseline, fs_poll, and Bounded Blocking Work
 
 Keep file operations off the loop thread when native asynchronous submission is unavailable.
+
+**Status:** Correctness complete; Linux and Windows x86_64 verified locally in
+Debug and ReleaseSafe (Windows baseline, admission/planning, deterministic
+`FsPoll`, and IOCP `NotSupported`; M13/M17 parity and benchmark gates remain
+deferred).
 
 **Depends on:** M2 ring backend and descriptor/path helpers; M4 caller-supplied executor and work requests.
 

@@ -40,11 +40,13 @@ deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline requests and
 plans, and `fs_poll` readiness, update, stop, and close drain on forced epoll and
-io_uring. Windows tests run on native Windows CI runners; Windows x86_64 Zig
-0.17.1 checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per
-suite), verifying IOCP stream and loopback TCP/UDP tests. M8/M9 Windows/macOS/BSD
-cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY tests
-remain gated to native targets and CI results are not asserted here. The repository contains the
+io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
+528/567 tests per suite with 39 skipped per suite in Debug and ReleaseSafe,
+including IOCP stream/TCP/UDP and M8/M9 Windows paths; see
+[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
+guard notes. M8/M9 Windows/macOS/BSD cross-target compile checks pass locally.
+Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
+results are not asserted here. The repository contains the
 architecture and policy documents, the MIT license, Nix development shells pinned
 to Zig 0.17.1, and `.pre-commit-config.yaml`, plus the build scaffolding, core
 runtime, Linux platform layer, M3 kqueue/IOCP backends, M4 executor, M5
@@ -175,10 +177,13 @@ Runtime test suites exist for
 Linux, Windows IOCP, and kqueue; NetBSD and OpenBSD remain compile-only, and
 DragonFly is not compile-checked because its libc is unavailable in the verified
 toolchain. CI results are not asserted here; local
-verification for this tree is Linux Debug and ReleaseSafe for the filesystem
-baseline, `fs_poll`, and earlier stream/TCP/UDP slices; M8/M9 Windows/macOS/BSD
-cross-target compile checks pass locally. CI workflows run native Windows and macOS tests on
-hosted runners, with results not asserted here. See
+verification for this tree is Linux Debug and ReleaseSafe plus native Windows
+x86_64 Zig 0.17.1 Debug and ReleaseSafe on commit d7e2e76 (528/567 per suite,
+39 skipped per suite; see
+[TESTING.md](TESTING.md#local-verification-evidence) for M8/M9 coverage and guard
+limits), with M8/M9 Windows/macOS/BSD cross-target compile checks passing
+locally. CI workflows run native Windows and macOS tests on hosted runners, with
+results not asserted here. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for check commands.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
@@ -506,8 +511,9 @@ freshly through a new wrapper.
 
 Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
 and RISC-V (riscv64). Test suites exist for Linux io_uring/epoll,
-Windows IOCP, and kqueue; Linux tests run locally, Windows tests run on native
-Windows CI runners, kqueue runtime tests are gated to native targets with macOS
+Windows IOCP, and kqueue; Linux and native Windows x86_64 tests run locally
+(Windows verification is recorded in TESTING.md), kqueue runtime tests are gated
+to native targets with macOS
 tests on hosted macOS runners and FreeBSD x86_64 tests in a VM hosted on Linux
 configured in CI, plus compile checks on macOS, FreeBSD, NetBSD, OpenBSD,
 Windows, and riscv64 Linux/BSD targets. Local verification for this tree is
@@ -561,8 +567,8 @@ pre-commit run --all-files         # run every hook on the tree
 
 Cross-target checks use `zig build check -Dtarget=<target>`; CI also runs
 `zig build -Dtarget=<target>` plus the check. Linux, Windows IOCP, and BSD/macOS
-kqueue backends are implemented. Linux tests run locally and Windows tests run
-on native Windows CI runners; kqueue runtime tests are gated to native targets,
+kqueue backends are implemented. Linux and native Windows x86_64 tests run
+locally; kqueue runtime tests are gated to native targets,
 and CI workflows are configured for native build/check/test on hosted runners,
 locked Nix checks, and FreeBSD x86_64 tests in a VM hosted on a Linux runner. CI
 results are not asserted here; DragonFly is not compile-checked because its

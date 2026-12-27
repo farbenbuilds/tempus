@@ -47,12 +47,14 @@ tests including `tests/observers-test/`, `tests/async-test/`,
 `FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
 (`support.UnsupportedStreamBackend`), and `socket_pair.zig`.
 Local Linux Debug and ReleaseSafe runs verify these paths including the M9
-filesystem baseline request layer and `fs_poll` descriptor readiness, and
-Windows tests run on native Windows CI runners. Windows x86_64 Zig 0.17.1 runs
-cover IOCP stream and loopback TCP/UDP paths on main 4df5f61 (828/894 passed, 66
-skipped, 33 per suite); M8/M9 Windows/macOS/BSD cross-target compile checks pass
-locally, while macOS/BSD runtime suites remain gated and CI results are not
-asserted here. M9 correctness work is complete; M13/M17 parity and benchmark
+filesystem baseline request layer and `fs_poll` descriptor readiness. Native
+Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests per
+suite with 39 skipped per suite in Debug and ReleaseSafe, covering IOCP
+stream/TCP/UDP and M8/M9 Windows paths (see
+[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
+guard limits); M8/M9 Windows/macOS/BSD cross-target compile checks pass locally,
+while macOS/BSD runtime suites remain gated and CI results are not asserted
+here. M9 correctness work is complete; M13/M17 parity and benchmark
 gates remain deferred. fs_event, DNS, random, process, and signal runtime layers,
 examples, packaging, and release do not exist yet. This policy applies to the
 library and tooling as they are added.

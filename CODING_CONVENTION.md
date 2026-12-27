@@ -302,12 +302,14 @@ Linux Debug and ReleaseSafe coverage of stream core, loopback TCP and UDP,
 pipe/Unix-socket/TTY lifecycle, filesystem requests, `fs_poll` readiness/update/
 stop/close drain, deterministic capability/fallback/token/teardown cases,
 accepted-socket and pipe SIGPIPE handling, and UDP datagram bounds/truncation,
-plus native Windows x86_64 Zig 0.17.1 coverage of IOCP stream and loopback
-TCP/UDP paths (828/894 tests passed, 66 skipped, 33 per suite on main 4df5f61)
-and cross-target compile checks for M8/M9 Windows/macOS/BSD paths. Windows tests run
-on native Windows CI runners; macOS/BSD runtime suites remain gated to native
-targets and CI results are not asserted. M9 correctness work is complete; M13/M17
-parity and benchmark gates remain deferred. The repository includes
+plus native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe verification on
+commit d7e2e76 of 528/567 tests per suite with 39 skipped per suite, covering
+IOCP stream/TCP/UDP and M8/M9 Windows paths (see
+[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
+guard notes), and cross-target compile checks for M8/M9 Windows/macOS/BSD paths.
+macOS/BSD runtime suites remain gated to native targets and CI results are not
+asserted. M9 correctness work is complete; M13/M17 parity and benchmark gates
+remain deferred. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`

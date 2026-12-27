@@ -30,12 +30,13 @@ Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
 capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
 lifecycle on io_uring and forced epoll, filesystem baseline operations and
 plans, and `fs_poll` readiness, update, stop, and close drain on forced epoll and
-io_uring. Windows tests run on native Windows CI runners; Windows x86_64 Zig
-0.17.1 checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per
-Debug/ReleaseSafe suite), including IOCP stream and loopback TCP/UDP tests; M8
-Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
-and pipe/TTY tests remain gated to native targets and CI results are not asserted
-here. Later runtime layers and extensions (fs_event, DNS, random, process,
+io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
+528/567 tests per suite with 39 skipped per suite in Debug and ReleaseSafe,
+including IOCP stream/TCP/UDP and M8/M9 Windows paths (see
+[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
+guard notes); M8 Windows/macOS/BSD cross-target compile checks pass locally.
+Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
+results are not asserted here. Later runtime layers and extensions (fs_event, DNS, random, process,
 signal), M13 SIMD/benchmarks, M17 downstream migration, and examples remain
 planned or deferred; signal and process watchers are not implemented. CI workflows are configured for hosted
 Linux (x86_64 and arm64), macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM,
@@ -312,9 +313,11 @@ bounds returning `QueueFull`, no live backend switch or request replay, no
 Windows readiness stream fallback (`NotSupported`), no 32-bit kqueue generation
 user data (`NotSupported`), and opt-in multishot/registered buffers disabled by
 default. Kqueue runtime suites remain gated to their native targets; local
-evidence covers Linux for M0-M8 and the M9 filesystem baseline plus `FsPoll`
-descriptor readiness, Windows tests run on native Windows CI runners, and CI
-results are not asserted here.
+evidence covers Linux for M0-M9 correctness plus native Windows x86_64
+Debug/ReleaseSafe coverage of the full 528/567 suite (39 skips per suite),
+including IOCP stream/TCP/UDP and Windows M8/M9 paths as detailed in
+[TESTING.md](TESTING.md#local-verification-evidence); CI results are not
+asserted here.
 
 ### Pipes and TTY
 
@@ -803,10 +806,11 @@ compile-only cross build/check on 20 targets including macOS, FreeBSD, NetBSD,
 OpenBSD, Windows, and riscv64 Linux/BSD. Runtime test suites exist for Linux, Windows IOCP, and
 kqueue; NetBSD and OpenBSD remain compile-only, and DragonFly is not
 compile-checked because its libc is unavailable in the verified toolchain. CI
-results are not asserted here; local
-evidence recorded in this change is Linux Debug and ReleaseSafe and native
-Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe (828/894 passed, 66 skipped, 33
-per suite on main 4df5f61).
+results are not asserted here; local evidence is Linux Debug and ReleaseSafe and
+native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe on commit d7e2e76
+(528/567 passed per suite, 39 skipped per suite; see
+[TESTING.md](TESTING.md#local-verification-evidence) for coverage and guard
+limits).
 Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
@@ -896,10 +900,11 @@ for each planned slice in [TODO.md](TODO.md).
    independent Linux SENDMSG/RECVMSG probes with direct SQEs or readiness fallback
    without replay, Windows overlapped WSARecvFrom/WSASendTo with WSAEMSGSIZE, and
    cancellation/close drain. Local Linux Debug and ReleaseSafe runs verify Linux
-   and deterministic paths; native Windows x86_64 Zig 0.17.1 runs on main 4df5f61
-   verify IOCP stream and loopback TCP/UDP paths (828/894 passed, 66 skipped, 33
-   per suite). Kqueue stream and UDP
-   suites remain gated to native targets.
+   and deterministic paths; native Windows x86_64 Zig 0.17.1 verification on
+   commit d7e2e76 passes 528/567 per suite with 39 skipped per suite in both
+   modes, covering IOCP stream/TCP/UDP and Windows M8/M9 paths (see
+   [TESTING.md](TESTING.md#local-verification-evidence) for guard limits).
+   Kqueue stream and UDP suites remain gated to native targets.
    M8 adds pipe/Unix-socket streams and TTY/console capability controls over
    POSIX descriptor readiness and Windows named pipe IOCP slots. M9 filesystem
    baseline requests and `FsPoll` descriptor readiness are implemented; M9
