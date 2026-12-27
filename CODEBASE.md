@@ -276,12 +276,15 @@ so truncated datagrams report the original length, while other POSIX targets
 report copied bytes with truncation because input `MSG_TRUNC` is unsupported.
 Windows IOCP uses overlapped WSARecvFrom/WSASendTo with `WSAEMSGSIZE` reported as
 truncation from either synchronous or deferred completion. Async send and
-receive completions and cancellation preserve typed errors and raw OS codes;
-synchronous bind and socket-configuration failures return typed errors without a
-raw-code channel. One active receive is allowed per socket state. Empty, exact,
-and oversized datagrams expose source endpoint, message length (original only
-where the OS reports it, otherwise copied bytes), and truncation without
-over-reading the caller buffer.
+receive completions and cancellation preserve typed errors and raw OS codes.
+Synchronous UDP setup, bind, and local-endpoint failures keep typed signatures
+and expose the captured raw OS failure through the socket's last-failure accessor
+on POSIX and Windows; the failure is captured before cleanup, validation
+rejections leave no raw failure, and success or a later call clears it. One
+active receive is allowed per socket state. Empty, exact, and oversized
+datagrams expose source endpoint, message length (original only where the OS
+reports it, otherwise copied bytes), and truncation without over-reading the
+caller buffer.
 
 TCP and UDP limits are IPv4 endpoints only, no IPv6/hostnames/Unix
 sockets/pipes/TTY yet, fixed capacity bounds returning `QueueFull`, no live

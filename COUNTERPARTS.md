@@ -294,8 +294,10 @@ changing the current no-C-ABI policy.
   caller buffer; direct Linux sendmsg/recvmsg SQEs only when SENDMSG and RECVMSG
   are independently probed, otherwise one-shot readiness fallback with no replay;
   epoll/kqueue nonblocking recvmsg with EAGAIN rearm; Windows overlapped
-  WSARecvFrom/WSASendTo; cancellation and close drain; ephemeral loopback tests
-  only.
+  WSARecvFrom/WSASendTo; cancellation and close drain; synchronous setup, bind,
+  and local-endpoint failures keep typed signatures while exposing the captured
+  raw OS failure on the socket before cleanup with no raw failure for validation;
+  ephemeral loopback tests only.
 - `src/stream/pipe.zig`
   libuv: `src/unix/pipe.c`, `src/win/pipe.c`, `docs/src/pipe.rst`; libxev:
   generic stream layer `src/watcher/stream.zig` (no libuv-scale named pipe API);

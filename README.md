@@ -214,7 +214,9 @@ with distinct sendmsg/recvmsg kinds, request-owned datagram metadata, one active
 receive per socket state, independent Linux SENDMSG/RECVMSG probes, Linux input
 `MSG_TRUNC` original-length reporting with copied-length truncation elsewhere,
 and Windows overlapped WSARecvFrom/WSASendTo with synchronous or deferred
-`WSAEMSGSIZE`.
+`WSAEMSGSIZE`. Synchronous UDP setup, bind, and local-endpoint failures keep
+typed signatures and expose the captured raw OS failure on the socket before
+cleanup, with no raw failure for validation.
 Observer and timer callbacks may repeat, while accepted-request and close
 callbacks run exactly once.
 

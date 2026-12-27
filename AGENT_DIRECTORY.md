@@ -165,7 +165,10 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   state, exposes source/message length/truncation, and uses Windows overlapped
   WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE truncation.
   Input `MSG_TRUNC` is used on Linux so original length is reported there; other
-  POSIX targets and Windows report copied bytes with truncation. Pipe and TTY
+  POSIX targets and Windows report copied bytes with truncation. Synchronous UDP
+  setup, bind, and local-endpoint failures keep typed error signatures while
+  exposing the raw OS failure on the socket, captured before cleanup on POSIX and
+  Windows with no stale or fabricated code for validation. Pipe and TTY
   adapters remain planned and must keep `NotSupported` where platform behavior
   cannot be emulated.
 - `filesystem` owns filesystem requests, fs_poll, fs_event, DNS, and random

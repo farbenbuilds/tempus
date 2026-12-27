@@ -52,14 +52,21 @@ fn io_result_from_rc(rc: isize, allow_eof: bool) IoResult {
     return .{ .failure = posix.failure_from_errno(errno) };
 }
 
-pub fn bind_ipv4(fd: posix.Fd, address: *const std.posix.sockaddr.in) errors.Error!void {
+pub fn bind_ipv4_failure(
+    fd: posix.Fd,
+    address: *const std.posix.sockaddr.in,
+) errors.Error!?errors.Failure {
     if (!fd.is_valid()) return error.InvalidArgument;
     const address_ptr: *const std.posix.sockaddr = @ptrCast(address);
     const len: std.posix.socklen_t = @intCast(@sizeOf(std.posix.sockaddr.in));
     const rc = sys_rc(std.posix.system.bind(fd.value, address_ptr, len));
     const errno = std.posix.errno(rc);
-    if (errno == .SUCCESS) return;
-    return posix.map_errno(errno);
+    if (errno == .SUCCESS) return null;
+    return posix.failure_from_errno(errno);
+}
+
+pub fn bind_ipv4(fd: posix.Fd, address: *const std.posix.sockaddr.in) errors.Error!void {
+    if (try bind_ipv4_failure(fd, address)) |failure| return failure.kind;
 }
 
 pub fn shutdown_result(

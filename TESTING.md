@@ -55,7 +55,9 @@ tooling stays separate from the library.
   plus `tests/platform-test/iocp_udp_test.zig`, covering ephemeral loopback
   exact, empty, and oversized datagrams with sentinel bounds, source endpoint,
   OS-dependent message length, and truncation, active send/receive cancel and
-  close drain, endpoint/state/duplicate bind validation, pre-acceptance
+  close drain, endpoint/state/duplicate bind validation, colliding loopback
+  ephemeral bind with reuse off asserting the real raw OS failure before retry
+  and validation clearing, pre-acceptance
   oversized-buffer rejection, simultaneous sends, zero-length readiness
   datagrams, deterministic direct and readiness capability selection with EAGAIN
   rearm and no replay, synthetic cancel with no OS code, raw failure mapping,

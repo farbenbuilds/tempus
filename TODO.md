@@ -481,10 +481,9 @@ and close race with buffer use.
 
 **Acceptance:** UDP bind, send, receive, and address/endpoint handling; one active receive per socket
 state; caller-owned buffers and address storage validated before acceptance; direct SQE send/receive on
-supported sockets with one-shot readiness fallback and no replay; cancellation and close drain; async
-send/receive completions and cancellation preserve typed errors with raw OS code while synchronous
-bind/configuration returns typed errors; NotSupported where a platform option is unavailable;
-ephemeral loopback only, no external traffic.
+supported sockets with one-shot readiness fallback and no replay; cancellation and close drain; typed
+errors with raw OS code; NotSupported where a platform option is unavailable; ephemeral loopback only,
+no external traffic.
 
 **Gate:** bounded receives and drain budgets, zero per-request allocation, direct SQE send/receive on
 supported sockets with one-shot fallback, no replay, no over-read of caller buffer; UDP parity via M13.
@@ -494,7 +493,8 @@ supported sockets with one-shot fallback, no replay, no over-read of caller buff
 - [x] src/network/udp/udp.zig - bind/send/receive, address conversion, state, cancel/close, platform options.
 - [x] src/network/udp/udp.zig - direct SQE send/receive on supported sockets, caller endpoint storage.
 - [x] src/network/udp/udp.zig - one-shot readiness fallback where direct SQE is unsupported, no replay.
-- [x] tests/udp-test/udp_test.zig - loopback exchange, boundary datagrams, cancel, close, errors.
+- [x] tests/udp-test/udp_test.zig - loopback exchange, boundary datagrams, colliding bind raw
+  failure/retry, cancel, close, errors.
 - [x] tests/udp-test/udp_deterministic_lifecycle_test.zig - pre-acceptance bounds, send cancel/close,
   simultaneous sends, zero-length datagrams, retry.
 - [x] tests/platform-test/iocp_udp_test.zig - Windows IOCP truncation, cancel slot retention, close ordering.
@@ -504,10 +504,11 @@ Implemented with helpers `src/network/udp/requests.zig` and
 `src/platform/io_uring/sys.zig`, Linux input `MSG_TRUNC` recvmsg (other POSIX
 targets report copied length with the output truncation flag), Windows
 overlapped WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE
-truncation, and deterministic, lifecycle, ring capability, and native IOCP UDP
-tests in `tests/udp-test/` and `tests/platform-test/iocp_udp_test.zig`. Local
-Linux Debug and ReleaseSafe runs pass; kqueue and Windows IOCP UDP suites are
-gated to native targets and CI results are not asserted.
+truncation, synchronous UDP setup/bind/local-endpoint raw failures captured on
+the socket before cleanup, and deterministic, lifecycle, ring capability, and
+native IOCP UDP tests in `tests/udp-test/` and `tests/platform-test/iocp_udp_test.zig`.
+Local Linux Debug and ReleaseSafe runs pass; kqueue and Windows IOCP UDP suites
+are gated to native targets and CI results are not asserted.
 
 ## M8: Pipes and TTY
 

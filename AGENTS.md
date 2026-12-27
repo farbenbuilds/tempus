@@ -55,8 +55,9 @@ WSARecvFrom/WSASendTo and reports `WSAEMSGSIZE` as truncation from synchronous o
 deferred completion; epoll and kqueue use nonblocking recvmsg with EAGAIN rearm,
 passing input `MSG_TRUNC` on Linux only so other POSIX targets report copied
 length with truncation. Async send/receive completions and cancellation preserve
-typed errors and raw OS codes; synchronous bind/configuration returns typed
-errors. The
+typed errors and raw OS codes. Synchronous UDP setup, bind, and local-endpoint
+failures preserve typed signatures and expose the captured raw OS failure through
+the UDP socket, captured before cleanup with no raw failure for validation. The
 driver exposes disjoint observer/operation/stream token namespaces with isolated
 generations and a separate stream wait flag. Linux exposes ring core
 capabilities (poll_add, timeout, async_cancel, read/write) separately from

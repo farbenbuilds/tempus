@@ -355,6 +355,52 @@ test "UDP: close drains active receive with Canceled before close callback" {
     try std.testing.expect(!loop.alive());
 }
 
+test "UDP: colliding bind captures raw OS failure and retry clears it" {
+    if (comptime Loop == void) return error.SkipZigTest;
+    var loop: Loop = undefined;
+    try initLoop(&loop, false);
+    defer loop.deinit(gpa);
+
+    var owner: UdpSocket = undefined;
+    var contender: UdpSocket = undefined;
+    try owner.init_in_place(&loop, io, .{}, noopClose, null);
+    try contender.init_in_place(&loop, io, .{ .reuse_address = false }, noopClose, null);
+    try owner.bind(Endpoint.loopback(0));
+    const occupied = try owner.local_endpoint();
+    try std.testing.expect(occupied.port != 0);
+    try std.testing.expect(owner.last_failure() == null);
+    try std.testing.expect(contender.last_failure() == null);
+
+    try std.testing.expectError(error.Os, contender.bind(occupied));
+    const failure = contender.last_failure() orelse return error.ExpectedRawFailure;
+    const expected_domain: tempus.OsDomain = if (comptime platform.is_windows) .windows else .posix;
+    const expected_value: u32 = if (comptime platform.is_windows)
+        10048
+    else
+        @intCast(@backingInt(std.posix.E.ADDRINUSE));
+    try std.testing.expectEqual(error.Os, failure.kind);
+    try std.testing.expectEqual(expected_domain, failure.os.domain);
+    try std.testing.expectEqual(expected_value, failure.os.value);
+    try std.testing.expectEqual(tempus.UdpState.initial, contender.state());
+    try std.testing.expect(!contender.socket.is_valid());
+
+    // Validation must not retain the earlier raw failure or invent an OS code.
+    try std.testing.expectError(error.InvalidArgument, contender.local_endpoint());
+    try std.testing.expect(contender.last_failure() == null);
+
+    // Retrying the same socket after cleanup binds a fresh ephemeral loopback port.
+    try contender.bind(Endpoint.loopback(0));
+    try std.testing.expect(contender.last_failure() == null);
+    const retried = try contender.local_endpoint();
+    try std.testing.expect(retried.port != 0);
+    try std.testing.expect(retried.port != occupied.port or retried.addr != occupied.addr);
+
+    try owner.close();
+    try contender.close();
+    waitClosed(&loop);
+    try std.testing.expect(!loop.alive());
+}
+
 test "UDP: validation rejects invalid endpoints, bound state, and duplicate binds" {
     if (comptime Loop == void) return error.SkipZigTest;
     var loop: Loop = undefined;

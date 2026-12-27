@@ -8,6 +8,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
+const posix = @import("posix.zig");
+const posix_net = @import("posix/net.zig");
 
 pub const is_windows: bool = builtin.target.os.tag == .windows;
 const windows_sys = if (is_windows) @import("windows/sys.zig") else struct {};
@@ -59,6 +61,147 @@ fn encodeDatagramEndpoint(storage: *[16]u8, endpoint: contract.Endpoint) u32 {
         return @intCast(@sizeOf(std.posix.sockaddr.in));
     }
 }
+
+pub fn posix_datagram_create(failure: *?errors.Failure) errors.Error!posix.Fd {
+    failure.* = null;
+    const result = posix.Runtime.socket_nonblocking_result(
+        std.posix.AF.INET,
+        std.posix.SOCK.DGRAM,
+        0,
+    ) catch |err| return err;
+    switch (result) {
+        .fd => |fd| return fd,
+        .failure => |value| {
+            failure.* = value;
+            return value.kind;
+        },
+    }
+}
+
+pub fn posix_datagram_configure(
+    fd: posix.Fd,
+    reuse_address: bool,
+    broadcast: bool,
+    failure: *?errors.Failure,
+) errors.Error!void {
+    failure.* = null;
+    if (!fd.is_valid()) return error.InvalidArgument;
+    if (reuse_address) {
+        if (comptime @hasDecl(std.posix.SO, "REUSEADDR")) {
+            const raw_failure = try posix.set_socket_bool_failure(fd, std.posix.SO.REUSEADDR, true);
+            if (raw_failure) |value| {
+                failure.* = value;
+                return value.kind;
+            }
+        } else {
+            return error.NotSupported;
+        }
+    }
+    if (broadcast) {
+        if (comptime @hasDecl(std.posix.SO, "BROADCAST")) {
+            const raw_failure = try posix.set_socket_bool_failure(fd, std.posix.SO.BROADCAST, true);
+            if (raw_failure) |value| {
+                failure.* = value;
+                return value.kind;
+            }
+        } else {
+            return error.NotSupported;
+        }
+    }
+}
+
+pub fn posix_datagram_bind(
+    fd: posix.Fd,
+    endpoint: contract.Endpoint,
+    failure: *?errors.Failure,
+) errors.Error!void {
+    failure.* = null;
+    const address: std.posix.sockaddr.in = .{
+        .port = std.mem.nativeToBig(u16, endpoint.port),
+        .addr = std.mem.nativeToBig(u32, endpoint.addr),
+    };
+    const raw_failure = posix_net.bind_ipv4_failure(fd, &address) catch |err| return err;
+    if (raw_failure) |value| {
+        failure.* = value;
+        return value.kind;
+    }
+}
+
+pub fn posix_datagram_local_endpoint(
+    fd: posix.Fd,
+    failure: *?errors.Failure,
+) errors.Error!contract.Endpoint {
+    failure.* = null;
+    const result = posix.Runtime.getsockname_result(fd) catch |err| return err;
+    switch (result) {
+        .address => |bound| return .{
+            .port = std.mem.bigToNative(u16, bound.port),
+            .addr = std.mem.bigToNative(u32, bound.addr),
+        },
+        .failure => |value| {
+            failure.* = value;
+            return value.kind;
+        },
+    }
+}
+
+pub const windows_datagram = if (is_windows) struct {
+    pub fn create(failure: *?errors.Failure) errors.Error!windows_sys.Socket {
+        failure.* = null;
+        return windows_net.datagram_socket_create_failure(failure);
+    }
+
+    pub fn configure(
+        socket: windows_sys.Socket,
+        reuse_address: bool,
+        broadcast: bool,
+        failure: *?errors.Failure,
+    ) errors.Error!void {
+        failure.* = null;
+        if (!socket.is_valid()) return error.InvalidArgument;
+        if (reuse_address) {
+            try windows_net.datagram_set_option_failure(
+                socket,
+                windows_net.so_reuse_address,
+                true,
+                failure,
+            );
+        }
+        if (broadcast) {
+            try windows_net.datagram_set_option_failure(
+                socket,
+                windows_net.so_broadcast,
+                true,
+                failure,
+            );
+        }
+    }
+
+    pub fn bind(
+        socket: windows_sys.Socket,
+        endpoint: contract.Endpoint,
+        failure: *?errors.Failure,
+    ) errors.Error!void {
+        failure.* = null;
+        var address: windows_net.SockAddrIn = .{
+            .port = std.mem.nativeToBig(u16, endpoint.port),
+            .addr = std.mem.nativeToBig(u32, endpoint.addr),
+        };
+        try windows_net.socket_bind_failure(socket, &address, failure);
+    }
+
+    pub fn local_endpoint(
+        socket: windows_sys.Socket,
+        failure: *?errors.Failure,
+    ) errors.Error!contract.Endpoint {
+        failure.* = null;
+        const address = try windows_net.socket_local_address_failure(socket, failure);
+        return .{
+            .port = std.mem.bigToNative(u16, address.port),
+            .addr = std.mem.bigToNative(u32, address.addr),
+        };
+    }
+} else struct {};
 
 pub const PosixSendDatagramState = struct {
     iov_const: std.posix.iovec_const = .{

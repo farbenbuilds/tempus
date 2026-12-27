@@ -49,6 +49,7 @@ pub fn SocketType(comptime Loop: type) type {
         state_value: State = .initial,
         close_callback: ?handle.CloseCallback = null,
         receive_active: ?*ReceiveRequest = null,
+        failure_value: ?errors.Failure = null,
 
         pub fn init_in_place(
             self: *Self,
@@ -73,17 +74,35 @@ pub fn SocketType(comptime Loop: type) type {
             return self.state_value;
         }
 
+        /// Captured raw OS failure from the latest synchronous UDP setup, bind,
+        /// or local-endpoint call. Validation rejections and successful calls
+        /// leave it null; bind captures the failure before closing its socket.
+        pub fn last_failure(self: *const Self) ?errors.Failure {
+            return self.failure_value;
+        }
+
         /// Creates, configures, and binds the IPv4 datagram socket, then
         /// registers and activates the handle.
         pub fn bind(self: *Self, endpoint: Endpoint) errors.Error!void {
+            self.failure_value = null;
             if (self.state_value != .initial) return error.Busy;
             if (self.socket.is_valid()) return error.Busy;
-            var sock = socket_mod.Socket.create_datagram() catch |err| return err;
-            sock.configure_datagram(self.config.reuse_address, self.config.broadcast) catch |err| {
+            var sync_failure: ?errors.Failure = null;
+            var sock = socket_mod.Socket.create_datagram_failure(&sync_failure) catch |err| {
+                self.failure_value = sync_failure;
+                return err;
+            };
+            sock.configure_datagram_failure(
+                self.config.reuse_address,
+                self.config.broadcast,
+                &sync_failure,
+            ) catch |err| {
+                self.failure_value = sync_failure;
                 sock.close();
                 return err;
             };
-            sock.bind_endpoint(endpoint) catch |err| {
+            sock.bind_endpoint_failure(endpoint, &sync_failure) catch |err| {
+                self.failure_value = sync_failure;
                 sock.close();
                 return err;
             };
@@ -100,8 +119,13 @@ pub fn SocketType(comptime Loop: type) type {
         }
 
         pub fn local_endpoint(self: *Self) errors.Error!Endpoint {
+            self.failure_value = null;
             if (self.state_value != .bound or !self.socket.is_valid()) return error.InvalidArgument;
-            return self.socket.local_endpoint();
+            var sync_failure: ?errors.Failure = null;
+            return self.socket.local_endpoint_failure(&sync_failure) catch |err| {
+                self.failure_value = sync_failure;
+                return err;
+            };
         }
 
         fn requireBound(self: *Self) errors.Error!void {
@@ -114,6 +138,7 @@ pub fn SocketType(comptime Loop: type) type {
 
         /// Sends one datagram to the caller-supplied destination endpoint.
         pub fn send(self: *Self, req: *SendRequest, buffer: []const u8, endpoint: Endpoint) errors.Error!void {
+            self.failure_value = null;
             try self.requireBound();
             try socket_mod.validate_datagram_endpoint(endpoint);
             try req.validate_submission();
@@ -148,6 +173,7 @@ pub fn SocketType(comptime Loop: type) type {
 
         /// Starts the single active receive for this socket state.
         pub fn receive(self: *Self, req: *ReceiveRequest, buffer: []u8) errors.Error!void {
+            self.failure_value = null;
             try self.requireBound();
             try req.validate_submission();
             if (self.receive_active != null) return error.Busy;
@@ -186,6 +212,7 @@ pub fn SocketType(comptime Loop: type) type {
         }
 
         pub fn cancel(self: *Self, req: *request.Request) errors.Error!request.CancelOutcome {
+            self.failure_value = null;
             const ctrl = req.load_control_atomic();
             if (req.handle) |bound| {
                 if (bound != &self.handle) return error.InvalidArgument;
@@ -221,6 +248,7 @@ pub fn SocketType(comptime Loop: type) type {
         }
 
         pub fn close(self: *Self) errors.Error!void {
+            self.failure_value = null;
             if (self.state_value != .bound) return error.Closing;
             return self.loop.close_handle(&self.handle);
         }

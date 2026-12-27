@@ -138,14 +138,18 @@ pub fn load_connect_extension(socket: sys.Socket) Err!ConnectExFn {
 
 var winsock_state = std.atomic.Value(u32).init(0);
 
-fn ensure_winsock() Err!void {
+fn ensure_winsock_failure(failure: *?errors.Failure) Err!void {
+    failure.* = null;
     if (winsock_state.load(.acquire) == 2) return;
     if (winsock_state.cmpxchgStrong(0, 1, .acq_rel, .acquire) == null) {
         var data: Wsadata = .{};
         const startup = WSAStartup(0x0202, &data);
         if (startup != 0) {
             winsock_state.store(0, .release);
-            return sys.map_error(@intCast(if (startup > 0) startup else -startup));
+            const code: u32 = @intCast(if (startup > 0) startup else -startup);
+            const raw_failure = sys.failure_from_code(code);
+            failure.* = raw_failure;
+            return raw_failure.kind;
         }
         winsock_state.store(2, .release);
         return;
@@ -153,10 +157,15 @@ fn ensure_winsock() Err!void {
     var attempts: usize = 0;
     while (attempts < 1_000_000) : (attempts += 1) {
         if (winsock_state.load(.acquire) == 2) return;
-        if (winsock_state.load(.acquire) == 0) return ensure_winsock();
+        if (winsock_state.load(.acquire) == 0) return ensure_winsock_failure(failure);
         std.atomic.spinLoopHint();
     }
     return error.Busy;
+}
+
+fn ensure_winsock() Err!void {
+    var ignored: ?errors.Failure = null;
+    return ensure_winsock_failure(&ignored);
 }
 
 pub fn socket_create() Err!sys.Socket {
@@ -166,14 +175,30 @@ pub fn socket_create() Err!sys.Socket {
     return sys.Socket.from_raw(raw);
 }
 
-pub fn datagram_socket_create() Err!sys.Socket {
-    try ensure_winsock();
+pub fn datagram_socket_create_failure(failure: *?errors.Failure) Err!sys.Socket {
+    failure.* = null;
+    try ensure_winsock_failure(failure);
     const raw = WSASocketW(af_inet, sock_dgram, ipproto_udp, null, 0, wsa_flag_overlapped);
-    if (raw == sys.Socket.invalid_raw or raw == 0) return sys.map_error(sys.get_wsa_last_error());
+    if (raw == sys.Socket.invalid_raw or raw == 0) {
+        const raw_failure = sys.failure_from_code(sys.get_wsa_last_error());
+        failure.* = raw_failure;
+        return raw_failure.kind;
+    }
     return sys.Socket.from_raw(raw);
 }
 
-pub fn datagram_set_option(socket: sys.Socket, optname: i32, enable: bool) Err!void {
+pub fn datagram_socket_create() Err!sys.Socket {
+    var ignored: ?errors.Failure = null;
+    return datagram_socket_create_failure(&ignored);
+}
+
+pub fn datagram_set_option_failure(
+    socket: sys.Socket,
+    optname: i32,
+    enable: bool,
+    failure: *?errors.Failure,
+) Err!void {
+    failure.* = null;
     if (!socket.is_valid()) return error.InvalidArgument;
     var value: i32 = @intFromBool(enable);
     if (setsockopt(
@@ -182,7 +207,16 @@ pub fn datagram_set_option(socket: sys.Socket, optname: i32, enable: bool) Err!v
         optname,
         @ptrCast(&value),
         @intCast(@sizeOf(i32)),
-    ) != 0) return sys.map_error(sys.get_wsa_last_error());
+    ) != 0) {
+        const raw_failure = sys.failure_from_code(sys.get_wsa_last_error());
+        failure.* = raw_failure;
+        return raw_failure.kind;
+    }
+}
+
+pub fn datagram_set_option(socket: sys.Socket, optname: i32, enable: bool) Err!void {
+    var ignored: ?errors.Failure = null;
+    return datagram_set_option_failure(socket, optname, enable, &ignored);
 }
 
 pub fn socket_sendto(
@@ -241,11 +275,23 @@ pub fn socket_recvfrom(
     return sys.map_error(code);
 }
 
-pub fn socket_bind(socket: sys.Socket, address: *const SockAddrIn) Err!void {
+pub fn socket_bind_failure(
+    socket: sys.Socket,
+    address: *const SockAddrIn,
+    failure: *?errors.Failure,
+) Err!void {
+    failure.* = null;
     if (!socket.is_valid()) return error.InvalidArgument;
     if (bind(socket.raw(), address, @intCast(@sizeOf(SockAddrIn))) != 0) {
-        return sys.map_error(sys.get_wsa_last_error());
+        const raw_failure = sys.failure_from_code(sys.get_wsa_last_error());
+        failure.* = raw_failure;
+        return raw_failure.kind;
     }
+}
+
+pub fn socket_bind(socket: sys.Socket, address: *const SockAddrIn) Err!void {
+    var ignored: ?errors.Failure = null;
+    return socket_bind_failure(socket, address, &ignored);
 }
 
 pub fn socket_listen(socket: sys.Socket, backlog: u32) Err!void {
@@ -256,14 +302,25 @@ pub fn socket_listen(socket: sys.Socket, backlog: u32) Err!void {
     }
 }
 
-pub fn socket_local_address(socket: sys.Socket) Err!SockAddrIn {
+pub fn socket_local_address_failure(
+    socket: sys.Socket,
+    failure: *?errors.Failure,
+) Err!SockAddrIn {
+    failure.* = null;
     if (!socket.is_valid()) return error.InvalidArgument;
     var address: SockAddrIn = .{};
     var len: i32 = @intCast(@sizeOf(SockAddrIn));
     if (getsockname(socket.raw(), &address, &len) != 0) {
-        return sys.map_error(sys.get_wsa_last_error());
+        const raw_failure = sys.failure_from_code(sys.get_wsa_last_error());
+        failure.* = raw_failure;
+        return raw_failure.kind;
     }
     return address;
+}
+
+pub fn socket_local_address(socket: sys.Socket) Err!SockAddrIn {
+    var ignored: ?errors.Failure = null;
+    return socket_local_address_failure(socket, &ignored);
 }
 
 pub fn socket_shutdown(socket: sys.Socket, how: i32) Err!?errors.Failure {
