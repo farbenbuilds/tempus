@@ -34,13 +34,15 @@ references for backend organization and completion-oriented design.
 ## Status
 
 M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY,
-and the M9 filesystem baseline request layer are implemented; fs_poll is pending.
-Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
-capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
-lifecycle on io_uring and forced epoll, and filesystem baseline requests and
-plans. Windows tests run on native Windows CI runners; Windows x86_64 Zig 0.17.1
-checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite),
-verifying IOCP stream and loopback TCP/UDP tests. M8 Windows/macOS/BSD
+and the M9 filesystem baseline plus `fs_poll` descriptor readiness are implemented.
+M9 correctness work is complete; M13/M17 parity and benchmark gates remain
+deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
+deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
+pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline requests and
+plans, and `fs_poll` readiness, update, stop, and close drain on forced epoll and
+io_uring. Windows tests run on native Windows CI runners; Windows x86_64 Zig
+0.17.1 checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per
+suite), verifying IOCP stream and loopback TCP/UDP tests. M8/M9 Windows/macOS/BSD
 cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY tests
 remain gated to native targets and CI results are not asserted here. The repository contains the
 architecture and policy documents, the MIT license, Nix development shells pinned
@@ -118,13 +120,24 @@ and TTY/console transports:
   deferred completions; TTY/console controls are capability-gated with split
   window query/resize flags and explicit `NotSupported` for unsupported async
   consoles and non-terminal descriptors,
+- M9 filesystem baseline and `fs_poll` descriptor readiness:
+  `src/filesystem/{fs,admission}.zig` and `src/platform/fs.zig` with native
+  helpers in `src/platform/fs/{types,posix,windows}.zig`; bounded caller-supplied
+  executor work for baseline operations, direct Linux io_uring read/write plans
+  when selected with no post-submit fallback, borrowed paths/buffers/output
+  storage, raw OS error preservation, mode validation through 0o7777, Windows
+  ACL access probes, and `FsPoll` descriptor readiness over the shared M5 poll
+  registry/driver with `.fs_poll` handle kind, interest update, stop, stale-token
+  filtering, no inline callbacks, bounded capacity, borrowed caller descriptor
+  ownership, and async close drain; Windows IOCP rejects `fs_poll_start` with
+  `NotSupported`; path polling and fs_event are not implemented,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
   `tests/async-test/`, `tests/stream-test/`, `tests/work-test/`,
   `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
   `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`,
-  and `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`,
+  `tests/fs-test/`, and `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`,
   `DeferredIo`/`GatedIo`, `FakeObserverBackend`, `BlockingWakeBackend`,
   `FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
   (`support.UnsupportedStreamBackend`), and `socket_pair.zig` fixtures under
@@ -145,9 +158,9 @@ and TTY/console transports:
   controls, split window capabilities, Windows named-pipe broken writes, active
   cancellation, close drain, and synchronous rejection.
 
-The M9 filesystem baseline request layer is implemented, with fs_poll still
-pending; fs_poll, fs_event, DNS, random, process, and signal
-runtime layers, benchmarks, and examples are still planned. There are no examples
+The M9 filesystem baseline request layer and `fs_poll` descriptor readiness are
+implemented; fs_event, DNS, random, process, and signal runtime layers, M13/M17
+parity and benchmarks, and examples are still planned or deferred. There are no examples
 or released API yet. Remaining planned source paths and extensions are grouped
 under `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`, and
 `src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist yet.
@@ -163,8 +176,8 @@ Linux, Windows IOCP, and kqueue; NetBSD and OpenBSD remain compile-only, and
 DragonFly is not compile-checked because its libc is unavailable in the verified
 toolchain. CI results are not asserted here; local
 verification for this tree is Linux Debug and ReleaseSafe for the filesystem
-baseline and earlier stream/TCP/UDP slices; M8 Windows/macOS/BSD cross-target
-compile checks pass locally. CI workflows run native Windows and macOS tests on
+baseline, `fs_poll`, and earlier stream/TCP/UDP slices; M8/M9 Windows/macOS/BSD
+cross-target compile checks pass locally. CI workflows run native Windows and macOS tests on
 hosted runners, with results not asserted here. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for check commands.
 
@@ -216,25 +229,30 @@ are omitted.
 | Loop | init and close, run, run_now, stop, cached monotonic time, loop alive state, handle walk, ref and unref |
 | Handles | timer, idle, prepare, check, poll, async, signal, process, fs_event, fs_poll |
 | Streams | TCP/UDP, pipes/Unix sockets, Windows named pipes, TTY streams and controls |
-| Filesystem | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
-| Paths and copy | readlink, realpath, copyfile, sendfile, fs_poll, fs_event |
+| Filesystem | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink, fs_poll |
+| Paths and copy | readlink, realpath, copyfile, sendfile, fs_event (planned) |
 | DNS and work | getaddrinfo, getnameinfo, random, generic work requests |
 | Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
 
 The loop, lifecycle, timer, completion, observer, async, generic stream core,
-TCP, UDP, pipe/TTY, filesystem baseline request layer, work request, executor,
-and platform modules exist today; fs_poll, DNS, random, process, and signal
-remain planned. M9 is in progress pending fs_poll. Filesystem requests select
-one pre-submit plan: direct Linux io_uring reads/writes where ring read/write is
-selected, otherwise bounded caller-supplied executor work for read/write and
-baseline open, close, stat, access, chmod, chown, utime, link, mkdir, rename,
-and unlink. Paths, buffers, and output storage are validated before submission
-and borrowed until loop-thread callbacks; raw OS errors and `BufferTooSmall` are
-preserved, mode inputs accept only POSIX permission bits through 0o7777, and
-Windows access probes read/write/execute ACL rights via CreateFileW
-(`FILE_READ_DATA`, `FILE_WRITE_DATA`, `FILE_EXECUTE`), with no flags checking
-existence and chown returning `NotSupported` before admission. See below for
-observer, poll, async, and stream usage rules.
+TCP, UDP, pipe/TTY, filesystem baseline request layer, `fs_poll` descriptor
+readiness, work request, executor, and platform modules exist today; fs_event,
+DNS, random, process, and signal remain planned. M9 correctness work is complete,
+with M13/M17 parity deferred. Filesystem requests select one pre-submit plan:
+direct Linux io_uring reads/writes where ring read/write is selected, otherwise
+bounded caller-supplied executor work for read/write and baseline open, close,
+stat, access, chmod, chown, utime, link, mkdir, rename, and unlink. Paths,
+buffers, and output storage are validated before submission and borrowed until
+loop-thread callbacks; raw OS errors and `BufferTooSmall` are preserved, mode
+inputs accept only POSIX permission bits through 0o7777, and Windows access
+probes read/write/execute ACL rights via CreateFileW (`FILE_READ_DATA`,
+`FILE_WRITE_DATA`, `FILE_EXECUTE`), with no flags checking existence and chown
+returning `NotSupported` before admission. `FsPoll` watches a caller-borrowed
+pollable descriptor, reuses the M5 poll registry/driver with the `.fs_poll`
+handle kind, supports interest update and stop, ignores stale tokens, and drains
+one-shot cancellation before close callbacks; it does not poll paths or own the
+descriptor. Windows IOCP rejects `fs_poll_start` with `NotSupported`. See below
+for observer, poll, async, and stream usage rules.
 
 Lean means no C ABI, no C callbacks, no libuv thread or synchronization
 wrappers, no buffer or queue containers, and no allocator helpers. Those
@@ -312,6 +330,21 @@ callbacks run exactly once.
   after that callback.
 - All callbacks run on the loop thread. Accepted-request and close callbacks run
   exactly once; observer, poll, and timer callbacks may repeat within budgets.
+- `FsPoll`: initialize like `Poll` and call
+  `loop.fs_poll_start(&fs_poll, fd, .{ .readable = true })`; `fs_poll_update`
+  changes interest on an active watch and `fs_poll_stop` disarms it. The fd is
+  borrowed and remains caller-owned. `last_event` exposes interest, flags, and
+  the typed result; stale tokens and late events are ignored, and one-shot
+  close drain waits for backend cancellation before the close callback. Windows
+  IOCP returns `error.NotSupported` from `fs_poll_start`.
+- Poll and `FsPoll` share one per-loop descriptor registry: a duplicate active
+  descriptor across either handle kind returns `error.AlreadyExists` before
+  backend registration side effects, and stopping or closing the owner releases
+  the descriptor for reuse. Interest updates are transactional: failed rearm
+  preserves the previous interest, and a one-shot update that canceled its old
+  token publishes a fresh generation and restores or retries only the previous
+  interest so stale events cannot deliver and close drain cannot leak. This is
+  descriptor readiness only; path polling is not part of the API.
 
 ```zig
 // On the loop thread:

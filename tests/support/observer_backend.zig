@@ -153,6 +153,13 @@ pub const FakeObserverBackend = struct {
         return null;
     }
 
+    pub fn interest_for_fd(self: *const FakeObserverBackend, fd: Fd) ?Interest {
+        for (self.slots) |slot| {
+            if (slot.active and slot.fd == fd) return slot.interest;
+        }
+        return null;
+    }
+
     pub fn push(
         self: *FakeObserverBackend,
         token: u64,

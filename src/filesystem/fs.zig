@@ -11,9 +11,13 @@ const request_mod = @import("../core/request.zig");
 const work_mod = @import("../executor/work.zig");
 const executor_mod = @import("../executor/executor.zig");
 const platform_fs = @import("../platform/fs.zig");
+const observers = @import("../loop/observers.zig");
 const admission_mod = @import("admission.zig");
 
 pub const admission = admission_mod;
+pub const FsPoll = observers.FsPoll;
+pub const FsPollCallback = observers.FsPollCallback;
+pub const FsPollEvent = observers.FsPollEvent;
 pub const File = platform_fs.File;
 pub const Stat = platform_fs.Stat;
 pub const FileKind = platform_fs.FileKind;

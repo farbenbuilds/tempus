@@ -4,14 +4,16 @@
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 0.17.1. M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY,
-and the M9 filesystem baseline request layer are implemented; fs_poll and later
-runtime layers remain planned. Local Linux
-Debug and ReleaseSafe checks cover the stream core, deterministic
-capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
-lifecycle on io_uring and forced epoll, and filesystem baseline operations and
-plans. Windows tests run on native Windows CI runners; Windows x86_64 Zig 0.17.1
-checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite),
-including IOCP stream and loopback TCP/UDP test paths; M8 Windows/macOS/BSD
+and the M9 filesystem baseline plus `fs_poll` descriptor readiness are implemented.
+M9 correctness work is complete, with M13/M17 parity and benchmark gates deferred;
+later runtime layers such as fs_event, DNS, random, process, and signal remain
+planned. Local Linux Debug and ReleaseSafe checks cover the stream core,
+deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
+pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline operations
+and plans, and `fs_poll` readiness, update, stop, and close drain on forced epoll
+and io_uring. Windows tests run on native Windows CI runners; Windows x86_64 Zig
+0.17.1 checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per
+suite), including IOCP stream and loopback TCP/UDP test paths; M8/M9 Windows/macOS/BSD
 cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY tests
 remain gated to native targets. CI workflows are configured for hosted Linux
 (x86_64 and arm64), macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM, locked
@@ -32,8 +34,9 @@ in `src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/datagram.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`,
-`src/platform/fs.zig`, `src/platform/fs/{types,posix,windows}.zig`, and
-`src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
+`src/platform/fs.zig`, `src/platform/fs/{types,posix,windows}.zig`, the shared
+`FsPoll` readiness handle in `src/loop/observers.zig` and `src/filesystem/fs.zig`,
+and `src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`,
 `src/platform/windows/sys.zig`, `src/platform/windows/net.zig`,
 `src/platform/windows/winsock_startup.zig`, and
@@ -145,8 +148,19 @@ callbacks, validate permission modes to 0o7777 before submission, report
 unavailable such as Windows chown. Windows access probes requested
 read/write/execute ACL rights through CreateFileW and maps the owner-write bit
 to FILE_ATTRIBUTE_READONLY for chmod. Shutdown drains accepted worker work,
-direct admission handles concurrent cancellation without rejecting a pending
-callback, and fs_poll remains planned.
+and direct admission handles concurrent cancellation without rejecting a pending
+callback. `FsPoll` reuses the M5 poll registry and driver with the `.fs_poll`
+handle kind for caller-borrowed pollable descriptors, supports interest update,
+stop, stale-token rejection, no inline callbacks, one-shot cancel/close drain,
+bounded registration and handle capacity, and zero per-request Tempus allocation;
+it does not poll paths or own descriptors. Poll and `FsPoll` share one per-loop
+descriptor registry: duplicate active descriptors across either kind return
+`AlreadyExists` before backend side effects, and stop or close releases the
+descriptor for reuse. Failed interest updates preserve the old interest;
+one-shot updates that canceled their old token publish a fresh generation and
+restore or retry only the old interest, preventing stale delivery or drain
+leaks. Windows IOCP returns `NotSupported` from `fs_poll_start`; no path polling
+or M10 fs_event work is included.
 
 Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/check-test/style_test.zig`, `tests/observers-test/`, `tests/async-test/`,
@@ -154,7 +168,7 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
 `tests/udp-test/{udp,udp_deterministic,udp_deterministic_lifecycle,udp_ring_capability}_test.zig`,
 `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`, `tests/tty-test/tty_test.zig`,
-`tests/fs-test/{fs,fs_admission,fs_plan}_test.zig`,
+`tests/fs-test/{fs,fs_admission,fs_plan,fs_poll,fs_poll_update}_test.zig`,
 `tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,socket,winsock_startup}_test.zig`,
 `tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`,
@@ -169,10 +183,10 @@ are grouped under `src/network/` for DNS,
 adapters under `src/loop/`; no empty stub files exist. NetBSD and OpenBSD remain
 compile-only, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain.
-fs_poll, DNS, random, process, and signal layers remain planned;
-signal and process watchers are not implemented. Do not claim unimplemented
-behavior, unverified CI results, platform support, or commands that do not
-exist.
+fs_event, DNS, random, process, and signal layers remain planned; M13
+SIMD/parity benchmarks and M17 downstream migration remain deferred; signal and
+process watchers are not implemented. Do not claim unimplemented behavior,
+unverified CI results, platform support, or commands that do not exist.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
 caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.

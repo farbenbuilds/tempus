@@ -3,13 +3,15 @@
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0-M5
 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, and the
-M9 filesystem baseline request layer are implemented, with fs_poll pending.
-Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
-capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
-lifecycle on io_uring and forced epoll, and filesystem baseline requests.
-Windows tests run on native Windows CI runners; Windows x86_64 Zig 0.17.1 checks
+M9 filesystem baseline plus `fs_poll` descriptor readiness are implemented. M9
+correctness work is complete; M13/M17 parity and benchmark gates remain
+deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
+deterministic capability/fallback/token and teardown cases, loopback TCP and
+UDP, pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline
+requests, and `fs_poll` readiness, update, stop, and close drain. Windows tests
+run on native Windows CI runners; Windows x86_64 Zig 0.17.1 checks
 on main 4df5f61 passed 828/894 with 66 skipped (33 per suite), including IOCP
-stream and loopback TCP/UDP paths. M8 Windows/macOS/BSD cross-target compile
+stream and loopback TCP/UDP paths. M8/M9 Windows/macOS/BSD cross-target compile
 checks pass locally, and CI results are not asserted here. Kqueue stream, UDP,
 and pipe/TTY tests remain gated to native targets. Existing paths include `build.zig`,
 `build.zig.zon`, `src/root.zig`, `src/core/error.zig`, the M1 loop modules
@@ -27,7 +29,8 @@ M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and loop drivers
 and IOCP backends `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`,
 `src/platform/windows/net.zig`, and `src/platform/windows/winsock_startup.zig`,
-the M9 filesystem baseline `src/filesystem/fs.zig` and `admission.zig` plus
+the M9 filesystem baseline `src/filesystem/fs.zig` and `admission.zig`, shared
+`FsPoll` readiness in `src/loop/observers.zig` and `src/filesystem/fs.zig`, plus
 `src/platform/fs.zig` and `src/platform/fs/{types,posix,windows}.zig`,
 the M4 executor `src/executor/work.zig`,
 `src/executor/executor.zig`, and `src/executor/state.zig` with platform executor
@@ -45,9 +48,10 @@ and support helpers under `tests/support/` (including `deferred_io.zig`,
 `gated_io.zig`, `observer_backend.zig`, `blocking_wake_backend.zig`,
 `stream_transport.zig`, `stream_fixture.zig`, `fake_stream_backend.zig`,
 `stream_stubs.zig`, and `socket_pair.zig`), and lint/test workflows in
-`.github/workflows/`. The M9 filesystem baseline request layer is implemented
-with fs_poll pending; fs_poll, fs_event, DNS, random, process, and signal layers
-and examples remain planned. Signal and process watchers are not implemented.
+`.github/workflows/`. The M9 filesystem baseline request layer and `fs_poll`
+descriptor readiness are implemented; fs_event, DNS, random, process, and signal
+layers, M13/M17 deferred parity work, and examples remain planned. Signal and
+process watchers are not implemented.
 Remaining planned paths and extensions are grouped under `src/network/` for DNS,
 `src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16 loop
 adapters under `src/loop/`; no stub files exist yet.
@@ -197,12 +201,13 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   with raw Windows codes; TTY/console controls are capability-gated with split
   window query/resize flags and unsupported async consoles or non-terminal
   descriptors return `NotSupported`.
-- `filesystem` owns filesystem requests, fs_poll, fs_event, DNS, and random
-  entropy in `src/filesystem/fs.zig`, `src/network/dns.zig`, and
-  `src/random/random.zig`. Unsupported file operations are classified before
-  submit onto bounded caller concurrency with no replay; OS internal storage is
-  released before callbacks; paths, buffers, results, and capacities are
-  caller-owned.
+- `filesystem` owns filesystem requests, `FsPoll` descriptor readiness,
+  fs_event, DNS, and random entropy in `src/filesystem/fs.zig`,
+  `src/network/dns.zig`, and `src/random/random.zig`. Unsupported file
+  operations are classified before submit onto bounded caller concurrency with
+  no replay; OS internal storage is released before callbacks; paths, buffers,
+  results, and capacities are caller-owned; `FsPoll` borrows caller descriptors
+  through the shared M5 poll driver and does not poll paths.
 - `process` owns process lifecycle and signal watchers in
   `src/process/{process,signal}.zig`. Callbacks run only on the loop thread in
   the completion phase, never from a signal handler or worker, and tests use
@@ -300,14 +305,16 @@ planned until the corresponding approval and files land.
 ## Required Checks
 
 The M0-M8 build graph and implementation paths exist, including the generic
-stream core, TCP, UDP, and pipes/TTY, plus the M9 filesystem baseline requests
-with fs_poll pending. Local Linux Debug and ReleaseSafe checks cover the stream
-core, deterministic capability/fallback/token and teardown cases, loopback TCP
-and UDP, pipe/TTY lifecycle on io_uring and forced epoll, and filesystem baseline
-planning/cancellation. Windows tests run on native Windows CI runners; M8
-Windows/macOS/BSD cross-target compile checks pass locally, and CI results are
-not asserted here. Kqueue stream, UDP, and pipe/TTY tests remain gated to native
-targets. Remaining M9+ slices including fs_poll are planned. Code changes use the
+stream core, TCP, UDP, and pipes/TTY, plus the completed M9 filesystem baseline
+and `fs_poll` descriptor readiness. Local Linux Debug and ReleaseSafe checks
+cover the stream core, deterministic capability/fallback/token and teardown
+cases, loopback TCP and UDP, pipe/TTY lifecycle on io_uring and forced epoll,
+filesystem baseline planning/admission/cancellation, and `fs_poll` fake plus live
+epoll/io_uring readiness and close drain. Windows tests run on native Windows CI
+runners; M8/M9 Windows/macOS/BSD cross-target compile checks pass locally, and CI
+results are not asserted here. Kqueue stream, UDP, and pipe/TTY tests remain
+gated to native targets. M9 correctness work is complete; M13/M17 parity and
+benchmark gates remain deferred, and later M10+ slices are planned. Code changes use the
 verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not

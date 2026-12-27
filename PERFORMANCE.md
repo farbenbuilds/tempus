@@ -8,13 +8,14 @@ executor, and bounded concurrency, M5 observers, async, loop phase drivers,
 poll rearm helpers, and tests, and the M6 generic stream core and TCP
 implemented, M7 UDP is implemented in `src/network/udp/udp.zig`, and M8
 pipes/TTY are implemented in `src/stream/{pipe,tty}.zig`, and the M9 filesystem
-baseline request layer is implemented with fs_poll pending. Local Linux Debug and
-ReleaseSafe tests cover stream core, loopback TCP and UDP, pipe/TTY lifecycle,
-and filesystem baseline operations/plans; Windows tests run on native Windows CI
-runners, with M8 Windows/macOS/BSD cross-target compile checks passing locally.
-Kqueue stream, UDP, and pipe/TTY suites remain gated and CI results are not
-asserted. fs_poll and other runtime layers remain planned, no benchmark suite
-exists yet, and nothing here is a measured guarantee. CI workflows are
+baseline request layer plus `fs_poll` descriptor readiness are implemented. Local
+Linux Debug and ReleaseSafe tests cover stream core, loopback TCP and UDP,
+pipe/TTY lifecycle, filesystem baseline operations/plans, and `fs_poll`
+readiness/close drain; Windows tests run on native Windows CI runners, with M8
+Windows/macOS/BSD cross-target compile checks passing locally. Kqueue stream, UDP,
+and pipe/TTY suites remain gated and CI results are not asserted. M9 correctness
+work is complete; M13/M17 parity and benchmark gates remain deferred, no benchmark
+suite exists yet, and nothing here is a measured guarantee. CI workflows are
 configured for hosted Linux, macOS, Windows, a FreeBSD x86_64 VM, locked Nix
 checks, and 20 compile-only cross build/check targets; NetBSD and OpenBSD remain
 compile-only and DragonFly is not compile-checked because its libc is

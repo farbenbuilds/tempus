@@ -62,6 +62,9 @@ pub const FsOpenOptions = fs.OpenOptions;
 pub const FsAccessOptions = fs.AccessOptions;
 pub const FsTimespec = fs.Timespec;
 pub const FsTimestamps = fs.Timestamps;
+pub const FsPoll = fs.FsPoll;
+pub const FsPollCallback = fs.FsPollCallback;
+pub const FsPollEvent = fs.FsPollEvent;
 
 pub const ExecutorType = executor.ExecutorType;
 pub const ExecutorConfig = executor.Config;

@@ -74,6 +74,8 @@ const implemented_test_paths = [_][]const u8{
     "tests/fs-test/fs_test.zig",
     "tests/fs-test/fs_admission_test.zig",
     "tests/fs-test/fs_plan_test.zig",
+    "tests/fs-test/fs_poll_test.zig",
+    "tests/fs-test/fs_poll_update_test.zig",
     "tests/stream-test/stream_test.zig",
     "tests/stream-test/cancel_race_test.zig",
     "tests/stream-test/write_progress_test.zig",

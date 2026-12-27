@@ -6,9 +6,11 @@ Act as the independent read-only review gate. Review any changed file; never edi
 
 ## Rules
 
-Check status accuracy: no claimed unimplemented runtime behavior, platform support, CI, or
-unverified commands, keep local Linux and native Windows x86_64 evidence distinct from
-Windows CI and gated kqueue suites, and keep M9 pending on fs_poll until implemented.
+Check status accuracy: no claimed unimplemented runtime behavior, platform
+support, CI, or unverified commands, keep local Linux and native Windows x86_64
+evidence distinct from Windows CI and gated kqueue suites, verify M9 filesystem
+and `FsPoll` claims against tests without path polling or descriptor ownership,
+and keep M13/M17 parity and benchmark gates explicitly deferred.
 Check loop-thread callback rules, caller-owned stable handles and
 requests, borrowed buffers through cancellation, asynchronous close ordering, exactly-once
 delivery, bounded queues and batches, caller-supplied `std.Io` with no second pool, explicit

@@ -297,16 +297,17 @@ scenarios.
 ## 11. Verification
 
 The M0-M5 tree, M6 stream core, TCP, M7 UDP, M8 pipes/TTY, and M9 filesystem
-baseline requests provide the verified Zig baseline, with local Linux Debug and
-ReleaseSafe coverage of stream core, loopback TCP and UDP, pipe/Unix-socket/TTY
-lifecycle, filesystem requests, deterministic capability/fallback/token/teardown
-cases, accepted-socket and pipe SIGPIPE handling, and UDP datagram
-bounds/truncation, plus native Windows x86_64 Zig 0.17.1 coverage of IOCP stream
-and loopback TCP/UDP paths (828/894 tests passed, 66 skipped, 33 per suite on
-main 4df5f61) and cross-target compile checks for M8 Windows/macOS/BSD paths.
-Windows tests run on native Windows CI runners; macOS/BSD runtime suites remain
-gated to native targets and CI results are not asserted. M9 remains in progress
-pending fs_poll. The repository includes
+baseline plus descriptor `fs_poll` provide the verified Zig baseline, with local
+Linux Debug and ReleaseSafe coverage of stream core, loopback TCP and UDP,
+pipe/Unix-socket/TTY lifecycle, filesystem requests, `fs_poll` readiness/update/
+stop/close drain, deterministic capability/fallback/token/teardown cases,
+accepted-socket and pipe SIGPIPE handling, and UDP datagram bounds/truncation,
+plus native Windows x86_64 Zig 0.17.1 coverage of IOCP stream and loopback
+TCP/UDP paths (828/894 tests passed, 66 skipped, 33 per suite on main 4df5f61)
+and cross-target compile checks for M8/M9 Windows/macOS/BSD paths. Windows tests run
+on native Windows CI runners; macOS/BSD runtime suites remain gated to native
+targets and CI results are not asserted. M9 correctness work is complete; M13/M17
+parity and benchmark gates remain deferred. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`

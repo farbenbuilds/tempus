@@ -112,15 +112,16 @@ and `tests/platform-test/{socket,iocp_stream}_test.zig`, plus
 `tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
 `tests/platform-test/iocp_pipe_test.zig`. Local Linux Debug and ReleaseSafe runs
 verify the stream core, deterministic capability/fallback/token and teardown
-paths, loopback TCP and UDP, pipe/TTY lifecycle, and filesystem baseline
-requests; Windows tests run on native Windows CI runners. Windows x86_64 Zig
-0.17.1 runs on main 4df5f61 cover IOCP stream and loopback TCP/UDP paths
-(828/894 passed, 66 skipped, 33 per suite). M8 Windows/macOS/BSD cross-target
-compile checks pass locally. Kqueue stream, UDP, and pipe/TTY suites remain
-gated to native targets and CI results are not asserted. The M9 filesystem baseline request layer is
-implemented with fs_poll pending; fs_poll, fs_event, and later paths remain
-planned. Policy-gated M15 C facade paths are documented below without changing
-the current no-C-ABI policy.
+paths, loopback TCP and UDP, pipe/TTY lifecycle, filesystem baseline requests,
+and `fs_poll` descriptor readiness plus close drain; Windows tests run on native
+Windows CI runners. Windows x86_64 Zig 0.17.1 runs on main 4df5f61 cover IOCP
+stream and loopback TCP/UDP paths (828/894 passed, 66 skipped, 33 per suite). M8
+Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
+and pipe/TTY suites remain gated to native targets and CI results are not
+asserted. The M9 filesystem baseline and descriptor `fs_poll` are implemented;
+M9 correctness work is complete with M13/M17 parity and benchmark gates deferred;
+fs_event and later paths remain planned. Policy-gated M15 C facade paths are
+documented below without changing the current no-C-ABI policy.
 
 ### Build, public surface, and errors
 
@@ -357,9 +358,13 @@ the current no-C-ABI policy.
   Tempus: Linux ring read/write and supported operations with borrowed caller
   buffers and capacity checks; unsupported operations are classified before
   submit and routed to bounded caller-supplied concurrency with no replay; async
-  open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink, fs_poll,
-  fs_event with native support or `NotSupported`, and OS internal storage
-  released before callback.
+  open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink, descriptor
+  `FsPoll` readiness over the shared M5 poll driver with update/stop/stale-token
+  filtering/transactional failure handling/duplicate-descriptor rejection/close
+  drain and no path polling or descriptor ownership, fs_event planned with native
+  support or `NotSupported`, and OS internal storage released before callback.
+  libuv path-based `fs_poll` (`src/fs-poll.c`, `fs_poll.rst`) is a semantic
+  reference only; Tempus never polls paths or owns descriptors.
 - `src/network/dns.zig`
   libuv: `src/unix/getaddrinfo.c`, `src/unix/getnameinfo.c`,
   `src/win/getaddrinfo.c`, `src/win/getnameinfo.c`, `src/idna.c`,
@@ -579,7 +584,7 @@ the current no-C-ABI policy.
   locked Nix checks, and compile-only cross build/check targets; NetBSD and
   OpenBSD remain compile-only and DragonFly is not compile-checked because its
   libc is unavailable in the verified toolchain. The M9 filesystem baseline
-  request layer is implemented with fs_poll pending.
+  and descriptor `fs_poll` are implemented; M13/M17 parity remains deferred.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,
