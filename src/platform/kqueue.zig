@@ -551,10 +551,10 @@ pub const KqueueBackend = struct {
     pub const stream_supports_direct = types.stream_always_false;
     pub const stream_submit_accept = types.stream_unsupported_accept;
     pub const stream_submit_connect = types.stream_unsupported_connect;
-    pub const stream_submit_send = types.stream_unsupported_io;
-    pub const stream_submit_recv = types.stream_unsupported_io;
+    pub const stream_submit_send = types.stream_unsupported_send;
+    pub const stream_submit_recv = types.stream_unsupported_recv;
 
-    pub const stream_submit_sendmsg = types.stream_unsupported_datagram;
+    pub const stream_submit_sendmsg = types.stream_unsupported_sendmsg;
     pub const stream_submit_recvmsg = types.stream_unsupported_recvmsg;
 
     pub fn stream_watch(

@@ -19,12 +19,24 @@ fn close_quiet(fd: posix.Fd) void {
     posix.Runtime.close_fd(fd) catch {};
 }
 
-fn unregister_quiet(backend: anytype, id: anytype) void {
+fn unregister_quiet(backend: *epoll.EpollBackend, id: contract.RegistrationId) void {
     // Best-effort test cleanup: deinit asserts that no active registrations remain.
     backend.unregister_fd(id) catch {};
 }
 
-fn drain_cancels_quiet(backend: anytype) void {
+fn unregister_linux_quiet(backend: *linux.Backend, id: contract.RegistrationId) void {
+    // Best-effort test cleanup: deinit asserts that no active registrations remain.
+    backend.unregister_fd(id) catch {};
+}
+
+fn drain_cancels_quiet(backend: *epoll.EpollBackend) void {
+    // Best-effort test cleanup: deinit asserts that no deferred cancels remain.
+    while (backend.pending_cancel_count() > 0) {
+        _ = backend.poll(0) catch return;
+    }
+}
+
+fn drain_linux_cancels_quiet(backend: *linux.Backend) void {
     // Best-effort test cleanup: deinit asserts that no deferred cancels remain.
     while (backend.pending_cancel_count() > 0) {
         _ = backend.poll(0) catch return;
@@ -432,14 +444,14 @@ fn linux_backend_forwarding() !void {
     const gpa = std.testing.allocator;
     var backend = try linux.Backend.init_with_config(gpa, .{ .preference = .force_epoll });
     defer backend.deinit();
-    defer drain_cancels_quiet(&backend);
+    defer drain_linux_cancels_quiet(&backend);
     const pair = try posix.Runtime.pipe_nonblocking();
     var read_fd = pair[0];
     defer if (read_fd.is_valid()) close_quiet(read_fd);
     defer close_quiet(pair[1]);
 
     const id = try backend.register_fd(read_fd, .{ .readable = true }, 0x81);
-    defer unregister_quiet(&backend, id);
+    defer unregister_linux_quiet(&backend, id);
     try std.testing.expectEqual(@as(u32, 1), backend.active_count());
     backend.wake();
     try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
@@ -455,7 +467,7 @@ fn linux_backend_forwarding() !void {
     try std.testing.expect(canceled[0].get_flags().canceled);
 
     const id2 = try backend.register_fd(read_fd, .{ .readable = true }, 0x82);
-    defer unregister_quiet(&backend, id2);
+    defer unregister_linux_quiet(&backend, id2);
     try backend.close_fd_after_unregister(id2, read_fd);
     read_fd = .invalid;
     try std.testing.expectEqual(@as(u32, 0), backend.active_count());

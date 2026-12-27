@@ -478,3 +478,10 @@ test "IO uring state: duplicate cancel CQE is ignored without undercounting" {
     _ = try expect_oneshot_complete(&ring, b.user_data, ecanceled);
     try expect_ignore(ring.classify_cqe(ca.cancel_user_data, ecanceled, 0, ecanceled));
 }
+
+test "Platform signatures: io_uring slots clear through concrete methods" {
+    comptime {
+        std.debug.assert(@TypeOf(state.OneshotSlot.clear) == fn (*state.OneshotSlot) void);
+        std.debug.assert(@TypeOf(state.MultishotSlot.clear) == fn (*state.MultishotSlot) void);
+    }
+}

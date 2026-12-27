@@ -7,6 +7,8 @@ const std = @import("std");
 const errors = @import("../../core/error.zig");
 const contract = @import("../contract.zig");
 const posix = @import("../posix.zig");
+const socket_mod = @import("../socket.zig");
+const kqueue = @import("../kqueue.zig");
 
 const c = std.c;
 
@@ -372,43 +374,62 @@ pub fn event_result(event: contract.ReadyEvent) errors.Result {
     return .{ .failure = posix.failure_from_errno(errno) };
 }
 
-pub fn stream_always_false(_: anytype) bool {
+pub fn stream_always_false(_: *const kqueue.KqueueBackend) bool {
     return false;
 }
 
-pub fn stream_unsupported_accept(_: anytype, _: anytype, _: anytype, _: u64) errors.Error!void {
+pub fn stream_unsupported_accept(
+    _: *kqueue.KqueueBackend,
+    _: *socket_mod.Socket,
+    _: *socket_mod.AcceptState,
+    _: u64,
+) errors.Error!void {
     return error.NotSupported;
 }
 
 pub fn stream_unsupported_connect(
-    _: anytype,
-    _: anytype,
-    _: anytype,
+    _: *kqueue.KqueueBackend,
+    _: *socket_mod.Socket,
+    _: *const anyopaque,
     _: u32,
     _: u64,
 ) errors.Error!void {
     return error.NotSupported;
 }
 
-pub fn stream_unsupported_io(_: anytype, _: anytype, _: anytype, _: u64) errors.Error!void {
+pub fn stream_unsupported_send(
+    _: *kqueue.KqueueBackend,
+    _: *socket_mod.Socket,
+    _: []const u8,
+    _: u64,
+) errors.Error!void {
     return error.NotSupported;
 }
 
-pub fn stream_unsupported_datagram(
-    _: anytype,
-    _: anytype,
-    _: anytype,
-    _: anytype,
+pub fn stream_unsupported_recv(
+    _: *kqueue.KqueueBackend,
+    _: *socket_mod.Socket,
+    _: []u8,
+    _: u64,
+) errors.Error!void {
+    return error.NotSupported;
+}
+
+pub fn stream_unsupported_sendmsg(
+    _: *kqueue.KqueueBackend,
+    _: *socket_mod.Socket,
+    _: *socket_mod.DatagramSendState,
+    _: []const u8,
     _: u64,
 ) errors.Error!void {
     return error.NotSupported;
 }
 
 pub fn stream_unsupported_recvmsg(
-    _: anytype,
-    _: anytype,
-    _: anytype,
-    _: anytype,
+    _: *kqueue.KqueueBackend,
+    _: *socket_mod.Socket,
+    _: *socket_mod.DatagramRecvState,
+    _: []const u8,
     _: u64,
 ) errors.Error!contract.DatagramSubmitOutcome {
     return error.NotSupported;

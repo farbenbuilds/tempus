@@ -4,6 +4,7 @@ const tempus = @import("tempus");
 const support = @import("support");
 
 const platform = tempus.platform;
+const contract = platform.contract;
 const is_windows_target = builtin.target.os.tag == .windows;
 const windows = if (is_windows_target) platform.windows else struct {};
 
@@ -30,7 +31,7 @@ fn initLoop(loop: *WindowsLoop) !void {
     });
 }
 
-fn pumpUntil(loop: *WindowsLoop, context: anytype, comptime predicate: fn (@TypeOf(context)) bool) !void {
+fn pumpUntil(loop: *WindowsLoop, context: *Probe, comptime predicate: fn (*Probe) bool) !void {
     return support.wait_for(WindowsLoop, loop, io, context, predicate, support.io_wait_timeout_ns);
 }
 
@@ -295,4 +296,18 @@ test "Platform IOCP UDP: canceled receive retains slot until completion packet" 
 
 test "Platform IOCP UDP: close during send waits for packet and orders callbacks" {
     if (comptime is_windows_target) try close_during_send_waits_for_packet();
+}
+
+test "Platform signatures: IOCP datagram receivers take concrete types" {
+    if (comptime is_windows_target) {
+        comptime {
+            const SendState = @TypeOf(@as(SendRequest, undefined).datagram);
+            const RecvState = @TypeOf(@as(ReceiveRequest, undefined).datagram);
+            const Outcome = contract.DatagramSubmitOutcome;
+            std.debug.assert(@TypeOf(windows.Backend.stream_submit_sendmsg) ==
+                fn (*windows.IocpBackend, *tempus.TcpSocket, *SendState, []const u8, u64) tempus.Error!void);
+            std.debug.assert(@TypeOf(windows.Backend.stream_submit_recvmsg) ==
+                fn (*windows.IocpBackend, *tempus.TcpSocket, *RecvState, []const u8, u64) tempus.Error!Outcome);
+        }
+    }
 }

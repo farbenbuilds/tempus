@@ -106,6 +106,13 @@ pub const OneshotSlot = extern struct {
     pub fn set_flags(self: *OneshotSlot, flags: OneshotFlags) void {
         self.flags = @backingInt(flags);
     }
+
+    pub fn clear(self: *OneshotSlot) void {
+        std.debug.assert(self.get_state() != .unused);
+        const generation = OpId.next_generation(self.generation);
+        self.* = .{ .generation = generation };
+        std.debug.assert(self.get_state() == .unused);
+    }
 };
 
 pub const MultishotState = enum(u8) {
@@ -129,6 +136,13 @@ pub const MultishotSlot = extern struct {
 
     pub fn set_state(self: *MultishotSlot, value: MultishotState) void {
         self.state = @backingInt(value);
+    }
+
+    pub fn clear(self: *MultishotSlot) void {
+        std.debug.assert(self.get_state() != .unused);
+        const generation = OpId.next_generation(self.generation);
+        self.* = .{ .generation = generation };
+        std.debug.assert(self.get_state() == .unused);
     }
 };
 
@@ -326,14 +340,4 @@ comptime {
     std.debug.assert(@offsetOf(MultishotSlot, "state") == 18);
     std.debug.assert(@offsetOf(MultishotSlot, "op_kind") == 19);
     std.debug.assert(@offsetOf(MultishotSlot, "deliveries") == 20);
-}
-
-pub fn clear_slot(slot: anytype) void {
-    const Slot = @TypeOf(slot.*);
-    const State = if (Slot == OneshotSlot) OneshotState else MultishotState;
-    std.debug.assert(slot.state != @backingInt(State.unused));
-
-    const generation = OpId.next_generation(slot.generation);
-    slot.* = .{ .generation = generation };
-    std.debug.assert(slot.state == @backingInt(State.unused));
 }

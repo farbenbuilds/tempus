@@ -5,12 +5,14 @@ const errors = @import("../../core/error.zig");
 const posix = @import("../posix.zig");
 const io_uring_state = @import("state.zig");
 
+const IoUringBackend = @import("../io_uring.zig").IoUringBackend;
+
 const Err = errors.Error;
 const OpId = io_uring_state.OpId;
 const linux = std.os.linux;
 
 pub fn submit_sendmsg(
-    self: anytype,
+    self: *IoUringBackend,
     fd: posix.Fd,
     msg: *const std.posix.msghdr_const,
     flags: u32,
@@ -28,7 +30,7 @@ pub fn submit_sendmsg(
 }
 
 pub fn submit_recvmsg(
-    self: anytype,
+    self: *IoUringBackend,
     fd: posix.Fd,
     msg: *std.posix.msghdr,
     flags: u32,

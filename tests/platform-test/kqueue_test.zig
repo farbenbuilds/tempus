@@ -2,52 +2,37 @@ const std = @import("std");
 const builtin = @import("builtin");
 const support = @import("support");
 const tempus = @import("tempus");
-
 const platform = tempus.platform;
-
 const contract = platform.contract;
-
 const posix = platform.posix;
-
 const is_kqueue_os = switch (builtin.target.os.tag) {
     .macos, .freebsd, .netbsd, .openbsd, .dragonfly => true,
     else => false,
 };
-
 const is_kqueue_target = is_kqueue_os and @sizeOf(usize) >= 8;
-
 const kqueue = if (is_kqueue_os) platform.kqueue else struct {};
-
 const KqueueLoop = if (is_kqueue_target)
     tempus.LoopType(platform.kqueue.Backend, posix.MonotonicClock)
 else
     void;
-
 const Handle = tempus.Handle;
-
 const Request = tempus.Request;
-
 const io = std.testing.io;
-
 const gpa = std.testing.allocator;
-
 fn close_quiet(fd: posix.Fd) void {
     // Best-effort test cleanup: close failures must not mask the assertion under test.
     posix.Runtime.close_fd(fd) catch {};
 }
-
-fn unregister_quiet(backend: anytype, id: anytype) void {
+fn unregister_quiet(backend: *kqueue.KqueueBackend, id: contract.RegistrationId) void {
     // Best-effort test cleanup: deinit asserts that no active registrations remain.
     backend.unregister_fd(id) catch {};
 }
-
-fn drain_cancels_quiet(backend: anytype) void {
+fn drain_cancels_quiet(backend: *kqueue.KqueueBackend) void {
     // Best-effort test cleanup: deinit asserts that no deferred cancels remain.
     while (backend.pending_cancel_count() > 0) {
         _ = backend.poll(0) catch return;
     }
 }
-
 fn wake_worker(
     backend: *kqueue.KqueueBackend,
     gate: *support.ManualGate,
@@ -541,60 +526,74 @@ fn cancel_leaves_other_level_fd_pollable() !void {
 test "Platform kqueue: pipe readiness and hangup after write end closes" {
     if (comptime is_kqueue_target) try pipe_readiness_and_hangup();
 }
-
 test "Platform kqueue: EVFILT_USER wake and pipe readiness ordering" {
     if (comptime is_kqueue_target) try wake_readiness_ordering();
 }
-
 test "Platform kqueue: wake coalesces and never emits a ready event" {
     if (comptime is_kqueue_target) try drain_wake_events();
 }
-
 test "Platform kqueue: cross-thread wake unblocks poll(null)" {
     if (comptime is_kqueue_target) try cross_thread_wake();
 }
-
 test "Platform kqueue: zero and finite timeouts return cleanly" {
     if (comptime is_kqueue_target) try poll_timeouts();
 }
-
 test "Platform kqueue: oneshot rearm and interest update change readiness" {
     if (comptime is_kqueue_target) try rearm_and_update_interest();
 }
-
 test "Platform kqueue: cancel defers a canceled ready event until poll" {
     if (comptime is_kqueue_target) try cancel_deferred_translation();
 }
-
 test "Platform kqueue: queued target is flushed and canceled before close" {
     if (comptime is_kqueue_target) try submit_before_cancel_ordering();
 }
-
 test "Platform kqueue: stale generations are rejected and close waits for unregister" {
     if (comptime is_kqueue_target) try stale_generation_and_close();
 }
-
 test "Platform kqueue: config bounds, event batch, and cancel queue stay bounded" {
     if (comptime is_kqueue_target) try bounded_capacity_and_batch();
 }
-
 test "Platform kqueue: flush drains ready targets behind a one-event batch limit" {
     if (comptime is_kqueue_target) try flush_drains_ready_behind_batch_limit();
 }
-
 test "Platform kqueue: full backend contract and loop close drain ordering" {
     if (comptime is_kqueue_target) {
         try contract_validation();
         try loop_close_drain();
     }
 }
-
 test "Platform kqueue: cancelling one token keeps other level pipes pollable" {
     if (comptime is_kqueue_target) try cancel_leaves_other_level_fd_pollable();
 }
-
 test "Platform kqueue: 32-bit targets return NotSupported instead of truncating generations" {
     if (comptime is_kqueue_os and @sizeOf(usize) < 8) {
         try std.testing.expectError(error.NotSupported, kqueue.KqueueBackend.init(gpa));
+    }
+}
+test "Platform signatures: kqueue stream stubs take concrete types" {
+    if (comptime is_kqueue_os) {
+        comptime {
+            const Backend = kqueue.Backend;
+            const Driver = tempus.loop.stream_driver.Driver(Backend);
+            const Socket = tempus.TcpSocket;
+            const Slots = @TypeOf(@as(Driver, undefined).slots);
+            const AcceptState = @TypeOf(@as(std.meta.Child(Slots), undefined).accept_state);
+            const SendState = @TypeOf(@as(tempus.UdpSendRequest, undefined).datagram);
+            const RecvState = @TypeOf(@as(tempus.UdpReceiveRequest, undefined).datagram);
+            const Outcome = contract.DatagramSubmitOutcome;
+            std.debug.assert(@TypeOf(Backend.stream_supports_direct) == fn (*const Backend) bool);
+            std.debug.assert(@TypeOf(Backend.stream_submit_accept) ==
+                fn (*Backend, *Socket, *AcceptState, u64) tempus.Error!void);
+            std.debug.assert(@TypeOf(Backend.stream_submit_connect) ==
+                fn (*Backend, *Socket, *const anyopaque, u32, u64) tempus.Error!void);
+            std.debug.assert(@TypeOf(Backend.stream_submit_send) ==
+                fn (*Backend, *Socket, []const u8, u64) tempus.Error!void);
+            std.debug.assert(@TypeOf(Backend.stream_submit_recv) ==
+                fn (*Backend, *Socket, []u8, u64) tempus.Error!void);
+            std.debug.assert(@TypeOf(Backend.stream_submit_sendmsg) ==
+                fn (*Backend, *Socket, *SendState, []const u8, u64) tempus.Error!void);
+            std.debug.assert(@TypeOf(Backend.stream_submit_recvmsg) ==
+                fn (*Backend, *Socket, *RecvState, []const u8, u64) tempus.Error!Outcome);
+        }
     }
 }

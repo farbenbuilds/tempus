@@ -398,3 +398,17 @@ test "Platform io_uring: wake is not starved by saturated controls or full SQ" {
         try wake_not_starved_by_cancels_or_full_sq();
     }
 }
+
+test "Platform signatures: linux stream datagram hooks take concrete types" {
+    if (comptime platform.is_linux) {
+        comptime {
+            const SendState = @TypeOf(@as(tempus.UdpSendRequest, undefined).datagram);
+            const RecvState = @TypeOf(@as(tempus.UdpReceiveRequest, undefined).datagram);
+            const Outcome = contract.DatagramSubmitOutcome;
+            std.debug.assert(@TypeOf(linux.Backend.stream_submit_sendmsg) ==
+                fn (*linux.Backend, *tempus.TcpSocket, *SendState, []const u8, u64) tempus.Error!void);
+            std.debug.assert(@TypeOf(linux.Backend.stream_submit_recvmsg) ==
+                fn (*linux.Backend, *tempus.TcpSocket, *RecvState, []const u8, u64) tempus.Error!Outcome);
+        }
+    }
+}
