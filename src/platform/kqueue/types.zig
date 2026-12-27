@@ -8,6 +8,7 @@ const errors = @import("../../core/error.zig");
 const contract = @import("../contract.zig");
 const posix = @import("../posix.zig");
 const socket_mod = @import("../socket.zig");
+const pipe_mod = @import("../pipe.zig");
 const kqueue = @import("../kqueue.zig");
 
 const c = std.c;
@@ -433,4 +434,36 @@ pub fn stream_unsupported_recvmsg(
     _: u64,
 ) errors.Error!contract.DatagramSubmitOutcome {
     return error.NotSupported;
+}
+
+pub fn stream_pipe_always_false(_: *const kqueue.KqueueBackend) bool {
+    return false;
+}
+
+pub fn stream_unsupported_pipe_read(
+    _: *kqueue.KqueueBackend,
+    _: *pipe_mod.Handle,
+    _: []u8,
+    _: u64,
+) errors.Error!void {
+    return error.NotSupported;
+}
+
+pub fn stream_unsupported_pipe_write(
+    _: *kqueue.KqueueBackend,
+    _: *pipe_mod.Handle,
+    _: []const u8,
+    _: u64,
+) errors.Error!void {
+    return error.NotSupported;
+}
+
+pub fn stream_watch_pipe(
+    backend: *kqueue.KqueueBackend,
+    pipe: *pipe_mod.Handle,
+    interest: contract.Interest,
+    token: u64,
+) errors.Error!void {
+    if (!pipe.is_valid()) return error.InvalidArgument;
+    return backend.watch_fd(pipe.posix_fd(), interest, token);
 }

@@ -1,0 +1,69 @@
+const errors = @import("../../core/error.zig");
+const handle = @import("../../core/handle.zig");
+const pipe_mod = @import("../../platform/pipe.zig");
+const socket_mod = @import("../../platform/socket.zig");
+const types = @import("types.zig");
+const attach = @import("attach.zig");
+
+fn slot_index(slots: []types.Slot, slot: *const types.Slot) u32 {
+    return @intCast((@intFromPtr(slot) - @intFromPtr(slots.ptr)) / @sizeOf(types.Slot));
+}
+
+pub fn submit(
+    driver: anytype,
+    comptime Loop: type,
+    loop: *Loop,
+    kind: types.OpKind,
+    pipe: *pipe_mod.Handle,
+    bound: *handle.Handle,
+    buffer: []const u8,
+    context: *anyopaque,
+    callback: types.CompletionCallback,
+) errors.Error!u64 {
+    if (kind != .pipe_read and kind != .pipe_write) return error.InvalidArgument;
+    if (!pipe.is_valid()) return error.InvalidArgument;
+    if (kind == .pipe_read and !pipe.kind.readable()) return error.InvalidArgument;
+    if (kind == .pipe_write and !pipe.kind.writable()) return error.InvalidArgument;
+    if (buffer.len == 0) return error.InvalidArgument;
+    var free_slot: ?*types.Slot = null;
+    for (driver.slots) |*slot| {
+        if (slot.state == .unused) {
+            free_slot = slot;
+            break;
+        }
+    }
+    const slot = free_slot orelse return error.QueueFull;
+    const generation = types.next_generation(slot.generation);
+    const token = types.encode_token(slot_index(driver.slots, slot), generation);
+    slot.* = .{
+        .token = token,
+        .generation = generation,
+        .state = .active,
+        .kind = kind,
+        .pipe = pipe,
+        .bound_handle = bound,
+        .context = context,
+        .callback = callback,
+        .buffer = @constCast(buffer),
+    };
+    errdefer types.clear_slot(slot);
+
+    if (loop.backend.stream_pipe_supports_direct()) {
+        slot.mode = .direct;
+        switch (kind) {
+            .pipe_read => try loop.backend.stream_submit_pipe_read(pipe, slot.buffer, token),
+            .pipe_write => try loop.backend.stream_submit_pipe_write(pipe, slot.buffer, token),
+            else => unreachable,
+        }
+        return token;
+    }
+
+    slot.mode = .readiness;
+    if (comptime socket_mod.is_windows) return error.NotSupported;
+    if (try types.try_ready_syscall(slot)) {
+        slot.state = .pending_complete;
+        return token;
+    }
+    try attach.attach_wait(driver, Loop, loop, slot, true);
+    return token;
+}

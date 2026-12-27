@@ -3,15 +3,17 @@
 ## Project
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
-0.17.1. M0-M5 are complete and the M6 generic stream core, TCP, and M7 UDP are
-implemented; pipes/TTY and later runtime layers remain planned. Local Linux Debug
-and ReleaseSafe checks cover the stream core, deterministic
-capability/fallback/token and teardown cases, and loopback TCP and UDP on
-io_uring and forced epoll. Native Windows x86_64 Zig 0.17.1 checks on main
-4df5f61 passed 828/894 tests with 66 skipped (33 per suite), including IOCP
-stream and loopback TCP/UDP test paths. Kqueue stream and
-UDP tests remain gated to native targets, and CI workflows are configured for
-Linux, macOS, and Windows; CI results are not asserted here.
+0.17.1. M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY
+are implemented; filesystem and later runtime layers remain planned. Local Linux
+Debug and ReleaseSafe checks cover the stream core, deterministic
+capability/fallback/token and teardown cases, loopback TCP and UDP, and pipe/TTY
+lifecycle on io_uring and forced epoll. Native Windows x86_64 Zig 0.17.1 checks
+on main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite), including
+IOCP stream and loopback TCP/UDP test paths; M8 Windows/macOS/BSD cross-target
+compile checks pass locally, while native M8 runtime suites remain unverified in
+this tree. Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets,
+and CI workflows are configured for Linux, macOS, and Windows; CI results are
+not asserted here.
 Implemented paths include `build.zig`, `build.zig.zon`, the `tempus` module and
 static library, the public error surface in `src/root.zig` and `src/core/error.zig`, the M1
 loop and lifecycle modules in `src/loop/loop.zig`, `src/loop/config.zig`,
@@ -88,24 +90,45 @@ IOCP poll; `Async.send` is thread-safe and returns typed
 `Closing`/`Busy`/`QueueFull` outcomes, with close waiting for in-flight senders
 before its once-only callback.
 
+Pipes and TTY live in `src/stream/pipe.zig` and `src/stream/tty.zig` over the
+generic stream core and loop token driver. Connected or adopted Unix socket
+descriptors and anonymous pipe ends support read, bounded FIFO write with
+`QueueFull`, EOF, raw errors, cancellation, asynchronous close drain, and
+descriptor adoption; Unix sockets support half-close shutdown, while anonymous
+pipe ends reject shutdown with `NotSupported`. POSIX descriptors use one-shot
+readiness through epoll, kqueue, or io_uring poll EAGAIN rearm with no direct
+pipe SQE or replay; pipe writes suppress SIGPIPE without process-global changes
+through MSG_NOSIGNAL/SO_NOSIGPIPE or per-descriptor options where available and
+a per-call thread signal mask on Linux. Windows adopts only overlapped named
+pipe handles through `BoundHandle` and IOCP handle slots and rejects synchronous
+anonymous handles with `NotSupported`. `src/platform/pipe.zig`,
+`src/platform/tty.zig`, `src/platform/windows/pipe.zig`, and
+`src/platform/windows/stream.zig` hold the descriptor, handle, console, and
+capability helpers. TTY terminal streams provide POSIX termios and window-size
+controls with real pseudo-terminal test support; Windows consoles expose mode
+and window capability/control queries and return explicit `NotSupported` for
+async console stream reads and writes. Non-terminal descriptors are rejected
+instead of emulated.
+
 Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/observers-test/`, `tests/async-test/`,
 `tests/stream-test/{stream,cancel_race,write_progress}_test.zig`,
 `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
 `tests/udp-test/{udp,udp_deterministic,udp_deterministic_lifecycle,udp_ring_capability}_test.zig`,
-`tests/platform-test/{iocp_stream,iocp_udp,socket}_test.zig`, `tests/work-test/`,
+`tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`,
+`tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,socket}_test.zig`,
+`tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`, fixtures
 `tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend,stream_transport,stream_fixture}.zig`,
 and platform, contract, and live OS-backend wake suites. Fixtures also include
 `fake_stream_backend.zig`, `stream_stubs.zig` (`support.UnsupportedStreamBackend`),
 and `socket_pair.zig` for TCP and UDP driver and readiness tests. Planned paths
 are grouped under `src/network/` for DNS,
-`src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with pipe/TTY
-and remaining stream drivers under `src/stream/`, and M16 adapters under
-`src/loop/`; no empty stub files exist. CI workflows are configured for Linux, macOS, and Windows tests;
+`src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16
+adapters under `src/loop/`; no empty stub files exist. CI workflows are configured for Linux, macOS, and Windows tests;
 FreeBSD, NetBSD, and OpenBSD are compile-checked only, and DragonFly is not
 compile-checked because its libc is unavailable in the verified toolchain.
-Pipes/TTY, filesystem, DNS, random, process, and signal layers remain planned;
+Filesystem, DNS, random, process, and signal layers remain planned;
 signal and process watchers are not implemented. Do not claim unimplemented
 behavior, unverified CI results, platform support, or commands that do not
 exist.

@@ -3,6 +3,7 @@ const errors = @import("../../core/error.zig");
 const handle = @import("../../core/handle.zig");
 const contract = @import("../../platform/contract.zig");
 const socket_mod = @import("../../platform/socket.zig");
+const pipe_mod = @import("../../platform/pipe.zig");
 
 pub const token_flag: u64 = contract.TokenNamespace.stream_flag;
 pub const wait_bit: u64 = contract.TokenNamespace.wait_flag;
@@ -16,6 +17,8 @@ pub const OpKind = enum(u8) {
     recv = 3,
     sendmsg = 4,
     recvmsg = 5,
+    pipe_read = 6,
+    pipe_write = 7,
 };
 
 pub const CancelOutcome = enum(u8) {
@@ -63,7 +66,7 @@ pub fn decode_wait_token(raw: u64) ?TokenInfo {
     return .{ .index = decoded.index & ~index_wait_mask, .generation = decoded.generation };
 }
 
-pub fn contract_op(kind: OpKind) contract.StreamOp {
+pub fn contract_op(kind: OpKind) ?contract.StreamOp {
     return switch (kind) {
         .accept => .accept,
         .connect => .connect,
@@ -71,12 +74,14 @@ pub fn contract_op(kind: OpKind) contract.StreamOp {
         .recv => .recv,
         .sendmsg => .sendmsg,
         .recvmsg => .recvmsg,
+        .pipe_read, .pipe_write => null,
     };
 }
 
 pub fn direct_supported(comptime Backend: type, backend: *const Backend, kind: OpKind) bool {
+    const op = contract_op(kind) orelse return false;
     if (comptime @hasDecl(Backend, "stream_supports_kind")) {
-        return Backend.stream_supports_kind(backend, contract_op(kind));
+        return Backend.stream_supports_kind(backend, op);
     }
     return Backend.stream_supports_direct(backend);
 }
@@ -84,8 +89,8 @@ pub fn direct_supported(comptime Backend: type, backend: *const Backend, kind: O
 pub fn direction_matches(kind: OpKind, interest: contract.Interest) bool {
     if (interest.error_event or interest.hangup or interest.rdhup) return true;
     return switch (kind) {
-        .accept, .recv, .recvmsg => interest.readable,
-        .send, .connect, .sendmsg => interest.writable,
+        .accept, .recv, .recvmsg, .pipe_read => interest.readable,
+        .send, .connect, .sendmsg, .pipe_write => interest.writable,
     };
 }
 
@@ -145,8 +150,14 @@ pub fn finalize_direct_result(
                 result,
             .failure => result,
         },
-        .send => {},
-        .sendmsg => {},
+        .send, .sendmsg, .pipe_write => {},
+        .pipe_read => final_result = switch (result) {
+            .progress => |progress| if (progress.amount == 0)
+                .{ .failure = .{ .kind = error.EndOfStream } }
+            else
+                result,
+            .failure => result,
+        },
         .recvmsg => switch (result) {
             .progress => |progress| {
                 const state = datagram_recv_state(slot) orelse {
@@ -196,6 +207,7 @@ pub const Slot = struct {
     mode: Mode = .direct,
     kind: OpKind = .recv,
     socket: ?*socket_mod.Socket = null,
+    pipe: ?*pipe_mod.Handle = null,
     bound_handle: ?*handle.Handle = null,
     context: ?*anyopaque = null,
     callback: ?CompletionCallback = null,
@@ -226,9 +238,9 @@ comptime {
     // (128 bytes on 64-bit POSIX, 304 on 64-bit Windows) without embedded msghdr storage.
     if (@sizeOf(usize) == 8) {
         if (socket_mod.is_windows) {
-            std.debug.assert(@sizeOf(Slot) == 280);
+            std.debug.assert(@sizeOf(Slot) == 288);
         } else {
-            std.debug.assert(@sizeOf(Slot) == 104);
+            std.debug.assert(@sizeOf(Slot) == 112);
         }
     }
 }
@@ -238,6 +250,7 @@ pub const WaitSlot = struct {
     generation: u32 = 0,
     active: bool = false,
     socket: ?*socket_mod.Socket = null,
+    pipe: ?*pipe_mod.Handle = null,
     interest: contract.Interest = .{},
     needs_rearm: bool = false,
 };
@@ -270,12 +283,66 @@ pub fn canceled_result() errors.Result {
 
 pub fn direction_interest(kind: OpKind) contract.Interest {
     return switch (kind) {
-        .accept, .recv, .recvmsg => .{ .readable = true, .oneshot = true },
-        .send, .connect, .sendmsg => .{ .writable = true, .oneshot = true },
+        .accept, .recv, .recvmsg, .pipe_read => .{ .readable = true, .oneshot = true },
+        .send, .connect, .sendmsg, .pipe_write => .{ .writable = true, .oneshot = true },
     };
 }
 
+fn try_pipe_syscall(pipe: *pipe_mod.Handle, kind: OpKind, buffer: []u8, result: *errors.Result) errors.Error!bool {
+    switch (kind) {
+        .pipe_read => {
+            const outcome = pipe.read_now(buffer) catch |err| {
+                result.* = .{ .failure = .{ .kind = err } };
+                return true;
+            };
+            switch (outcome) {
+                .progress => |amount| {
+                    result.* = if (amount == 0)
+                        .{ .failure = .{ .kind = error.EndOfStream } }
+                    else
+                        .{ .progress = .{ .amount = amount } };
+                    return true;
+                },
+                .end_of_stream => {
+                    result.* = .{ .failure = .{ .kind = error.EndOfStream } };
+                    return true;
+                },
+                .would_block => return false,
+                .failure => |failure| {
+                    result.* = .{ .failure = failure };
+                    return true;
+                },
+            }
+        },
+        .pipe_write => {
+            const outcome = pipe.write_now(buffer) catch |err| {
+                result.* = .{ .failure = .{ .kind = err } };
+                return true;
+            };
+            switch (outcome) {
+                .progress => |amount| {
+                    result.* = .{ .progress = .{ .amount = amount } };
+                    return true;
+                },
+                .end_of_stream => {
+                    result.* = .{ .failure = .{ .kind = error.EndOfStream } };
+                    return true;
+                },
+                .would_block => return false,
+                .failure => |failure| {
+                    result.* = .{ .failure = failure };
+                    return true;
+                },
+            }
+        },
+        else => return error.InvalidArgument,
+    }
+}
+
 pub fn try_ready_syscall(slot: *Slot) errors.Error!bool {
+    if (slot.pipe) |pipe| {
+        return try_pipe_syscall(pipe, slot.kind, slot.buffer, &slot.result);
+    }
     const sock = slot.socket orelse return error.InvalidArgument;
     switch (slot.kind) {
         .accept => {
@@ -399,6 +466,7 @@ pub fn try_ready_syscall(slot: *Slot) errors.Error!bool {
                 },
             }
         },
+        .pipe_read, .pipe_write => return error.InvalidArgument,
     }
 }
 

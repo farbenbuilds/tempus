@@ -4,32 +4,41 @@ Codex custom agents in `.codex/agents/` mirror the specialists in
 `.opencode/agents/`, `.claude/agents/`, and `.agents/agents/` and add the four
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
 map remains in `AGENT_DIRECTORY.md`. tempus has M0-M5 complete and the M6
-generic stream core, TCP, and M7 UDP implemented, including
-`src/stream/stream.zig`, `src/network/tcp/*.zig`, `src/network/udp/udp.zig`,
-`src/platform/datagram.zig`, `src/loop/stream_driver.zig` and
-`src/loop/stream_driver/types.zig`, `src/loop/observers.zig`,
+generic stream core, TCP, M7 UDP, and M8 pipes/TTY implemented, including
+`src/stream/stream.zig`, `src/stream/{pipe,tty}.zig`, `src/network/tcp/*.zig`,
+`src/network/udp/udp.zig`, `src/platform/datagram.zig`,
+`src/platform/{pipe,tty}.zig`, `src/platform/windows/{pipe,stream}.zig`,
+`src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
+`src/loop/stream_driver/{pipe,attach}.zig`, `src/loop/observers.zig`,
 `src/loop/async.zig`,
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
 `tests/observers-test/`, `tests/stream-test/`, `tests/tcp-test/`,
-`tests/udp-test/`, `tests/async-test/`, `FakeObserverBackend`, `BlockingWakeBackend`,
-`FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
-(`support.UnsupportedStreamBackend`), and `socket_pair.zig`. M5 descriptor
-poll uses persistent Linux epoll/kqueue, one-shot Linux io_uring rearm, and
-returns `error.NotSupported` on Windows IOCP; `Async.send` returns typed
-`Closing`/`Busy`/`QueueFull` outcomes. M6 TCP uses per-kind ring capabilities
-separate from ring core with pre-acceptance fallback and no replay, disjoint
-observer/operation/stream token namespaces, late partial cancel progress settling
-once with the accepted prefix retained, accepted-socket SIGPIPE suppression, and
-Windows pre-bind validation. Limits are IPv4 only, fixed queue/slot bounds, no
-Windows readiness stream fallback, 32-bit kqueue `NotSupported`, and opt-in
-multishot/registered buffers disabled. M7 UDP implements bind/send/one active
-receive with source/truncation, stable datagram metadata, independent Linux
-SENDMSG/RECVMSG probes with direct SQEs or readiness fallback without replay, and
-Windows WSARecvFrom/WSASendTo with WSAEMSGSIZE. Local Linux and native Windows
-x86_64 Debug and ReleaseSafe checks verify the stream core and loopback TCP and
-UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite); kqueue
-stream and UDP suites remain gated to native targets. Pipes/TTY, signal and process
-watchers, and other remaining runtime layers stay planned. CI workflows are configured for
+`tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`, `tests/async-test/`,
+`FakeObserverBackend`, `BlockingWakeBackend`, `FakeStreamTransportState`,
+`FakeStreamBackend`, `stream_stubs.zig` (`support.UnsupportedStreamBackend`), and
+`socket_pair.zig`. M5 descriptor poll uses persistent Linux epoll/kqueue,
+one-shot Linux io_uring rearm, and returns `error.NotSupported` on Windows IOCP;
+`Async.send` returns typed `Closing`/`Busy`/`QueueFull` outcomes. M6 TCP uses
+per-kind ring capabilities separate from ring core with pre-acceptance fallback
+and no replay, disjoint observer/operation/stream token namespaces, late partial
+cancel progress settling once with the accepted prefix retained, accepted-socket
+SIGPIPE suppression, and Windows pre-bind validation. Limits are IPv4 only, fixed
+queue/slot bounds, no Windows readiness stream fallback, 32-bit kqueue
+`NotSupported`, and opt-in multishot/registered buffers disabled. M7 UDP
+implements bind/send/one active receive with source/truncation, stable datagram
+metadata, independent Linux SENDMSG/RECVMSG probes with direct SQEs or readiness
+fallback without replay, and Windows WSARecvFrom/WSASendTo with WSAEMSGSIZE. M8
+pipes/TTY reuse the stream core and token driver for connected/adopted Unix
+sockets, anonymous pipes, Windows overlapped named pipes, and POSIX terminal
+streams with one-shot readiness and no replay, explicit half-close `NotSupported`,
+SIGPIPE protection without global changes, and capability-gated TTY/console
+controls with explicit async console `NotSupported`. Local Linux and native
+Windows x86_64 Debug and ReleaseSafe checks verify the stream core, loopback TCP
+and UDP, and Linux pipe/TTY lifecycle (Windows main 4df5f61: 828/894 passed, 66
+skipped, 33 per suite); M8 Windows/macOS/BSD cross-target compile checks pass
+locally while native M8 runtime suites and kqueue stream, UDP, and pipe/TTY
+suites remain gated. Filesystem, signal and process watchers, and other remaining
+runtime layers stay planned. CI workflows are configured for
 Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are compile-checked,
 and DragonFly is not compile-checked because its libc is unavailable in the
 verified toolchain. Treat role scopes as ownership from `CODEBASE.md`, mark

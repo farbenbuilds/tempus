@@ -39,6 +39,7 @@ extern "kernel32" fn CreateFileA(
     h_template_file: ?HANDLE,
 ) callconv(.winapi) HANDLE;
 extern "kernel32" fn ConnectNamedPipe(h_named_pipe: HANDLE, lp_overlapped: ?*anyopaque) callconv(.winapi) BOOL;
+extern "kernel32" fn CreatePipe(r: *HANDLE, w: *HANDLE, a: ?*anyopaque, s: DWORD) callconv(.winapi) BOOL;
 extern "kernel32" fn CloseHandle(h: HANDLE) callconv(.winapi) BOOL;
 extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
 
@@ -404,6 +405,37 @@ fn bound_handle_close_reports_errors() !void {
     try std.testing.expect(stale.is_valid());
     try std.testing.expectError(error.InvalidArgument, stale.close());
     try std.testing.expect(!stale.is_valid());
+}
+
+fn pipe_handle_adoption_uses_overlapped_bound_handle() !void {
+    var backend = try windows.IocpBackend.init(gpa);
+    defer backend.deinit();
+    var nonce: u32 = 0;
+    var pipe = try open_pipe_pair(&nonce);
+    defer pipe.close();
+    const raw = pipe.server.raw();
+    var adopted = try tempus.pipe.Handle.from_raw(@intFromPtr(raw), .named_pipe);
+    try std.testing.expectEqual(tempus.PipeKind.named_pipe, adopted.kind);
+    try std.testing.expect(adopted.is_valid());
+    try std.testing.expectEqual(@intFromPtr(raw), adopted.raw());
+    try backend.bind_handle(&adopted.bound);
+    adopted.close();
+    try std.testing.expect(!adopted.is_valid());
+    pipe.server = windows.BoundHandle.init(windows.Handle.invalid);
+
+    var read_anon: HANDLE = win.INVALID_HANDLE_VALUE;
+    var write_anon: HANDLE = win.INVALID_HANDLE_VALUE;
+    try std.testing.expect(CreatePipe(&read_anon, &write_anon, null, 0).toBool());
+    defer _ = CloseHandle(read_anon);
+    defer _ = CloseHandle(write_anon);
+    try std.testing.expectError(
+        error.NotSupported,
+        tempus.pipe.Handle.from_raw(@intFromPtr(read_anon), .named_pipe),
+    );
+}
+
+test "Platform IOCP binding: pipe adoption validates overlapped BoundHandle and rejects synchronous handles" {
+    if (comptime is_windows_target) try pipe_handle_adoption_uses_overlapped_bound_handle();
 }
 
 test "Platform IOCP binding: wrapper close validates native CloseHandle result" {

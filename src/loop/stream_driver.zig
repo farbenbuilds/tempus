@@ -10,7 +10,10 @@ const errors = @import("../core/error.zig");
 const handle = @import("../core/handle.zig");
 const contract = @import("../platform/contract.zig");
 const socket_mod = @import("../platform/socket.zig");
+const pipe_mod = @import("../platform/pipe.zig");
 const types = @import("stream_driver/types.zig");
+const pipe_driver = @import("stream_driver/pipe.zig");
+const attach = @import("stream_driver/attach.zig");
 
 pub const token_flag = types.token_flag;
 pub const wait_bit = types.wait_bit;
@@ -45,6 +48,13 @@ pub fn Driver(comptime Backend: type) type {
         @hasDecl(Backend, "stream_submit_sendmsg") and
         @hasDecl(Backend, "stream_submit_recvmsg") and
         @hasDecl(Backend, "stream_watch") and
+        @hasDecl(Backend, "stream_rearm") and
+        @hasDecl(Backend, "stream_cancel") and
+        @hasDecl(Backend, "stream_finish");
+    const has_pipe = @hasDecl(Backend, "stream_pipe_supports_direct") and
+        @hasDecl(Backend, "stream_submit_pipe_read") and
+        @hasDecl(Backend, "stream_submit_pipe_write") and
+        @hasDecl(Backend, "stream_watch_pipe") and
         @hasDecl(Backend, "stream_rearm") and
         @hasDecl(Backend, "stream_cancel") and
         @hasDecl(Backend, "stream_finish");
@@ -101,13 +111,6 @@ pub fn Driver(comptime Backend: type) type {
             return null;
         }
 
-        fn find_wait_for_socket(self: *Self, sock: *socket_mod.Socket) ?*WaitSlot {
-            for (self.waits) |*wait| {
-                if (wait.active and wait.socket == sock) return wait;
-            }
-            return null;
-        }
-
         fn find_by_token(self: *Self, token: u64) ?*Slot {
             const info = decode_token(token) orelse return null;
             if (info.index >= self.slots.len) return null;
@@ -156,42 +159,7 @@ pub fn Driver(comptime Backend: type) type {
             loop: *Loop,
             slot: *Slot,
         ) errors.Error!void {
-            const sock = slot.socket orelse return error.InvalidArgument;
-            const dir = direction_interest(slot.kind);
-            if (self.find_wait_for_socket(sock)) |wait| {
-                var merged = wait.interest;
-                if (dir.readable) merged.readable = true;
-                if (dir.writable) merged.writable = true;
-                const changed = @backingInt(merged) != @backingInt(wait.interest);
-                if (changed or wait.needs_rearm) {
-                    wait.needs_rearm = true;
-                    try Backend.stream_rearm(&loop.backend, wait.token, merged);
-                    wait.interest = merged;
-                    wait.needs_rearm = false;
-                }
-                slot.wait = wait;
-                slot.waiting = true;
-                return;
-            }
-            const wait = self.find_free_wait() orelse return error.QueueFull;
-            const generation = next_generation(wait.generation);
-            const token = encode_wait_token(self.wait_index(wait), generation);
-            var initial = contract.Interest{ .oneshot = true };
-            if (dir.readable) initial.readable = true;
-            if (dir.writable) initial.writable = true;
-            wait.* = .{
-                .token = token,
-                .generation = generation,
-                .active = true,
-                .socket = sock,
-                .interest = initial,
-            };
-            Backend.stream_watch(&loop.backend, sock, initial, token) catch |err| {
-                clear_wait(wait);
-                return err;
-            };
-            slot.wait = wait;
-            slot.waiting = true;
+            return attach.attach_wait(self, Loop, loop, slot, has_pipe);
         }
 
         pub fn submit(
@@ -296,6 +264,7 @@ pub fn Driver(comptime Backend: type) type {
                                 slot.state = .pending_complete;
                             }
                         },
+                        .pipe_read, .pipe_write => return error.InvalidArgument,
                     }
                     return token;
                 }
@@ -326,6 +295,34 @@ pub fn Driver(comptime Backend: type) type {
                 }
                 try self.attach_wait(Loop, loop, slot);
                 return token;
+            }
+            unreachable;
+        }
+
+        pub fn submit_pipe(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            kind: OpKind,
+            pipe: *pipe_mod.Handle,
+            bound: *handle.Handle,
+            buffer: []const u8,
+            context: *anyopaque,
+            callback: CompletionCallback,
+        ) errors.Error!u64 {
+            if (comptime !has_pipe) return error.NotSupported;
+            if (comptime has_pipe) {
+                return pipe_driver.submit(
+                    self,
+                    Loop,
+                    loop,
+                    kind,
+                    pipe,
+                    bound,
+                    buffer,
+                    context,
+                    callback,
+                );
             }
             unreachable;
         }

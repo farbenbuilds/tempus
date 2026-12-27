@@ -1,14 +1,15 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-M0-M5 are complete. The M6 generic stream core, TCP, and M7 UDP are implemented
-with local Linux Debug and ReleaseSafe verification of stream core,
-deterministic capability/fallback/token/teardown cases, and loopback TCP and UDP
-on io_uring and forced epoll, plus native Windows x86_64 Zig 0.17.1 verification
-on main 4df5f61 (`zig build test --summary all`: 5/5 steps, 828/894 tests passed,
-66 skipped, 33 per Debug/ReleaseSafe suite). Kqueue stream and UDP suites
-remain gated to native targets and CI
-results are not asserted. See
-[CODEBASE.md](CODEBASE.md) for implemented paths. Pipes/TTY and later slices,
+M0-M5 are complete. The M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY are
+implemented with local Linux Debug and ReleaseSafe verification of stream core,
+deterministic capability/fallback/token/teardown cases, loopback TCP and UDP, and
+pipe/TTY lifecycle on io_uring and forced epoll, plus native Windows x86_64 Zig
+0.17.1 verification on main 4df5f61 (`zig build test --summary all`: 5/5 steps,
+828/894 tests passed, 66 skipped, 33 per Debug/ReleaseSafe suite). M8
+Windows/macOS/BSD cross-target compile checks pass locally; native M8 runtime
+suites are configured but not asserted here. Kqueue stream, UDP, and pipe/TTY
+suites remain gated to native targets and CI results are not asserted. See
+[CODEBASE.md](CODEBASE.md) for implemented paths. Filesystem and later slices,
 examples, and the uWebZockets migration remain planned. No released API exists.
 
 ## Milestone guide
@@ -17,11 +18,10 @@ The end goal is to run farbenbuilds/uWebZockets on tempus with the same observab
 First establish how the loop accepts work, who owns borrowed data and when callbacks release it. Then
 exercise those rules across operating systems and measure the result against the pinned alternatives.
 
-**Next planned work** is [M8](#m8-pipes-and-tty) pipes and TTY and later stream
-drivers on the delivered stream core and TCP and UDP transport layering. UDP
-preserves datagram boundaries and truncation visibility; the stream core fixes
-whether another write fits, when a borrowed buffer can be reused, and how
-shutdown, cancellation and close drain behave across sockets.
+**Next planned work** is [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work)
+filesystem baseline, fs_poll, and bounded blocking work. M8 pipes and TTY now
+reuse the stream core's write queue, shutdown ordering, cancellation, and close
+drain over POSIX descriptor readiness and Windows overlapped named pipe handles.
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ shutdown, cancellation and close drain behave across sockets.
 | [M5](#m5-observers-async-handle-and-timer-integration) | Observers and Async | Complete |
 | [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
-| [M8](#m8-pipes-and-tty) | Pipes and TTY | Planned |
+| [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux verified locally; cross-target checks pass) |
 | [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Planned |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Planned |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Planned |
@@ -527,13 +527,19 @@ to native targets and CI results are not asserted.
 
 Reuse stream ownership rules for pipes and make terminal capability limits explicit.
 
+**Status:** Implemented (Linux Debug and ReleaseSafe verified locally; Windows/macOS/BSD cross-target
+checks pass; native Windows M8 runtime is not asserted here).
+
 **Depends on:** M6 generic stream; M2/M3 descriptor backends.
 
-**Test first (red):** `tests/pipe-test/pipe_test.zig` and `tests/tty-test/tty_test.zig` fail because
-Unix sockets, anonymous pipes, and terminal/console stream behavior are absent.
+**Test first (red):** `tests/pipe-test/pipe_test.zig` first failed to compile because `tempus.pipe` was
+absent; after the pipe slice, `tests/tty-test/tty_test.zig` first failed to compile because `tempus.tty`
+and `platform.tty` were absent.
 
-**Failure evidence:** pipe close or EOF semantics differ, TTY attempt silently emulates unsupported
-behavior, or cancellation invalidates memory.
+**Failure evidence:** unresolved M8 module and declaration errors, then pipe tests proving EOF,
+QueueFull, cancellation, close drain, Unix half-close shutdown, broken-write raw `EPIPE` without
+process-wide SIGPIPE changes, and descriptor adoption; TTY tests proving PTY controls, read/write,
+cancellation, close drain, and explicit `NotSupported` on non-terminal descriptors.
 
 **Acceptance:** Unix sockets and anonymous pipes with stream read/write/close drain; terminal and
 console streams with platform-specific control behind platform modules; unavailable operations return
@@ -545,10 +551,25 @@ M13.
 
 ### File tasks for M8
 
-- [ ] src/stream/pipe.zig - Unix/anonymous pipe adoption, read/write, shutdown, drain, named pipe hooks.
-- [ ] src/stream/tty.zig - terminal/console operations with capability checks and NotSupported results.
-- [ ] tests/pipe-test/pipe_test.zig - prove EOF, QueueFull, cancel, close, descriptor adoption.
-- [ ] tests/tty-test/tty_test.zig - prove available TTY behavior and NotSupported without emulation.
+- [x] src/stream/pipe.zig - Unix/anonymous pipe adoption, read/write, shutdown, drain, named pipe hooks.
+- [x] src/stream/tty.zig - terminal/console operations with capability checks and NotSupported results.
+- [x] tests/pipe-test/pipe_test.zig - prove EOF, QueueFull, cancel, close, descriptor adoption.
+- [x] tests/tty-test/tty_test.zig - prove available TTY behavior and NotSupported without emulation.
+
+Implemented with `src/platform/pipe.zig`, `src/platform/tty.zig`,
+`src/platform/windows/pipe.zig`, `src/platform/windows/stream.zig`,
+`src/loop/stream_driver/pipe.zig`, and `src/loop/stream_driver/attach.zig`.
+POSIX descriptors use one-shot epoll/kqueue/io_uring poll readiness with EAGAIN
+rearm and no direct pipe SQE or replay; Unix sockets support half-close shutdown
+while anonymous pipe ends reject it explicitly; Linux pipe writes block and
+consume SIGPIPE per thread call and other platforms use descriptor or socket
+options without global signal changes. Windows adopts only overlapped named pipe
+handles through `BoundHandle` and IOCP handle slots, rejecting synchronous and
+anonymous handles. TTY testing uses a hermetic Linux pseudo-terminal; Windows
+console capability/mode/window controls and explicit `NotSupported` async
+console streams are covered in `tests/tty-test/tty_test.zig`, and
+`tests/platform-test/iocp_pipe_test.zig` plus `iocp_binding_test.zig` cover
+Windows named-pipe adoption and synchronous-handle rejection.
 
 ## M9: Filesystem Baseline, fs_poll, and Bounded Blocking Work
 

@@ -34,22 +34,26 @@ kqueue and Windows IOCP backends, the M4 executor and work layer
 observer/async layer (`src/loop/observers.zig`, `src/loop/async.zig`,
 `src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`) and
 the M6 generic stream core (`src/stream/{stream,requests,admission}.zig`), loop
-socket driver (`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`), platform socket helpers
-(`src/platform/{socket,posix/net,windows/net}.zig`), and TCP
-(`src/network/tcp/*.zig`), and M7 UDP (`src/network/udp/udp.zig`,
+socket driver (`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`),
+platform socket helpers (`src/platform/{socket,posix/net,windows/net}.zig`), TCP
+(`src/network/tcp/*.zig`), M7 UDP (`src/network/udp/udp.zig`,
 `src/network/udp/requests.zig`, with datagram metadata in
-`src/platform/datagram.zig`) with deterministic and local live tests including
-`tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,
-`tests/tcp-test/`, `tests/udp-test/`, fixtures `FakeObserverBackend`,
-`BlockingWakeBackend`, `FakeStreamTransportState`, `FakeStreamBackend`,
-`stream_stubs.zig` (`support.UnsupportedStreamBackend`), and `socket_pair.zig`.
+`src/platform/datagram.zig`), and M8 pipes/TTY (`src/stream/{pipe,tty}.zig`,
+`src/platform/{pipe,tty}.zig`, `src/platform/windows/{pipe,stream}.zig`, and
+`src/loop/stream_driver/{pipe,attach}.zig`) with deterministic and local live
+tests including `tests/observers-test/`, `tests/async-test/`,
+`tests/stream-test/`, `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`,
+`tests/tty-test/`, fixtures `FakeObserverBackend`, `BlockingWakeBackend`,
+`FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
+(`support.UnsupportedStreamBackend`), and `socket_pair.zig`.
 Local Linux Debug and ReleaseSafe runs verify these paths, and native Windows
 x86_64 Zig 0.17.1 runs cover IOCP stream and loopback TCP/UDP paths on main
-4df5f61 (828/894 passed, 66 skipped, 33 per suite); kqueue stream and UDP tests
-remain gated to native targets and CI results are not asserted here.
-Pipes/TTY, filesystem, DNS, random, process, and
-signal runtime layers, examples, packaging, and release do not exist yet. This
-policy applies to the library and tooling as they are added.
+4df5f61 (828/894 passed, 66 skipped, 33 per suite); M8 Windows/macOS/BSD
+cross-target compile checks pass locally, while native M8 runtime suites and
+kqueue stream, UDP, and pipe/TTY tests remain gated and CI results are not
+asserted here. Filesystem, DNS, random, process, and signal runtime layers,
+examples, packaging, and release do not exist yet. This policy applies to the
+library and tooling as they are added.
 
 ## Scope
 

@@ -1,6 +1,6 @@
 ---
 name: platform
-description: "Shared POSIX, socket helpers, Linux io_uring/epoll, kqueue, and Windows IOCP backends."
+description: "Shared POSIX, pipe/TTY helpers, Linux io_uring/epoll, kqueue, and Windows IOCP backends."
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: inherit
 skills:
@@ -17,7 +17,9 @@ backends exist: `src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/io_uring/types.zig`, `src/platform/io_uring/optional.zig`,
 `src/platform/linux.zig`, `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`,
-`src/platform/windows/sys.zig`, and `src/platform/windows/net.zig`; M4 adds the
+`src/platform/windows/sys.zig`, and `src/platform/windows/net.zig`; M8 adds
+`src/platform/pipe.zig`, `src/platform/tty.zig`,
+`src/platform/windows/pipe.zig`, and `src/platform/windows/stream.zig`; M4 adds the
 `LinuxExecutor`, `KqueueExecutor`, and `WindowsExecutor` specializations, defined
 in `src/platform/platform.zig` and re-exported in `src/root.zig` through the
 `loop` owner. M5 descriptor poll uses persistent registration on Linux epoll and
@@ -28,11 +30,16 @@ SIGPIPE suppression, and Windows AcceptEx/ConnectEx submission with pre-bind
 validation. M7 adds `src/platform/datagram.zig` request-owned native datagram
 metadata, Linux input MSG_TRUNC for original length with copied-length truncation
 elsewhere, independent Linux SENDMSG/RECVMSG probes, and Windows overlapped
-WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE truncation. Local
-Linux and native Windows x86_64 Debug and ReleaseSafe checks cover the stream
-core and TCP and UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per
-suite); kqueue stream and UDP suites remain gated to native targets and CI
-results are not asserted.
+WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE truncation. M8 adds
+cross-platform pipe/terminal descriptor and handle helpers, nonblocking POSIX
+descriptor readiness with SIGPIPE-safe writes without global changes, Windows
+overlapped named-pipe validation and IOCP read/write hooks, and console
+capability/mode/window wrappers with explicit NotSupported for unsupported async
+consoles. Local Linux and native Windows x86_64 Debug and ReleaseSafe checks cover
+the stream core, TCP, UDP, and Linux pipe/TTY lifecycle (Windows main 4df5f61:
+828/894 passed, 66 skipped, 33 per suite); M8 Windows/macOS/BSD cross-target
+compile checks pass locally while native M8 runtime suites and kqueue stream, UDP,
+and pipe/TTY suites remain gated and CI results are not asserted.
 
 ## Scope
 
@@ -44,7 +51,9 @@ results are not asserted.
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,
 `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`,
-`src/platform/windows/datagram.zig`, and `src/platform/windows/net.zig`. Tests belong to the `testing` agent;
+`src/platform/windows/datagram.zig`, `src/platform/windows/net.zig`,
+`src/platform/pipe.zig`, `src/platform/tty.zig`,
+`src/platform/windows/pipe.zig`, and `src/platform/windows/stream.zig`. Tests belong to the `testing` agent;
 hand test changes there instead of editing `tests/`. Never edit loop core, streams, filesystem,
 executor, process/signal, build, or CI files.
 
@@ -73,6 +82,11 @@ request-owned msghdr/iovec or WSABUF/source endpoint storage until the terminal 
 validates native endpoint family and length, reports truncation through input MSG_TRUNC on
 Linux, output truncation flags elsewhere, or WSAEMSGSIZE on Windows, probes
 Linux SENDMSG/RECVMSG independently, and uses one-shot readiness fallback without replay.
+Pipe, Unix-socket, and TTY descriptors use one-shot readiness through epoll, kqueue, or
+io_uring poll with EAGAIN rearm and no direct pipe SQE or replay; pipe writes suppress
+SIGPIPE without process-global changes; Windows adopts only overlapped named pipes and
+rejects synchronous or anonymous handles; terminal/console capability and control helpers
+return `NotSupported` where a platform control or async console stream is unavailable.
 `contract.validate_full_backend` checks the shared registration, ops, and cancellation surface
 at comptime. Unavailable features return `NotSupported`.
 

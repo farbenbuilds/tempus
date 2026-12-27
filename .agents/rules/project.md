@@ -39,13 +39,25 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   are separate from per-kind socket capabilities with pre-acceptance fallback
   and no replay; token namespaces are disjoint; late partial write progress after
   accepted cancel settles once retaining the prefix; accepted POSIX sockets
-  suppress SIGPIPE; Windows TCP validates pre-bind. Limits are IPv4 only, fixed
-  queue/slot bounds, no Windows readiness stream fallback, 32-bit kqueue
-  `NotSupported`, and opt-in multishot/registered buffers disabled. Local Linux
-  and native Windows x86_64 Debug and ReleaseSafe checks verify the stream core,
-  TCP, and UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite);
-  kqueue stream and UDP suites remain gated to native targets and CI results
-  are not asserted. Pipes/TTY and remaining M8+ runtime layers remain planned. Descriptor poll
+  suppress SIGPIPE; Windows TCP validates pre-bind. M8 pipes/TTY are implemented
+  in `src/stream/{pipe,tty}.zig` with `src/platform/{pipe,tty}.zig`,
+  `src/platform/windows/{pipe,stream}.zig`, and
+  `src/loop/stream_driver/{pipe,attach}.zig`: connected/adopted Unix sockets,
+  anonymous pipes, and Windows overlapped named pipes with bounded queues, EOF,
+  raw errors, cancellation, close drain, one-shot POSIX descriptor readiness with
+  EAGAIN rearm and no replay, explicit anonymous half-close `NotSupported`,
+  SIGPIPE protection without global changes, and synchronous/anonymous Windows
+  handle rejection; TTY/console controls are capability-gated with explicit
+  `NotSupported` for unsupported async consoles and non-terminal descriptors.
+  Limits are IPv4 only, fixed queue/slot bounds, no Windows readiness stream
+  fallback, 32-bit kqueue `NotSupported`, no pathname Unix listen/accept surface,
+  and opt-in multishot/registered buffers disabled. Local Linux and native
+  Windows x86_64 Debug and ReleaseSafe checks verify the stream core, TCP, and
+  UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite); M8
+  Windows/macOS/BSD cross-target compile checks pass locally while native M8
+  runtime suites and kqueue stream, UDP, and pipe/TTY suites remain gated and CI
+  results are not asserted. Filesystem and remaining M9+ runtime layers remain
+  planned. Descriptor poll
   supports Linux epoll/kqueue persistent registration and Linux io_uring
   one-shot rearm; Windows IOCP returns `error.NotSupported`.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;

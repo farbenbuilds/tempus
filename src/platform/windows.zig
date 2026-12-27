@@ -459,106 +459,18 @@ pub const IocpBackend = struct {
         return sys.event_result(event);
     }
 
-    pub fn stream_supports_direct(_: *const IocpBackend) bool {
-        // IOCP has no descriptor readiness path; direct stream submissions
-        // probe AcceptEx/ConnectEx before associating a wrapper with the port.
-        return true;
-    }
-
-    pub fn stream_submit_accept(
-        self: *IocpBackend,
-        listener: *socket_mod.Socket,
-        state: *socket_mod.AcceptState,
-        token: u64,
-    ) errors.Error!void {
-        try socket_mod.validate_overlapped_accept(listener, state);
-        const fail_extension = (self.config.test_fail_extension_bits & test_extension_accept_bit) != 0;
-        const accept_ex = try socket_mod.probe_overlapped_accept(listener, fail_extension);
-        const slot = try self.reserve_slot(token, .socket_accept, listener.raw());
-        sys.bind_socket(self.port, &listener.bound) catch |err| {
-            self.rollback_slot(slot);
-            return err;
-        };
-        socket_mod.submit_overlapped_accept(
-            listener,
-            state,
-            accept_ex,
-            @ptrCast(&slot.overlapped),
-        ) catch |err| {
-            self.rollback_slot(slot);
-            return err;
-        };
-    }
-
-    pub fn stream_submit_connect(
-        self: *IocpBackend,
-        sock: *socket_mod.Socket,
-        address: *const anyopaque,
-        address_len: u32,
-        token: u64,
-    ) errors.Error!void {
-        try socket_mod.validate_overlapped_connect(sock, address_len);
-        const fail_extension = (self.config.test_fail_extension_bits & test_extension_connect_bit) != 0;
-        const connect_ex = try socket_mod.probe_overlapped_connect(sock, fail_extension);
-        const slot = try self.reserve_slot(token, .socket_connect, sock.raw());
-        socket_mod.bind_connect_ephemeral(sock) catch |err| {
-            self.rollback_slot(slot);
-            return err;
-        };
-        sys.bind_socket(self.port, &sock.bound) catch |err| {
-            self.rollback_slot(slot);
-            return err;
-        };
-        socket_mod.submit_overlapped_connect(
-            sock,
-            address,
-            address_len,
-            connect_ex,
-            @ptrCast(&slot.overlapped),
-        ) catch |err| {
-            self.rollback_slot(slot);
-            return err;
-        };
-    }
-
-    pub fn stream_submit_send(
-        self: *IocpBackend,
-        sock: *socket_mod.Socket,
-        buf: []const u8,
-        token: u64,
-    ) errors.Error!void {
-        if (!sock.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
-        const slot = try self.reserve_slot(token, .socket_send, sock.raw());
-        sys.bind_socket(self.port, &sock.bound) catch |err| {
-            self.rollback_slot(slot);
-            return err;
-        };
-        sys.submit_socket_send(sock.bound.socket, buf, &slot.overlapped) catch |err| {
-            self.rollback_slot(slot);
-            return err;
-        };
-    }
-
-    pub fn stream_submit_recv(
-        self: *IocpBackend,
-        sock: *socket_mod.Socket,
-        buf: []u8,
-        token: u64,
-    ) errors.Error!void {
-        if (!sock.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
-        const slot = try self.reserve_slot(token, .socket_recv, sock.raw());
-        sys.bind_socket(self.port, &sock.bound) catch |err| {
-            self.rollback_slot(slot);
-            return err;
-        };
-        sys.submit_socket_recv(sock.bound.socket, buf, &slot.overlapped) catch |err| {
-            self.rollback_slot(slot);
-            return err;
-        };
-    }
-
+    const stream = @import("windows/stream.zig");
+    pub const stream_supports_direct = stream.supports_direct;
+    pub const stream_submit_accept = stream.submit_accept;
+    pub const stream_submit_connect = stream.submit_connect;
+    pub const stream_submit_send = stream.submit_send;
+    pub const stream_submit_recv = stream.submit_recv;
     pub const stream_submit_sendmsg = datagram.stream_submit_sendmsg;
     pub const stream_submit_recvmsg = datagram.stream_submit_recvmsg;
+    pub const stream_pipe_supports_direct = stream.supports_direct;
+    pub const stream_submit_pipe_read = stream.submit_pipe_read;
+    pub const stream_submit_pipe_write = stream.submit_pipe_write;
+    pub const stream_watch_pipe = stream.watch_pipe;
 
     pub fn stream_watch(
         self: *IocpBackend,

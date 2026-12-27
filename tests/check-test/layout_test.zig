@@ -18,6 +18,8 @@ const implemented_paths = [_][]const u8{
     "src/loop/async_driver.zig",
     "src/loop/stream_driver.zig",
     "src/loop/stream_driver/types.zig",
+    "src/loop/stream_driver/pipe.zig",
+    "src/loop/stream_driver/attach.zig",
     "src/loop/timer.zig",
     "src/loop/observers.zig",
     "src/loop/async.zig",
@@ -30,6 +32,8 @@ const implemented_paths = [_][]const u8{
     "src/platform/posix/net.zig",
     "src/platform/socket.zig",
     "src/platform/datagram.zig",
+    "src/platform/pipe.zig",
+    "src/platform/tty.zig",
     "src/platform/epoll.zig",
     "src/platform/io_uring.zig",
     "src/platform/io_uring/sys.zig",
@@ -44,9 +48,13 @@ const implemented_paths = [_][]const u8{
     "src/platform/windows/sys.zig",
     "src/platform/windows/net.zig",
     "src/platform/windows/datagram.zig",
+    "src/platform/windows/pipe.zig",
+    "src/platform/windows/stream.zig",
     "src/stream/stream.zig",
     "src/stream/requests.zig",
     "src/stream/admission.zig",
+    "src/stream/pipe.zig",
+    "src/stream/tty.zig",
     "src/network/tcp/listener.zig",
     "src/network/tcp/requests.zig",
     "src/network/tcp/tcp.zig",
@@ -71,6 +79,9 @@ const implemented_test_paths = [_][]const u8{
     "tests/udp-test/udp_deterministic_test.zig",
     "tests/udp-test/udp_deterministic_lifecycle_test.zig",
     "tests/udp-test/udp_ring_capability_test.zig",
+    "tests/pipe-test/pipe_test.zig",
+    "tests/tty-test/tty_test.zig",
+    "tests/platform-test/iocp_pipe_test.zig",
     "tests/platform-test/socket_test.zig",
     "tests/platform-test/iocp_stream_test.zig",
     "tests/platform-test/iocp_udp_test.zig",
@@ -124,7 +135,7 @@ test "Layout: implemented sources use subsystem directories" {
     }
 }
 
-test "Layout: TCP tests and helpers use expected paths" {
+test "Layout: transport tests and helpers use expected paths" {
     const io = std.testing.io;
 
     for (implemented_test_paths) |path| {

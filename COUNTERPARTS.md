@@ -77,13 +77,16 @@ https://lalinsky.github.io/zio/.
 
 Each entry names the matching upstream files for a path in
 [CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
-position. M0-M7 paths exist, including the generic stream core, TCP, and UDP:
-`src/stream/stream.zig`, request types in `src/stream/requests.zig`,
-admission helpers in `src/stream/admission.zig`, loop socket driver
-`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`,
-`src/platform/datagram.zig`, `src/network/tcp/*.zig`, and
-`src/network/udp/udp.zig` with `src/network/udp/requests.zig`: the build
-graph and error surface, loop helpers
+position. M0-M8 paths exist, including the generic stream core, TCP, UDP, and
+pipes/TTY: `src/stream/stream.zig`, request types in `src/stream/requests.zig`,
+admission helpers in `src/stream/admission.zig`, `src/stream/pipe.zig`,
+`src/stream/tty.zig`, loop socket driver `src/loop/stream_driver.zig`,
+`src/loop/stream_driver/types.zig`, `src/loop/stream_driver/pipe.zig`,
+`src/loop/stream_driver/attach.zig`, `src/platform/pipe.zig`,
+`src/platform/tty.zig`, `src/platform/windows/pipe.zig`,
+`src/platform/windows/stream.zig`, `src/platform/datagram.zig`,
+`src/network/tcp/*.zig`, and `src/network/udp/udp.zig` with
+`src/network/udp/requests.zig`: the build graph and error surface, loop helpers
 (`src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the M4
 executor modules (`src/executor/work.zig`, `src/executor/executor.zig`, `src/executor/state.zig`),
@@ -105,13 +108,16 @@ poll rearm, and tests (`src/loop/observers.zig`, `src/loop/async.zig`,
 `tests/support/{stream_transport,stream_fixture,fake_stream_backend,stream_stubs,socket_pair}.zig`,
 `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
 and `tests/platform-test/{socket,iocp_stream}_test.zig`, plus
-`tests/udp-test/{udp,udp_deterministic,udp_ring_capability}_test.zig`. Local
-Linux Debug and ReleaseSafe runs verify the stream core, deterministic
-capability/fallback/token and teardown paths, and loopback TCP and UDP; native
-Windows x86_64 Zig 0.17.1 runs on main 4df5f61 cover IOCP stream and loopback
-TCP/UDP paths (828/894 passed, 66 skipped, 33 per suite). Kqueue stream and UDP
-suites remain gated to native targets and CI
-results are not asserted. Pipes/TTY and later paths remain planned. Policy-gated M15 C
+`tests/udp-test/{udp,udp_deterministic,udp_ring_capability}_test.zig`, plus
+`tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
+`tests/platform-test/iocp_pipe_test.zig`. Local Linux Debug and ReleaseSafe runs
+verify the stream core, deterministic capability/fallback/token and teardown
+paths, loopback TCP and UDP, and pipe/TTY lifecycle; native Windows x86_64 Zig
+0.17.1 runs on main 4df5f61 cover IOCP stream and loopback TCP/UDP paths
+(828/894 passed, 66 skipped, 33 per suite). M8 Windows/macOS/BSD cross-target
+compile checks pass locally; native M8 runtime suites are not asserted here.
+Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets and CI
+results are not asserted. Filesystem and later paths remain planned. Policy-gated M15 C
 facade paths are documented below without
 changing the current no-C-ABI policy.
 
@@ -256,8 +262,13 @@ changing the current no-C-ABI policy.
   callback and cancellation, `Busy`/`Canceled` cancellation, and asynchronous
   close drain. Request types live in `src/stream/requests.zig` and race-aware
   admission in `src/stream/admission.zig`.
-  Pipe and TTY adapters remain planned. TCP is implemented in
-  `src/network/tcp/{tcp,listener,transport,requests}.zig`, driven by
+  Pipes and TTY reuse the same core and loop driver: connected or adopted Unix
+  sockets and anonymous pipes support read/write/EOF/QueueFull/cancel/close drain,
+  Windows adopts overlapped named pipes through BoundHandle/IOCP slots, POSIX
+  descriptors use one-shot readiness with EAGAIN rearm and no replay, and TTY
+  terminal/console controls expose capability checks with explicit `NotSupported`
+  for unsupported async consoles and non-terminal descriptors. TCP is implemented
+  in `src/network/tcp/{tcp,listener,transport,requests}.zig`, driven by
   `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`. UDP is
   implemented in `src/network/udp/udp.zig` and `src/network/udp/requests.zig` over
   the same driver with distinct sendmsg/recvmsg operation kinds and
@@ -307,16 +318,30 @@ changing the current no-C-ABI policy.
   generic stream layer `src/watcher/stream.zig` (no libuv-scale named pipe API);
   zio: `src/fs.zig` (`createPipe`, `PipePair`), `src/ev/completion.zig`
   (`PipeCreate`, `PipePoll`, `PipeClose`).
-  Tempus: Unix sockets and anonymous pipes through the stream core, explicit
-  adoption and one-time close, close drain, and named pipe hooks with
-  `NotSupported` where unavailable.
+  Tempus: implemented in `src/stream/pipe.zig` over the generic stream core and
+  `src/loop/stream_driver/{pipe,attach}.zig`: connected/adopted Unix sockets,
+  anonymous pipe ends, and Windows overlapped named pipes with read, bounded FIFO
+  write/`QueueFull`, EOF, raw errors, cancellation, and asynchronous close drain;
+  descriptor adoption configures nonblocking/CLOEXEC and closes once. Unix
+  sockets support half-close shutdown; anonymous pipe ends and Windows named pipes
+  reject it with `NotSupported`. POSIX descriptors use one-shot readiness through
+  epoll/kqueue/io_uring poll with EAGAIN rearm and no direct pipe SQE or replay.
+  Pipe writes suppress SIGPIPE without global signal changes using MSG_NOSIGNAL/
+  SO_NOSIGPIPE, per-descriptor options where available, and a per-call Linux
+  thread signal mask; Windows uses overlapped BoundHandle/IOCP read/write slots
+  and rejects synchronous/anonymous handles. Limits: connected descriptors only
+  (no pathname Unix listen/accept API), no Windows anonymous overlapped path.
 - `src/stream/tty.zig`
   libuv: `src/unix/tty.c`, `src/win/tty.c`, `docs/src/tty.rst`; libxev:
   `src/watcher/stream.zig` (`Pty` helper, not a full libuv TTY surface); zio: no
   dedicated TTY watcher in `zio.ev`, console/file behavior belongs to `src/io.zig`
   and `src/os/`.
-  Tempus: terminal/console operations behind platform modules with capability
-  checks and typed `NotSupported` results instead of silent emulation.
+  Tempus: implemented in `src/stream/tty.zig` with platform controls in
+  `src/platform/tty.zig`. POSIX terminal descriptors provide termios mode and
+  window-size controls with real pseudo-terminal support on Linux for hermetic
+  tests; Windows consoles expose capability, mode, and screen-buffer window-size
+  controls while async console streams return explicit `NotSupported`. Non-terminal
+  descriptors are rejected instead of silently emulated.
 
 ### Filesystem, DNS, and entropy
 
@@ -423,6 +448,17 @@ changing the current no-C-ABI policy.
   TCP accept/connect/send/recv/shutdown plus UDP datagram create, configure,
   bind, and local-address helpers; unavailable extensions return
   `NotSupported` before binding.
+- `src/platform/pipe.zig`, `src/platform/tty.zig`, `src/platform/windows/pipe.zig`,
+  `src/platform/windows/stream.zig`
+  libuv: `src/unix/pipe.c`, `src/unix/tty.c`, `src/win/pipe.c`, `src/win/tty.c`,
+  `src/win/stream.c`; libxev: `src/watcher/stream.zig`, `src/windows.zig`; zio:
+  `src/fs.zig`, `src/ev/backends/iocp.zig`.
+  Tempus: cross-platform descriptor/handle wrappers for pipes, Unix sockets,
+  terminals, and Windows named pipes; POSIX readiness helpers and nonblocking
+  setup; SIGPIPE-safe writes without process-global changes; Windows named-pipe
+  overlapped validation through `NtQueryInformationFile` and console mode/window
+  wrappers; Windows IOCP stream and pipe submission helpers. Unavailable
+  capabilities return `NotSupported`.
 - `src/platform/io_uring.zig`
   libuv: `src/unix/linux.c` (optional io_uring file operations; epoll remains the
   poll core), `docs/src/fs.rst`, `docs/src/loop.rst`; libxev:
@@ -532,18 +568,23 @@ changing the current no-C-ABI policy.
   Linux Debug and ReleaseSafe runs verify the Linux and deterministic suites;
   native Windows x86_64 Zig 0.17.1 runs on main 4df5f61 verify the Windows IOCP
   stream and loopback TCP/UDP suites (828/894 passed, 66 skipped, 33 per suite).
-  Kqueue stream and UDP tests remain gated to native targets. CI workflows are
-  configured for Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are
-  compile-checked and DragonFly is not compile-checked because its libc is
-  unavailable in the verified toolchain.
+  M8 adds `tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
+  `tests/platform-test/iocp_pipe_test.zig`, with named-pipe adoption/rejection
+  coverage extended in `tests/platform-test/iocp_binding_test.zig`; local Linux
+  runs cover pipe/Unix-socket and PTY behavior, while native Windows/macOS/BSD
+  M8 runtime suites remain unverified. Kqueue stream, UDP, and pipe/TTY tests
+  remain gated to native targets. CI workflows are configured for Linux, macOS,
+  and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is
+  not compile-checked because its libc is unavailable in the verified toolchain.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,
   `src/dns/test.zig`, `examples/`.
   Tempus: area-named test directories under `tests/<area>-test/`, including
   `tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`,
-  `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`, and
-  `tests/tcp-test/`; deterministic fake backend and clock,
+  `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,
+  `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`, and
+  `tests/tty-test/`; deterministic fake backend and clock,
   loopbacks/pipes/self-owned processes only, boundary/error/cancel/close
   coverage, and no wall-clock or external network dependence.
 
@@ -643,6 +684,14 @@ changing the current no-C-ABI policy.
   broad net/file operations, and `Group` structured concurrency; higher layers add
   coroutines, runtime, synchronization, channels, and DNS. Tempus borrows
   completion observations and Linux fallback ideas but remains callback-based.
+- Pipes and TTY: libuv has Unix/Windows pipes, named-pipe connect/listen, and a
+  broad TTY surface with global SIGPIPE handling; libxev exposes generic streams
+  and a PTY helper; zio keeps pipe creation and polling in `ev` with console/file
+  behavior in its higher runtime layers. Tempus reuses its generic stream core
+  and loop token driver for connected/adopted Unix sockets, anonymous pipes,
+  Windows overlapped named pipes, and POSIX terminal streams; TTY/console controls
+  are capability-gated with explicit `NotSupported`, and SIGPIPE is suppressed
+  without process-global signal changes.
 - Filesystem: libuv uses threadpool plus optional io_uring fs helpers; libxev has
   a File watcher with backend/pool fallback; zio has direct Linux/Windows paths
   with thread fallback. Tempus plans ring operations where supported, classifies

@@ -33,19 +33,20 @@ references for backend organization and completion-oriented design.
 
 ## Status
 
-M0-M5 are complete and the M6 generic stream core, TCP, and M7 UDP are
-implemented. Local Linux Debug and ReleaseSafe checks cover the stream core,
-deterministic capability/fallback/token and teardown cases, and loopback TCP
-and UDP on io_uring and forced epoll. Native Windows x86_64 Zig 0.17.1 checks on
-main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite), verifying IOCP
-stream and loopback TCP/UDP tests.
-Kqueue stream and UDP tests remain gated to native targets and CI results are
-not asserted here. The
-repository contains the architecture and policy documents, the MIT license, Nix
-development shells pinned to Zig 0.17.1, and `.pre-commit-config.yaml`, plus the
-build scaffolding, core runtime, Linux platform layer, M3 kqueue/IOCP backends,
-M4 executor, M5 observer/async implementation, generic stream core, TCP, and
-UDP transports:
+M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY
+are implemented. Local Linux Debug and ReleaseSafe checks cover the stream core,
+deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
+and pipe/TTY lifecycle on io_uring and forced epoll. Native Windows x86_64 Zig
+0.17.1 checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite),
+verifying IOCP stream and loopback TCP/UDP tests. M8 Windows/macOS/BSD
+cross-target compile checks pass locally; native M8 runtime suites are not
+asserted here. Kqueue stream, UDP, and pipe/TTY tests remain gated to native
+targets and CI results are not asserted here. The repository contains the
+architecture and policy documents, the MIT license, Nix development shells pinned
+to Zig 0.17.1, and `.pre-commit-config.yaml`, plus the build scaffolding, core
+runtime, Linux platform layer, M3 kqueue/IOCP backends, M4 executor, M5
+observer/async implementation, generic stream core, TCP, UDP, pipe/Unix-socket,
+and TTY/console transports:
 
 - `build.zig` and `build.zig.zon` with no third-party dependencies,
 - the `tempus` module and static library,
@@ -95,12 +96,26 @@ UDP transports:
   independent Linux SENDMSG/RECVMSG probes with direct SQEs or one-shot
   readiness fallback without replay; Windows overlapped WSARecvFrom/WSASendTo;
   cancellation and close drain,
+- M8 pipes and TTY: `src/stream/pipe.zig` and `src/stream/tty.zig` over the
+  generic stream core, `src/loop/stream_driver/pipe.zig`, and
+  `src/loop/stream_driver/attach.zig` with `src/platform/pipe.zig`,
+  `src/platform/tty.zig`, `src/platform/windows/pipe.zig`, and
+  `src/platform/windows/stream.zig`; connected/adopted Unix sockets, anonymous
+  pipes, and Windows overlapped named pipes support read, bounded FIFO
+  write/`QueueFull`, EOF, raw errors, cancellation, and asynchronous close drain;
+  POSIX descriptor readiness uses one-shot epoll/kqueue/io_uring poll with EAGAIN
+  rearm and no replay; Unix sockets support half-close shutdown while anonymous
+  ends reject it explicitly; pipe writes suppress SIGPIPE without process-global
+  changes; Windows rejects synchronous/anonymous handles; TTY/console controls
+  are capability-gated with explicit `NotSupported` for unsupported async
+  consoles and non-terminal descriptors,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
   `tests/async-test/`, `tests/stream-test/`, `tests/work-test/`,
   `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
-  `tests/tcp-test/`, `tests/udp-test/`, and `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`,
+  `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`,
+  and `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`,
   `DeferredIo`/`GatedIo`, `FakeObserverBackend`, `BlockingWakeBackend`,
   `FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
   (`support.UnsupportedStreamBackend`), and `socket_pair.zig` fixtures under
@@ -114,13 +129,14 @@ UDP transports:
   progress, shutdown, cancellation, close drain, adoption, reentrant callbacks,
   per-kind ring capability gaps, pre-acceptance fallback without replay, token
   isolation, readiness teardown rollback, accepted-socket SIGPIPE suppression,
-  and Windows pre-bind validation.
+  Windows pre-bind validation, and pipe/Unix-socket/TTY lifecycle, adoption,
+  QueueFull, EOF, half-close, SIGPIPE-safe raw errors, hermetic PTY controls,
+  and named-pipe adoption/synchronous rejection.
 
-Pipes and TTY, filesystem, DNS, random, process, and signal runtime layers,
-benchmarks, and examples are still planned; there are no examples or released
-API yet. Remaining planned source paths are grouped under `src/network/`,
-`src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with
-remaining stream drivers under `src/stream/` and M16 loop adapters under
+Filesystem, DNS, random, process, and signal runtime layers, benchmarks, and
+examples are still planned; there are no examples or released API yet. Remaining
+planned source paths are grouped under `src/network/`, `src/filesystem/`,
+`src/process/`, `src/random/`, and `src/c_api/`, with M16 loop adapters under
 `src/loop/`; no stub files exist yet.
 Signal and process watchers are not implemented.
 GitHub Actions workflows in `.github/workflows/` are configured for formatting,
@@ -131,7 +147,8 @@ configured for the native macOS runner, while FreeBSD/NetBSD/OpenBSD remain
 compile-only and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain. CI results are not asserted here; local
 verification for this tree is Linux Debug and ReleaseSafe and native Windows
-x86_64 Zig 0.17.1 Debug and ReleaseSafe. See
+x86_64 Zig 0.17.1 Debug and ReleaseSafe for the earlier stream/TCP/UDP slices;
+M8 Windows/macOS/BSD cross-target compile checks pass locally. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for check commands.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
@@ -181,14 +198,14 @@ are omitted.
 | --- | --- |
 | Loop | init and close, run, run_now, stop, cached monotonic time, loop alive state, handle walk, ref and unref |
 | Handles | timer, idle, prepare, check, poll, async, signal, process, fs_event, fs_poll |
-| Streams | TCP+UDP: TCP listen/connect/read/write/shutdown; UDP bind/send/receive, truncation, drain; pipes later |
+| Streams | TCP/UDP, pipes/Unix sockets, Windows named pipes, TTY streams and controls |
 | Filesystem | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
 | Paths and copy | readlink, realpath, copyfile, sendfile, fs_poll, fs_event |
 | DNS and work | getaddrinfo, getnameinfo, random, generic work requests |
 | Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
 
 The loop, lifecycle, timer, completion, observer, async, generic stream core,
-TCP, UDP, work request, executor, and platform modules exist today; pipe, TTY,
+TCP, UDP, pipe/TTY, work request, executor, and platform modules exist today;
 filesystem, DNS, random, process, and signal remain planned. See below for
 observer, poll, async, and stream usage rules.
 
@@ -221,7 +238,12 @@ receive per socket state, independent Linux SENDMSG/RECVMSG probes, Linux input
 and Windows overlapped WSARecvFrom/WSASendTo with synchronous or deferred
 `WSAEMSGSIZE`. Synchronous UDP setup, bind, and local-endpoint failures keep
 typed signatures and expose the captured raw OS failure on the socket before
-cleanup, with no raw failure for validation.
+cleanup, with no raw failure for validation. M8 pipes and TTY reuse the same
+stream core for connected/adopted Unix sockets, anonymous pipes, Windows
+overlapped named pipes, and POSIX terminal streams; descriptor readiness uses
+one-shot poll rearm without replay, SIGPIPE is protected without global signal
+changes, and TTY/console controls are capability-gated with explicit
+`NotSupported` where unavailable.
 Observer and timer callbacks may repeat, while accepted-request and close
 callbacks run exactly once.
 
@@ -324,7 +346,21 @@ Current TCP limits are IPv4 endpoints only, fixed queue/slot bounds returning
 fallback (`NotSupported`), `NotSupported` for 32-bit kqueue generation user
 data, and opt-in multishot/registered buffers disabled by default. Windows IOCP
 TCP suites run on native Windows x86_64; kqueue TCP suites remain gated to
-native targets.
+native targets. `src/stream/pipe.zig` exposes `StreamType(Loop)` for
+connected/adopted Unix sockets, anonymous pipes, and Windows overlapped named
+pipes; callers adopt a `PipeHandle` from `create_pipe`, `create_unix_pair`, or
+`Handle.from_raw`, then use the same read/write/shutdown/cancel/close lifecycle.
+Unix sockets support half-close shutdown; anonymous pipe ends reject shutdown
+explicitly; POSIX descriptors use one-shot epoll/kqueue/io_uring poll readiness
+with EAGAIN rearm and no direct pipe SQE or replay; Windows named pipes use
+BoundHandle/IOCP slots and reject synchronous or anonymous handles.
+`src/stream/tty.zig` exposes `StreamType(Loop)` for real POSIX terminal streams
+with termios/window-size controls and capability queries, plus Windows console
+capability/control queries whose async stream reads/writes return `NotSupported`.
+Tests in `tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
+`tests/platform-test/{iocp_pipe,iocp_binding}_test.zig` cover outcome, adoption,
+cancellation, close-drain, SIGPIPE-safe raw errors, hermetic Linux PTY behavior,
+and unavailable-platform paths.
 
 Operations register only while a request is pending and use the fixed backend
 selected once at loop init. On Linux, init probes io_uring setup and ring core

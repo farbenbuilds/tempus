@@ -13,6 +13,7 @@ const io_uring_state = @import("io_uring/state.zig");
 const io_uring_datagram = @import("io_uring/datagram.zig");
 const posix = @import("posix.zig");
 const socket_mod = @import("socket.zig");
+const pipe_mod = @import("pipe.zig");
 
 pub const RegistrationId = epoll.RegistrationId;
 
@@ -500,6 +501,23 @@ pub const Backend = struct {
         }
     }
 
+    fn stream_watch_fd(
+        self: *Backend,
+        fd: posix.Fd,
+        interest: Interest,
+        token: u64,
+    ) errors.Error!void {
+        switch (self.impl) {
+            .epoll => return self.watch_fd(fd, interest, token),
+            .io_uring => |*backend| {
+                if (self.find_stream_wait(token) != null) return error.AlreadyExists;
+                const wait = self.find_free_stream_wait() orelse return error.QueueFull;
+                _ = try backend.submit_poll_add(fd, interest, token);
+                wait.* = .{ .token = token, .fd = fd };
+            },
+        }
+    }
+
     pub fn stream_watch(
         self: *Backend,
         sock: *socket_mod.Socket,
@@ -507,16 +525,22 @@ pub const Backend = struct {
         token: u64,
     ) errors.Error!void {
         if (!sock.is_valid()) return error.InvalidArgument;
-        switch (self.impl) {
-            .epoll => return self.watch_fd(sock.fd, interest, token),
-            .io_uring => |*backend| {
-                if (self.find_stream_wait(token) != null) return error.AlreadyExists;
-                const wait = self.find_free_stream_wait() orelse return error.QueueFull;
-                _ = try backend.submit_poll_add(sock.fd, interest, token);
-                wait.* = .{ .token = token, .fd = sock.fd };
-            },
-        }
+        return self.stream_watch_fd(sock.fd, interest, token);
     }
+
+    pub fn stream_watch_pipe(
+        self: *Backend,
+        pipe: *pipe_mod.Handle,
+        interest: Interest,
+        token: u64,
+    ) errors.Error!void {
+        if (!pipe.is_valid()) return error.InvalidArgument;
+        return self.stream_watch_fd(pipe.posix_fd(), interest, token);
+    }
+
+    pub const stream_pipe_supports_direct = pipe_mod.pipe_direct_unsupported;
+    pub const stream_submit_pipe_read = pipe_mod.pipe_read_unsupported;
+    pub const stream_submit_pipe_write = pipe_mod.pipe_write_unsupported;
 
     pub fn stream_rearm(
         self: *Backend,
