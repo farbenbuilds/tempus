@@ -520,3 +520,18 @@ test "Stream: close from write callback cancels queued write before close callba
     try std.testing.expectEqual(@as(usize, 1), fx.transport_state.close_calls);
     try std.testing.expect(!fx.loop.alive());
 }
+
+test "Stream: public signatures stay explicitly typed" {
+    try std.testing.expect(@TypeOf(Stream.read) ==
+        fn (*Stream, *Stream.ReadRequest, []u8) tempus.Error!void);
+    try std.testing.expect(@TypeOf(Stream.write) ==
+        fn (*Stream, *Stream.WriteRequest, []const u8) tempus.Error!void);
+    try std.testing.expect(@TypeOf(Stream.shutdown) ==
+        fn (*Stream, *Stream.ShutdownRequest) tempus.Error!void);
+    const TcpStream = tempus.TcpStreamType(Loop);
+    try std.testing.expect(@TypeOf(TcpStream.connect) ==
+        fn (*TcpStream, *tempus.TcpConnectRequest, tempus.TcpEndpoint) tempus.Error!void);
+    const UdpSocket = tempus.UdpSocketType(Loop);
+    try std.testing.expect(@TypeOf(UdpSocket.send) ==
+        fn (*UdpSocket, *tempus.UdpSendRequest, []const u8, tempus.UdpEndpoint) tempus.Error!void);
+}

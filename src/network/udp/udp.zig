@@ -40,6 +40,7 @@ pub const ReceiveRequest = udp_requests.ReceiveRequest;
 pub fn SocketType(comptime Loop: type) type {
     return struct {
         const Self = @This();
+        const Admission = admission.Admission(Loop, Self);
 
         handle: handle.Handle = .{},
         loop: *Loop = undefined,
@@ -146,7 +147,7 @@ pub fn SocketType(comptime Loop: type) type {
             req.buffer = buffer;
             req.request.handle = &self.handle;
             try self.loop.submit_request(&req.request);
-            const admitted = admission.advance(Loop, self, &req.request, .activate, true) catch |err| {
+            const admitted = Admission.advance(self, &req.request, .activate, true) catch |err| {
                 return err;
             };
             if (admitted == .completion_owned) return;
@@ -162,7 +163,7 @@ pub fn SocketType(comptime Loop: type) type {
                 req,
                 completeSend,
             ) catch |err| {
-                const owned = admission.resolve_failure(Loop, self, &req.request, err) catch |resolve_err| {
+                const owned = Admission.resolve_failure(self, &req.request, err) catch |resolve_err| {
                     return resolve_err;
                 };
                 if (owned) return;
@@ -184,7 +185,7 @@ pub fn SocketType(comptime Loop: type) type {
             req.truncated = false;
             req.request.handle = &self.handle;
             try self.loop.submit_request(&req.request);
-            const admitted = admission.advance(Loop, self, &req.request, .activate, true) catch |err| {
+            const admitted = Admission.advance(self, &req.request, .activate, true) catch |err| {
                 return err;
             };
             if (admitted == .completion_owned) return;
@@ -202,7 +203,7 @@ pub fn SocketType(comptime Loop: type) type {
                 completeReceive,
             ) catch |err| {
                 self.receive_active = null;
-                const owned = admission.resolve_failure(Loop, self, &req.request, err) catch |resolve_err| {
+                const owned = Admission.resolve_failure(self, &req.request, err) catch |resolve_err| {
                     return resolve_err;
                 };
                 if (owned) return;
