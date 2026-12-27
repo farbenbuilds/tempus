@@ -8,6 +8,8 @@ pub const contract = @import("contract.zig");
 pub const io_uring_state = @import("io_uring/state.zig");
 pub const posix = @import("posix.zig");
 
+pub const pipe = @import("pipe.zig");
+pub const tty = @import("tty.zig");
 pub const is_posix = posix.is_posix;
 pub const is_linux = builtin.target.os.tag == .linux;
 pub const is_macos = builtin.target.os.tag == .macos;

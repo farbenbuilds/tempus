@@ -66,12 +66,21 @@ tooling stays separate from the library.
   backend cancel/finish retry, Windows IOCP truncation/source and slot retention,
   and Linux independent SENDMSG/RECVMSG SQE probes with per-kind readiness
   fallback. Local Linux Debug and ReleaseSafe runs verify the Linux and
-  deterministic suites; native Windows x86_64 Zig 0.17.1 runs on main 4df5f61
-  passed 828/894 tests with 66 skipped (33 per suite), verifying IOCP stream
-  and loopback TCP/UDP tests. Kqueue
-  stream and UDP tests remain gated to native targets and CI results are not
-  asserted. Pipe and TTY test categories
-  remain planned.
+  deterministic suites; local native Windows x86_64 Zig 0.17.1 runs on main
+  4df5f61 passed 828/894 tests with 66 skipped (33 per suite), verifying IOCP
+  stream and loopback TCP/UDP tests. M8 adds
+  `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`,
+  `tests/tty-test/tty_test.zig`, and `tests/platform-test/iocp_pipe_test.zig`;
+  local Linux runs verify anonymous pipe, Unix socket, partial-write
+  resumption, shutdown ordering, active-write close drain,
+  pending-SIGPIPE/mask restoration, PTY controls, cancellation, close drain,
+  and explicit `NotSupported` paths. Named-pipe binding and registration
+  expectations are reserved for native Windows IOCP coverage in
+  `tests/platform-test/iocp_pipe_test.zig` and
+  `tests/platform-test/iocp_binding_test.zig`. Native M8 Windows/macOS/BSD
+  runtime suites remain unverified; local cross-target compile checks pass.
+  Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
+  results are not asserted.
   `tests/check-test/layout_test.zig` keeps the grouped source layout
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
   `src/network/`), the implemented TCP test/helper paths, and removed flattened
@@ -80,8 +89,8 @@ tooling stays separate from the library.
   process working directory; `build.zig` pins test runs to the repository root
   with `setCwd`, so direct runs must match.
 - Platform and contract tests include deterministic and live Linux cases,
-  live Windows IOCP cases verified on native Windows x86_64, and kqueue cases
-  gated to kqueue targets; io_uring cases skip when not on Linux or when ring
+  live Windows IOCP cases locally verified on native Windows x86_64, and
+  kqueue cases gated to kqueue targets; io_uring cases skip when not on Linux or when ring
   setup or support is unavailable. CI workflows are configured for
   `zig build test` on Linux, macOS, and Windows; FreeBSD, NetBSD, and OpenBSD are
   compile-checked only, and DragonFly is not compile-checked because its libc is
@@ -324,6 +333,42 @@ and rerun. Steps:
   closes the transport exactly once in the close phase (including adopted
   handle release ordering), supports close from callbacks, and leaves no live
   loop state.
+
+## Pipe and TTY scenarios
+
+- `tests/pipe-test/pipe_test.zig` covers anonymous pipe descriptor adoption and
+  nonblocking configuration, read/write progress, EOF distinct from errors,
+  bounded write queue `QueueFull` without loss, active read/write cancellation
+  with synthetic `Canceled`, close drain with exactly-once completion and close
+  callbacks, descriptor close-once verification, Unix socket half-close shutdown
+  preserving the read side, anonymous-end half-close and wrong-direction
+  `NotSupported`/`InvalidArgument`, broken-write `BrokenPipe` with raw `EPIPE`
+  and no process SIGPIPE termination, and forced epoll plus io_uring readiness
+  rearm without replay.
+  `tests/pipe-test/readiness_test.zig` covers partial-write readiness suffix
+  resumption, shutdown queued behind writes, close drain of an active blocked
+  write, and rejection of pipe-only hooks without socket stream hooks.
+  `tests/pipe-test/sigpipe_test.zig` proves a preblocked pending Linux SIGPIPE
+  is preserved, newly generated SIGPIPE is consumed, and the thread mask is
+  restored to its prior state. Windows named pipe adoption, exact EOF OS code,
+  a broken write whose synchronous or deferred completion is reported by Windows
+  with the raw code preserved, active cancellation, close drain, shutdown
+  `NotSupported`, and synchronous anonymous handle rejection live in
+  `tests/platform-test/iocp_pipe_test.zig` and `iocp_binding_test.zig`.
+- `tests/tty-test/tty_test.zig` uses hermetic POSIX pseudo-terminals where
+  supported for real terminal read/write, raw and cooked termios mode round
+  trips, split query/resize capability assertions, window-size controls where
+  supported, active read cancellation, close drain, and explicit shutdown
+  `NotSupported`; non-terminal descriptors report no capabilities and return
+  `NotSupported` for mode and window controls and adoption. High-bit POSIX ioctl
+  request bits are preserved through the libc argument conversion. Windows
+  coverage uses an isolated overlapped named-pipe handle with a console
+  substitute to prove positive capability queries and async stream rejection,
+  named pipes for non-console rejection, and pure console mode and signed
+  window-bound conversion, without requiring a host console. Native console
+  struct ABI assertions live in `src/platform/windows/pipe.zig`.
+- Pipe and TTY tests print no host-dependent output, bound every wait, and keep
+  callback storage caller-owned through cancellation and close drain.
 
 ## Planned M16 scenarios
 

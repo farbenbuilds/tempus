@@ -28,12 +28,18 @@ sends, zero-length readiness datagrams, deterministic cancel/finish retry and
 capability/fallback selection with rearm without replay, synthetic cancel with no OS code,
 raw failure mapping, bind/configure/local-endpoint capture with validation
 clearing, Linux independent SENDMSG/RECVMSG probes, and Windows IOCP slot
-retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. Local
-Linux Debug and ReleaseSafe runs verify Linux and deterministic suites; native
-Windows x86_64 Zig 0.17.1 runs on main 4df5f61 verify IOCP stream and loopback
-TCP/UDP tests (828/894 passed, 66 skipped, 33 per suite). Kqueue stream and UDP
-tests remain gated to native targets and CI results are not asserted. Remaining M8+
-test paths are planned from CODEBASE.md and TESTING.md.
+retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. M8 adds
+`tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`, `tests/tty-test/tty_test.zig`, and
+`tests/platform-test/iocp_pipe_test.zig` with named-pipe adoption/synchronous
+rejection coverage in `iocp_binding_test.zig`, proving EOF, QueueFull, cancel,
+close drain, Unix half-close, SIGPIPE-safe raw errors, descriptor adoption,
+hermetic PTY controls, and explicit NotSupported paths. Local Linux Debug and
+ReleaseSafe runs verify Linux and deterministic suites; native Windows x86_64 Zig
+0.17.1 runs on main 4df5f61 verify IOCP stream and loopback TCP/UDP tests
+(828/894 passed, 66 skipped, 33 per suite); M8 Windows/macOS/BSD cross-target
+compile checks pass locally while native M8 runtime suites remain unverified.
+Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
+results are not asserted.
 
 ## Scope
 
@@ -56,10 +62,13 @@ signal watchers. Cover success, typed error, cancellation, close drain, exactly-
 request/close callbacks, repeated observer callbacks, buffer borrowing through cancellation,
 late partial progress after accepted cancel retaining the prefix, queue bounds, timer order,
 poll rearm/rollback, typed async send, per-kind ring capability fallback without replay,
-token namespace isolation with stale/forged rejection, accepted-socket SIGPIPE suppression,
-Windows pre-bind validation, and boundary arithmetic. Library sources contain no test blocks.
-Never weaken or delete assertions. Run Debug and ReleaseSafe via `zig build test`, and keep
-the source plus TCP and UDP test/helper layout checked in `tests/check-test/layout_test.zig`.
+token namespace isolation with stale/forged rejection, accepted-socket and pipe SIGPIPE
+suppression, Windows pre-bind validation, pipe/Unix-socket/TTY lifecycle including
+QueueFull, EOF, half-close, descriptor adoption, close drain, hermetic PTY controls,
+and Windows named-pipe adoption/synchronous rejection, and boundary arithmetic.
+Library sources contain no test blocks. Never weaken or delete assertions. Run Debug
+and ReleaseSafe via `zig build test`, and keep the source plus TCP, UDP, pipe, and
+TTY test/helper layout checked in `tests/check-test/layout_test.zig`.
 
 ## Workflow
 

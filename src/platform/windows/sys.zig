@@ -418,38 +418,30 @@ fn posix_timeout_ms(timeout_ns: u64) u32 {
     return @intCast(rounded);
 }
 
-pub fn submit_read(handle: Handle, buf: []u8, offset: u64, overlapped: *Overlapped) Err!void {
-    if (!handle.is_valid() or buf.len == 0) return error.InvalidArgument;
-    if (buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
-    overlapped.* = .{ .Offset = @truncate(offset), .OffsetHigh = @truncate(offset >> 32) };
-    const ok = ReadFile(
-        handle.raw(),
-        buf.ptr,
-        @intCast(buf.len),
-        null,
-        overlapped,
-    );
-    if (ok.toBool()) return;
+pub const HandleSubmitOutcome = union(enum) {
+    pending,
+    failure: u32,
+};
+
+fn handle_submit_outcome(ok: windows.BOOL) HandleSubmitOutcome {
+    if (ok.toBool()) return .pending;
     const code = get_last_error();
-    if (code == error_io_pending) return;
-    return map_error(code);
+    if (code == error_io_pending) return .pending;
+    return .{ .failure = code };
 }
 
-pub fn submit_write(handle: Handle, buf: []const u8, offset: u64, overlapped: *Overlapped) Err!void {
-    if (!handle.is_valid() or buf.len == 0) return error.InvalidArgument;
-    if (buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+pub fn submit_read(handle: Handle, buf: []u8, offset: u64, overlapped: *Overlapped) Err!HandleSubmitOutcome {
+    if (!handle.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
     overlapped.* = .{ .Offset = @truncate(offset), .OffsetHigh = @truncate(offset >> 32) };
-    const ok = WriteFile(
-        handle.raw(),
-        buf.ptr,
-        @intCast(buf.len),
-        null,
-        overlapped,
-    );
-    if (ok.toBool()) return;
-    const code = get_last_error();
-    if (code == error_io_pending) return;
-    return map_error(code);
+    const ok = ReadFile(handle.raw(), buf.ptr, @intCast(buf.len), null, overlapped);
+    return handle_submit_outcome(ok);
+}
+
+pub fn submit_write(handle: Handle, buf: []const u8, offset: u64, overlapped: *Overlapped) Err!HandleSubmitOutcome {
+    if (!handle.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    overlapped.* = .{ .Offset = @truncate(offset), .OffsetHigh = @truncate(offset >> 32) };
+    const ok = WriteFile(handle.raw(), buf.ptr, @intCast(buf.len), null, overlapped);
+    return handle_submit_outcome(ok);
 }
 
 pub fn submit_socket_recv(socket: Socket, buf: []u8, overlapped: *Overlapped) Err!void {
@@ -525,7 +517,15 @@ pub fn socket_result_datagram_recv(
     return .{ .value = -@as(i32, @intCast(code)) };
 }
 
-pub fn map_error(code: u32) Err {
+pub const ErrorDirection = enum { neutral, read, write };
+
+pub fn map_error_for(code: u32, direction: ErrorDirection) Err {
+    if (direction == .write) {
+        switch (code) {
+            error_broken_pipe, error_no_data, error_no_data_detected => return error.BrokenPipe,
+            else => {},
+        }
+    }
     return switch (code) {
         error_file_not_found, error_path_not_found => error.NotFound,
         error_access_denied => error.AccessDenied,
@@ -543,14 +543,16 @@ pub fn map_error(code: u32) Err {
     };
 }
 
-pub fn failure_from_code(code: u32) errors.Failure {
-    return .{
-        .kind = map_error(code),
-        .os = .{ .domain = .windows, .value = code },
-    };
+pub fn map_error(code: u32) Err {
+    return map_error_for(code, .neutral);
 }
-
-pub fn event_result(event: contract.ReadyEvent) errors.Result {
+pub fn failure_from_code_for(code: u32, direction: ErrorDirection) errors.Failure {
+    return .{ .kind = map_error_for(code, direction), .os = .{ .domain = .windows, .value = code } };
+}
+pub fn failure_from_code(code: u32) errors.Failure {
+    return failure_from_code_for(code, .neutral);
+}
+pub fn event_result_for_direction(event: contract.ReadyEvent, direction: ErrorDirection) errors.Result {
     if (event.get_flags().canceled) {
         const raw: u32 = if (event.result_code < 0)
             @intCast(-event.result_code)
@@ -565,7 +567,10 @@ pub fn event_result(event: contract.ReadyEvent) errors.Result {
         return .{ .progress = .{ .amount = @intCast(event.result_code) } };
     }
     const code: u32 = @intCast(-@as(i64, event.result_code));
-    return .{ .failure = failure_from_code(code) };
+    return .{ .failure = failure_from_code_for(code, direction) };
+}
+pub fn event_result(event: contract.ReadyEvent) errors.Result {
+    return event_result_for_direction(event, .neutral);
 }
 
 /// QueryPerformanceCounter monotonic clock in nanoseconds.

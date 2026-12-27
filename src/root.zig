@@ -12,12 +12,14 @@ pub const executor = @import("executor/executor.zig");
 pub const handle = @import("core/handle.zig");
 pub const loop = @import("loop/loop.zig");
 pub const observers = @import("loop/observers.zig");
+pub const pipe = @import("stream/pipe.zig");
 pub const platform = @import("platform/platform.zig");
 pub const request = @import("core/request.zig");
 pub const stream = @import("stream/stream.zig");
 pub const tcp = @import("network/tcp/tcp.zig");
 pub const udp = @import("network/udp/udp.zig");
 pub const timer = @import("loop/timer.zig");
+pub const tty = @import("stream/tty.zig");
 pub const work = @import("executor/work.zig");
 
 pub const Interest = platform.contract.Interest;
@@ -90,6 +92,26 @@ pub const StreamCancelDisposition = stream.CancelDisposition;
 pub const StreamConfig = stream.Config;
 pub const StreamState = stream.State;
 pub const StreamType = stream.StreamType;
+
+pub const PipeConfig = pipe.Config;
+pub const PipeHandle = pipe.Handle;
+pub const PipeKind = pipe.Kind;
+pub const PipeState = pipe.State;
+pub const PipeStreamType = pipe.StreamType;
+pub const PipeEnds = pipe.PipeEnds;
+pub const PipeUnixPair = pipe.UnixPair;
+pub const create_pipe = pipe.create_pipe;
+pub const create_unix_pair = pipe.create_unix_pair;
+
+pub const TtyConfig = tty.Config;
+pub const TtyHandle = tty.Handle;
+pub const TtyMode = tty.Mode;
+pub const TtyWindowSize = tty.WindowSize;
+pub const TtyCapabilities = tty.Capabilities;
+pub const TtyState = tty.State;
+pub const TtyStreamType = tty.StreamType;
+pub const TtyPty = tty.Pty;
+pub const open_pty = tty.open_pty;
 
 pub const TcpConfig = tcp.Config;
 pub const TcpEndpoint = tcp.Endpoint;

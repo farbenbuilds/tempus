@@ -456,6 +456,23 @@ test "Root surface: error taxonomy includes distinct planned outcomes" {
     try std.testing.expect(@as(anyerror, error.Timeout) != @as(anyerror, error.EndOfStream));
 }
 
+test "Root surface: re-exports M8 pipe and TTY modules and explicit aliases" {
+    try std.testing.expect(@hasDecl(tempus, "pipe"));
+    try std.testing.expect(@hasDecl(tempus, "tty"));
+    try std.testing.expect(@hasDecl(tempus, "PipeStreamType"));
+    try std.testing.expect(@hasDecl(tempus, "PipeHandle"));
+    try std.testing.expect(@hasDecl(tempus, "PipeKind"));
+    try std.testing.expect(@hasDecl(tempus, "TtyStreamType"));
+    try std.testing.expect(@hasDecl(tempus, "TtyHandle"));
+    try std.testing.expect(@hasDecl(tempus, "TtyMode"));
+    try std.testing.expect(@hasDecl(tempus, "TtyCapabilities"));
+    try std.testing.expect(tempus.PipeHandle == tempus.platform.pipe.Handle);
+    try std.testing.expect(tempus.TtyMode == tempus.platform.tty.Mode);
+    try std.testing.expect(tempus.PipeStreamType == tempus.pipe.StreamType);
+    try std.testing.expect(tempus.TtyStreamType == tempus.tty.StreamType);
+    try std.testing.expect(@hasDecl(tempus.platform, "tty"));
+}
+
 test "Manifest: build.zig.zon declares no third-party dependencies" {
     const io = std.testing.io;
     const manifest = try std.Io.Dir.cwd().readFileAllocOptions(

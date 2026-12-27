@@ -32,9 +32,13 @@ test {
     _ = @import("observers-test/observers_platform_test.zig");
     _ = @import("observers-test/observers_rearm_test.zig");
     _ = @import("observers-test/observers_test.zig");
+    _ = @import("pipe-test/pipe_test.zig");
+    _ = @import("pipe-test/readiness_test.zig");
+    _ = @import("pipe-test/sigpipe_test.zig");
     _ = @import("platform-test/epoll_test.zig");
     _ = @import("platform-test/iocp_binding_test.zig");
     _ = @import("platform-test/iocp_ops_test.zig");
+    _ = @import("platform-test/iocp_pipe_test.zig");
     _ = @import("platform-test/iocp_test.zig");
     _ = @import("platform-test/iocp_udp_test.zig");
     _ = @import("platform-test/io_uring_optional_test.zig");
@@ -56,6 +60,7 @@ test {
     _ = @import("tcp-test/tcp_test.zig");
     _ = @import("tcp-test/token_routing_test.zig");
     _ = @import("timer-test/timer_test.zig");
+    _ = @import("tty-test/tty_test.zig");
     _ = @import("udp-test/udp_deterministic_lifecycle_test.zig");
     _ = @import("udp-test/udp_deterministic_test.zig");
     _ = @import("udp-test/udp_ring_capability_test.zig");

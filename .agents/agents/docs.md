@@ -17,16 +17,19 @@ skills:
 # tempus Docs Agent
 
 Own repository documentation, GitHub issue and pull request templates, and the agent roster and
-client configuration. Documentation must describe the current tree accurately: M0-M5 complete and the
-M6 generic stream core, TCP, and M7 UDP implemented, including M5 observer/async,
-poll rearm, typed send, backend support, ring per-kind capability fallback
-without replay, token separation, late partial cancellation, accepted-socket
-SIGPIPE suppression, Windows pre-bind validation, UDP source/truncation bounds,
-and stated TCP/UDP limits. Local Linux and native Windows x86_64 Debug and
-ReleaseSafe checks cover the stream core, TCP, and UDP (Windows main 4df5f61:
-828/894 passed, 66 skipped, 33 per suite); kqueue stream and UDP suites remain
-gated to native targets and CI results are not asserted. Pipes/TTY and other M8+ or
-policy-gated future work remain planned.
+client configuration. Documentation must describe the current tree accurately:
+M0-M5 complete and the M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY
+implemented, including M5 observer/async, poll rearm, typed send, backend support,
+ring per-kind capability fallback without replay, token separation, late partial
+cancellation, accepted-socket and pipe SIGPIPE suppression, Windows pre-bind
+validation, UDP source/truncation bounds, pipe/Unix-socket/TTY lifecycle, hermetic
+PTY controls, named-pipe adoption/synchronous rejection, and stated TCP/UDP/pipe
+limits. Local Linux and native Windows x86_64 Debug and ReleaseSafe checks cover
+the stream core, TCP, and UDP (Windows main 4df5f61: 828/894 passed, 66 skipped,
+33 per suite); M8 Windows/macOS/BSD cross-target compile checks pass locally while
+native M8 runtime suites and kqueue stream, UDP, and pipe/TTY suites remain gated
+and CI results are not asserted. Filesystem and other M9+ or policy-gated future
+work remain planned.
 
 ## Scope
 

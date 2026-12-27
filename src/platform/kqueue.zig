@@ -556,6 +556,10 @@ pub const KqueueBackend = struct {
 
     pub const stream_submit_sendmsg = types.stream_unsupported_sendmsg;
     pub const stream_submit_recvmsg = types.stream_unsupported_recvmsg;
+    pub const stream_pipe_supports_direct = types.stream_pipe_always_false;
+    pub const stream_submit_pipe_read = types.stream_unsupported_pipe_read;
+    pub const stream_submit_pipe_write = types.stream_unsupported_pipe_write;
+    pub const stream_watch_pipe = types.stream_watch_pipe;
 
     pub fn stream_watch(
         self: *KqueueBackend,

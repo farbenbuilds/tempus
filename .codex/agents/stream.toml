@@ -1,5 +1,5 @@
 name = "stream"
-description = "Generic stream core, TCP, UDP plus planned pipes and TTY behavior."
+description = "Generic stream core, TCP, UDP, pipes, and TTY behavior."
 developer_instructions = """
 Own the stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. The generic core
 in `src/stream/stream.zig` is implemented with comptime transport hooks; TCP in
@@ -21,11 +21,20 @@ endpoint validation, request-owned native msghdr/iovec or WSABUF/source storage,
 source/message length/truncation reporting (Linux input `MSG_TRUNC` or Windows
 `WSAEMSGSIZE`, copied length where the OS omits original length), independent Linux
 SENDMSG/RECVMSG probes with direct SQEs or readiness fallback without replay, and
-cancel/close drain. Pipe and TTY adapters remain planned. Local Linux and native
-Windows x86_64 Debug and ReleaseSafe checks cover the stream core and loopback
-TCP and UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite);
-kqueue stream and UDP suites remain gated to native targets and CI results are
-not asserted.
+cancel/close drain. M8 pipes/TTY in `src/stream/{pipe,tty}.zig` reuse the stream
+core for connected/adopted Unix sockets, anonymous pipes, Windows overlapped named
+pipes, and POSIX terminal streams: bounded FIFO write/QueueFull, EOF, raw errors,
+cancellation, and close drain; POSIX descriptor readiness uses one-shot
+epoll/kqueue/io_uring poll with EAGAIN rearm and no replay; Unix sockets support
+half-close while anonymous ends reject it; SIGPIPE is suppressed per thread or per descriptor without global
+changes; Windows adopts only overlapped named pipes through BoundHandle/IOCP and
+rejects synchronous handles; TTY/console controls are capability-gated with
+explicit `NotSupported` for unsupported async consoles and non-terminal
+descriptors. Local Linux and native Windows x86_64 Debug and ReleaseSafe checks
+cover the stream core, loopback TCP and UDP, and Linux pipe/TTY lifecycle (Windows
+main 4df5f61: 828/894 passed, 66 skipped, 33 per suite); M8 Windows/macOS/BSD
+cross-target compile checks pass locally while native M8 runtime suites and kqueue
+stream, UDP, and pipe/TTY suites remain gated and CI results are not asserted.
 
 ## Scope
 
@@ -58,8 +67,12 @@ accepted prefix. Accepted POSIX sockets suppress SIGPIPE via `SO_NOSIGPIPE` wher
 sends use `MSG_NOSIGNAL` where available. Windows TCP validates accept state/address length and
 extension probes before binding and keeps slots/accepted sockets until completion packets;
 Windows UDP uses overlapped WSARecvFrom/WSASendTo and reports WSAEMSGSIZE as truncation.
-Unavailable TTY or platform options return `NotSupported` instead of silent emulation; tests use
-only loops, pipes, and ephemeral loopback sockets with no external traffic.
+Pipe and TTY transports keep anonymous half-close explicit, suppress SIGPIPE without
+process-global changes, use one-shot POSIX descriptor readiness with EAGAIN rearm and no
+replay, reject synchronous or anonymous Windows handles, and return `NotSupported` for
+unsupported TTY/console async streams or platform options instead of silent emulation;
+tests use only loops, pipes, hermetic pseudo-terminals, and ephemeral loopback sockets
+with no external traffic.
 
 ## Workflow
 

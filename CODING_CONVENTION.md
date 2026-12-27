@@ -296,13 +296,16 @@ scenarios.
 
 ## 11. Verification
 
-The M0-M5 tree and M6 stream core, TCP, and M7 UDP provide the verified Zig
-baseline, with local Linux Debug and ReleaseSafe coverage of stream core,
-loopback TCP and UDP, deterministic capability/fallback/token/teardown cases,
-accepted-socket SIGPIPE handling, and UDP datagram bounds/truncation, plus native
-Windows x86_64 Zig 0.17.1 coverage of IOCP stream and loopback TCP/UDP paths
-(828/894 tests passed, 66 skipped, 33 per suite on main 4df5f61); kqueue stream
-and UDP tests remain gated to native targets and CI results are not asserted. The repository includes
+The M0-M5 tree and M6 stream core, TCP, M7 UDP, and M8 pipes/TTY provide the
+verified Zig baseline, with local Linux Debug and ReleaseSafe coverage of stream
+core, loopback TCP and UDP, pipe/Unix-socket/TTY lifecycle, deterministic
+capability/fallback/token/teardown cases, accepted-socket and pipe SIGPIPE
+handling, and UDP datagram bounds/truncation, plus native Windows x86_64 Zig
+0.17.1 coverage of IOCP stream and loopback TCP/UDP paths (828/894 tests passed,
+66 skipped, 33 per suite on main 4df5f61) and cross-target compile checks for
+M8 Windows/macOS/BSD paths. Native M8 runtime suites are not asserted here;
+kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
+results are not asserted. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`
