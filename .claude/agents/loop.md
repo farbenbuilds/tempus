@@ -21,13 +21,15 @@ and `src/stream/{pipe,tty}.zig`, driven by loop-owned
 reuses driver slots, tokens, budgets, shared one-shot waiters, cancel/close drain,
 and distinct sendmsg/recvmsg kinds; pipes and TTY share the same waiter and token
 driver for one-shot POSIX descriptor readiness and Windows IOCP named pipe slots.
-Local Linux and native Windows x86_64 Debug and ReleaseSafe checks cover the
-stream core, loopback TCP and UDP, and Linux pipe/TTY lifecycle (Windows main
-4df5f61: 828/894 passed, 66 skipped, 33 per suite); M8 Windows/macOS/BSD
-cross-target compile checks pass locally while native M8 runtime suites and kqueue
-stream, UDP, and pipe/TTY suites remain gated and CI results are not asserted.
-`src/root.zig` re-exports Work, Executor, M5 observer/async, stream core, TCP, UDP,
-pipe, and TTY types. Filesystem and later work stay planned.
+Local Linux Debug and ReleaseSafe checks cover the stream core, loopback TCP and
+UDP, Linux pipe/TTY lifecycle, and filesystem baseline requests; Windows tests
+run on native Windows CI runners. Windows main 4df5f61: 828/894 passed, 66
+skipped, 33 per suite; M8 Windows/macOS/BSD cross-target compile checks pass
+locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets
+and CI results are not asserted. `src/root.zig` re-exports Work, Executor, M5
+observer/async, stream core, TCP, UDP, pipe, TTY, and filesystem baseline types.
+The M9 filesystem baseline exists in `src/filesystem/fs.zig`; fs_poll and later
+work stay planned.
 
 ## Scope
 

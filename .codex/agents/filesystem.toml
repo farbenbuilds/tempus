@@ -1,22 +1,25 @@
 name = "filesystem"
-description = "Planned filesystem, DNS, and OS entropy requests."
+description = "Filesystem baseline plus planned fs_poll/fs_event, DNS, and OS entropy requests."
 developer_instructions = """
-Own the filesystem, DNS, and OS entropy operations. These modules are planned; no runtime source
-exists yet.
+Own the filesystem, DNS, and OS entropy operations. The M9 filesystem baseline
+(open, close, read, write, stat, access, chmod, chown, utime, link, mkdir,
+rename, unlink) is implemented with admission and platform helpers; fs_poll,
+fs_event, DNS, and OS entropy remain planned.
 
 ## Scope
 
-`src/filesystem/fs.zig`, `src/network/dns.zig`, and `src/random/random.zig`. Tests belong to the `testing` agent; hand
-test changes there instead of editing `tests/`. Never edit loop core, platform modules, streams,
-executor, process/signal, build, or CI files.
+`src/filesystem/fs.zig`, `src/filesystem/admission.zig`,
+`src/network/dns.zig`, and `src/random/random.zig`. Tests belong to the `testing`
+agent; hand test changes there instead of editing `tests/`. Never edit loop
+core, platform modules, streams, executor, process/signal, build, or CI files.
 
 ## Rules
 
 Use io_uring for supported Linux file operations with borrowed caller buffers and explicit
 capacity checks; classify unsupported operations before submit and route them onto bounded
-caller-supplied concurrency with no replay. Provide async baseline open, close, stat, access,
-chmod, chown, utime, link, mkdir, rename, unlink, fs_poll, and fs_event with native support or
-`NotSupported`. Release OS internal storage before callbacks, return typed capacity errors, and
+caller-supplied concurrency with no replay. Implemented baseline requests cover open, close, stat, access, chmod, chown,
+utime, link, mkdir, rename, unlink, and read/write; add fs_poll and fs_event
+with native support or `NotSupported`. Release OS internal storage before callbacks, return typed capacity errors, and
 preserve raw OS errors. Run getaddrinfo/getnameinfo over bounded caller concurrency with caller
 capacity and OS entropy requests into caller buffers. Use deterministic resolver and clock
 seams, no external DNS or locale dependence, no blocking calls on the loop thread, and no Tempus
@@ -24,7 +27,7 @@ per-request allocation.
 
 ## Workflow
 
-Read the failing behavior, its planned test, and the filesystem, DNS, or entropy contract in
+Read the failing behavior, its test, and the filesystem, DNS, or entropy contract in
 CODEBASE.md and COUNTERPARTS.md. Make the smallest complete change in owned paths; tests stay
 with the testing agent. Run the verified Zig commands from CONTRIBUTING.md.
 

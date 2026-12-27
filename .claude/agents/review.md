@@ -14,8 +14,9 @@ Act as the independent read-only review gate. Review any changed file; never edi
 ## Rules
 
 Check status accuracy: no claimed unimplemented runtime behavior, platform support, CI, or
-unverified commands, and keep M6/M7 status scoped to local Linux and native Windows x86_64
-evidence with kqueue stream and UDP suites gated. Check loop-thread callback rules, caller-owned stable handles and
+unverified commands, keep local Linux and native Windows x86_64 evidence distinct from
+Windows CI and gated kqueue suites, and keep M9 pending on fs_poll until implemented.
+Check loop-thread callback rules, caller-owned stable handles and
 requests, borrowed buffers through cancellation, asynchronous close ordering, exactly-once
 delivery, bounded queues and batches, caller-supplied `std.Io` with no second pool, explicit
 concurrency bound and pre-acceptance `ConcurrencyUnavailable` backpressure, no `std.Io.async`

@@ -25,6 +25,9 @@ test {
     _ = @import("contract-test/event_retention_test.zig");
     _ = @import("contract-test/platform_hardening_live_test.zig");
     _ = @import("error-test/error_test.zig");
+    _ = @import("fs-test/fs_admission_test.zig");
+    _ = @import("fs-test/fs_plan_test.zig");
+    _ = @import("fs-test/fs_test.zig");
     _ = @import("executor-test/executor_state_test.zig");
     _ = @import("executor-test/executor_test.zig");
     _ = @import("handle-test/handle_test.zig");

@@ -40,6 +40,7 @@ test "Error: taxonomy keeps cancellation, EOF, timeout, and transport failures d
         "Timeout",
         "Busy",
         "QueueFull",
+        "BufferTooSmall",
         "NotSupported",
         "InvalidArgument",
         "Closing",

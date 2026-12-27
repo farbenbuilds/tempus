@@ -32,11 +32,12 @@ cross-platform pipe/terminal descriptor and handle helpers, nonblocking POSIX
 descriptor readiness with per-thread or per-descriptor SIGPIPE-safe writes without global changes, Windows
 overlapped named-pipe validation and IOCP read/write hooks, and console
 capability/mode/window wrappers with explicit NotSupported for unsupported async
-consoles. Local Linux and native Windows x86_64 Debug and ReleaseSafe checks cover
-the stream core, TCP, UDP, and Linux pipe/TTY lifecycle (Windows main 4df5f61:
-828/894 passed, 66 skipped, 33 per suite); M8 Windows/macOS/BSD cross-target
-compile checks pass locally while native M8 runtime suites and kqueue stream, UDP,
-and pipe/TTY suites remain gated and CI results are not asserted.
+consoles. Local Linux Debug and ReleaseSafe checks cover the stream core, TCP, UDP,
+Linux pipe/TTY lifecycle, and filesystem baseline platform helpers; Windows tests
+run on native Windows CI runners. Windows main 4df5f61: 828/894 passed, 66
+skipped, 33 per suite; M8 Windows/macOS/BSD cross-target compile checks pass
+locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets
+and CI results are not asserted.
 
 ## Scope
 

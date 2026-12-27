@@ -13,14 +13,15 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 ## Repository Scope
 
 The repository has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP,
-and M8 pipes/TTY implemented. Local Linux Debug and ReleaseSafe checks cover the
-stream core, deterministic capability/fallback/token and teardown cases, loopback
-TCP and UDP, and pipe/TTY lifecycle on io_uring and forced epoll; native Windows
-x86_64 Zig 0.17.1 checks on main 4df5f61 passed 828/894 with 66 skipped (33 per
-suite), including IOCP stream and loopback TCP/UDP paths. M8 Windows/macOS/BSD
-cross-target compile checks pass locally; native M8 runtime suites are not
-asserted here. Kqueue stream, UDP, and pipe/TTY tests remain gated to native
-targets and CI results are not asserted here. It contains the license,
+M8 pipes/TTY, and the M9 filesystem baseline request layer implemented with
+fs_poll pending. Local Linux Debug and ReleaseSafe checks cover the stream core,
+deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
+pipe/TTY lifecycle on io_uring and forced epoll, and filesystem baseline
+requests; Windows tests run on native Windows CI runners. Windows x86_64 Zig
+0.17.1 checks on main 4df5f61 passed 828/894 with 66 skipped (33 per suite),
+including IOCP stream and loopback TCP/UDP paths. M8 Windows/macOS/BSD
+cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY tests
+remain gated to native targets and CI results are not asserted here. It contains the license,
 architecture and policy documents, Nix development shells pinned to Zig 0.17.1,
 `.envrc`, repository attributes and ignores, `.pre-commit-config.yaml`,
 `.github/FUNDING.yml`, `.github/workflows/lint.yml`,
@@ -77,11 +78,12 @@ resumption, shutdown ordering, active-write close drain, Linux pending-SIGPIPE
 preservation/mask restoration, pipe-only hook rejection, Unix half-close and raw
 SIGPIPE-safe errors, hermetic POSIX PTY controls, split window capabilities,
 Windows named-pipe broken writes/active cancellation/close drain, and
-synchronous-handle rejection with host-console-free checks. Filesystem,
-DNS, random, process, and signal layers and examples remain planned; remaining
-source paths are grouped under `src/network/` for DNS, `src/filesystem/`,
-`src/process/`, `src/random/`, and `src/c_api/`, with M16 loop adapters under
-`src/loop/` and no stub files yet.
+synchronous-handle rejection with host-console-free checks. The M9 filesystem
+baseline request layer is implemented with fs_poll pending; fs_poll, fs_event,
+DNS, random, process, and signal layers and examples remain planned. Remaining
+source paths and extensions are grouped under `src/network/` for DNS,
+`src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16
+loop adapters under `src/loop/` and no stub files yet.
 Signal and process watchers are not implemented. CI workflows are configured for
 native build/check/test on hosted Linux (x86_64 and arm64), macOS (Intel and
 arm64), Windows, and a FreeBSD x86_64 VM, locked Nix checks, and compile-only
@@ -286,12 +288,12 @@ scenarios. These rules apply as tests and implementation are added:
   stays valid until its terminal state is observed.
 - Exercise success, typed error, cancellation, close-drain, and callback
   exactly-once paths for changed code; repeatable observer callbacks are allowed.
-  Local Linux Debug and ReleaseSafe suites and checks cover M0-M8 including the
-  stream core, TCP, UDP, and pipe/TTY lifecycle; native Windows x86_64 Zig 0.17.1
-  suites cover M0-M7 IOCP stream and loopback TCP/UDP paths, and M8
-  Windows/macOS/BSD cross-target compile checks pass locally while native M8
-  runtime suites remain unverified. Kqueue stream, UDP, and pipe/TTY tests remain
-  gated to native targets. Do not claim CI results that were not observed.
+  Local Linux Debug and ReleaseSafe suites and checks cover M0-M8 and the M9
+  filesystem baseline including the stream core, TCP, UDP, pipe/TTY lifecycle,
+  and filesystem requests; Windows tests run on native Windows CI runners, and
+  M8 Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream,
+  UDP, and pipe/TTY tests remain gated to native targets. Do not claim CI results
+  that were not observed.
 - Run both Debug and ReleaseSafe suites before review.
 - Never weaken an assertion, bound, or test to make a change pass.
 

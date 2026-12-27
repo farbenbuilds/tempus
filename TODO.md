@@ -1,16 +1,16 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-M0-M5 are complete. The M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY are
-implemented with local Linux Debug and ReleaseSafe verification of stream core,
-deterministic capability/fallback/token/teardown cases, loopback TCP and UDP, and
-pipe/TTY lifecycle on io_uring and forced epoll, plus native Windows x86_64 Zig
-0.17.1 verification on main 4df5f61 (`zig build test --summary all`: 5/5 steps,
-828/894 tests passed, 66 skipped, 33 per Debug/ReleaseSafe suite). M8
-Windows/macOS/BSD cross-target compile checks pass locally; native M8 runtime
-suites are configured but not asserted here. Kqueue stream, UDP, and pipe/TTY
-suites remain gated to native targets and CI results are not asserted. See
-[CODEBASE.md](CODEBASE.md) for implemented paths. Filesystem and later slices,
-examples, and the uWebZockets migration remain planned. No released API exists.
+M0-M5 are complete. The M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, and
+the M9 filesystem baseline request layer are implemented with local Linux Debug
+and ReleaseSafe verification of stream core, deterministic
+capability/fallback/token/teardown cases, loopback TCP and UDP, pipe/TTY
+lifecycle on io_uring and forced epoll, and filesystem baseline operations and
+planning. Windows tests run on native Windows CI runners; CI results are not
+asserted here. M8 Windows/macOS/BSD cross-target compile checks pass locally.
+Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets. See
+[CODEBASE.md](CODEBASE.md) for implemented paths. M9 remains in progress pending
+fs_poll; fs_event, DNS, random, process, signal, examples, and the uWebZockets
+migration remain planned. No released API exists.
 
 ## Milestone guide
 
@@ -18,10 +18,11 @@ The end goal is to run farbenbuilds/uWebZockets on tempus with the same observab
 First establish how the loop accepts work, who owns borrowed data and when callbacks release it. Then
 exercise those rules across operating systems and measure the result against the pinned alternatives.
 
-**Next planned work** is [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work)
-filesystem baseline, fs_poll, and bounded blocking work. M8 pipes and TTY now
-reuse the stream core's write queue, shutdown ordering, cancellation, and close
-drain over POSIX descriptor readiness and Windows overlapped named pipe handles.
+**Current work** is [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work):
+the filesystem baseline request layer is implemented and fs_poll remains
+pending. M8 pipes and TTY reuse the stream core's write queue, shutdown ordering,
+cancellation, and close drain over POSIX descriptor readiness and Windows
+overlapped named pipe handles.
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
@@ -34,7 +35,7 @@ drain over POSIX descriptor readiness and Windows overlapped named pipe handles.
 | [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux verified locally; cross-target checks pass) |
-| [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Planned |
+| [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | In Progress (fs_poll pending) |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Planned |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Planned |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
@@ -518,17 +519,19 @@ truncation, synchronous UDP setup/configure/bind/local-endpoint raw failures
 captured on the socket before cleanup with validation clearing, and
 deterministic, lifecycle, ring capability, platform socket, and native IOCP UDP
 tests in `tests/udp-test/` and `tests/platform-test/{iocp_udp,socket}_test.zig`.
-Local Linux Debug and ReleaseSafe runs pass; native Windows x86_64 Zig 0.17.1
-runs on main 4df5f61 pass 828/894 with 66 skipped (33 per suite), including IOCP
-UDP and loopback UDP tests. Kqueue UDP suites remain gated
-to native targets and CI results are not asserted.
+Local Linux Debug and ReleaseSafe runs pass; Windows tests run on native
+Windows CI runners, and Windows x86_64 Zig 0.17.1 runs on main 4df5f61 pass
+828/894 with 66 skipped (33 per suite), including IOCP UDP and loopback UDP
+tests. Kqueue UDP suites remain gated to native targets and CI results are not
+asserted.
 
 ## M8: Pipes and TTY
 
 Reuse stream ownership rules for pipes and make terminal capability limits explicit.
 
-**Status:** Implemented (Linux Debug and ReleaseSafe verified locally; Windows/macOS/BSD cross-target
-checks pass; native Windows M8 runtime is not asserted here).
+**Status:** Implemented (Linux Debug and ReleaseSafe verified locally; Windows
+tests run on native Windows CI runners; Windows/macOS/BSD cross-target checks
+pass; CI results are not asserted here).
 
 **Depends on:** M6 generic stream; M2/M3 descriptor backends.
 
@@ -610,10 +613,11 @@ via M13/M17.
 
 ### File tasks for M9
 
-- [ ] src/filesystem/fs.zig - supported file read/write via ring, borrowed buffers, capacity, terminal CQE.
-- [ ] src/filesystem/fs.zig - unsupported FS operations planned before submit on bounded std.Io executor, no replay.
-- [ ] src/filesystem/fs.zig - baseline open/close/stat/metadata requests, fs_poll, paths, typed errors.
-- [ ] tests/fs-test/fs_test.zig - prove all baseline ops, errors, capacity, cancel, close, raw code.
+- [x] src/filesystem/fs.zig - supported file read/write via ring, borrowed buffers, capacity, terminal CQE.
+- [x] src/filesystem/fs.zig - unsupported FS operations planned before submit on bounded std.Io executor, no replay.
+- [x] src/filesystem/fs.zig - baseline open/close/stat/metadata requests, paths, typed errors.
+- [x] tests/fs-test/fs_test.zig - prove all baseline ops, errors, capacity, cancel, close, raw code.
+- [ ] src/filesystem/fs.zig - fs_poll readiness and update/cancel/close wiring.
 - [ ] tests/fs-test/fs_poll_test.zig - prove readiness, update, cancel, close, no inline callback.
 
 ## M10: Filesystem Tree, Links, Copy, sendfile, and fs_event

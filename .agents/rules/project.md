@@ -51,13 +51,14 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   `NotSupported` for unsupported async consoles and non-terminal descriptors.
   Limits are IPv4 only, fixed queue/slot bounds, no Windows readiness stream
   fallback, 32-bit kqueue `NotSupported`, no pathname Unix listen/accept surface,
-  and opt-in multishot/registered buffers disabled. Local Linux and native
-  Windows x86_64 Debug and ReleaseSafe checks verify the stream core, TCP, and
-  UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite); M8
-  Windows/macOS/BSD cross-target compile checks pass locally while native M8
-  runtime suites and kqueue stream, UDP, and pipe/TTY suites remain gated and CI
-  results are not asserted. Filesystem and remaining M9+ runtime layers remain
-  planned. Descriptor poll
+  and opt-in multishot/registered buffers disabled. Local Linux Debug and
+  ReleaseSafe checks verify the stream core, TCP, UDP, pipe/TTY lifecycle, and
+  filesystem baseline; Windows tests run on native Windows CI runners. Windows
+  main 4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8 Windows/macOS/BSD
+  cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY
+  suites remain gated to native targets and CI results are not asserted. M9
+  filesystem baseline is implemented with fs_poll pending; remaining M9+ runtime
+  layers remain planned. Descriptor poll
   supports Linux epoll/kqueue persistent registration and Linux io_uring
   one-shot rearm; Windows IOCP returns `error.NotSupported`.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;

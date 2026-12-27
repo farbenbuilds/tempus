@@ -3,12 +3,14 @@
 const builtin = @import("builtin");
 const loop = @import("../loop/loop.zig");
 const executor = @import("../executor/executor.zig");
+const filesystem = @import("../filesystem/fs.zig");
 
 pub const contract = @import("contract.zig");
 pub const io_uring_state = @import("io_uring/state.zig");
 pub const posix = @import("posix.zig");
 pub const winsock_startup = @import("windows/winsock_startup.zig");
 
+pub const fs = @import("fs.zig");
 pub const pipe = @import("pipe.zig");
 pub const tty = @import("tty.zig");
 pub const is_posix = posix.is_posix;
@@ -32,3 +34,6 @@ pub const WindowsLoop = if (is_windows) loop.LoopType(windows.Backend, windows.M
 pub const LinuxExecutor = if (is_linux) executor.ExecutorType(LinuxLoop) else void;
 pub const KqueueExecutor = if (is_kqueue) executor.ExecutorType(KqueueLoop) else void;
 pub const WindowsExecutor = if (is_windows) executor.ExecutorType(WindowsLoop) else void;
+pub const LinuxFs = if (is_linux) filesystem.FsType(LinuxLoop) else void;
+pub const KqueueFs = if (is_kqueue) filesystem.FsType(KqueueLoop) else void;
+pub const WindowsFs = if (is_windows) filesystem.FsType(WindowsLoop) else void;

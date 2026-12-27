@@ -33,15 +33,16 @@ references for backend organization and completion-oriented design.
 
 ## Status
 
-M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY
-are implemented. Local Linux Debug and ReleaseSafe checks cover the stream core,
-deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
-and pipe/TTY lifecycle on io_uring and forced epoll. Native Windows x86_64 Zig
-0.17.1 checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite),
+M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY,
+and the M9 filesystem baseline request layer are implemented; fs_poll is pending.
+Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
+capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
+lifecycle on io_uring and forced epoll, and filesystem baseline requests and
+plans. Windows tests run on native Windows CI runners; Windows x86_64 Zig 0.17.1
+checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite),
 verifying IOCP stream and loopback TCP/UDP tests. M8 Windows/macOS/BSD
-cross-target compile checks pass locally; native M8 runtime suites are not
-asserted here. Kqueue stream, UDP, and pipe/TTY tests remain gated to native
-targets and CI results are not asserted here. The repository contains the
+cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY tests
+remain gated to native targets and CI results are not asserted here. The repository contains the
 architecture and policy documents, the MIT license, Nix development shells pinned
 to Zig 0.17.1, and `.pre-commit-config.yaml`, plus the build scaffolding, core
 runtime, Linux platform layer, M3 kqueue/IOCP backends, M4 executor, M5
@@ -60,7 +61,8 @@ and TTY/console transports:
   `src/platform/socket.zig`, `src/platform/datagram.zig`, `src/platform/epoll.zig`,
   `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
   `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-  `src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`,
+  `src/platform/io_uring/optional.zig`, `src/platform/fs.zig`,
+  `src/platform/fs/{types,posix,windows}.zig`, and `src/platform/linux.zig`,
 - M3 backends: `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
   `src/platform/windows.zig`, `src/platform/windows/sys.zig`, and
   `src/platform/windows/net.zig`,
@@ -143,11 +145,12 @@ and TTY/console transports:
   controls, split window capabilities, Windows named-pipe broken writes, active
   cancellation, close drain, and synchronous rejection.
 
-Filesystem, DNS, random, process, and signal runtime layers, benchmarks, and
-examples are still planned; there are no examples or released API yet. Remaining
-planned source paths are grouped under `src/network/`, `src/filesystem/`,
-`src/process/`, `src/random/`, and `src/c_api/`, with M16 loop adapters under
-`src/loop/`; no stub files exist yet.
+The M9 filesystem baseline request layer is implemented, with fs_poll still
+pending; fs_poll, fs_event, DNS, random, process, and signal
+runtime layers, benchmarks, and examples are still planned. There are no examples
+or released API yet. Remaining planned source paths and extensions are grouped
+under `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`, and
+`src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist yet.
 Signal and process watchers are not implemented.
 GitHub Actions workflows in `.github/workflows/` are configured for formatting,
 native build/check/test on hosted Linux, macOS, and Windows runners
@@ -159,9 +162,10 @@ Runtime test suites exist for
 Linux, Windows IOCP, and kqueue; NetBSD and OpenBSD remain compile-only, and
 DragonFly is not compile-checked because its libc is unavailable in the verified
 toolchain. CI results are not asserted here; local
-verification for this tree is Linux Debug and ReleaseSafe and native Windows
-x86_64 Zig 0.17.1 Debug and ReleaseSafe for the earlier stream/TCP/UDP slices;
-M8 Windows/macOS/BSD cross-target compile checks pass locally. See
+verification for this tree is Linux Debug and ReleaseSafe for the filesystem
+baseline and earlier stream/TCP/UDP slices; M8 Windows/macOS/BSD cross-target
+compile checks pass locally. CI workflows run native Windows and macOS tests on
+hosted runners, with results not asserted here. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for check commands.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
@@ -218,8 +222,18 @@ are omitted.
 | Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
 
 The loop, lifecycle, timer, completion, observer, async, generic stream core,
-TCP, UDP, pipe/TTY, work request, executor, and platform modules exist today;
-filesystem, DNS, random, process, and signal remain planned. See below for
+TCP, UDP, pipe/TTY, filesystem baseline request layer, work request, executor,
+and platform modules exist today; fs_poll, DNS, random, process, and signal
+remain planned. M9 is in progress pending fs_poll. Filesystem requests select
+one pre-submit plan: direct Linux io_uring reads/writes where ring read/write is
+selected, otherwise bounded caller-supplied executor work for read/write and
+baseline open, close, stat, access, chmod, chown, utime, link, mkdir, rename,
+and unlink. Paths, buffers, and output storage are validated before submission
+and borrowed until loop-thread callbacks; raw OS errors and `BufferTooSmall` are
+preserved, mode inputs accept only POSIX permission bits through 0o7777, and
+Windows access probes read/write/execute ACL rights via CreateFileW
+(`FILE_READ_DATA`, `FILE_WRITE_DATA`, `FILE_EXECUTE`), with no flags checking
+existence and chown returning `NotSupported` before admission. See below for
 observer, poll, async, and stream usage rules.
 
 Lean means no C ABI, no C callbacks, no libuv thread or synchronization
@@ -459,14 +473,12 @@ freshly through a new wrapper.
 
 Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
 and RISC-V (riscv64). Test suites exist for Linux io_uring/epoll,
-Windows IOCP, and kqueue; Windows IOCP and Linux tests run locally on their
-native targets, while kqueue runtime tests are gated to native targets, with
-macOS tests on hosted macOS runners and FreeBSD x86_64 tests in a VM hosted on
-Linux configured in CI, plus compile checks on macOS, FreeBSD, NetBSD, OpenBSD,
+Windows IOCP, and kqueue; Linux tests run locally, Windows tests run on native
+Windows CI runners, kqueue runtime tests are gated to native targets with macOS
+tests on hosted macOS runners and FreeBSD x86_64 tests in a VM hosted on Linux
+configured in CI, plus compile checks on macOS, FreeBSD, NetBSD, OpenBSD,
 Windows, and riscv64 Linux/BSD targets. Local verification for this tree is
-Linux Debug and ReleaseSafe and native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe
-(828/894 passed, 66 skipped, 33 per suite on main 4df5f61); CI results are not
-asserted.
+Linux Debug and ReleaseSafe; CI results are not asserted.
 DragonFly is recognized by the kqueue selector but is not compile-checked
 because its libc is unavailable in the verified toolchain. Kqueue uses
 full-generation 64-bit user data and returns `NotSupported` on 32-bit pointer
@@ -516,12 +528,12 @@ pre-commit run --all-files         # run every hook on the tree
 
 Cross-target checks use `zig build check -Dtarget=<target>`; CI also runs
 `zig build -Dtarget=<target>` plus the check. Linux, Windows IOCP, and BSD/macOS
-kqueue backends are implemented. Linux and Windows x86_64 tests run locally;
-kqueue runtime tests are gated to native targets, and CI workflows are
-configured for native build/check/test on hosted runners, locked Nix checks, and
-FreeBSD x86_64 tests in a VM hosted on a Linux runner. CI results are not
-asserted here; DragonFly is not compile-checked because its libc is unavailable
-in the verified toolchain.
+kqueue backends are implemented. Linux tests run locally and Windows tests run
+on native Windows CI runners; kqueue runtime tests are gated to native targets,
+and CI workflows are configured for native build/check/test on hosted runners,
+locked Nix checks, and FreeBSD x86_64 tests in a VM hosted on a Linux runner. CI
+results are not asserted here; DragonFly is not compile-checked because its
+libc is unavailable in the verified toolchain.
 
 The hooks check staged whitespace and conflict markers, the 600-line cap on non-documentation
 text files, `zig fmt --check` for Zig files, and

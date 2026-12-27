@@ -3,18 +3,20 @@
 ## Project
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
-0.17.1. M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY
-are implemented; filesystem and later runtime layers remain planned. Local Linux
+0.17.1. M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY,
+and the M9 filesystem baseline request layer are implemented; fs_poll and later
+runtime layers remain planned. Local Linux
 Debug and ReleaseSafe checks cover the stream core, deterministic
-capability/fallback/token and teardown cases, loopback TCP and UDP, and pipe/TTY
-lifecycle on io_uring and forced epoll. Native Windows x86_64 Zig 0.17.1 checks
-on main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite), including
-IOCP stream and loopback TCP/UDP test paths; M8 Windows/macOS/BSD cross-target
-compile checks pass locally, while native M8 runtime suites remain unverified in
-this tree. Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets.
-CI workflows are configured for hosted Linux (x86_64 and arm64), macOS (Intel
-and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, and 20 compile-only
-cross build/check targets; CI results are not asserted here.
+capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
+lifecycle on io_uring and forced epoll, and filesystem baseline operations and
+plans. Windows tests run on native Windows CI runners; Windows x86_64 Zig 0.17.1
+checks on main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite),
+including IOCP stream and loopback TCP/UDP test paths; M8 Windows/macOS/BSD
+cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY tests
+remain gated to native targets. CI workflows are configured for hosted Linux
+(x86_64 and arm64), macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM, locked
+Nix checks, and 20 compile-only cross build/check targets; CI results are not
+asserted here.
 Implemented paths include `build.zig`, `build.zig.zon`, the `tempus` module and
 static library, the public error surface in `src/root.zig` and `src/core/error.zig`, the M1
 loop and lifecycle modules in `src/loop/loop.zig`, `src/loop/config.zig`,
@@ -29,7 +31,8 @@ in `src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/datagram.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/datagram.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, and
+`src/platform/io_uring/optional.zig`,
+`src/platform/fs.zig`, `src/platform/fs/{types,posix,windows}.zig`, and
 `src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`,
 `src/platform/windows/sys.zig`, `src/platform/windows/net.zig`,
@@ -39,7 +42,8 @@ socket driver in `src/loop/stream_driver.zig` and
 `src/loop/stream_driver/types.zig`, the M4 executor in `src/executor/work.zig`,
 `src/executor/executor.zig`, and `src/executor/state.zig` with loop ops
 rollback/cancel helpers and `LinuxExecutor`/`KqueueExecutor`/`WindowsExecutor`
-aliases, and the M6 generic stream core in `src/stream/stream.zig` with request
+aliases, the M9 filesystem baseline in `src/filesystem/{fs,admission}.zig`, and
+the M6 generic stream core in `src/stream/stream.zig` with request
 types in `src/stream/requests.zig`, race-aware admission in
 `src/stream/admission.zig`, comptime transport hooks, one active read, bounded
 FIFO write queues that retain the head and resubmit only unsent suffix bytes
@@ -130,12 +134,27 @@ before u16 validation, expose mode and window query capability checks, and
 return explicit `NotSupported` for resize and async console stream reads and
 writes. Non-terminal descriptors are rejected instead of emulated.
 
+Filesystem requests in `src/filesystem/fs.zig` select one plan before submission:
+Linux io_uring direct loop reads and writes when ring read/write is selected,
+otherwise bounded caller-supplied executor work for reads, writes, open, close,
+stat, access, chmod, chown, utime, link, mkdir, rename, and unlink. Platform
+helpers in `src/platform/fs.zig` and `src/platform/fs/{types,posix,windows}.zig`
+preserve raw OS errors, borrow paths, buffers, and output storage until loop
+callbacks, validate permission modes to 0o7777 before submission, report
+`BufferTooSmall` for zero-capacity reads, and return `NotSupported` only where
+unavailable such as Windows chown. Windows access probes requested
+read/write/execute ACL rights through CreateFileW and maps the owner-write bit
+to FILE_ATTRIBUTE_READONLY for chmod. Shutdown drains accepted worker work,
+direct admission handles concurrent cancellation without rejecting a pending
+callback, and fs_poll remains planned.
+
 Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/check-test/style_test.zig`, `tests/observers-test/`, `tests/async-test/`,
 `tests/stream-test/{stream,cancel_race,write_progress}_test.zig`,
 `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
 `tests/udp-test/{udp,udp_deterministic,udp_deterministic_lifecycle,udp_ring_capability}_test.zig`,
 `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`, `tests/tty-test/tty_test.zig`,
+`tests/fs-test/{fs,fs_admission,fs_plan}_test.zig`,
 `tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,socket,winsock_startup}_test.zig`,
 `tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`,
@@ -150,7 +169,7 @@ are grouped under `src/network/` for DNS,
 adapters under `src/loop/`; no empty stub files exist. NetBSD and OpenBSD remain
 compile-only, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain.
-Filesystem, DNS, random, process, and signal layers remain planned;
+fs_poll, DNS, random, process, and signal layers remain planned;
 signal and process watchers are not implemented. Do not claim unimplemented
 behavior, unverified CI results, platform support, or commands that do not
 exist.

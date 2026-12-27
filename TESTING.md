@@ -73,9 +73,9 @@ tooling stays separate from the library.
   backend cancel/finish retry, Windows IOCP truncation/source and slot retention,
   and Linux independent SENDMSG/RECVMSG SQE probes with per-kind readiness
   fallback. Local Linux Debug and ReleaseSafe runs verify the Linux and
-  deterministic suites; local native Windows x86_64 Zig 0.17.1 runs on main
-  4df5f61 passed 828/894 tests with 66 skipped (33 per suite), verifying IOCP
-  stream and loopback TCP/UDP tests. M8 adds
+  deterministic suites; Windows tests run on native Windows CI runners, and
+  Windows x86_64 Zig 0.17.1 runs on main 4df5f61 passed 828/894 tests with 66
+  skipped (33 per suite), verifying IOCP stream and loopback TCP/UDP tests. M8 adds
   `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`,
   `tests/tty-test/tty_test.zig`, and `tests/platform-test/iocp_pipe_test.zig`;
   local Linux runs verify anonymous pipe, Unix socket, partial-write
@@ -84,10 +84,11 @@ tooling stays separate from the library.
   and explicit `NotSupported` paths. Named-pipe binding and registration
   expectations are reserved for native Windows IOCP coverage in
   `tests/platform-test/iocp_pipe_test.zig` and
-  `tests/platform-test/iocp_binding_test.zig`. Native M8 Windows/macOS/BSD
-  runtime suites remain unverified; local cross-target compile checks pass.
-  Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
-  results are not asserted.
+  `tests/platform-test/iocp_binding_test.zig`. Windows tests run on native
+  Windows CI runners; macOS/BSD M8 runtime suites remain gated to native
+  targets, local cross-target compile checks pass, and CI results are not
+  asserted. Kqueue stream, UDP, and pipe/TTY tests remain gated to native
+  targets.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
   scans `build.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
@@ -243,6 +244,26 @@ and rerun. Steps:
   rollback and cancellation before clearing for reuse, explicit submission
   rollback releases ownership, and pending standalone or bound cancel requests
   reject new operations and watcher admission until completion clears the slot.
+
+## Filesystem baseline scenarios
+
+- `tests/fs-test/fs_test.zig` covers real temporary-file open, write, read,
+  stat, access, chmod, chown where supported, utime, hard link, mkdir, rename,
+  unlink, and close; offset writes and reads; raw POSIX/Windows error domains;
+  `BufferTooSmall`; zero-inline callbacks; and validation of paths, options,
+  timestamps, files, offsets, and callback-free requests before submission.
+- `tests/fs-test/fs_plan_test.zig` proves Linux forced epoll plans worker reads
+  and writes while forced io_uring plans direct terminal-CQE reads and writes,
+  direct op-slot rollback and retry with no fallback, deferred-worker
+  cancellation and executor backpressure, gated result-storage borrowing with
+  loop-thread completion callbacks, shutdown drain as `Canceled`, and direct
+  ring active cancellation reporting `Busy` then explicit `Canceled`.
+  `tests/fs-test/fs_admission_test.zig` proves executor/loop ownership checks,
+  deterministic cancel between submit and activate without rejection plus
+  pending callbacks, admitted completion, and rollback without callback. Mode
+  and platform validation tests reject out-of-range permission bits before
+  submission and on direct platform helpers; Windows tests run on native CI and
+  probe read/write/execute ACL access and read-only write denial.
 
 ## Work, executor, and concurrency scenarios
 

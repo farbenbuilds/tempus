@@ -26,10 +26,16 @@ const implemented_paths = [_][]const u8{
     "src/executor/executor.zig",
     "src/executor/state.zig",
     "src/executor/work.zig",
+    "src/filesystem/fs.zig",
+    "src/filesystem/admission.zig",
     "src/platform/platform.zig",
     "src/platform/contract.zig",
     "src/platform/posix.zig",
     "src/platform/posix/net.zig",
+    "src/platform/fs.zig",
+    "src/platform/fs/types.zig",
+    "src/platform/fs/posix.zig",
+    "src/platform/fs/windows.zig",
     "src/platform/socket.zig",
     "src/platform/datagram.zig",
     "src/platform/pipe.zig",
@@ -65,6 +71,9 @@ const implemented_paths = [_][]const u8{
 };
 
 const implemented_test_paths = [_][]const u8{
+    "tests/fs-test/fs_test.zig",
+    "tests/fs-test/fs_admission_test.zig",
+    "tests/fs-test/fs_plan_test.zig",
     "tests/stream-test/stream_test.zig",
     "tests/stream-test/cancel_race_test.zig",
     "tests/stream-test/write_progress_test.zig",
