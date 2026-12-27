@@ -178,11 +178,13 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   streams are implemented in `src/stream/{pipe,tty}.zig`: POSIX descriptor
   readiness shares the loop token driver with one-shot epoll/kqueue/io_uring
   poll and EAGAIN rearm without replay; Unix sockets support half-close while
-  anonymous pipes reject it explicitly; SIGPIPE is suppressed without global
-  changes; Windows adopts only overlapped named pipes through BoundHandle/IOCP
-  and rejects synchronous handles; TTY/console controls are capability-gated
-  and unsupported async consoles or non-terminal descriptors return
-  `NotSupported`.
+  anonymous pipes reject it explicitly; pipe/TTY SIGPIPE is suppressed per
+  thread or per descriptor without global changes, rejecting unsupported
+  fallbacks; Windows adopts only overlapped named pipes through BoundHandle/IOCP
+  and rejects synchronous handles, distinguishing broken writes from read EOF
+  with raw Windows codes; TTY/console controls are capability-gated with split
+  window query/resize flags and unsupported async consoles or non-terminal
+  descriptors return `NotSupported`.
 - `filesystem` owns filesystem requests, fs_poll, fs_event, DNS, and random
   entropy in `src/filesystem/fs.zig`, `src/network/dns.zig`, and
   `src/random/random.zig`. Unsupported file operations are classified before
@@ -230,8 +232,11 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   teardown/rearm rollback, synthetic no-OS-code and late partial cancellation,
   close-drain, accepted-socket adoption/SIGPIPE suppression, Windows pre-bind
   validation, pipe/Unix-socket/TTY lifecycle including QueueFull, EOF, half-close,
-  SIGPIPE-safe raw errors, hermetic PTY controls, and Windows named-pipe
-  adoption/synchronous rejection, callback-once,
+  partial-write readiness resumption, shutdown ordering, active-write close
+  drain, Linux pending-SIGPIPE/mask restoration, pipe-only backend rejection,
+  SIGPIPE-safe raw errors, hermetic POSIX PTY controls, split window
+  capabilities, Windows named-pipe broken writes/active cancellation/close drain,
+  and synchronous rejection, callback-once,
   observer phase/poll, poll rearm rollback, async coalescing/typed send/close,
   and boundary coverage. Tests are written first and never weakened.
 - `review` is an independent read-only gate over async I/O contracts, status

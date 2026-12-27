@@ -72,9 +72,12 @@ loopback exchange, empty/exact/oversized truncation bounds, active send and
 receive cancellation with close drain, deterministic cancellation/finish retry,
 simultaneous sends, capability/fallback selection, Windows IOCP slot retention,
 and Linux direct and readiness per-kind probes. Pipe/TTY tests cover descriptor
-adoption, EOF, QueueFull, cancellation, close drain, Unix half-close and raw
-SIGPIPE-safe errors, hermetic Linux PTY controls, Windows named-pipe adoption and
-synchronous-handle rejection, and non-terminal NotSupported paths. Filesystem,
+adoption, EOF, QueueFull, cancellation, close drain, partial-write readiness
+resumption, shutdown ordering, active-write close drain, Linux pending-SIGPIPE
+preservation/mask restoration, pipe-only hook rejection, Unix half-close and raw
+SIGPIPE-safe errors, hermetic POSIX PTY controls, split window capabilities,
+Windows named-pipe broken writes/active cancellation/close drain, and
+synchronous-handle rejection with host-console-free checks. Filesystem,
 DNS, random, process, and signal layers and examples remain planned; remaining
 source paths are grouped under `src/network/` for DNS, `src/filesystem/`,
 `src/process/`, `src/random/`, and `src/c_api/`, with M16 loop adapters under

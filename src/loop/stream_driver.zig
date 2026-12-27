@@ -20,6 +20,7 @@ pub const wait_bit = types.wait_bit;
 pub const token_generation_max = types.token_generation_max;
 pub const OpKind = types.OpKind;
 pub const CancelOutcome = types.CancelOutcome;
+pub const DatagramInfo = types.DatagramInfo;
 pub const CompletionCallback = types.CompletionCallback;
 pub const TokenInfo = types.TokenInfo;
 pub const encode_token = types.encode_token;
@@ -51,7 +52,7 @@ pub fn Driver(comptime Backend: type) type {
         @hasDecl(Backend, "stream_rearm") and
         @hasDecl(Backend, "stream_cancel") and
         @hasDecl(Backend, "stream_finish");
-    const has_pipe = @hasDecl(Backend, "stream_pipe_supports_direct") and
+    const has_pipe = has_stream and @hasDecl(Backend, "stream_pipe_supports_direct") and
         @hasDecl(Backend, "stream_submit_pipe_read") and
         @hasDecl(Backend, "stream_submit_pipe_write") and
         @hasDecl(Backend, "stream_watch_pipe") and
@@ -104,13 +105,6 @@ pub fn Driver(comptime Backend: type) type {
             return null;
         }
 
-        fn find_free_wait(self: *Self) ?*WaitSlot {
-            for (self.waits) |*wait| {
-                if (!wait.active) return wait;
-            }
-            return null;
-        }
-
         fn find_by_token(self: *Self, token: u64) ?*Slot {
             const info = decode_token(token) orelse return null;
             if (info.index >= self.slots.len) return null;
@@ -121,10 +115,6 @@ pub fn Driver(comptime Backend: type) type {
 
         fn slot_index(self: *const Self, slot: *const Slot) u32 {
             return @intCast((@intFromPtr(slot) - @intFromPtr(self.slots.ptr)) / @sizeOf(Slot));
-        }
-
-        fn wait_index(self: *const Self, wait: *const WaitSlot) u32 {
-            return @intCast((@intFromPtr(wait) - @intFromPtr(self.waits.ptr)) / @sizeOf(WaitSlot));
         }
 
         fn is_waiting(slot: *const Slot, wait: *const WaitSlot) bool {

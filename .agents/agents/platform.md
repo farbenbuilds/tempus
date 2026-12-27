@@ -41,7 +41,7 @@ metadata, Linux input MSG_TRUNC for original length with copied-length truncatio
 elsewhere, independent Linux SENDMSG/RECVMSG probes, and Windows overlapped
 WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE truncation. M8 adds
 cross-platform pipe/terminal descriptor and handle helpers, nonblocking POSIX
-descriptor readiness with SIGPIPE-safe writes without global changes, Windows
+descriptor readiness with per-thread or per-descriptor SIGPIPE-safe writes without global changes, Windows
 overlapped named-pipe validation and IOCP read/write hooks, and console
 capability/mode/window wrappers with explicit NotSupported for unsupported async
 consoles. Local Linux and native Windows x86_64 Debug and ReleaseSafe checks cover

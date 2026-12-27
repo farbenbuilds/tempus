@@ -43,6 +43,17 @@ pub const ConsoleScreenBufferInfo = extern struct {
     max_window: Coord = .{},
 };
 
+comptime {
+    std.debug.assert(@sizeOf(Coord) == 4);
+    std.debug.assert(@sizeOf(SmallRect) == 8);
+    std.debug.assert(@sizeOf(ConsoleScreenBufferInfo) == 22);
+    std.debug.assert(@offsetOf(ConsoleScreenBufferInfo, "size") == 0);
+    std.debug.assert(@offsetOf(ConsoleScreenBufferInfo, "cursor") == 4);
+    std.debug.assert(@offsetOf(ConsoleScreenBufferInfo, "attributes") == 8);
+    std.debug.assert(@offsetOf(ConsoleScreenBufferInfo, "window") == 10);
+    std.debug.assert(@offsetOf(ConsoleScreenBufferInfo, "max_window") == 18);
+}
+
 pub fn validate_overlapped_named_pipe(handle: sys.Handle) errors.Error!void {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (GetFileType(handle.raw()) != file_type_pipe) return error.NotSupported;

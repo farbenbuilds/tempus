@@ -56,6 +56,7 @@ pub const OpState = enum(u8) {
     active = 1,
     cancel_requested = 2,
     completed = 3,
+    immediate = 4,
 };
 
 pub const OpKind = enum(u8) {
@@ -75,6 +76,7 @@ pub const OpSlot = extern struct {
     overlapped: Overlapped = .{},
     token: u64 = 0,
     generation: u32 = 0,
+    immediate_code: u32 = 0,
     handle_value: usize = 0,
     kind: u8 = 0,
     state: u8 = 0,
@@ -87,6 +89,8 @@ comptime {
     if (@sizeOf(usize) == 8) {
         std.debug.assert(@offsetOf(OpSlot, "token") == @sizeOf(Overlapped));
         std.debug.assert(@offsetOf(OpSlot, "generation") == @sizeOf(Overlapped) + 8);
+        std.debug.assert(@offsetOf(OpSlot, "immediate_code") == @sizeOf(Overlapped) + 12);
+        std.debug.assert(@offsetOf(OpSlot, "handle_value") == @sizeOf(Overlapped) + 16);
         std.debug.assert(@offsetOf(OpSlot, "datagram_len") == 60 and @sizeOf(OpSlot) == 64);
     }
 }
@@ -228,10 +232,17 @@ pub const IocpBackend = struct {
             self.rollback_slot(slot);
             return err;
         };
-        sys.submit_read(handle.handle, buf, offset, &slot.overlapped) catch |err| {
+        const outcome = sys.submit_read(handle.handle, buf, offset, &slot.overlapped) catch |err| {
             self.rollback_slot(slot);
             return err;
         };
+        switch (outcome) {
+            .pending => {},
+            .failure => |code| {
+                slot.immediate_code = code;
+                slot.state = @backingInt(OpState.immediate);
+            },
+        }
     }
 
     pub fn submit_write(
@@ -247,10 +258,17 @@ pub const IocpBackend = struct {
             self.rollback_slot(slot);
             return err;
         };
-        sys.submit_write(handle.handle, buf, offset, &slot.overlapped) catch |err| {
+        const outcome = sys.submit_write(handle.handle, buf, offset, &slot.overlapped) catch |err| {
             self.rollback_slot(slot);
             return err;
         };
+        switch (outcome) {
+            .pending => {},
+            .failure => |code| {
+                slot.immediate_code = code;
+                slot.state = @backingInt(OpState.immediate);
+            },
+        }
     }
 
     pub fn submit_socket_recv(
@@ -301,7 +319,7 @@ pub const IocpBackend = struct {
         const slot = self.find_slot_by_token(token) orelse return error.InvalidArgument;
         switch (slot_state(slot.*)) {
             .unused => return error.InvalidArgument,
-            .cancel_requested, .completed => return error.Busy,
+            .cancel_requested, .completed, .immediate => return error.Busy,
             .active => {},
         }
         const raw_handle: sys.windows.HANDLE = @ptrFromInt(slot.handle_value);
@@ -326,8 +344,20 @@ pub const IocpBackend = struct {
 
     /// Ready events borrow internal backend storage and stay valid only until the next poll() or deinit().
     pub fn poll(self: *IocpBackend, timeout_ns: ?u64) errors.Error![]const Event {
-        const removed = try sys.poll_entries(self.port, self.raw_entries, timeout_ns);
         var out_len: usize = 0;
+        for (self.slots) |*slot| {
+            if (slot.state != @backingInt(OpState.immediate)) continue;
+            if (out_len >= self.ready_events.len) return self.ready_events[0..out_len];
+            slot.state = @backingInt(OpState.completed);
+            self.ready_events[out_len] = .{
+                .token = slot.token,
+                .result_code = -@as(i32, @intCast(slot.immediate_code)),
+            };
+            out_len += 1;
+        }
+        if (out_len > 0) return self.ready_events[0..out_len];
+
+        const removed = try sys.poll_entries(self.port, self.raw_entries, timeout_ns);
         for (self.raw_entries[0..removed]) |entry| {
             const overlapped = entry.overlapped orelse continue;
             const base = @intFromPtr(self.slots.ptr);
@@ -455,8 +485,24 @@ pub const IocpBackend = struct {
     }
 
     pub fn event_result(self: *const IocpBackend, event: Event) errors.Result {
-        _ = self;
-        return sys.event_result(event);
+        const slot = self.find_slot_const(event.token) orelse {
+            return sys.event_result(event);
+        };
+        const direction: sys.ErrorDirection = switch (slot_kind(slot.*)) {
+            .handle_read => .read,
+            .handle_write => .write,
+            else => .neutral,
+        };
+        return sys.event_result_for_direction(event, direction);
+    }
+
+    fn find_slot_const(self: *const IocpBackend, token: u64) ?*const OpSlot {
+        for (self.slots, 0..) |slot, index| {
+            if (slot.state == @backingInt(OpState.unused)) continue;
+            if (slot.token != token) continue;
+            return &self.slots[index];
+        }
+        return null;
     }
 
     const stream = @import("windows/stream.zig");

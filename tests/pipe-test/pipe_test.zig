@@ -538,6 +538,7 @@ fn adopt_raw_scenario() !void {
     var handle = try Handle.from_fd(raw[0], .anonymous_read);
     raw[0] = .invalid;
     defer handle.close();
+    // Best-effort cleanup of the unused peer descriptor during test teardown.
     defer posix.Runtime.close_fd(raw[1]) catch {};
     try std.testing.expectEqual(Kind.anonymous_read, handle.kind);
     try std.testing.expect(handle.is_valid());

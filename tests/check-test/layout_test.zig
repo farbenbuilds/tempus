@@ -80,6 +80,8 @@ const implemented_test_paths = [_][]const u8{
     "tests/udp-test/udp_deterministic_lifecycle_test.zig",
     "tests/udp-test/udp_ring_capability_test.zig",
     "tests/pipe-test/pipe_test.zig",
+    "tests/pipe-test/readiness_test.zig",
+    "tests/pipe-test/sigpipe_test.zig",
     "tests/tty-test/tty_test.zig",
     "tests/platform-test/iocp_pipe_test.zig",
     "tests/platform-test/socket_test.zig",

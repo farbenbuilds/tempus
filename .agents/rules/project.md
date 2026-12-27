@@ -46,7 +46,7 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   anonymous pipes, and Windows overlapped named pipes with bounded queues, EOF,
   raw errors, cancellation, close drain, one-shot POSIX descriptor readiness with
   EAGAIN rearm and no replay, explicit anonymous half-close `NotSupported`,
-  SIGPIPE protection without global changes, and synchronous/anonymous Windows
+  per-thread or per-descriptor SIGPIPE protection without global changes, and synchronous/anonymous Windows
   handle rejection; TTY/console controls are capability-gated with explicit
   `NotSupported` for unsupported async consoles and non-terminal descriptors.
   Limits are IPv4 only, fixed queue/slot bounds, no Windows readiness stream

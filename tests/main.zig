@@ -33,6 +33,8 @@ test {
     _ = @import("observers-test/observers_rearm_test.zig");
     _ = @import("observers-test/observers_test.zig");
     _ = @import("pipe-test/pipe_test.zig");
+    _ = @import("pipe-test/readiness_test.zig");
+    _ = @import("pipe-test/sigpipe_test.zig");
     _ = @import("platform-test/epoll_test.zig");
     _ = @import("platform-test/iocp_binding_test.zig");
     _ = @import("platform-test/iocp_ops_test.zig");

@@ -37,8 +37,16 @@ pub const Capabilities = struct {
     terminal: bool = false,
     async_stream: bool = false,
     mode_control: bool = false,
-    window_size: bool = false,
+    window_size_query: bool = false,
+    window_size_resize: bool = false,
     shutdown: bool = false,
+};
+
+pub const ConsoleBounds = struct {
+    top: i16 = 0,
+    bottom: i16 = 0,
+    left: i16 = 0,
+    right: i16 = 0,
 };
 
 pub const Pty = struct {
@@ -51,10 +59,33 @@ pub const Pty = struct {
     }
 };
 
-const enable_processed_input: u32 = 0x0001;
-const enable_line_input: u32 = 0x0002;
-const enable_echo_input: u32 = 0x0004;
-const enable_processed_output: u32 = 0x0001;
+pub const enable_processed_input: u32 = 0x0001;
+pub const enable_line_input: u32 = 0x0002;
+pub const enable_echo_input: u32 = 0x0004;
+pub const enable_processed_output: u32 = 0x0001;
+
+const native_pty_supported = switch (builtin.target.os.tag) {
+    .driverkit,
+    .ios,
+    .maccatalyst,
+    .macos,
+    .tvos,
+    .visionos,
+    .watchos,
+    .freebsd,
+    .netbsd,
+    .openbsd,
+    => true,
+    else => false,
+};
+
+const NativePty = if (native_pty_supported) struct {
+    extern "c" fn posix_openpt(flags: c_int) c_int;
+    extern "c" fn grantpt(fd: c_int) c_int;
+    extern "c" fn unlockpt(fd: c_int) c_int;
+    extern "c" fn ptsname_r(fd: c_int, buf: [*]u8, buflen: usize) c_int;
+    extern "c" fn ptsname(fd: c_int) ?[*:0]const u8;
+} else struct {};
 
 fn is_terminal_fd(fd: posix.Fd) errors.Error!bool {
     if (!fd.is_valid()) return error.InvalidArgument;
@@ -76,10 +107,15 @@ fn ioctl_pointer(fd: posix.Fd, request: usize, ptr: *anyopaque) errors.Error!voi
         const request_value: u32 = @intCast(request);
         const rc = std.os.linux.ioctl(fd.value, request_value, @intFromPtr(ptr));
         const errno = std.os.linux.errno(rc);
+        if (errno == .NOTTY) return error.NotSupported;
         if (errno != .SUCCESS) return posix.map_errno(errno);
     } else {
         const rc = std.c.ioctl(fd.value, @intCast(request), ptr);
-        if (rc < 0) return posix.map_errno(std.posix.errno(rc));
+        if (rc < 0) {
+            const errno = std.posix.errno(rc);
+            if (errno == .NOTTY) return error.NotSupported;
+            return posix.map_errno(errno);
+        }
     }
 }
 
@@ -88,7 +124,7 @@ fn console_is_output(handle: anytype) bool {
     if (windows_pipe.get_console_screen_buffer_info(handle)) |_| return true else |_| return false;
 }
 
-fn console_mode_to_mode(native_mode: u32, is_output: bool) Mode {
+pub fn console_mode_to_mode(native_mode: u32, is_output: bool) Mode {
     if (is_output) {
         return .{
             .echo = false,
@@ -105,7 +141,7 @@ fn console_mode_to_mode(native_mode: u32, is_output: bool) Mode {
     };
 }
 
-fn apply_console_mode(native_mode: u32, is_output: bool, mode: Mode) u32 {
+pub fn apply_console_mode(native_mode: u32, is_output: bool, mode: Mode) u32 {
     if (is_output) {
         const cleared = native_mode & ~enable_processed_output;
         return if (mode.output_processing) cleared | enable_processed_output else cleared;
@@ -116,6 +152,16 @@ fn apply_console_mode(native_mode: u32, is_output: bool, mode: Mode) u32 {
     if (mode.canonical) updated |= enable_line_input;
     if (mode.echo) updated |= enable_echo_input;
     return updated;
+}
+
+/// Converts a Windows console window rectangle with widened signed arithmetic
+/// so extreme coordinates cannot overflow before range validation.
+pub fn window_size_from_console_bounds(bounds: ConsoleBounds) errors.Error!WindowSize {
+    const rows: i32 = @as(i32, bounds.bottom) - @as(i32, bounds.top) + 1;
+    const cols: i32 = @as(i32, bounds.right) - @as(i32, bounds.left) + 1;
+    if (rows <= 0 or cols <= 0) return error.NotSupported;
+    if (rows > std.math.maxInt(u16) or cols > std.math.maxInt(u16)) return error.NotSupported;
+    return .{ .rows = @intCast(rows), .cols = @intCast(cols) };
 }
 
 pub fn capabilities(handle: pipe_mod.Handle) errors.Error!Capabilities {
@@ -131,7 +177,8 @@ pub fn capabilities(handle: pipe_mod.Handle) errors.Error!Capabilities {
             .terminal = true,
             .async_stream = false,
             .mode_control = mode_ok,
-            .window_size = window_ok,
+            .window_size_query = window_ok,
+            .window_size_resize = false,
             .shutdown = false,
         };
     } else {
@@ -142,7 +189,8 @@ pub fn capabilities(handle: pipe_mod.Handle) errors.Error!Capabilities {
             .terminal = true,
             .async_stream = true,
             .mode_control = true,
-            .window_size = true,
+            .window_size_query = @hasDecl(std.c.T, "IOCGWINSZ"),
+            .window_size_resize = @hasDecl(std.c.T, "IOCSWINSZ"),
             .shutdown = false,
         };
     }
@@ -220,12 +268,15 @@ pub fn query_window_size(handle: pipe_mod.Handle) errors.Error!WindowSize {
             error.InvalidArgument => return error.NotSupported,
             else => return err,
         };
-        const rows: i16 = info.window.bottom - info.window.top + 1;
-        const cols: i16 = info.window.right - info.window.left + 1;
-        if (rows <= 0 or cols <= 0) return error.NotSupported;
-        return .{ .rows = @intCast(rows), .cols = @intCast(cols) };
+        return window_size_from_console_bounds(.{
+            .top = info.window.top,
+            .bottom = info.window.bottom,
+            .left = info.window.left,
+            .right = info.window.right,
+        });
     } else {
         if (comptime is_windows) unreachable;
+        if (comptime !@hasDecl(std.c.T, "IOCGWINSZ")) return error.NotSupported;
         const fd = handle.posix_fd();
         if (!fd.is_valid()) return error.InvalidArgument;
         var size: std.posix.winsize = .{ .row = 0, .col = 0, .xpixel = 0, .ypixel = 0 };
@@ -272,6 +323,7 @@ fn open_pty_path(path: [*:0]const u8) errors.Error!posix.Fd {
 fn open_pty_linux() errors.Error!Pty {
     if (comptime builtin.target.os.tag != .linux) unreachable;
     const master_fd = try open_pty_path("/dev/ptmx");
+    // Best-effort cleanup of a partially opened PTY; the original error wins.
     errdefer posix.Runtime.close_fd(master_fd) catch {};
     var unlock: c_int = 0;
     try ioctl_pointer(master_fd, @intCast(std.os.linux.T.IOCSPTLCK), @ptrCast(&unlock));
@@ -280,15 +332,65 @@ fn open_pty_linux() errors.Error!Pty {
     var path_buffer: [32]u8 = undefined;
     const slave_path = std.mem.printSentinel(&path_buffer, "/dev/pts/{d}", .{number}, 0) catch return error.Os;
     const slave_fd = try open_pty_path(slave_path.ptr);
+    // Best-effort cleanup of the slave descriptor if handle setup fails.
     errdefer posix.Runtime.close_fd(slave_fd) catch {};
     const master = try pipe_mod.Handle.from_fd(master_fd, .terminal);
     const slave = try pipe_mod.Handle.from_fd(slave_fd, .terminal);
     return .{ .master = master, .slave = slave };
 }
 
+fn open_pty_posix_native() errors.Error!Pty {
+    if (comptime !native_pty_supported) return error.NotSupported;
+    const open_flags: c_int = @intCast(@backingInt(std.posix.O{
+        .ACCMODE = .RDWR,
+        .NOCTTY = true,
+    }));
+    const raw_master = NativePty.posix_openpt(open_flags);
+    if (raw_master < 0) return posix.map_errno(std.posix.errno(raw_master));
+    const master_fd: posix.Fd = .{ .value = @intCast(raw_master) };
+    var raw_master_open = true;
+    // Best-effort cleanup of master if grant/unlock/name or handle setup fails.
+    errdefer if (raw_master_open) posix.Runtime.close_fd(master_fd) catch {};
+
+    if (NativePty.grantpt(raw_master) != 0) return posix.map_errno(std.posix.errno(@as(isize, -1)));
+    if (NativePty.unlockpt(raw_master) != 0) {
+        return posix.map_errno(std.posix.errno(@as(isize, -1)));
+    }
+    var name_buffer: [256]u8 = @splat(0);
+    if (comptime builtin.target.os.tag == .openbsd) {
+        const raw_name = NativePty.ptsname(raw_master);
+        if (raw_name == null) return posix.map_errno(std.posix.errno(@as(isize, -1)));
+        const name = std.mem.span(raw_name.?);
+        if (name.len + 1 > name_buffer.len) return error.Os;
+        @memcpy(name_buffer[0..name.len], name);
+        name_buffer[name.len] = 0;
+    } else {
+        const name_rc = NativePty.ptsname_r(raw_master, &name_buffer, name_buffer.len);
+        if (name_rc != 0) {
+            if (name_rc == -1) return posix.map_errno(std.posix.errno(@as(isize, -1)));
+            const errno = std.enums.fromInt(std.posix.E, @as(u32, @intCast(name_rc))) orelse
+                return error.Os;
+            return posix.map_errno(errno);
+        }
+    }
+    const slave_fd = try open_pty_path(@ptrCast(&name_buffer));
+    var raw_slave_open = true;
+    // Best-effort cleanup of slave if handle setup fails; original error wins.
+    errdefer if (raw_slave_open) posix.Runtime.close_fd(slave_fd) catch {};
+
+    var master = try pipe_mod.Handle.from_fd(master_fd, .terminal);
+    raw_master_open = false;
+    errdefer master.close();
+    const slave = try pipe_mod.Handle.from_fd(slave_fd, .terminal);
+    raw_slave_open = false;
+    return .{ .master = master, .slave = slave };
+}
+
 pub fn open_pty() errors.Error!Pty {
     if (comptime builtin.target.os.tag == .linux) {
         return open_pty_linux();
+    } else if (comptime native_pty_supported) {
+        return open_pty_posix_native();
     } else {
         return error.NotSupported;
     }

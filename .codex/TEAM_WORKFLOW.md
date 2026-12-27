@@ -31,7 +31,7 @@ fallback without replay, and Windows WSARecvFrom/WSASendTo with WSAEMSGSIZE. M8
 pipes/TTY reuse the stream core and token driver for connected/adopted Unix
 sockets, anonymous pipes, Windows overlapped named pipes, and POSIX terminal
 streams with one-shot readiness and no replay, explicit half-close `NotSupported`,
-SIGPIPE protection without global changes, and capability-gated TTY/console
+per-thread or per-descriptor SIGPIPE protection without global changes, and capability-gated TTY/console
 controls with explicit async console `NotSupported`. Local Linux and native
 Windows x86_64 Debug and ReleaseSafe checks verify the stream core, loopback TCP
 and UDP, and Linux pipe/TTY lifecycle (Windows main 4df5f61: 828/894 passed, 66

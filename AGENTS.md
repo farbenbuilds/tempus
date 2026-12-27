@@ -97,25 +97,36 @@ descriptors and anonymous pipe ends support read, bounded FIFO write with
 descriptor adoption; Unix sockets support half-close shutdown, while anonymous
 pipe ends reject shutdown with `NotSupported`. POSIX descriptors use one-shot
 readiness through epoll, kqueue, or io_uring poll EAGAIN rearm with no direct
-pipe SQE or replay; pipe writes suppress SIGPIPE without process-global changes
-through MSG_NOSIGNAL/SO_NOSIGPIPE or per-descriptor options where available and
-a per-call thread signal mask on Linux. Windows adopts only overlapped named
-pipe handles through `BoundHandle` and IOCP handle slots and rejects synchronous
-anonymous handles with `NotSupported`. `src/platform/pipe.zig`,
-`src/platform/tty.zig`, `src/platform/windows/pipe.zig`, and
-`src/platform/windows/stream.zig` hold the descriptor, handle, console, and
-capability helpers. TTY terminal streams provide POSIX termios and window-size
-controls with real pseudo-terminal test support; Windows consoles expose mode
-and window capability/control queries and return explicit `NotSupported` for
-async console stream reads and writes. Non-terminal descriptors are rejected
-instead of emulated.
+pipe SQE or replay; Unix sockets keep `MSG_NOSIGNAL`/`SO_NOSIGPIPE` where
+available, macOS/NetBSD use per-descriptor `F_SETNOSIGPIPE`, and Linux or
+FreeBSD/OpenBSD use per-thread signal masking without process-global changes.
+Linux preserves pre-existing pending SIGPIPE, consumes only a newly generated
+pending signal with bounded interrupted-wait retries, selects the time64
+`rt_sigtimedwait_time64` syscall where the legacy call is unavailable, and
+checks mask restoration; FreeBSD/OpenBSD use `pthread_sigmask`, `sigpending`,
+and `sigwait`, and targets with no supported mechanism reject writes with
+`NotSupported` instead of falling back to an unsafe raw write. Windows adopts
+only overlapped named pipe handles through `BoundHandle` and IOCP handle slots
+and rejects synchronous anonymous handles with `NotSupported`; pipe writes map
+immediate and deferred broken-write completions to `BrokenPipe` with the raw
+Windows code, while reads map EOF to `EndOfStream` with the exact raw code.
+`src/platform/pipe.zig`, `src/platform/tty.zig`,
+`src/platform/windows/pipe.zig`, and `src/platform/windows/stream.zig` hold the
+descriptor, handle, console, and capability helpers. TTY terminal streams
+provide POSIX termios and split window-size query/resize capability flags with
+non-terminal `ENOTTY` controls returning `NotSupported`; native pseudo-terminal
+creation covers Linux and the POSIX kqueue targets used by hermetic tests.
+Windows console wrappers assert their native ABI, widen signed window bounds
+before u16 validation, expose mode and window query capability checks, and
+return explicit `NotSupported` for resize and async console stream reads and
+writes. Non-terminal descriptors are rejected instead of emulated.
 
 Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/observers-test/`, `tests/async-test/`,
 `tests/stream-test/{stream,cancel_race,write_progress}_test.zig`,
 `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
 `tests/udp-test/{udp,udp_deterministic,udp_deterministic_lifecycle,udp_ring_capability}_test.zig`,
-`tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`,
+`tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`, `tests/tty-test/tty_test.zig`,
 `tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,socket}_test.zig`,
 `tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`, fixtures

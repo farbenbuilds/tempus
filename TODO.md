@@ -537,9 +537,11 @@ absent; after the pipe slice, `tests/tty-test/tty_test.zig` first failed to comp
 and `platform.tty` were absent.
 
 **Failure evidence:** unresolved M8 module and declaration errors, then pipe tests proving EOF,
-QueueFull, cancellation, close drain, Unix half-close shutdown, broken-write raw `EPIPE` without
-process-wide SIGPIPE changes, and descriptor adoption; TTY tests proving PTY controls, read/write,
-cancellation, close drain, and explicit `NotSupported` on non-terminal descriptors.
+QueueFull, cancellation, close drain, partial-write readiness resumption, shutdown ordering,
+active-write close drain, Unix half-close shutdown, broken-write raw `EPIPE` without process-wide
+SIGPIPE changes, Linux pending-SIGPIPE preservation and mask restoration, and descriptor adoption;
+TTY tests proving PTY controls, split query/resize capabilities, read/write, cancellation, close
+drain, and explicit `NotSupported` on non-terminal descriptors.
 
 **Acceptance:** Unix sockets and anonymous pipes with stream read/write/close drain; terminal and
 console streams with platform-specific control behind platform modules; unavailable operations return
@@ -554,6 +556,8 @@ M13.
 - [x] src/stream/pipe.zig - Unix/anonymous pipe adoption, read/write, shutdown, drain, named pipe hooks.
 - [x] src/stream/tty.zig - terminal/console operations with capability checks and NotSupported results.
 - [x] tests/pipe-test/pipe_test.zig - prove EOF, QueueFull, cancel, close, descriptor adoption.
+- [x] tests/pipe-test/readiness_test.zig - partial-write resumption, shutdown ordering, close drain, hook gate.
+- [x] tests/pipe-test/sigpipe_test.zig - Linux pending SIGPIPE preservation and mask restoration.
 - [x] tests/tty-test/tty_test.zig - prove available TTY behavior and NotSupported without emulation.
 
 Implemented with `src/platform/pipe.zig`, `src/platform/tty.zig`,
@@ -561,15 +565,24 @@ Implemented with `src/platform/pipe.zig`, `src/platform/tty.zig`,
 `src/loop/stream_driver/pipe.zig`, and `src/loop/stream_driver/attach.zig`.
 POSIX descriptors use one-shot epoll/kqueue/io_uring poll readiness with EAGAIN
 rearm and no direct pipe SQE or replay; Unix sockets support half-close shutdown
-while anonymous pipe ends reject it explicitly; Linux pipe writes block and
-consume SIGPIPE per thread call and other platforms use descriptor or socket
-options without global signal changes. Windows adopts only overlapped named pipe
-handles through `BoundHandle` and IOCP handle slots, rejecting synchronous and
-anonymous handles. TTY testing uses a hermetic Linux pseudo-terminal; Windows
-console capability/mode/window controls and explicit `NotSupported` async
-console streams are covered in `tests/tty-test/tty_test.zig`, and
-`tests/platform-test/iocp_pipe_test.zig` plus `iocp_binding_test.zig` cover
-Windows named-pipe adoption and synchronous-handle rejection.
+while anonymous pipe ends reject it explicitly; Unix sockets keep
+`MSG_NOSIGNAL`/`SO_NOSIGPIPE`, macOS/NetBSD use per-descriptor
+`F_SETNOSIGPIPE`, and Linux or FreeBSD/OpenBSD use per-thread signal masking
+without global signal changes. Linux preserves pre-existing pending SIGPIPE,
+consumes only newly generated pending SIGPIPE with bounded interrupted-wait
+retries and checked mask restoration, and selects `rt_sigtimedwait_time64`
+where required; unsupported targets return `NotSupported` instead of an unsafe
+raw write. Windows adopts only overlapped named pipe handles through
+`BoundHandle` and IOCP handle slots, rejecting synchronous and anonymous
+handles; pipe writes distinguish `BrokenPipe` from read EOF with raw Windows
+codes for immediate and deferred completions. TTY capabilities split window
+query and resize flags, non-terminal controls return `NotSupported`, and
+Windows console bounds widen signed coordinates with ABI assertions before
+validation. TTY testing uses hermetic pseudo-terminals on Linux and supported
+kqueue targets; Windows console mapping and rejection tests avoid requiring a
+host console. `tests/platform-test/iocp_pipe_test.zig` plus
+`iocp_binding_test.zig` cover Windows named-pipe adoption, broken writes, active
+cancellation, close drain, and synchronous-handle rejection.
 
 ## M9: Filesystem Baseline, fs_poll, and Bounded Blocking Work
 

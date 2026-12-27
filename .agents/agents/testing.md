@@ -44,7 +44,7 @@ capability/fallback selection with rearm without replay, synthetic cancel with n
 raw failure mapping, bind/configure/local-endpoint capture with validation
 clearing, Linux independent SENDMSG/RECVMSG probes, and Windows IOCP slot
 retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. M8 adds
-`tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
+`tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`, `tests/tty-test/tty_test.zig`, and
 `tests/platform-test/iocp_pipe_test.zig` with named-pipe adoption/synchronous
 rejection coverage in `iocp_binding_test.zig`, proving EOF, QueueFull, cancel,
 close drain, Unix half-close, SIGPIPE-safe raw errors, descriptor adoption,

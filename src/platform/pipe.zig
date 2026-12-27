@@ -3,8 +3,9 @@
 //!
 //! POSIX descriptors are nonblocking and CLOEXEC; sockets suppress SIGPIPE with
 //! MSG_NOSIGNAL or SO_NOSIGPIPE where available, while pipe writes block SIGPIPE
-//! only on the calling thread around the syscall on Linux and use per-descriptor
-//! F_SETNOSIGPIPE where available. No process-wide signal action is changed.
+//! only on the calling thread around the syscall on Linux and other targets
+//! without a per-descriptor option, and use per-descriptor F_SETNOSIGPIPE where
+//! available. No process-wide signal action is changed.
 //! Windows handles must be overlapped; synchronous handles are rejected before
 //! adoption. Handles are closed once; all descriptors and handles are invalid
 //! after close.
@@ -71,52 +72,221 @@ fn read_result(fd: posix.Fd, buf: []u8) errors.Error!IoOutcome {
     return .{ .failure = posix.failure_from_errno(errno) };
 }
 
-fn consume_pending_sigpipe() void {
-    if (comptime builtin.target.os.tag != .linux) return;
-    if (comptime builtin.target.os.tag == .linux) {
-        const linux = std.os.linux;
+const is_linux = builtin.target.os.tag == .linux;
+const has_fd_nosigpipe = blk: {
+    if (is_windows or is_linux) break :blk false;
+    break :blk @hasDecl(std.c.F, "SETNOSIGPIPE");
+};
+const thread_sigpipe_supported = blk: {
+    if (is_windows or is_linux or has_fd_nosigpipe) break :blk false;
+    break :blk switch (builtin.target.os.tag) {
+        .driverkit,
+        .ios,
+        .maccatalyst,
+        .macos,
+        .tvos,
+        .visionos,
+        .watchos,
+        .freebsd,
+        .netbsd,
+        .openbsd,
+        .dragonfly,
+        .illumos,
+        => true,
+        else => false,
+    };
+};
+const max_signal_retries: usize = 16;
+
+const LinuxSigpipe = if (is_linux) struct {
+    const linux = std.os.linux;
+
+    fn timedwait_number() linux.SYS {
+        const uses_kernel_timespec = builtin.cpu.arch == .hexagon or
+            builtin.cpu.arch == .riscv32 or switch (builtin.abi) {
+            .gnux32, .muslx32, .x32 => true,
+            else => false,
+        };
+        if (comptime @hasField(linux.SYS, "rt_sigtimedwait")) {
+            if (comptime uses_kernel_timespec and @hasField(linux.SYS, "rt_sigtimedwait_time64")) {
+                return .rt_sigtimedwait_time64;
+            }
+            return .rt_sigtimedwait;
+        }
+        return .rt_sigtimedwait_time64;
+    }
+
+    fn pipe_mask() linux.sigset_t {
         var mask = linux.sigemptyset();
         linux.sigaddset(&mask, .PIPE);
+        return mask;
+    }
+
+    fn set_mask(how: u32, set: *const linux.sigset_t, old: ?*linux.sigset_t) errors.Error!void {
+        const rc = linux.sigprocmask(how, set, old);
+        const errno = linux.errno(rc);
+        if (errno != .SUCCESS) return posix.map_errno(errno);
+    }
+
+    fn restore_mask(previous: *const linux.sigset_t) errors.Error!void {
+        return set_mask(linux.SIG.SETMASK, previous, null);
+    }
+
+    fn pending_pipe() errors.Error!bool {
+        var pending: linux.sigset_t = undefined;
+        const rc = linux.syscall2(.rt_sigpending, @intFromPtr(&pending), linux.NSIG / 8);
+        const errno = linux.errno(rc);
+        if (errno != .SUCCESS) return posix.map_errno(errno);
+        return linux.sigismember(&pending, .PIPE);
+    }
+
+    fn consume_pending(mask: *const linux.sigset_t) errors.Error!void {
         var info: linux.siginfo_t = undefined;
         var timeout: linux.timespec = .{ .sec = 0, .nsec = 0 };
-        _ = linux.syscall4(
-            .rt_sigtimedwait,
-            @intFromPtr(&mask),
-            @intFromPtr(&info),
-            @intFromPtr(&timeout),
-            linux.NSIG / 8,
-        );
+        const number = timedwait_number();
+        var attempts: usize = 0;
+        while (attempts < max_signal_retries) : (attempts += 1) {
+            const rc = linux.syscall4(
+                number,
+                @intFromPtr(mask),
+                @intFromPtr(&info),
+                @intFromPtr(&timeout),
+                linux.NSIG / 8,
+            );
+            const errno = linux.errno(rc);
+            if (errno == .SUCCESS or is_again(errno)) return;
+            if (errno == .INTR) continue;
+            return posix.map_errno(errno);
+        }
+        return error.Interrupted;
     }
-}
 
-fn write_pipe_linux(fd: posix.Fd, buf: []const u8) errors.Error!IoOutcome {
-    const linux = std.os.linux;
-    var mask = linux.sigemptyset();
-    linux.sigaddset(&mask, .PIPE);
-    var previous: linux.sigset_t = undefined;
-    const mask_rc = linux.sigprocmask(linux.SIG.BLOCK, &mask, &previous);
-    const mask_errno = linux.errno(mask_rc);
-    if (mask_errno != .SUCCESS) return posix.map_errno(mask_errno);
+    fn write(fd: posix.Fd, buf: []const u8) errors.Error!IoOutcome {
+        const mask = pipe_mask();
+        var previous: linux.sigset_t = undefined;
+        try set_mask(linux.SIG.BLOCK, &mask, &previous);
+        const pending_before = pending_pipe() catch |err| {
+            restore_mask(&previous) catch |restore_err| return restore_err;
+            return err;
+        };
 
-    const rc = sys_rc(std.posix.system.write(fd.value, buf.ptr, buf.len));
-    const errno = std.posix.errno(rc);
-    if (errno == .PIPE) consume_pending_sigpipe();
-    _ = linux.sigprocmask(linux.SIG.SETMASK, &previous, null);
-
-    if (errno == .SUCCESS) {
-        std.debug.assert(rc >= 0);
-        return .{ .progress = @intCast(rc) };
+        const rc = sys_rc(std.posix.system.write(fd.value, buf.ptr, buf.len));
+        const errno = std.posix.errno(rc);
+        var consume_error: ?errors.Error = null;
+        if (errno == .PIPE and !pending_before) {
+            consume_pending(&mask) catch |err| {
+                consume_error = err;
+            };
+        }
+        try restore_mask(&previous);
+        if (consume_error) |err| return err;
+        if (errno == .SUCCESS) {
+            std.debug.assert(rc >= 0);
+            return .{ .progress = @intCast(rc) };
+        }
+        if (is_again(errno)) return .would_block;
+        return .{ .failure = posix.failure_from_errno(errno) };
     }
-    if (is_again(errno)) return .would_block;
-    return .{ .failure = posix.failure_from_errno(errno) };
-}
+} else struct {};
+
+const PosixThreadSigpipe = if (thread_sigpipe_supported) struct {
+    extern "c" fn sigpending(set: *std.c.sigset_t) c_int;
+
+    fn error_number(code: c_int) errors.Error {
+        const raw: u32 = @intCast(code);
+        const errno = std.enums.fromInt(std.posix.E, raw) orelse return error.Os;
+        return posix.map_errno(errno);
+    }
+
+    fn check_sigset_call(rc: c_int) errors.Error!void {
+        if (rc == 0) return;
+        return posix.map_errno(std.posix.errno(rc));
+    }
+
+    fn pipe_mask() errors.Error!std.c.sigset_t {
+        var mask: std.c.sigset_t = undefined;
+        try check_sigset_call(std.c.sigemptyset(&mask));
+        try check_sigset_call(std.c.sigaddset(&mask, std.c.SIG.PIPE));
+        return mask;
+    }
+
+    fn pending_set() errors.Error!std.c.sigset_t {
+        var pending: std.c.sigset_t = undefined;
+        try check_sigset_call(sigpending(&pending));
+        return pending;
+    }
+
+    fn pending_pipe(pending: *const std.c.sigset_t) errors.Error!bool {
+        const member = std.c.sigismember(pending, std.c.SIG.PIPE);
+        if (member < 0) return posix.map_errno(std.posix.errno(member));
+        return member == 1;
+    }
+
+    fn restore_mask(previous: *const std.c.sigset_t) errors.Error!void {
+        var current: std.c.sigset_t = undefined;
+        const rc = std.c.pthread_sigmask(@intCast(std.c.SIG.SETMASK), previous, &current);
+        if (rc != 0) return error_number(rc);
+    }
+
+    fn consume_pending(mask: std.c.sigset_t) errors.Error!void {
+        const pending = try pending_set();
+        if (!try pending_pipe(&pending)) return;
+        var wait_mask = mask;
+        var attempts: usize = 0;
+        while (attempts < max_signal_retries) : (attempts += 1) {
+            var received: c_int = 0;
+            const rc = std.c.sigwait(&wait_mask, &received);
+            if (rc == 0) {
+                std.debug.assert(received == @as(c_int, @intCast(@backingInt(std.c.SIG.PIPE))));
+                return;
+            }
+            if (error_number(rc) == error.Interrupted) continue;
+            return error_number(rc);
+        }
+        return error.Interrupted;
+    }
+
+    fn write(fd: posix.Fd, buf: []const u8) errors.Error!IoOutcome {
+        const mask = try pipe_mask();
+        var previous: std.c.sigset_t = undefined;
+        const block_rc = std.c.pthread_sigmask(@intCast(std.c.SIG.BLOCK), &mask, &previous);
+        if (block_rc != 0) return error_number(block_rc);
+        const pending_before = blk: {
+            const pending = pending_set() catch |err| {
+                restore_mask(&previous) catch |restore_err| return restore_err;
+                return err;
+            };
+            break :blk pending_pipe(&pending) catch |err| {
+                restore_mask(&previous) catch |restore_err| return restore_err;
+                return err;
+            };
+        };
+
+        const rc = sys_rc(std.posix.system.write(fd.value, buf.ptr, buf.len));
+        const errno = std.posix.errno(rc);
+        var consume_error: ?errors.Error = null;
+        if (errno == .PIPE and !pending_before) {
+            consume_pending(mask) catch |err| {
+                consume_error = err;
+            };
+        }
+        try restore_mask(&previous);
+        if (consume_error) |err| return err;
+        if (errno == .SUCCESS) {
+            std.debug.assert(rc >= 0);
+            return .{ .progress = @intCast(rc) };
+        }
+        if (is_again(errno)) return .would_block;
+        return .{ .failure = posix.failure_from_errno(errno) };
+    }
+} else struct {};
 
 fn write_result(fd: posix.Fd, buf: []const u8) errors.Error!IoOutcome {
     if (!fd.is_valid()) return error.InvalidArgument;
     if (buf.len == 0) return .{ .progress = 0 };
-    if (comptime builtin.target.os.tag == .linux) {
-        return write_pipe_linux(fd, buf);
-    } else {
+    if (comptime is_linux) {
+        return LinuxSigpipe.write(fd, buf);
+    } else if (comptime has_fd_nosigpipe) {
         const rc = sys_rc(std.posix.system.write(fd.value, buf.ptr, buf.len));
         const errno = std.posix.errno(rc);
         if (errno == .SUCCESS) {
@@ -125,17 +295,22 @@ fn write_result(fd: posix.Fd, buf: []const u8) errors.Error!IoOutcome {
         }
         if (is_again(errno)) return .would_block;
         return .{ .failure = posix.failure_from_errno(errno) };
+    } else if (comptime thread_sigpipe_supported) {
+        return PosixThreadSigpipe.write(fd, buf);
+    } else {
+        return error.NotSupported;
     }
 }
 
 fn set_fd_nosigpipe_failure(fd: posix.Fd) errors.Error!?errors.Failure {
-    if (comptime builtin.target.os.tag == .linux) return null;
-    if (comptime @hasDecl(std.c.F, "SETNOSIGPIPE")) {
+    if (comptime is_linux) return null;
+    if (comptime has_fd_nosigpipe) {
         const rc = std.c.fcntl(fd.value, @intCast(std.c.F.SETNOSIGPIPE), @as(c_int, 1));
         if (rc != -1) return null;
         return posix.failure_from_errno(std.posix.errno(rc));
     }
-    return null;
+    if (comptime thread_sigpipe_supported) return null;
+    return error.NotSupported;
 }
 
 pub const PosixHandle = struct {
@@ -163,7 +338,11 @@ pub const PosixHandle = struct {
             .unix_socket => {
                 if (try posix.configure_socket_failure(self.fd)) |failure| return failure.kind;
             },
-            .anonymous_read, .anonymous_write, .terminal => {
+            .anonymous_read => {
+                try posix.Runtime.set_nonblocking(self.fd);
+                try posix.Runtime.set_cloexec(self.fd);
+            },
+            .anonymous_write, .terminal => {
                 try posix.Runtime.set_nonblocking(self.fd);
                 try posix.Runtime.set_cloexec(self.fd);
                 if (try set_fd_nosigpipe_failure(self.fd)) |failure| return failure.kind;
@@ -176,6 +355,8 @@ pub const PosixHandle = struct {
         const fd = self.fd;
         self.fd = .invalid;
         if (!fd.is_valid()) return;
+        // Best-effort close: the wrapper is invalidated even if the kernel
+        // reports an error; callers still own nothing after close.
         posix.Runtime.close_fd(fd) catch {};
     }
 
@@ -255,6 +436,8 @@ pub const WindowsHandle = struct {
             return;
         }
         if (comptime !is_windows) unreachable;
+        // Best-effort close: the bound wrapper is invalidated even if
+        // CloseHandle reports a failure.
         if (self.bound.is_valid()) self.bound.close() catch {};
         self.bound = .{ .handle = .invalid };
     }
@@ -311,6 +494,7 @@ pub const UnixPair = struct {
 fn create_pipe_posix() errors.Error!PipeEnds {
     const fds = try posix.Runtime.pipe_nonblocking();
     errdefer {
+        // Best-effort cleanup of both newly created descriptors on setup failure.
         posix.Runtime.close_fd(fds[0]) catch {};
         posix.Runtime.close_fd(fds[1]) catch {};
     }
@@ -342,6 +526,7 @@ fn create_unix_pair_posix() errors.Error!UnixPair {
     const first_fd: posix.Fd = .{ .value = @intCast(raw[0]) };
     const second_fd: posix.Fd = .{ .value = @intCast(raw[1]) };
     errdefer {
+        // Best-effort cleanup of both socketpair descriptors on setup failure.
         posix.Runtime.close_fd(first_fd) catch {};
         posix.Runtime.close_fd(second_fd) catch {};
     }

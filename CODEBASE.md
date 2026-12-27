@@ -313,22 +313,32 @@ once. Unix sockets support half-close shutdown; anonymous pipe ends and Windows
 named pipes reject shutdown with `NotSupported`. POSIX pipe descriptors use
 one-shot readiness through epoll, kqueue, or io_uring poll with EAGAIN rearm and
 no direct pipe SQE or replay. Pipe writes protect SIGPIPE without process-wide
-signal changes using `MSG_NOSIGNAL`/`SO_NOSIGPIPE`, per-descriptor options where
-available, and a per-call thread signal mask on Linux that consumes the pending
-SIGPIPE before restoring the mask. Windows adopts only overlapped named pipe
-handles through caller-owned `BoundHandle` and IOCP handle slots, rejecting
-synchronous and anonymous handles with `NotSupported`. Limits: no pathname Unix
-socket listen/accept path surface, no Windows anonymous pipe overlapped path,
-and no half-close emulation.
+signal changes: Unix sockets use `MSG_NOSIGNAL`/`SO_NOSIGPIPE` where available,
+macOS/NetBSD use per-descriptor `F_SETNOSIGPIPE`, and Linux or FreeBSD/OpenBSD
+use per-thread signal masking (`pthread_sigmask`, `sigpending`, `sigwait` on
+BSD; raw Linux mask/sigpending and bounded `rt_sigtimedwait` retries including
+`rt_sigtimedwait_time64` where needed). Linux preserves pre-existing pending
+SIGPIPE, consumes only a newly generated pending signal, checks wait retries
+and mask restoration, and targets without a supported mechanism return
+`NotSupported` instead of an unsafe raw write. Windows adopts only overlapped
+named pipe handles through caller-owned `BoundHandle` and IOCP handle slots,
+rejecting synchronous and anonymous handles with `NotSupported`; broken pipe
+writes report `BrokenPipe` with the raw Windows code for immediate and deferred
+completions, while reads report `EndOfStream` with the exact raw EOF code.
+Limits: no pathname Unix socket listen/accept path surface, no Windows
+anonymous pipe overlapped path, and no half-close emulation.
 
 `src/stream/tty.zig` shares the stream transport for POSIX terminal descriptors
-and adds TTY controls through `src/platform/tty.zig`: capability queries, termios
-mode control for echo/canonical/signal/output processing, and window-size query
-and resize where supported. `platform.tty.open_pty()` creates a real pseudo
-terminal on Linux for hermetic tests. Windows console handles expose capability
-queries plus console mode and screen-buffer window-size controls, while async
-console stream reads and writes return explicit `NotSupported` because console
-handles are not overlapped. Non-terminal descriptors are rejected with
+and adds TTY controls through `src/platform/tty.zig`: capability queries with
+separate window query/resize flags, termios mode control for
+echo/canonical/signal/output processing, window-size controls where supported,
+and non-terminal `ENOTTY` controls returning `NotSupported`.
+`platform.tty.open_pty()` creates a real pseudo terminal on Linux and the POSIX
+kqueue targets used for hermetic tests. Windows console handles assert native
+ABI layouts, widen signed window bounds before validation, expose capability
+queries plus mode and screen-buffer window query controls, and return explicit
+`NotSupported` for resize and async console stream reads and writes because
+console handles are not overlapped. Non-terminal descriptors are rejected with
 `NotSupported` instead of being treated as terminals.
 
 ## Ownership and Lifetime
@@ -787,10 +797,17 @@ layers:
   SIGPIPE safety/raw errno, UDP configure/local-endpoint raw failure capture and
   validation clearing, and Windows pre-bind validation/cancel/close drain.
   `tests/support/fake_stream_backend.zig` and `socket_pair.zig` provide the
-  deterministic stream backend and loopback pair. `tests/pipe-test/pipe_test.zig`
-  and `tests/tty-test/tty_test.zig` cover pipe/Unix-socket EOF, bounded queues,
-  cancellation, close drain, SIGPIPE-safe raw errors, Unix half-close, named
-  pipe adoption/rejection, hermetic PTY controls, and TTY `NotSupported` paths.
+  deterministic stream backend and loopback pair. `tests/pipe-test/pipe_test.zig`,
+  `tests/pipe-test/readiness_test.zig`, and `tests/pipe-test/sigpipe_test.zig`
+  cover pipe/Unix-socket EOF, bounded queues, partial-write readiness
+  resumption, shutdown behind writes, active-write close drain, pipe-only hook
+  rejection, Linux pending-SIGPIPE preservation/mask restoration, and
+  SIGPIPE-safe raw errors. `tests/tty-test/tty_test.zig` covers split TTY
+  capabilities, hermetic PTY controls, non-terminal `NotSupported` paths, and
+  host-console-free Windows console mapping checks. Windows named-pipe
+  adoption, immediate EOF, broken writes, active cancellation, close drain, and
+  synchronous rejection live in `tests/platform-test/iocp_pipe_test.zig` and
+  `iocp_binding_test.zig`.
 - Contract tests compare handle close, request cancellation, buffer borrowing,
   and error mapping across Linux, BSD, macOS, and Windows backends where runners
   exist.

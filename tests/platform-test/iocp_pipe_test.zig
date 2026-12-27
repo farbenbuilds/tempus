@@ -127,8 +127,17 @@ extern "kernel32" fn CreatePipe(
 extern "kernel32" fn CloseHandle(handle: HANDLE) callconv(.winapi) win.BOOL;
 extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
 
-fn windows_named_pipe_scenario() !void {
-    if (comptime !platform.is_windows) return error.SkipZigTest;
+const NamedPipePair = struct {
+    server: Handle,
+    client: Handle,
+
+    fn close(self: *NamedPipePair) void {
+        self.server.close();
+        self.client.close();
+    }
+};
+
+fn open_named_pipe_pair(suffix: usize) !NamedPipePair {
     const pipe_access_duplex: DWORD = 0x0000_0003;
     const file_flag_overlapped: DWORD = 0x4000_0000;
     const file_flag_first_pipe_instance: DWORD = 0x0008_0000;
@@ -136,21 +145,11 @@ fn windows_named_pipe_scenario() !void {
     const generic_write: DWORD = 0x4000_0000;
     const open_existing: DWORD = 3;
     const error_pipe_connected: DWORD = 535;
-    var read_anon: HANDLE = win.INVALID_HANDLE_VALUE;
-    var write_anon: HANDLE = win.INVALID_HANDLE_VALUE;
-    try std.testing.expect(CreatePipe(&read_anon, &write_anon, null, 0).toBool());
-    defer _ = CloseHandle(read_anon);
-    defer _ = CloseHandle(write_anon);
-    try std.testing.expectError(
-        error.NotSupported,
-        Handle.from_raw(@intFromPtr(read_anon), .named_pipe),
-    );
-
     var name_buf: [128]u8 = @splat(0);
     const written = try std.fmt.bufPrint(
         name_buf[0 .. name_buf.len - 1],
-        "\\\\.\\pipe\\tempus-pipe-{d}",
-        .{win.GetCurrentProcessId()},
+        "\\\\.\\pipe\\tempus-pipe-{d}-{d}",
+        .{ win.GetCurrentProcessId(), suffix },
     );
     name_buf[written.len] = 0;
     const name: [*:0]const u8 = @ptrCast(&name_buf);
@@ -165,8 +164,6 @@ fn windows_named_pipe_scenario() !void {
         null,
     );
     try std.testing.expect(server_raw != win.INVALID_HANDLE_VALUE);
-    var server = try Handle.from_raw(@intFromPtr(server_raw), .named_pipe);
-    defer server.close();
     const client_raw = CreateFileA(
         name,
         generic_read | generic_write,
@@ -176,12 +173,40 @@ fn windows_named_pipe_scenario() !void {
         file_flag_overlapped,
         null,
     );
-    try std.testing.expect(client_raw != win.INVALID_HANDLE_VALUE);
-    var client = try Handle.from_raw(@intFromPtr(client_raw), .named_pipe);
-    defer client.close();
-    if (!ConnectNamedPipe(server_raw, null).toBool()) {
-        try std.testing.expectEqual(error_pipe_connected, GetLastError());
+    if (client_raw == win.INVALID_HANDLE_VALUE) {
+        _ = CloseHandle(server_raw);
+        return error.CreateFileFailed;
     }
+    if (!ConnectNamedPipe(server_raw, null).toBool()) {
+        if (GetLastError() != error_pipe_connected) {
+            _ = CloseHandle(server_raw);
+            _ = CloseHandle(client_raw);
+            return error.ConnectNamedPipeFailed;
+        }
+    }
+    const server_handle = try Handle.from_raw(@intFromPtr(server_raw), .named_pipe);
+    errdefer {
+        var owned = server_handle;
+        owned.close();
+    }
+    const client_handle = try Handle.from_raw(@intFromPtr(client_raw), .named_pipe);
+    return .{ .server = server_handle, .client = client_handle };
+}
+
+fn windows_named_pipe_scenario() !void {
+    if (comptime !platform.is_windows) return error.SkipZigTest;
+    var read_anon: HANDLE = win.INVALID_HANDLE_VALUE;
+    var write_anon: HANDLE = win.INVALID_HANDLE_VALUE;
+    try std.testing.expect(CreatePipe(&read_anon, &write_anon, null, 0).toBool());
+    defer _ = CloseHandle(read_anon);
+    defer _ = CloseHandle(write_anon);
+    try std.testing.expectError(
+        error.NotSupported,
+        Handle.from_raw(@intFromPtr(read_anon), .named_pipe),
+    );
+
+    var pair = try open_named_pipe_pair(0);
+    defer pair.close();
 
     var loop: Loop = undefined;
     try init_loop(&loop);
@@ -190,10 +215,10 @@ fn windows_named_pipe_scenario() !void {
     var client_stream: Stream = undefined;
     var sctx: WindowsCtx = .{ .stream = &server_stream };
     var cctx: WindowsCtx = .{ .stream = &client_stream };
-    try init_adopted(&server_stream, &sctx, &loop, server);
-    server = .invalid;
-    try init_adopted(&client_stream, &cctx, &loop, client);
-    client = .invalid;
+    try init_adopted(&server_stream, &sctx, &loop, pair.server);
+    pair.server = .invalid;
+    try init_adopted(&client_stream, &cctx, &loop, pair.client);
+    pair.client = .invalid;
 
     var read_req: Stream.ReadRequest = undefined;
     read_req.init_in_place(WindowsCtx.on_read, &sctx);
@@ -235,7 +260,24 @@ fn windows_named_pipe_scenario() !void {
         }
     }.ready);
     const eof = try expect_failure(sctx.read_results[1].?, error.EndOfStream);
-    try std.testing.expect(eof.os.domain == .windows or eof.os.domain == .none);
+    try std.testing.expectEqual(tempus.OsDomain.windows, eof.os.domain);
+    try std.testing.expectEqual(@as(u32, 109), eof.os.value);
+
+    // A read started after the peer has closed fails immediately in ReadFile;
+    // it must still complete asynchronously with the exact EOF OS code.
+    var read_req3: Stream.ReadRequest = undefined;
+    read_req3.init_in_place(WindowsCtx.on_read, &sctx);
+    try server_stream.read(&read_req3, &buffer);
+    try std.testing.expectEqual(@as(usize, 2), sctx.read_calls);
+    try wait(&loop, WindowsCtx, &sctx, struct {
+        fn ready(context: *WindowsCtx) bool {
+            return context.read_calls >= 3;
+        }
+    }.ready);
+    const eof_immediate = try expect_failure(sctx.read_results[2].?, error.EndOfStream);
+    try std.testing.expectEqual(tempus.OsDomain.windows, eof_immediate.os.domain);
+    try std.testing.expectEqual(@as(u32, 109), eof_immediate.os.value);
+
     try server_stream.close();
     try wait(&loop, WindowsCtx, &sctx, struct {
         fn ready(context: *WindowsCtx) bool {
@@ -247,4 +289,92 @@ fn windows_named_pipe_scenario() !void {
 
 test "Pipe: Windows overlapped named pipe adoption, EOF, and synchronous rejection" {
     if (comptime platform.is_windows) try windows_named_pipe_scenario();
+}
+
+fn windows_named_pipe_broken_write_scenario() !void {
+    if (comptime !platform.is_windows) return error.SkipZigTest;
+    var pair = try open_named_pipe_pair(1);
+    defer pair.close();
+    var loop: Loop = undefined;
+    try init_loop(&loop);
+    defer loop.deinit(gpa);
+    var client_stream: Stream = undefined;
+    var ctx: WindowsCtx = .{ .stream = &client_stream };
+    try init_adopted(&client_stream, &ctx, &loop, pair.client);
+    pair.client = .invalid;
+    pair.server.close();
+
+    var req: Stream.WriteRequest = undefined;
+    req.init_in_place(WindowsCtx.on_write, &ctx);
+    try client_stream.write(&req, "x");
+    try std.testing.expectEqual(@as(usize, 0), ctx.write_calls);
+    try wait(&loop, WindowsCtx, &ctx, struct {
+        fn ready(context: *WindowsCtx) bool {
+            return context.write_calls >= 1;
+        }
+    }.ready);
+    const failure = try expect_failure(ctx.write_results[0].?, error.BrokenPipe);
+    try std.testing.expectEqual(tempus.OsDomain.windows, failure.os.domain);
+    try std.testing.expect(
+        failure.os.value == 109 or failure.os.value == 232 or failure.os.value == 1104,
+    );
+
+    try client_stream.close();
+    try wait(&loop, WindowsCtx, &ctx, struct {
+        fn ready(context: *WindowsCtx) bool {
+            return context.close_calls >= 1;
+        }
+    }.ready);
+    try std.testing.expect(!loop.alive());
+}
+
+test "Pipe: Windows named pipe broken write maps to BrokenPipe with raw code" {
+    if (comptime platform.is_windows) try windows_named_pipe_broken_write_scenario();
+}
+
+fn windows_named_pipe_cancel_close_scenario() !void {
+    if (comptime !platform.is_windows) return error.SkipZigTest;
+    var pair = try open_named_pipe_pair(2);
+    defer pair.close();
+    var loop: Loop = undefined;
+    try init_loop(&loop);
+    defer loop.deinit(gpa);
+    var server_stream: Stream = undefined;
+    var ctx: WindowsCtx = .{ .stream = &server_stream };
+    try init_adopted(&server_stream, &ctx, &loop, pair.server);
+    pair.server = .invalid;
+
+    var buffer: [4]u8 = @splat(0);
+    var read_req: Stream.ReadRequest = undefined;
+    read_req.init_in_place(WindowsCtx.on_read, &ctx);
+    try server_stream.read(&read_req, &buffer);
+    try std.testing.expectEqual(
+        tempus.RequestCancelOutcome.accepted,
+        try server_stream.cancel(&read_req.request),
+    );
+    try wait(&loop, WindowsCtx, &ctx, struct {
+        fn ready(context: *WindowsCtx) bool {
+            return context.read_calls >= 1;
+        }
+    }.ready);
+    const canceled = try expect_failure(ctx.read_results[0].?, error.Canceled);
+    try std.testing.expectEqual(tempus.OsDomain.windows, canceled.os.domain);
+
+    var read_req2: Stream.ReadRequest = undefined;
+    read_req2.init_in_place(WindowsCtx.on_read, &ctx);
+    try server_stream.read(&read_req2, &buffer);
+    try server_stream.close();
+    try wait(&loop, WindowsCtx, &ctx, struct {
+        fn ready(context: *WindowsCtx) bool {
+            return context.read_calls >= 2 and context.close_calls >= 1;
+        }
+    }.ready);
+    const drained = try expect_failure(ctx.read_results[1].?, error.Canceled);
+    try std.testing.expectEqual(tempus.OsDomain.windows, drained.os.domain);
+    try std.testing.expectEqual(@as(usize, 1), ctx.close_calls);
+    try std.testing.expect(!loop.alive());
+}
+
+test "Pipe: Windows named pipe active cancellation and close drain settle once" {
+    if (comptime platform.is_windows) try windows_named_pipe_cancel_close_scenario();
 }

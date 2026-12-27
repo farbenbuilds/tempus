@@ -127,7 +127,8 @@ fn pty_scenario(force_epoll: bool) !void {
     try std.testing.expect(caps.terminal);
     try std.testing.expect(caps.async_stream);
     try std.testing.expect(caps.mode_control);
-    try std.testing.expect(caps.window_size);
+    try std.testing.expect(caps.window_size_query);
+    try std.testing.expectEqual(!@hasDecl(std.c.T, "IOCSWINSZ"), !caps.window_size_resize);
     try std.testing.expect(!caps.shutdown);
 
     var tty: Stream = undefined;
@@ -152,10 +153,15 @@ fn pty_scenario(force_epoll: bool) !void {
     try std.testing.expect(cooked.output_processing);
     try tty.set_mode(Mode.raw);
 
-    try tty.set_window_size(.{ .rows = 24, .cols = 80 });
-    const size = try tty.window_size();
-    try std.testing.expectEqual(@as(u16, 24), size.rows);
-    try std.testing.expectEqual(@as(u16, 80), size.cols);
+    if (caps.window_size_resize) {
+        try tty.set_window_size(.{ .rows = 24, .cols = 80 });
+        const size = try tty.window_size();
+        try std.testing.expectEqual(@as(u16, 24), size.rows);
+        try std.testing.expectEqual(@as(u16, 80), size.cols);
+    } else {
+        try std.testing.expectError(error.NotSupported, tty.set_window_size(.{ .rows = 24, .cols = 80 }));
+        _ = try tty.window_size();
+    }
 
     var shutdown_req: Stream.ShutdownRequest = undefined;
     shutdown_req.init_in_place(StreamCtx.on_shutdown, &ctx);
@@ -243,7 +249,7 @@ fn pty_scenario(force_epoll: bool) !void {
 }
 
 test "TTY: POSIX terminal stream controls, read/write, cancel, and close drain" {
-    if (comptime platform.is_linux and Loop != void) try pty_scenario(false);
+    if (comptime platform.is_posix and Loop != void) try pty_scenario(false);
 }
 
 test "TTY: forced epoll readiness performs terminal stream lifecycle" {
@@ -257,7 +263,16 @@ fn non_terminal_scenario() !void {
     const caps = try platform.tty.capabilities(ends.read);
     try std.testing.expect(!caps.terminal);
     try std.testing.expect(!caps.async_stream);
+    try std.testing.expect(!caps.mode_control);
+    try std.testing.expect(!caps.window_size_query);
+    try std.testing.expect(!caps.window_size_resize);
     try std.testing.expectError(error.NotSupported, platform.tty.query_mode(ends.read));
+    try std.testing.expectError(error.NotSupported, platform.tty.set_mode(ends.read, Mode.raw));
+    try std.testing.expectError(error.NotSupported, platform.tty.query_window_size(ends.read));
+    try std.testing.expectError(
+        error.NotSupported,
+        platform.tty.set_window_size(ends.read, .{ .rows = 24, .cols = 80 }),
+    );
 
     var loop: Loop = undefined;
     try init_loop(&loop, false);
@@ -293,15 +308,6 @@ extern "kernel32" fn CreateNamedPipeA(
     timeout: DWORD,
     attributes: ?*anyopaque,
 ) callconv(.winapi) HANDLE;
-extern "kernel32" fn CreateFileA(
-    name: [*:0]const u8,
-    access: DWORD,
-    share: DWORD,
-    attributes: ?*anyopaque,
-    disposition: DWORD,
-    flags: DWORD,
-    template: ?HANDLE,
-) callconv(.winapi) HANDLE;
 extern "kernel32" fn CloseHandle(handle: HANDLE) callconv(.winapi) win.BOOL;
 extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
 
@@ -309,10 +315,6 @@ fn windows_tty_scenario() !void {
     const file_flag_overlapped: DWORD = 0x4000_0000;
     const pipe_access_duplex: DWORD = 0x0000_0003;
     const file_flag_first_pipe_instance: DWORD = 0x0008_0000;
-    const generic_read: DWORD = 0x8000_0000;
-    const generic_write: DWORD = 0x4000_0000;
-    const open_existing: DWORD = 3;
-    const share_read_write: DWORD = 0x0000_0003;
 
     var name_buffer: [128]u8 = @splat(0);
     const written = try std.fmt.bufPrint(
@@ -338,7 +340,20 @@ fn windows_tty_scenario() !void {
     const caps = try platform.tty.capabilities(named_pipe);
     try std.testing.expect(!caps.terminal);
     try std.testing.expect(!caps.async_stream);
+    try std.testing.expect(!caps.mode_control);
+    try std.testing.expect(!caps.window_size_query);
+    try std.testing.expect(!caps.window_size_resize);
     try std.testing.expectError(error.NotSupported, platform.tty.query_mode(named_pipe));
+    try std.testing.expectError(error.NotSupported, platform.tty.set_mode(named_pipe, Mode.raw));
+    try std.testing.expectError(error.NotSupported, platform.tty.query_window_size(named_pipe));
+    try std.testing.expectError(
+        error.NotSupported,
+        platform.tty.set_window_size(named_pipe, .{ .rows = 24, .cols = 80 }),
+    );
+    try std.testing.expectError(
+        error.NotSupported,
+        Handle.from_raw(@intFromPtr(raw_pipe), .console),
+    );
 
     var loop: Loop = undefined;
     try init_loop(&loop, false);
@@ -349,61 +364,40 @@ fn windows_tty_scenario() !void {
     var disabled: Stream = undefined;
     try disabled.init_in_place(&loop, io, .{}, Close.noop, null);
     try std.testing.expectError(error.NotSupported, disabled.adopt(named_pipe));
-
-    const console_raw = CreateFileA(
-        "CONOUT$",
-        generic_read | generic_write,
-        share_read_write,
-        null,
-        open_existing,
-        0,
-        null,
-    );
-    if (console_raw == win.INVALID_HANDLE_VALUE) return error.SkipZigTest;
-    var console = try Handle.from_raw(@intFromPtr(console_raw), .console);
-    defer console.close();
-    const console_caps = try platform.tty.capabilities(console);
-    try std.testing.expect(console_caps.terminal);
-    try std.testing.expect(!console_caps.async_stream);
-    try std.testing.expect(console_caps.mode_control);
-    const original_mode = try platform.tty.query_mode(console);
-    try platform.tty.set_mode(console, original_mode);
-    const restored = try platform.tty.query_mode(console);
-    try std.testing.expectEqual(original_mode, restored);
-    if (console_caps.window_size) {
-        const size = try platform.tty.query_window_size(console);
-        try std.testing.expect(size.rows > 0 or size.cols > 0);
-    }
-    try std.testing.expectError(error.NotSupported, platform.tty.set_window_size(
-        console,
-        .{ .rows = 24, .cols = 80 },
-    ));
-
-    var console_stream: Stream = undefined;
-    var console_ctx: StreamCtx = .{ .stream = &console_stream };
-    try console_stream.init_adopted_in_place(&loop, io, console, .{}, StreamCtx.on_close, &console_ctx);
-    console = .invalid;
-    try console_stream.start(true);
-    var read_req: Stream.ReadRequest = undefined;
-    read_req.init_in_place(StreamCtx.on_read, &console_ctx);
-    var buffer: [4]u8 = @splat(0);
-    try std.testing.expectError(error.NotSupported, console_stream.read(&read_req, &buffer));
-    var write_req: Stream.WriteRequest = undefined;
-    write_req.init_in_place(StreamCtx.on_write, &console_ctx);
-    try std.testing.expectError(error.NotSupported, console_stream.write(&write_req, "x"));
-    var shutdown_req: Stream.ShutdownRequest = undefined;
-    shutdown_req.init_in_place(StreamCtx.on_shutdown, &console_ctx);
-    try std.testing.expectError(error.NotSupported, console_stream.shutdown(&shutdown_req));
-    try console_stream.close();
-    try wait(&loop, StreamCtx, &console_ctx, struct {
-        fn ready(context: *StreamCtx) bool {
-            return context.close_calls >= 1;
-        }
-    }.ready);
-    try std.testing.expectEqual(@as(usize, 1), console_ctx.close_calls);
-    try std.testing.expect(!loop.alive());
 }
 
-test "TTY: Windows console capabilities, controls, and async NotSupported" {
+test "TTY: Windows named pipe handles reject console controls without host console" {
     if (comptime platform.is_windows) try windows_tty_scenario();
+}
+
+test "TTY: console mode and signed window bounds convert hermetically" {
+    const tty = platform.tty;
+    const input = tty.console_mode_to_mode(tty.enable_line_input | tty.enable_echo_input, false);
+    try std.testing.expect(input.echo);
+    try std.testing.expect(input.canonical);
+    try std.testing.expect(!input.signal_chars);
+    try std.testing.expect(!input.output_processing);
+    const applied = tty.apply_console_mode(0, true, .{ .output_processing = true });
+    try std.testing.expectEqual(tty.enable_processed_output, applied);
+
+    const size = try tty.window_size_from_console_bounds(.{
+        .top = 1,
+        .bottom = 24,
+        .left = 2,
+        .right = 81,
+    });
+    try std.testing.expectEqual(@as(u16, 24), size.rows);
+    try std.testing.expectEqual(@as(u16, 80), size.cols);
+    try std.testing.expectError(error.NotSupported, tty.window_size_from_console_bounds(.{
+        .top = 5,
+        .bottom = 4,
+        .left = 2,
+        .right = 81,
+    }));
+    try std.testing.expectError(error.NotSupported, tty.window_size_from_console_bounds(.{
+        .top = std.math.minInt(i16),
+        .bottom = std.math.maxInt(i16),
+        .left = 0,
+        .right = 1,
+    }));
 }

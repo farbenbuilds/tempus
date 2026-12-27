@@ -105,9 +105,16 @@ and TTY/console transports:
   write/`QueueFull`, EOF, raw errors, cancellation, and asynchronous close drain;
   POSIX descriptor readiness uses one-shot epoll/kqueue/io_uring poll with EAGAIN
   rearm and no replay; Unix sockets support half-close shutdown while anonymous
-  ends reject it explicitly; pipe writes suppress SIGPIPE without process-global
-  changes; Windows rejects synchronous/anonymous handles; TTY/console controls
-  are capability-gated with explicit `NotSupported` for unsupported async
+  ends reject it explicitly; Unix sockets keep `MSG_NOSIGNAL`/`SO_NOSIGPIPE`,
+  macOS/NetBSD use per-descriptor `F_SETNOSIGPIPE`, and Linux or
+  FreeBSD/OpenBSD use per-thread signal masking without process-global changes
+  (Linux preserves pre-existing pending SIGPIPE, uses bounded interrupted-wait
+  retries and checked mask restoration, and selects `rt_sigtimedwait_time64`
+  where required; unsupported targets return `NotSupported`); Windows rejects
+  synchronous/anonymous handles and distinguishes broken writes (`BrokenPipe`)
+  from read EOF (`EndOfStream`) with raw Windows codes for immediate and
+  deferred completions; TTY/console controls are capability-gated with split
+  window query/resize flags and explicit `NotSupported` for unsupported async
   consoles and non-terminal descriptors,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
@@ -130,8 +137,11 @@ and TTY/console transports:
   per-kind ring capability gaps, pre-acceptance fallback without replay, token
   isolation, readiness teardown rollback, accepted-socket SIGPIPE suppression,
   Windows pre-bind validation, and pipe/Unix-socket/TTY lifecycle, adoption,
-  QueueFull, EOF, half-close, SIGPIPE-safe raw errors, hermetic PTY controls,
-  and named-pipe adoption/synchronous rejection.
+  QueueFull, EOF, half-close, partial-write readiness resumption, shutdown
+  ordering, active-write close drain, Linux pending-SIGPIPE/mask restoration,
+  pipe-only backend rejection, SIGPIPE-safe raw errors, hermetic POSIX PTY
+  controls, split window capabilities, Windows named-pipe broken writes, active
+  cancellation, close drain, and synchronous rejection.
 
 Filesystem, DNS, random, process, and signal runtime layers, benchmarks, and
 examples are still planned; there are no examples or released API yet. Remaining
@@ -241,8 +251,10 @@ typed signatures and expose the captured raw OS failure on the socket before
 cleanup, with no raw failure for validation. M8 pipes and TTY reuse the same
 stream core for connected/adopted Unix sockets, anonymous pipes, Windows
 overlapped named pipes, and POSIX terminal streams; descriptor readiness uses
-one-shot poll rearm without replay, SIGPIPE is protected without global signal
-changes, and TTY/console controls are capability-gated with explicit
+one-shot poll rearm without replay, SIGPIPE is protected per thread or per
+descriptor without global signal changes, with Linux preserving pre-existing
+pending SIGPIPE and checking mask restoration, and TTY/console controls are
+capability-gated with split query/resize flags and explicit
 `NotSupported` where unavailable.
 Observer and timer callbacks may repeat, while accepted-request and close
 callbacks run exactly once.
@@ -355,12 +367,16 @@ explicitly; POSIX descriptors use one-shot epoll/kqueue/io_uring poll readiness
 with EAGAIN rearm and no direct pipe SQE or replay; Windows named pipes use
 BoundHandle/IOCP slots and reject synchronous or anonymous handles.
 `src/stream/tty.zig` exposes `StreamType(Loop)` for real POSIX terminal streams
-with termios/window-size controls and capability queries, plus Windows console
-capability/control queries whose async stream reads/writes return `NotSupported`.
-Tests in `tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
+with termios/window-size controls, split query/resize capability flags, and
+non-terminal `NotSupported` paths, plus Windows console capability/control
+queries whose async stream reads/writes and resize return `NotSupported`.
+Tests in `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`,
+`tests/tty-test/tty_test.zig`, and
 `tests/platform-test/{iocp_pipe,iocp_binding}_test.zig` cover outcome, adoption,
-cancellation, close-drain, SIGPIPE-safe raw errors, hermetic Linux PTY behavior,
-and unavailable-platform paths.
+partial-write resumption, shutdown ordering, active-write close drain, Linux
+pending-SIGPIPE/mask restoration, pipe-only hook rejection, cancellation,
+close-drain, SIGPIPE-safe raw errors, hermetic POSIX PTY behavior, hermetic
+Windows console mapping, and unavailable-platform paths.
 
 Operations register only while a request is pending and use the fixed backend
 selected once at loop init. On Linux, init probes io_uring setup and ring core

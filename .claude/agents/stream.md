@@ -34,7 +34,7 @@ core for connected/adopted Unix sockets, anonymous pipes, Windows overlapped nam
 pipes, and POSIX terminal streams: bounded FIFO write/QueueFull, EOF, raw errors,
 cancellation, and close drain; POSIX descriptor readiness uses one-shot
 epoll/kqueue/io_uring poll with EAGAIN rearm and no replay; Unix sockets support
-half-close while anonymous ends reject it; SIGPIPE is suppressed without global
+half-close while anonymous ends reject it; SIGPIPE is suppressed per thread or per descriptor without global
 changes; Windows adopts only overlapped named pipes through BoundHandle/IOCP and
 rejects synchronous handles; TTY/console controls are capability-gated with
 explicit `NotSupported` for unsupported async consoles and non-terminal
