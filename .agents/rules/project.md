@@ -42,8 +42,9 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   suppress SIGPIPE; Windows TCP validates pre-bind. Limits are IPv4 only, fixed
   queue/slot bounds, no Windows readiness stream fallback, 32-bit kqueue
   `NotSupported`, and opt-in multishot/registered buffers disabled. Local Linux
-  Debug and ReleaseSafe checks verify the stream core, TCP, and UDP; kqueue and
-  Windows IOCP stream and UDP suites are gated to native targets and CI results
+  and native Windows x86_64 Debug and ReleaseSafe checks verify the stream core,
+  TCP, and UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite);
+  kqueue stream and UDP suites remain gated to native targets and CI results
   are not asserted. Pipes/TTY and remaining M8+ runtime layers remain planned. Descriptor poll
   supports Linux epoll/kqueue persistent registration and Linux io_uring
   one-shot rearm; Windows IOCP returns `error.NotSupported`.

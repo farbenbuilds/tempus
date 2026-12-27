@@ -17,9 +17,10 @@ Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bo
 exact paths and ownership boundaries, and wait for prerequisites. The tree has
 M0-M5 complete and the M6 generic stream core, TCP, and M7 UDP implemented;
 pipes/TTY and later layers and the policy-gated C facade remain planned. Local
-Linux Debug and ReleaseSafe checks cover the stream core, TCP, and UDP; kqueue
-and Windows IOCP stream and UDP suites are gated to native targets and CI results
-are not asserted. Do not present
+Linux and native Windows x86_64 Debug and ReleaseSafe checks cover the stream
+core, TCP, and UDP; Windows main 4df5f61 passed 828/894 tests with 66 skipped
+(33 per suite). Kqueue stream and UDP suites remain gated to native targets and
+CI results are not asserted. Do not present
 unimplemented behavior or unverified CI results as shipped. Documentation and
 agent updates do not require version bumps.
 

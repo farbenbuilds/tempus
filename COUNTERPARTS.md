@@ -107,9 +107,12 @@ poll rearm, and tests (`src/loop/observers.zig`, `src/loop/async.zig`,
 and `tests/platform-test/{socket,iocp_stream}_test.zig`, plus
 `tests/udp-test/{udp,udp_deterministic,udp_ring_capability}_test.zig`. Local
 Linux Debug and ReleaseSafe runs verify the stream core, deterministic
-capability/fallback/token and teardown paths, and loopback TCP and UDP; kqueue
-and Windows IOCP stream and UDP suites are gated to native targets and CI results
-are not asserted. Pipes/TTY and later paths remain planned. Policy-gated M15 C facade paths are documented below without
+capability/fallback/token and teardown paths, and loopback TCP and UDP; native
+Windows x86_64 Zig 0.17.1 runs on main 4df5f61 cover IOCP stream and loopback
+TCP/UDP paths (828/894 passed, 66 skipped, 33 per suite). Kqueue stream and UDP
+suites remain gated to native targets and CI
+results are not asserted. Pipes/TTY and later paths remain planned. Policy-gated M15 C
+facade paths are documented below without
 changing the current no-C-ABI policy.
 
 ### Build, public surface, and errors
@@ -279,7 +282,8 @@ changing the current no-C-ABI policy.
   Limits: IPv4 endpoints only, fixed queue/slot bounds, no live backend switch
   or replay, no Windows readiness stream fallback (`NotSupported`), 32-bit kqueue
   `NotSupported`, and opt-in multishot/registered buffers disabled by default;
-  kqueue and Windows IOCP stream tests are gated to native targets.
+  Windows IOCP stream tests run on native Windows x86_64 and kqueue stream tests
+  remain gated to native targets.
 - `src/network/udp/udp.zig`
   libuv: `src/unix/udp.c`, `src/win/udp.c`, `docs/src/udp.rst`; libxev:
   `src/watcher/udp.zig` and backend sendto/recvfrom/sendmsg/recvmsg operations;
@@ -523,11 +527,14 @@ changing the current no-C-ABI policy.
   stale/forged rejection, readiness teardown rollback, synthetic no-OS-code and
   late partial cancellation progress, accepted-socket adoption/SIGPIPE
   safety/raw errno, UDP configure/local-endpoint raw failure capture and
-  validation clearing, and Windows pre-bind validation/cancel/close drain. Local Linux Debug and ReleaseSafe runs verify
-  the Linux and deterministic suites; kqueue and Windows IOCP stream tests are
-  gated to native targets. CI workflows are configured for Linux, macOS, and
-  Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not
-  compile-checked because its libc is unavailable in the verified toolchain.
+  validation clearing, and Windows pre-bind validation/cancel/close drain. Local
+  Linux Debug and ReleaseSafe runs verify the Linux and deterministic suites;
+  native Windows x86_64 Zig 0.17.1 runs on main 4df5f61 verify the Windows IOCP
+  stream and loopback TCP/UDP suites (828/894 passed, 66 skipped, 33 per suite).
+  Kqueue stream and UDP tests remain gated to native targets. CI workflows are
+  configured for Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are
+  compile-checked and DragonFly is not compile-checked because its libc is
+  unavailable in the verified toolchain.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,

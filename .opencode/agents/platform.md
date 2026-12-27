@@ -25,10 +25,11 @@ SIGPIPE suppression, and Windows AcceptEx/ConnectEx submission with pre-bind
 validation. M7 adds `src/platform/datagram.zig` request-owned native datagram
 metadata, Linux input MSG_TRUNC for original length with copied-length truncation
 elsewhere, independent Linux SENDMSG/RECVMSG probes, and Windows overlapped
-WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE truncation. Local Linux
-Debug and ReleaseSafe checks cover the stream core and TCP and UDP; kqueue and
-Windows IOCP stream and UDP suites are gated to native targets and CI results are
-not asserted.
+WSARecvFrom/WSASendTo with synchronous or deferred WSAEMSGSIZE truncation. Local
+Linux and native Windows x86_64 Debug and ReleaseSafe checks cover the stream
+core and TCP and UDP (Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per
+suite); kqueue stream and UDP suites remain gated to native targets and CI
+results are not asserted.
 
 ## Scope
 

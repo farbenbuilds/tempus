@@ -36,8 +36,11 @@ references for backend organization and completion-oriented design.
 M0-M5 are complete and the M6 generic stream core, TCP, and M7 UDP are
 implemented. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, and loopback TCP
-and UDP on io_uring and forced epoll; kqueue and Windows IOCP stream and UDP
-tests are gated to native targets and CI results are not asserted here. The
+and UDP on io_uring and forced epoll. Native Windows x86_64 Zig 0.17.1 checks on
+main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite), verifying IOCP
+stream and loopback TCP/UDP tests.
+Kqueue stream and UDP tests remain gated to native targets and CI results are
+not asserted here. The
 repository contains the architecture and policy documents, the MIT license, Nix
 development shells pinned to Zig 0.17.1, and `.pre-commit-config.yaml`, plus the
 build scaffolding, core runtime, Linux platform layer, M3 kqueue/IOCP backends,
@@ -126,7 +129,8 @@ Runtime test suites exist for Linux and Windows IOCP; macOS kqueue tests are
 configured for the native macOS runner, while FreeBSD/NetBSD/OpenBSD remain
 compile-only and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain. CI results are not asserted here; local
-verification for this tree is Linux Debug and ReleaseSafe. See
+verification for this tree is Linux Debug and ReleaseSafe and native Windows
+x86_64 Zig 0.17.1 Debug and ReleaseSafe. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for check commands.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
@@ -317,8 +321,9 @@ validation/cancel drain.
 Current TCP limits are IPv4 endpoints only, fixed queue/slot bounds returning
 `QueueFull`, no live backend switch or replay, no Windows readiness stream
 fallback (`NotSupported`), `NotSupported` for 32-bit kqueue generation user
-data, and opt-in multishot/registered buffers disabled by default. Kqueue and
-Windows IOCP TCP suites are gated to native targets.
+data, and opt-in multishot/registered buffers disabled by default. Windows IOCP
+TCP suites run on native Windows x86_64; kqueue TCP suites remain gated to
+native targets.
 
 Operations register only while a request is pending and use the fixed backend
 selected once at loop init. On Linux, init probes io_uring setup and ring core
@@ -398,10 +403,13 @@ freshly through a new wrapper.
 
 Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
 and RISC-V (riscv64). Test suites exist for Linux io_uring/epoll,
-Windows IOCP, and kqueue; kqueue and Windows IOCP runtime tests are gated to
-native targets, with macOS kqueue configured for the native macOS CI runner and
-compile checks on macOS, FreeBSD, NetBSD, and OpenBSD. Local verification for
-this tree is Linux Debug and ReleaseSafe; CI results are not asserted.
+Windows IOCP, and kqueue; Windows IOCP and Linux tests run locally on their
+native targets, while kqueue runtime tests are gated to native targets, with
+macOS kqueue configured for the native macOS CI runner and compile checks on
+macOS, FreeBSD, NetBSD, and OpenBSD. Local verification for this tree is Linux
+Debug and ReleaseSafe and native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe
+(828/894 passed, 66 skipped, 33 per suite on main 4df5f61); CI results are not
+asserted.
 DragonFly is recognized by the kqueue selector but is not compile-checked
 because its libc is unavailable in the verified toolchain. Kqueue uses
 full-generation 64-bit user data and returns `NotSupported` on 32-bit pointer
@@ -450,8 +458,8 @@ pre-commit run --all-files         # run every hook on the tree
 ```
 
 Cross-target checks use `zig build check -Dtarget=<target>`; Linux, Windows
-IOCP, and BSD/macOS kqueue backends are implemented. Linux tests run locally;
-kqueue and Windows IOCP runtime tests are gated to native runners, and CI
+IOCP, and BSD/macOS kqueue backends are implemented. Linux and Windows x86_64
+tests run locally; kqueue runtime tests are gated to native runners, and CI
 workflows are configured for `zig build test` on Linux, macOS, and Windows.
 CI results are not asserted here; DragonFly is not compile-checked because its
 libc is unavailable in the verified toolchain.

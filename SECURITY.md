@@ -42,9 +42,11 @@ socket driver (`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zi
 `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,
 `tests/tcp-test/`, `tests/udp-test/`, fixtures `FakeObserverBackend`,
 `BlockingWakeBackend`, `FakeStreamTransport`, `FakeStreamBackend`, and
-`socket_pair.zig`. Local Linux Debug and ReleaseSafe runs verify these paths;
-kqueue and Windows IOCP stream and UDP tests are gated to native targets and CI
-results are not asserted here. Pipes/TTY, filesystem, DNS, random, process, and
+`socket_pair.zig`. Local Linux Debug and ReleaseSafe runs verify these paths,
+and native Windows x86_64 Zig 0.17.1 runs cover IOCP stream and loopback TCP/UDP
+paths on main 4df5f61 (828/894 passed, 66 skipped, 33 per suite); kqueue stream
+and UDP tests remain gated to native targets and CI results are not asserted
+here. Pipes/TTY, filesystem, DNS, random, process, and
 signal runtime layers, examples, packaging, and release do not exist yet. This
 policy applies to the library and tooling as they are added.
 

@@ -7,9 +7,11 @@ tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 implemented; pipes/TTY and later runtime layers remain planned. Local Linux Debug
 and ReleaseSafe checks cover the stream core, deterministic
 capability/fallback/token and teardown cases, and loopback TCP and UDP on
-io_uring and forced epoll. Kqueue and Windows IOCP stream and UDP tests are gated
-to native targets, and CI workflows are configured for Linux, macOS, and Windows;
-CI results are not asserted here.
+io_uring and forced epoll. Native Windows x86_64 Zig 0.17.1 checks on main
+4df5f61 passed 828/894 tests with 66 skipped (33 per suite), including IOCP
+stream and loopback TCP/UDP test paths. Kqueue stream and
+UDP tests remain gated to native targets, and CI workflows are configured for
+Linux, macOS, and Windows; CI results are not asserted here.
 Implemented paths include `build.zig`, `build.zig.zon`, the `tempus` module and
 static library, the public error surface in `src/root.zig` and `src/core/error.zig`, the M1
 loop and lifecycle modules in `src/loop/loop.zig`, `src/loop/config.zig`,

@@ -15,8 +15,10 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 The repository has M0-M5 complete and the M6 generic stream core, TCP, and M7
 UDP implemented. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, and loopback TCP and
-UDP on io_uring and forced epoll; kqueue and Windows IOCP stream and UDP tests are
-gated to native targets and CI results are not asserted here. It contains the license,
+UDP on io_uring and forced epoll; native Windows x86_64 Zig 0.17.1 checks on main
+4df5f61 passed 828/894 with 66 skipped (33 per suite), including IOCP stream
+and loopback TCP/UDP paths. Kqueue stream and UDP tests
+remain gated to native targets and CI results are not asserted here. It contains the license,
 architecture and policy documents, Nix development shells pinned to Zig 0.17.1,
 `.envrc`, repository attributes and ignores, `.pre-commit-config.yaml`,
 `.github/FUNDING.yml`, `.github/workflows/lint.yml`,
@@ -267,7 +269,8 @@ scenarios. These rules apply as tests and implementation are added:
 - Exercise success, typed error, cancellation, close-drain, and callback
   exactly-once paths for changed code; repeatable observer callbacks are allowed.
   Local Linux Debug and ReleaseSafe suites and checks cover M0-M7 including the
-  stream core, TCP, and UDP; kqueue and Windows IOCP stream and UDP tests are
+  stream core, TCP, and UDP; native Windows x86_64 Zig 0.17.1 suites also cover
+  IOCP stream and loopback TCP/UDP paths. Kqueue stream and UDP tests remain
   gated to native targets. Do not claim CI results that were not observed.
 - Run both Debug and ReleaseSafe suites before review.
 - Never weaken an assertion, bound, or test to make a change pass.
