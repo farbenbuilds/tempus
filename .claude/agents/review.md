@@ -14,8 +14,8 @@ Act as the independent read-only review gate. Review any changed file; never edi
 ## Rules
 
 Check status accuracy: no claimed unimplemented runtime behavior, platform support, CI, or
-unverified commands, and keep M6 status scoped to local Linux evidence with native-target
-stream suites gated. Check loop-thread callback rules, caller-owned stable handles and
+unverified commands, and keep M6/M7 status scoped to local Linux evidence with native-target
+stream and UDP suites gated. Check loop-thread callback rules, caller-owned stable handles and
 requests, borrowed buffers through cancellation, asynchronous close ordering, exactly-once
 delivery, bounded queues and batches, caller-supplied `std.Io` with no second pool, explicit
 concurrency bound and pre-acceptance `ConcurrencyUnavailable` backpressure, no `std.Io.async`
@@ -24,7 +24,8 @@ ring-core vs per-kind capability separation, pre-acceptance fallback without rep
 SQEs, CQE lifetime rules, disjoint observer/operation/stream token namespaces with stale and
 forged rejection, late partial write cancellation retaining the prefix, accepted-socket
 SIGPIPE suppression with raw setup errno, Windows pre-bind validation and wrapper lifetime,
-TCP limitations, scalar-oracle-first SIMD and differential tests, typed errors with raw OS
+UDP datagram bounds/truncation and stable native endpoint metadata,
+TCP/UDP limitations, scalar-oracle-first SIMD and differential tests, typed errors with raw OS
 codes, Nix and zero-dependency policy, documentation links, line and file limits, no emoji,
 scope, ownership, leftover debug output, generated files, and secrets. Report severity-ranked
 findings with `file:line` and concrete evidence. If clean, say so explicitly and list the

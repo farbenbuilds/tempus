@@ -55,5 +55,8 @@ test {
     _ = @import("tcp-test/tcp_test.zig");
     _ = @import("tcp-test/token_routing_test.zig");
     _ = @import("timer-test/timer_test.zig");
+    _ = @import("udp-test/udp_deterministic_test.zig");
+    _ = @import("udp-test/udp_ring_capability_test.zig");
+    _ = @import("udp-test/udp_test.zig");
     _ = @import("work-test/work_test.zig");
 }

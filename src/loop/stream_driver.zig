@@ -1,4 +1,4 @@
-//! Loop-owned generation-tagged socket operation driver for TCP streams.
+//! Loop-owned generation-tagged socket operation driver for TCP streams and UDP.
 //!
 //! Direct backends execute socket operations on their native completion path.
 //! Readiness backends share one one-shot waiter per socket, try nonblocking I/O
@@ -42,6 +42,8 @@ pub fn Driver(comptime Backend: type) type {
         @hasDecl(Backend, "stream_submit_connect") and
         @hasDecl(Backend, "stream_submit_send") and
         @hasDecl(Backend, "stream_submit_recv") and
+        @hasDecl(Backend, "stream_submit_sendmsg") and
+        @hasDecl(Backend, "stream_submit_recvmsg") and
         @hasDecl(Backend, "stream_watch") and
         @hasDecl(Backend, "stream_rearm") and
         @hasDecl(Backend, "stream_cancel") and
@@ -232,6 +234,18 @@ pub fn Driver(comptime Backend: type) type {
                 if (kind == .connect) {
                     slot.address_len = socket_mod.encode_endpoint(&slot.address, endpoint);
                 }
+                if (kind == .sendmsg) {
+                    socket_mod.prepare_datagram_send(&slot.datagram, buffer, endpoint) catch |err| {
+                        clear_slot(slot);
+                        return err;
+                    };
+                }
+                if (kind == .recvmsg) {
+                    socket_mod.prepare_datagram_recv(&slot.datagram, slot.buffer) catch |err| {
+                        clear_slot(slot);
+                        return err;
+                    };
+                }
 
                 if (directSupported(Backend, &loop.backend, kind)) {
                     slot.mode = .direct;
@@ -246,6 +260,20 @@ pub fn Driver(comptime Backend: type) type {
                         ),
                         .send => Backend.stream_submit_send(&loop.backend, sock, slot.buffer, token),
                         .recv => Backend.stream_submit_recv(&loop.backend, sock, slot.buffer, token),
+                        .sendmsg => Backend.stream_submit_sendmsg(
+                            &loop.backend,
+                            sock,
+                            &slot.datagram,
+                            slot.buffer,
+                            token,
+                        ),
+                        .recvmsg => Backend.stream_submit_recvmsg(
+                            &loop.backend,
+                            sock,
+                            &slot.datagram,
+                            slot.buffer,
+                            token,
+                        ),
                     };
                     submit_result catch |err| {
                         if (kind == .accept) socket_mod.cleanup_accept(&slot.accept_state);
@@ -490,7 +518,11 @@ pub fn Driver(comptime Backend: type) type {
         ) errors.Error!void {
             _ = self;
             const result = Backend.event_result(&loop.backend, event);
-            const finalized = types.finalizeDirectResult(slot, result);
+            const finalized = types.finalizeDirectResult(
+                slot,
+                result,
+                event.get_flags().datagram_truncated,
+            );
             try Backend.stream_finish(&loop.backend, event.token);
             try deliver(Loop, slot, finalized.result, finalized.accepted_raw);
         }

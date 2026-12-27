@@ -77,10 +77,12 @@ https://lalinsky.github.io/zio/.
 
 Each entry names the matching upstream files for a path in
 [CODEBASE.md](CODEBASE.md#source-layout) and states the deliberate tempus
-position. M0-M6 paths exist, including the generic stream core and TCP:
+position. M0-M7 paths exist, including the generic stream core, TCP, and UDP:
 `src/stream/stream.zig`, request types in `src/stream/requests.zig`,
 admission helpers in `src/stream/admission.zig`, loop socket driver
-`src/loop/stream_driver.zig`, and `src/network/tcp/*.zig`: the build
+`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`,
+`src/platform/datagram.zig`, `src/network/tcp/*.zig`, and
+`src/network/udp.zig` with `src/network/udp/requests.zig`: the build
 graph and error surface, loop helpers
 (`src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`), core lifecycle modules, the M4
@@ -102,11 +104,12 @@ poll rearm, and tests (`src/loop/observers.zig`, `src/loop/async.zig`,
 `tests/stream-test/cancel_race_test.zig`, `tests/stream-test/write_progress_test.zig`,
 `tests/support/{stream_transport,stream_fixture,fake_stream_backend,socket_pair}.zig`,
 `tests/tcp-test/{tcp,tcp_refusal,stream_capability,stream_fallback,stream_teardown,token_routing}_test.zig`,
-and `tests/platform-test/{socket,iocp_stream}_test.zig`. Local Linux Debug and
-ReleaseSafe runs verify the stream core, deterministic capability/fallback/token
-and teardown paths, and loopback TCP; kqueue and Windows IOCP stream suites are
-gated to native targets and CI results are not asserted. UDP and later paths
-remain planned. Policy-gated M15 C facade paths are documented below without
+and `tests/platform-test/{socket,iocp_stream}_test.zig`, plus
+`tests/udp-test/{udp,udp_deterministic,udp_ring_capability}_test.zig`. Local
+Linux Debug and ReleaseSafe runs verify the stream core, deterministic
+capability/fallback/token and teardown paths, and loopback TCP and UDP; kqueue
+and Windows IOCP stream and UDP suites are gated to native targets and CI results
+are not asserted. Pipes/TTY and later paths remain planned. Policy-gated M15 C facade paths are documented below without
 changing the current no-C-ABI policy.
 
 ### Build, public surface, and errors
@@ -250,9 +253,12 @@ changing the current no-C-ABI policy.
   callback and cancellation, `Busy`/`Canceled` cancellation, and asynchronous
   close drain. Request types live in `src/stream/requests.zig` and race-aware
   admission in `src/stream/admission.zig`.
-  UDP, pipe, and TTY adapters remain planned. TCP is implemented in
+  Pipe and TTY adapters remain planned. TCP is implemented in
   `src/network/tcp/{tcp,listener,transport,requests}.zig`, driven by
-  `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`.
+  `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`. UDP is
+  implemented in `src/network/udp.zig` and `src/network/udp/requests.zig` over
+  the same driver with distinct sendmsg/recvmsg operation kinds and
+  `src/platform/datagram.zig` metadata.
 - `src/network/tcp/tcp.zig`
   libuv: `src/unix/tcp.c`, `src/win/tcp.c`, `src/inet.c`, `docs/src/tcp.rst`;
   libxev: `src/watcher/tcp.zig` and backend accept/connect/send/recv operations;
@@ -279,9 +285,16 @@ changing the current no-C-ABI policy.
   `src/watcher/udp.zig` and backend sendto/recvfrom/sendmsg/recvmsg operations;
   zio: `src/net.zig`, `src/ev/completion.zig`
   `NetSendTo`/`RecvFrom`/`SendMsg`/`RecvMsg`/`Mmsg`.
-  Tempus: bind/send/receive with caller-owned endpoint storage and validation,
-  direct SQE send/receive where supported, one-shot fallback, no replay, bounded
-  receive and drain, and no external traffic in tests.
+  Tempus: implemented in `src/network/udp.zig` with request wrappers in
+  `src/network/udp/requests.zig` and platform metadata in
+  `src/platform/datagram.zig`: bind/send and one active receive per socket state
+  with caller-owned endpoint and buffer validation, source endpoint, message
+  length, and truncation (`MSG_TRUNC` or `WSAEMSGSIZE`) without over-reading the
+  caller buffer; direct Linux sendmsg/recvmsg SQEs only when SENDMSG and RECVMSG
+  are independently probed, otherwise one-shot readiness fallback with no replay;
+  epoll/kqueue nonblocking recvmsg with EAGAIN rearm; Windows overlapped
+  WSARecvFrom/WSASendTo; cancellation and close drain; ephemeral loopback tests
+  only.
 - `src/stream/pipe.zig`
   libuv: `src/unix/pipe.c`, `src/win/pipe.c`, `docs/src/pipe.rst`; libxev:
   generic stream layer `src/watcher/stream.zig` (no libuv-scale named pipe API);
@@ -462,6 +475,8 @@ changing the current no-C-ABI policy.
   overlapped slots and caller buffers retained until the matching completion
   packet; process and signal support remains planned for M12. TCP uses
   overlapped AcceptEx/ConnectEx with context update and overlapped send/recv;
+  UDP uses overlapped WSARecvFrom/WSASendTo with stable WSABUF/source storage and
+  WSAEMSGSIZE reported as truncation;
   stream submission validates accept state, connect address length, and
   AcceptEx/ConnectEx probes before binding so pre-bind rejections leave wrappers
   unbound and rebindable, while post-bind OS submission failure retains wrapper

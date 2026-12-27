@@ -33,7 +33,7 @@ pub const FakeStreamBackend = struct {
     last_watch_token: u64 = 0,
     last_submit_token: u64 = 0,
     legacy_supports_direct: bool = true,
-    direct_ops: [4]bool = .{ true, true, true, true },
+    direct_ops: [6]bool = .{ true, true, true, true, true, true },
     fail_watch_remaining: u32 = 0,
     fail_rearm_remaining: u32 = 0,
     fail_finish_remaining: u32 = 0,
@@ -264,6 +264,32 @@ pub const FakeStreamBackend = struct {
         _ = sock;
         _ = buffer;
         return self.direct_submit(3, token);
+    }
+
+    pub fn stream_submit_sendmsg(
+        self: *FakeStreamBackend,
+        sock: anytype,
+        state: anytype,
+        buffer: []const u8,
+        token: u64,
+    ) tempus.Error!void {
+        _ = sock;
+        _ = state;
+        _ = buffer;
+        return self.direct_submit(4, token);
+    }
+
+    pub fn stream_submit_recvmsg(
+        self: *FakeStreamBackend,
+        sock: anytype,
+        state: anytype,
+        buffer: []u8,
+        token: u64,
+    ) tempus.Error!void {
+        _ = sock;
+        _ = state;
+        _ = buffer;
+        return self.direct_submit(5, token);
     }
 
     pub fn stream_watch(

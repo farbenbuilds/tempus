@@ -250,7 +250,9 @@ pub fn ListenerType(comptime Loop: type) type {
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
+            datagram: @import("../../loop/stream_driver/types.zig").DatagramInfo,
         ) errors.Error!void {
+            _ = datagram;
             const req: *AcceptRequest = @ptrCast(@alignCast(context));
             const h = req.request.handle orelse return error.InvalidArgument;
             const listener: *Self = @fieldParentPtr("handle", h);

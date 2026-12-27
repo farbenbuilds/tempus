@@ -49,10 +49,18 @@ tooling stays separate from the library.
   SIGPIPE on Linux and BSD/Darwin. Platform socket tests
   prove accepted-socket `SO_NOSIGPIPE`/`MSG_NOSIGNAL` safety and raw setup errno;
   Windows IOCP stream tests cover pre-bind validation leaving wrappers unbound,
-  canceled accept slot/socket retention, and close drain. Local Linux Debug and
-  ReleaseSafe runs verify the Linux and deterministic suites; kqueue and Windows
-  IOCP stream tests are gated to native targets and CI results are not asserted.
-  UDP, pipe, and TTY test categories remain planned.
+  canceled accept slot/socket retention, and close drain. M7 adds
+  `tests/udp-test/udp_test.zig`, `udp_deterministic_test.zig`, and
+  `udp_ring_capability_test.zig`, covering ephemeral loopback exact, empty, and
+  oversized datagrams with sentinel bounds, source endpoint, message length, and
+  truncation, active receive cancel and close drain, endpoint/state/duplicate
+  bind validation, deterministic direct and readiness capability selection with
+  EAGAIN rearm and no replay, synthetic cancel with no OS code, raw failure
+  mapping, and Linux independent SENDMSG/RECVMSG SQE probes with per-kind
+  readiness fallback. Local Linux Debug and ReleaseSafe runs verify the Linux
+  and deterministic suites; kqueue and Windows IOCP stream and UDP tests are gated
+  to native targets and CI results are not asserted. Pipe and TTY test categories
+  remain planned.
   `tests/check-test/layout_test.zig` keeps the grouped source layout
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
   `src/network/`), the implemented TCP test/helper paths, and removed flattened

@@ -1,6 +1,6 @@
 ---
 name: stream
-description: "Generic stream core and TCP plus planned UDP, pipes, and TTY behavior."
+description: "Generic stream core, TCP, UDP plus planned pipes and TTY behavior."
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: inherit
 skills:
@@ -11,8 +11,9 @@ skills:
 
 Own the stream core and stream-oriented handles: TCP, UDP, pipes, and TTY. The generic core
 in `src/stream/stream.zig` is implemented with comptime transport hooks; TCP in
-`src/network/tcp/*.zig` is implemented over loop-owned `src/loop/stream_driver.zig`
-and `src/loop/stream_driver/types.zig`.
+`src/network/tcp/*.zig` and UDP in `src/network/udp.zig` with request wrappers in
+`src/network/udp/requests.zig` are implemented over loop-owned
+`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`.
 Linux exposes ring core capabilities separately from per-kind accept/connect/send/recv
 capabilities and selects direct io_uring SQEs or pre-acceptance readiness fallback with
 no replay or staged SQE. Epoll/kqueue use one-shot readiness with nonblocking syscalls,
@@ -22,16 +23,20 @@ partial write progress settles once as `Canceled` while retaining the accepted p
 Accepted POSIX sockets set nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available and
 sends use `MSG_NOSIGNAL` where available. Limits are IPv4 endpoints only, fixed queue/slot
 bounds returning `QueueFull`, no Windows readiness stream fallback (`NotSupported`),
-32-bit kqueue `NotSupported`, and opt-in multishot/registered buffers disabled. UDP,
-pipe, and TTY adapters remain planned. Local Linux Debug and ReleaseSafe checks cover
-the stream core and loopback TCP; kqueue and Windows IOCP stream suites are gated to
-native targets and CI results are not asserted.
+32-bit kqueue `NotSupported`, and opt-in multishot/registered buffers disabled. UDP
+binds, sends, and admits one active receive per socket state with caller buffer and
+endpoint validation, stable native msghdr/iovec or WSABUF/source storage, source/message
+length/truncation reporting (`MSG_TRUNC`/`WSAEMSGSIZE`), independent Linux
+SENDMSG/RECVMSG probes with direct SQEs or readiness fallback without replay, and
+cancel/close drain. Pipe and TTY adapters remain planned. Local Linux Debug and
+ReleaseSafe checks cover the stream core and loopback TCP and UDP; kqueue and Windows
+IOCP stream and UDP suites are gated to native targets and CI results are not asserted.
 
 ## Scope
 
 `src/stream/stream.zig`, `src/stream/requests.zig`, `src/stream/admission.zig`,
 `src/network/tcp/tcp.zig`, `src/network/tcp/listener.zig`, `src/network/tcp/transport.zig`,
-`src/network/tcp/requests.zig`, `src/network/udp.zig`, `src/stream/pipe.zig`, and
+`src/network/tcp/requests.zig`, `src/network/udp.zig`, `src/network/udp/requests.zig`, `src/stream/pipe.zig`, and
 `src/stream/tty.zig`. Coordinate protocol-facing changes with loop-owned
 `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, and hand platform
 contract changes to the platform owner. Tests belong to the `testing` agent; hand test
@@ -41,17 +46,22 @@ filesystem, executor, process/signal, build, or CI files.
 ## Rules
 
 Keep write and accept queues bounded and return `QueueFull` without dropping data. Allow one
-active read per stream unless a documented API states otherwise, keep buffers borrowed through
-callback and cancellation, and drain descriptors once on close after backend references end.
+active read per stream and one active UDP receive per socket state unless a documented API
+states otherwise, keep buffers and endpoint storage borrowed through callback and cancellation,
+and drain descriptors once on close after backend references end. UDP preserves datagram
+boundaries without suffix retry; never over-read the caller buffer, and report source endpoint,
+message length, and truncation (`MSG_TRUNC`/`WSAEMSGSIZE`) explicitly.
 Keep end of stream, cancellation, timeout, and transport failure distinct with typed errors and
 preserved raw OS codes. On Linux query per-kind socket capabilities separately from ring core,
-use direct `std.os.linux.IoUring` SQEs when supported, and select one-shot readiness fallback
-before acceptance with no replay or staged SQE. Keep observer, operation, and stream tokens in
+probe SENDMSG and RECVMSG independently, use direct `std.os.linux.IoUring` SQEs when
+supported, and select one-shot readiness fallback before acceptance with no replay or staged
+SQE. Keep observer, operation, and stream tokens in
 disjoint namespaces with isolated generations and a stream wait flag. Accepted cancel stops
 suffix resubmission; late partial write progress settles once as `Canceled` and retains the
 accepted prefix. Accepted POSIX sockets suppress SIGPIPE via `SO_NOSIGPIPE` where available and
 sends use `MSG_NOSIGNAL` where available. Windows TCP validates accept state/address length and
-extension probes before binding and keeps slots/accepted sockets until completion packets.
+extension probes before binding and keeps slots/accepted sockets until completion packets;
+Windows UDP uses overlapped WSARecvFrom/WSASendTo and reports WSAEMSGSIZE as truncation.
 Unavailable TTY or platform options return `NotSupported` instead of silent emulation; tests use
 only loops, pipes, and ephemeral loopback sockets with no external traffic.
 

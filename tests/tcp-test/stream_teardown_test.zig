@@ -16,7 +16,7 @@ const Result = tempus.Result;
 fn initLoop(loop: *FakeLoop, clock: *support.Clock) !void {
     try loop.init_in_place_with_backend(gpa, clock, .{
         .legacy_supports_direct = false,
-        .direct_ops = .{ false, false, false, false },
+        .direct_ops = .{ false, false, false, false, false, false },
     }, .{
         .stream_op_capacity_max = 16,
         .poll_event_batch_max = 32,

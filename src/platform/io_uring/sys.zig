@@ -247,6 +247,8 @@ pub fn probe_opcode_capabilities(probe: linux.io_uring_probe) contract.RingCapab
     caps.connect = probe.is_supported(.CONNECT);
     caps.send_recv = probe.is_supported(.SEND) and probe.is_supported(.RECV);
     caps.read_write = probe.is_supported(.READ) and probe.is_supported(.WRITE);
+    caps.sendmsg = probe.is_supported(.SENDMSG);
+    caps.recvmsg = probe.is_supported(.RECVMSG);
     caps.provided_buffers = probe.is_supported(.PROVIDE_BUFFERS);
     caps.registered_buffers = probe.is_supported(.READ_FIXED) and probe.is_supported(.WRITE_FIXED);
     return caps;

@@ -393,3 +393,13 @@ pub fn stream_unsupported_connect(
 pub fn stream_unsupported_io(_: anytype, _: anytype, _: anytype, _: u64) errors.Error!void {
     return error.NotSupported;
 }
+
+pub fn stream_unsupported_datagram(
+    _: anytype,
+    _: anytype,
+    _: anytype,
+    _: anytype,
+    _: u64,
+) errors.Error!void {
+    return error.NotSupported;
+}

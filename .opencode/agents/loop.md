@@ -10,13 +10,16 @@ Own the event-loop core: lifecycle, handles, requests, errors, completions, time
 async notification. M0-M5 loop modules are complete, including `src/loop/observers.zig`,
 `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`.
-The M6 generic stream core and TCP are implemented in `src/stream/stream.zig` and
-`src/network/tcp/tcp.zig`, driven by loop-owned `src/loop/stream_driver.zig` and
-`src/loop/stream_driver/types.zig`; UDP and later work stay planned. Local Linux
-Debug and ReleaseSafe checks cover the stream core and loopback TCP; kqueue and
-Windows IOCP stream suites are gated to native targets and CI results are not
-asserted. `src/root.zig` re-exports Work, Executor, M5 observer/async, stream
-core, and TCP types.
+The M6 generic stream core, TCP, and M7 UDP are implemented in
+`src/stream/stream.zig`, `src/network/tcp/tcp.zig`, and `src/network/udp.zig`,
+driven by loop-owned `src/loop/stream_driver.zig` and
+`src/loop/stream_driver/types.zig`. UDP reuses driver slots, tokens, budgets,
+shared one-shot waiters, cancel/close drain, and distinct sendmsg/recvmsg kinds.
+Local Linux Debug and ReleaseSafe checks cover the stream core and loopback TCP
+and UDP; kqueue and Windows IOCP stream and UDP suites are gated to native targets
+and CI results are not asserted. `src/root.zig` re-exports Work, Executor, M5
+observer/async, stream core, TCP, and UDP types. Pipes/TTY and later work stay
+planned.
 
 ## Scope
 

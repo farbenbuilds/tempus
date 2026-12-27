@@ -22,20 +22,24 @@ kqueue, one-shot rearm on Linux io_uring, and returns `error.NotSupported` on
 Windows IOCP. M6 adds shared token namespaces, per-kind ring socket capabilities
 separate from ring core, Linux socket readiness fallback, POSIX accepted-socket
 SIGPIPE suppression, and Windows AcceptEx/ConnectEx submission with pre-bind
-validation. Local Linux Debug and ReleaseSafe checks cover the stream core and
-TCP; kqueue and Windows IOCP stream suites are gated to native targets and CI
-results are not asserted.
+validation. M7 adds `src/platform/datagram.zig` native datagram metadata, POSIX
+recvmsg MSG_TRUNC and sendmsg, independent Linux SENDMSG/RECVMSG probes, and
+Windows overlapped WSARecvFrom/WSASendTo with WSAEMSGSIZE truncation. Local Linux
+Debug and ReleaseSafe checks cover the stream core and TCP and UDP; kqueue and
+Windows IOCP stream and UDP suites are gated to native targets and CI results are
+not asserted.
 
 ## Scope
 
 `src/platform/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
-`src/platform/posix/net.zig`, `src/platform/socket.zig`, `src/platform/epoll.zig`,
+`src/platform/posix/net.zig`, `src/platform/socket.zig`, `src/platform/datagram.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
+`src/platform/io_uring/datagram.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,
 `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, `src/platform/windows/sys.zig`, and
-`src/platform/windows/net.zig`. Tests belong to the `testing` agent;
+`src/platform/windows.zig`, `src/platform/windows/sys.zig`,
+`src/platform/windows/datagram.zig`, and `src/platform/windows/net.zig`. Tests belong to the `testing` agent;
 hand test changes there instead of editing `tests/`. Never edit loop core, streams, filesystem,
 executor, process/signal, build, or CI files.
 
@@ -59,7 +63,10 @@ set nonblocking, CLOEXEC, and `SO_NOSIGPIPE` where available; sends suppress SIG
 `CancelIoEx` matching record, and distinct HANDLE/SOCKET wrappers. Windows TCP validates
 accept state/address length and probes AcceptEx/ConnectEx before binding so pre-bind rejections
 leave wrappers unbound and rebindable; post-bind OS submission failure retains association
-after slot rollback, and Windows has no readiness stream fallback (`NotSupported`).
+after slot rollback, and Windows has no readiness stream fallback (`NotSupported`). UDP keeps
+stable msghdr/iovec or WSABUF/source endpoint storage until the terminal completion, validates
+native endpoint family and length, reports truncation through MSG_TRUNC or WSAEMSGSIZE, probes
+Linux SENDMSG/RECVMSG independently, and uses one-shot readiness fallback without replay.
 `contract.validate_full_backend` checks the shared registration, ops, and cancellation surface
 at comptime. Unavailable features return `NotSupported`.
 

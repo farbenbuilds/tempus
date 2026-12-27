@@ -3,7 +3,7 @@
 //! Exposes the error taxonomy, raw OS code storage, result types, the
 //! handle, request, work, and timer lifecycle state machines, the completion
 //! queue, the eight-phase loop core, the caller-supplied std.Io executor, and
-//! the platform contract and POSIX layer.
+//! the platform contract and POSIX layer, streams, TCP, and UDP.
 
 pub const async = @import("loop/async.zig");
 pub const completion = @import("core/completion.zig");
@@ -16,6 +16,7 @@ pub const platform = @import("platform/platform.zig");
 pub const request = @import("core/request.zig");
 pub const stream = @import("stream/stream.zig");
 pub const tcp = @import("network/tcp/tcp.zig");
+pub const udp = @import("network/udp.zig");
 pub const timer = @import("loop/timer.zig");
 pub const work = @import("executor/work.zig");
 
@@ -98,6 +99,13 @@ pub const TcpListenerType = tcp.ListenerType;
 pub const TcpListenerState = tcp.ListenerState;
 pub const TcpAcceptRequest = tcp.AcceptRequest;
 pub const TcpConnectRequest = tcp.ConnectRequest;
+
+pub const UdpConfig = udp.Config;
+pub const UdpEndpoint = udp.Endpoint;
+pub const UdpState = udp.State;
+pub const UdpSocketType = udp.SocketType;
+pub const UdpSendRequest = udp.SendRequest;
+pub const UdpReceiveRequest = udp.ReceiveRequest;
 
 pub const Timer = timer.Timer;
 pub const TimerCallback = timer.Callback;

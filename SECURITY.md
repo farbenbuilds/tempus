@@ -36,14 +36,17 @@ observer/async layer (`src/loop/observers.zig`, `src/loop/async.zig`,
 the M6 generic stream core (`src/stream/{stream,requests,admission}.zig`), loop
 socket driver (`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`), platform socket helpers
 (`src/platform/{socket,posix/net,windows/net}.zig`), and TCP
-(`src/network/tcp/*.zig`) with deterministic and local live tests including
+(`src/network/tcp/*.zig`), and M7 UDP (`src/network/udp.zig`,
+`src/network/udp/requests.zig`, with datagram metadata in
+`src/platform/datagram.zig`) with deterministic and local live tests including
 `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,
-`tests/tcp-test/`, fixtures `FakeObserverBackend`, `BlockingWakeBackend`,
-`FakeStreamTransport`, `FakeStreamBackend`, and `socket_pair.zig`. Local Linux
-Debug and ReleaseSafe runs verify these paths; kqueue and Windows IOCP stream
-tests are gated to native targets and CI results are not asserted here. UDP,
-pipes/TTY, filesystem, DNS, random, process, and signal runtime layers, examples,
-packaging, and release do not exist yet. This policy applies to the library and tooling as they are added.
+`tests/tcp-test/`, `tests/udp-test/`, fixtures `FakeObserverBackend`,
+`BlockingWakeBackend`, `FakeStreamTransport`, `FakeStreamBackend`, and
+`socket_pair.zig`. Local Linux Debug and ReleaseSafe runs verify these paths;
+kqueue and Windows IOCP stream and UDP tests are gated to native targets and CI
+results are not asserted here. Pipes/TTY, filesystem, DNS, random, process, and
+signal runtime layers, examples, packaging, and release do not exist yet. This
+policy applies to the library and tooling as they are added.
 
 ## Scope
 
@@ -82,6 +85,11 @@ Security-relevant areas include:
   settling once with the accepted prefix retained, and known limits: IPv4 only,
   no Windows readiness stream fallback, 32-bit kqueue `NotSupported`, and opt-in
   multishot/registered buffers disabled by default.
+- UDP datagrams: one active receive per socket state, caller buffer bounds and
+  truncation reporting (`MSG_TRUNC`, `WSAEMSGSIZE`) without over-read, stable
+  msghdr/iovec/WSABUF and endpoint storage through cancellation/close, source
+  endpoint validation, independent Linux SENDMSG/RECVMSG probes with
+  pre-acceptance readiness fallback and no replay, and ephemeral loopback tests.
 - Filesystem, DNS, and random requests (planned) plus work requests
   (implemented): path handling, address result capacity, temporary OS allocation
   release, entropy source correctness, and bounded work admission and

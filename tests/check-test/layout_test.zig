@@ -29,9 +29,11 @@ const implemented_paths = [_][]const u8{
     "src/platform/posix.zig",
     "src/platform/posix/net.zig",
     "src/platform/socket.zig",
+    "src/platform/datagram.zig",
     "src/platform/epoll.zig",
     "src/platform/io_uring.zig",
     "src/platform/io_uring/sys.zig",
+    "src/platform/io_uring/datagram.zig",
     "src/platform/io_uring/state.zig",
     "src/platform/io_uring/types.zig",
     "src/platform/io_uring/optional.zig",
@@ -41,6 +43,7 @@ const implemented_paths = [_][]const u8{
     "src/platform/windows.zig",
     "src/platform/windows/sys.zig",
     "src/platform/windows/net.zig",
+    "src/platform/windows/datagram.zig",
     "src/stream/stream.zig",
     "src/stream/requests.zig",
     "src/stream/admission.zig",
@@ -48,6 +51,8 @@ const implemented_paths = [_][]const u8{
     "src/network/tcp/requests.zig",
     "src/network/tcp/tcp.zig",
     "src/network/tcp/transport.zig",
+    "src/network/udp.zig",
+    "src/network/udp/requests.zig",
 };
 
 const implemented_test_paths = [_][]const u8{
@@ -62,6 +67,9 @@ const implemented_test_paths = [_][]const u8{
     "tests/tcp-test/stream_fallback_test.zig",
     "tests/tcp-test/stream_teardown_test.zig",
     "tests/tcp-test/token_routing_test.zig",
+    "tests/udp-test/udp_test.zig",
+    "tests/udp-test/udp_deterministic_test.zig",
+    "tests/udp-test/udp_ring_capability_test.zig",
     "tests/platform-test/socket_test.zig",
     "tests/platform-test/iocp_stream_test.zig",
     "tests/support/fake_stream_backend.zig",

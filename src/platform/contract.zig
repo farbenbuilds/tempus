@@ -28,7 +28,8 @@ pub const ReadyFlags = packed struct(u8) {
     canceled: bool = false,
     more: bool = false,
     buffer_selected: bool = false,
-    reserved: u5 = 0,
+    datagram_truncated: bool = false,
+    reserved: u4 = 0,
 };
 
 comptime {
@@ -122,7 +123,9 @@ pub const RingCapabilities = packed struct(u16) {
     provided_buffers: bool = false,
     registered_files: bool = false,
     registered_buffers: bool = false,
-    reserved: u4 = 0,
+    sendmsg: bool = false,
+    recvmsg: bool = false,
+    reserved: u2 = 0,
 
     pub const baseline_mask: u16 = blk: {
         const baseline: @This() = .{
@@ -258,6 +261,8 @@ pub const StreamOp = enum(u8) {
     connect = 1,
     send = 2,
     recv = 3,
+    sendmsg = 4,
+    recvmsg = 5,
 };
 
 /// Kernel user-data tag stored in the top byte of a completion token.

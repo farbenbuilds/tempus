@@ -8,9 +8,13 @@ const Err = errors.Error;
 
 pub const af_inet: i32 = 2;
 pub const sock_stream: i32 = 1;
+pub const sock_dgram: i32 = 2;
 pub const ipproto_tcp: i32 = 6;
+pub const ipproto_udp: i32 = 17;
 pub const sd_send: i32 = 1;
 pub const sol_socket: i32 = 0xffff;
+pub const so_reuse_address: i32 = 0x0004;
+pub const so_broadcast: i32 = 0x0020;
 pub const so_update_accept_context: i32 = 0x700b;
 pub const so_update_connect_context: i32 = 0x7010;
 pub const wsa_flag_overlapped: u32 = 1;
@@ -159,6 +163,80 @@ pub fn socket_create() Err!sys.Socket {
     const raw = WSASocketW(af_inet, sock_stream, ipproto_tcp, null, 0, wsa_flag_overlapped);
     if (raw == sys.Socket.invalid_raw or raw == 0) return sys.map_error(sys.get_wsa_last_error());
     return sys.Socket.from_raw(raw);
+}
+
+pub fn datagram_socket_create() Err!sys.Socket {
+    try ensure_winsock();
+    const raw = WSASocketW(af_inet, sock_dgram, ipproto_udp, null, 0, wsa_flag_overlapped);
+    if (raw == sys.Socket.invalid_raw or raw == 0) return sys.map_error(sys.get_wsa_last_error());
+    return sys.Socket.from_raw(raw);
+}
+
+pub fn datagram_set_option(socket: sys.Socket, optname: i32, enable: bool) Err!void {
+    if (!socket.is_valid()) return error.InvalidArgument;
+    var value: i32 = @intFromBool(enable);
+    if (setsockopt(
+        socket.raw(),
+        sol_socket,
+        optname,
+        @ptrCast(&value),
+        @intCast(@sizeOf(i32)),
+    ) != 0) return sys.map_error(sys.get_wsa_last_error());
+}
+
+pub fn socket_sendto(
+    socket: sys.Socket,
+    wsabuf: *sys.Wsabuf,
+    address: *const anyopaque,
+    address_len: u32,
+    overlapped: *sys.Overlapped,
+) Err!void {
+    if (!socket.is_valid() or address_len != @sizeOf(SockAddrIn) or address_len > std.math.maxInt(i32)) {
+        return error.InvalidArgument;
+    }
+    overlapped.* = .{};
+    const rc = sys.WSASendTo(
+        socket.raw(),
+        @ptrCast(wsabuf),
+        1,
+        null,
+        0,
+        address,
+        @intCast(address_len),
+        overlapped,
+        null,
+    );
+    if (rc == 0) return;
+    const code = sys.get_wsa_last_error();
+    if (code == sys.error_io_pending) return;
+    return sys.map_error(code);
+}
+
+pub fn socket_recvfrom(
+    socket: sys.Socket,
+    wsabuf: *sys.Wsabuf,
+    from: *anyopaque,
+    from_len: *i32,
+    flags: *u32,
+    overlapped: *sys.Overlapped,
+) Err!void {
+    if (!socket.is_valid()) return error.InvalidArgument;
+    overlapped.* = .{};
+    const rc = sys.WSARecvFrom(
+        socket.raw(),
+        @ptrCast(wsabuf),
+        1,
+        null,
+        @ptrCast(flags),
+        from,
+        from_len,
+        overlapped,
+        null,
+    );
+    if (rc == 0) return;
+    const code = sys.get_wsa_last_error();
+    if (code == sys.error_io_pending) return;
+    return sys.map_error(code);
 }
 
 pub fn socket_bind(socket: sys.Socket, address: *const SockAddrIn) Err!void {

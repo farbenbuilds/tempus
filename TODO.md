@@ -1,12 +1,12 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-M0-M5 are complete. The M6 generic stream core and TCP are implemented with
-local Linux Debug and ReleaseSafe verification of stream core, deterministic
-capability/fallback/token/teardown cases, and loopback TCP on io_uring and
-forced epoll. Kqueue and Windows IOCP stream tests are gated to native targets
-and CI results are not asserted. See [CODEBASE.md](CODEBASE.md) for implemented
-paths. UDP and later slices, examples, and the uWebZockets migration remain
-planned. No released API exists.
+M0-M5 are complete. The M6 generic stream core, TCP, and M7 UDP are implemented
+with local Linux Debug and ReleaseSafe verification of stream core,
+deterministic capability/fallback/token/teardown cases, and loopback TCP and UDP
+on io_uring and forced epoll. Kqueue and Windows IOCP stream and UDP tests are
+gated to native targets and CI results are not asserted. See
+[CODEBASE.md](CODEBASE.md) for implemented paths. Pipes/TTY and later slices,
+examples, and the uWebZockets migration remain planned. No released API exists.
 
 ## Milestone guide
 
@@ -14,10 +14,11 @@ The end goal is to run farbenbuilds/uWebZockets on tempus with the same observab
 First establish how the loop accepts work, who owns borrowed data and when callbacks release it. Then
 exercise those rules across operating systems and measure the result against the pinned alternatives.
 
-**Next planned work** is [M7](#m7-udp) UDP and later stream drivers on the
-delivered stream core and TCP transport layering. The stream core fixes whether
-another write fits, when a borrowed buffer can be reused, and how shutdown,
-cancellation and close drain behave across TCP.
+**Next planned work** is [M8](#m8-pipes-and-tty) pipes and TTY and later stream
+drivers on the delivered stream core and TCP and UDP transport layering. UDP
+preserves datagram boundaries and truncation visibility; the stream core fixes
+whether another write fits, when a borrowed buffer can be reused, and how
+shutdown, cancellation and close drain behave across sockets.
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
@@ -28,7 +29,7 @@ cancellation and close drain behave across TCP.
 | [M4](#m4-caller-supplied-stdio-executor-work-requests-and-bounded-concurrency) | Bounded executor | Complete |
 | [M5](#m5-observers-async-handle-and-timer-integration) | Observers and Async | Complete |
 | [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux verified locally) |
-| [M7](#m7-udp) | UDP | Planned |
+| [M7](#m7-udp) | UDP | Implemented (Linux verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Planned |
 | [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work) | File I/O | Planned |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Planned |
@@ -463,11 +464,13 @@ supported sockets with one-shot fallback and no replay, callback on loop thread 
 - [x] tests/platform-test/iocp_stream_test.zig - prove Windows pre-bind validation, cancel slot retention, close drain.
 - [x] tests/support/fake_stream_backend.zig - deterministic direct/readiness stream backend fixture.
 - [x] tests/support/socket_pair.zig - connected nonblocking loopback socket pair fixture.
-- [x] tests/check-test/layout_test.zig - verify implemented source and TCP test/helper paths.
+- [x] tests/check-test/layout_test.zig - verify implemented source and TCP/UDP test/helper paths.
 
 ## M7: UDP
 
 Preserve datagram boundaries and make truncation visible to the receiver.
+
+**Status:** Implemented (Linux verified locally).
 
 **Depends on:** M1 request/handle; M2/M3 readiness; M6 stream error conventions.
 
@@ -487,10 +490,19 @@ supported sockets with one-shot fallback, no replay, no over-read of caller buff
 
 ### File tasks for M7
 
-- [ ] src/network/udp.zig - bind/send/receive, address conversion, state, cancel/close, platform options.
-- [ ] src/network/udp.zig - direct SQE send/receive on supported sockets, caller endpoint storage.
-- [ ] src/network/udp.zig - one-shot readiness fallback where direct SQE is unsupported, no replay.
-- [ ] tests/udp-test/udp_test.zig - loopback exchange, boundary datagrams, cancel, close, errors.
+- [x] src/network/udp.zig - bind/send/receive, address conversion, state, cancel/close, platform options.
+- [x] src/network/udp.zig - direct SQE send/receive on supported sockets, caller endpoint storage.
+- [x] src/network/udp.zig - one-shot readiness fallback where direct SQE is unsupported, no replay.
+- [x] tests/udp-test/udp_test.zig - loopback exchange, boundary datagrams, cancel, close, errors.
+
+Implemented with helpers `src/network/udp/requests.zig` and
+`src/platform/datagram.zig`, Linux independent SENDMSG/RECVMSG probes in
+`src/platform/io_uring/sys.zig`, POSIX `MSG_TRUNC` recvmsg, Windows overlapped
+WSARecvFrom/WSASendTo with WSAEMSGSIZE truncation, and deterministic and ring
+capability tests in `tests/udp-test/udp_deterministic_test.zig` and
+`tests/udp-test/udp_ring_capability_test.zig`. Local Linux Debug and ReleaseSafe
+runs pass; kqueue and Windows IOCP UDP suites are gated to native targets and CI
+results are not asserted.
 
 ## M8: Pipes and TTY
 

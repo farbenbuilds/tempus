@@ -149,6 +149,20 @@ pub fn set_nosigpipe_failure(fd: Fd) errors.Error!?errors.Failure {
     return null;
 }
 
+pub fn set_socket_bool_failure(fd: Fd, optname: anytype, enable: bool) errors.Error!?errors.Failure {
+    if (!fd.is_valid()) return error.InvalidArgument;
+    var value: c_int = @intFromBool(enable);
+    const len: std.posix.socklen_t = @intCast(@sizeOf(c_int));
+    const bytes: [*]const u8 = @ptrCast(&value);
+    const rc = if (builtin.link_libc)
+        sys_rc(std.posix.system.setsockopt(fd.value, std.posix.SOL.SOCKET, optname, @ptrCast(bytes), len))
+    else
+        sys_rc(std.posix.system.setsockopt(fd.value, std.posix.SOL.SOCKET, optname, bytes, len));
+    const errno = std.posix.errno(rc);
+    if (errno != .SUCCESS) return failure_from_errno(errno);
+    return null;
+}
+
 pub fn set_nonblocking_failure(fd: Fd) errors.Error!?errors.Failure {
     if (!fd.is_valid()) return error.InvalidArgument;
     const flags_rc = fcntl_call(fd, std.posix.F.GETFL, 0);
@@ -472,6 +486,10 @@ pub const UnsupportedRuntime = struct {
     pub const ShutdownHow = PosixRuntime.ShutdownHow;
 
     pub fn set_nonblocking(_: Fd) errors.Error!void {
+        return error.NotSupported;
+    }
+
+    pub fn set_socket_bool_failure(_: Fd, _: anytype, _: bool) errors.Error!?errors.Failure {
         return error.NotSupported;
     }
 

@@ -1,4 +1,4 @@
-//! POSIX socket result helpers preserving raw errno failures for TCP.
+//! POSIX socket result helpers preserving raw errno failures for TCP and UDP.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -21,6 +21,12 @@ pub const AcceptResult = union(enum) {
 pub const ConnectStart = union(enum) {
     connected,
     in_progress,
+    failure: errors.Failure,
+};
+
+pub const DatagramIoOutcome = union(enum) {
+    progress: usize,
+    would_block,
     failure: errors.Failure,
 };
 
@@ -142,4 +148,59 @@ pub fn send_result(fd: posix.Fd, buf: []const u8) errors.Error!IoResult {
     else
         sys_rc(std.posix.system.sendto(fd.value, buf.ptr, buf.len, flags, null, 0));
     return io_result_from_rc(rc, false);
+}
+
+fn sendmsg_rc(fd: posix.Fd, msg: *const std.posix.msghdr_const, flags: u32) errors.Error!isize {
+    if (comptime builtin.link_libc) {
+        return sys_rc(std.posix.system.sendmsg(fd.value, msg, flags));
+    }
+    if (comptime builtin.target.os.tag == .linux) {
+        return sys_rc(std.os.linux.sendmsg(fd.value, msg, flags));
+    }
+    return error.NotSupported;
+}
+
+fn recvmsg_rc(fd: posix.Fd, msg: *std.posix.msghdr, flags: u32) errors.Error!isize {
+    if (comptime builtin.link_libc) {
+        if (comptime builtin.target.os.tag == .windows) return error.NotSupported;
+        return sys_rc(std.posix.system.recvmsg(fd.value, msg, flags));
+    }
+    if (comptime builtin.target.os.tag == .linux) {
+        return sys_rc(std.os.linux.recvmsg(fd.value, msg, flags));
+    }
+    return error.NotSupported;
+}
+
+/// Sends one complete datagram through a caller-owned stable msghdr.
+pub fn sendmsg_datagram(
+    fd: posix.Fd,
+    msg: *const std.posix.msghdr_const,
+    flags: u32,
+) errors.Error!DatagramIoOutcome {
+    if (!fd.is_valid()) return error.InvalidArgument;
+    const rc = try sendmsg_rc(fd, msg, flags);
+    const errno = std.posix.errno(rc);
+    if (errno == .SUCCESS) {
+        std.debug.assert(rc >= 0);
+        return .{ .progress = @intCast(rc) };
+    }
+    if (is_again(errno)) return .would_block;
+    return .{ .failure = posix.failure_from_errno(errno) };
+}
+
+/// Receives one datagram through a caller-owned stable msghdr.
+pub fn recvmsg_datagram(
+    fd: posix.Fd,
+    msg: *std.posix.msghdr,
+    flags: u32,
+) errors.Error!DatagramIoOutcome {
+    if (!fd.is_valid()) return error.InvalidArgument;
+    const rc = try recvmsg_rc(fd, msg, flags);
+    const errno = std.posix.errno(rc);
+    if (errno == .SUCCESS) {
+        std.debug.assert(rc >= 0);
+        return .{ .progress = @intCast(rc) };
+    }
+    if (is_again(errno)) return .would_block;
+    return .{ .failure = posix.failure_from_errno(errno) };
 }

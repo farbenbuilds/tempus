@@ -23,10 +23,15 @@ stop, and close drain. M6 adds `tests/stream-test/` (`stream_test.zig`,
 ring per-kind capability gaps, pre-acceptance readiness fallback without replay or staged
 SQEs, token namespace isolation and stale/forged rejection, rearm/finish teardown rollback,
 late partial write progress after accepted cancel, accepted-socket SIGPIPE suppression and
-raw setup errno, and Windows pre-bind validation/cancel/close drain. Local Linux Debug and
+raw setup errno, and Windows pre-bind validation/cancel/close drain. M7 adds
+`tests/udp-test/` (`udp_test.zig`, `udp_deterministic_test.zig`,
+`udp_ring_capability_test.zig`) covering loopback exact/empty/oversized sentinel datagrams,
+source/message length/truncation, active receive cancel and close drain, deterministic
+capability/fallback selection and rearm without replay, synthetic cancel with no OS code,
+raw failure mapping, and Linux independent SENDMSG/RECVMSG probes. Local Linux Debug and
 ReleaseSafe runs verify Linux and deterministic suites; kqueue and Windows IOCP stream
-tests are gated to native targets and CI results are not asserted. Remaining M6+ test paths
-are planned from CODEBASE.md and TESTING.md.
+and UDP tests are gated to native targets and CI results are not asserted. Remaining M8+
+test paths are planned from CODEBASE.md and TESTING.md.
 
 ## Scope
 
@@ -52,7 +57,7 @@ poll rearm/rollback, typed async send, per-kind ring capability fallback without
 token namespace isolation with stale/forged rejection, accepted-socket SIGPIPE suppression,
 Windows pre-bind validation, and boundary arithmetic. Library sources contain no test blocks.
 Never weaken or delete assertions. Run Debug and ReleaseSafe via `zig build test`, and keep
-the source plus TCP test/helper layout checked in `tests/check-test/layout_test.zig`.
+the source plus TCP and UDP test/helper layout checked in `tests/check-test/layout_test.zig`.
 
 ## Workflow
 

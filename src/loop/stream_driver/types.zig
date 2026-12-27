@@ -14,6 +14,8 @@ pub const OpKind = enum(u8) {
     connect = 1,
     send = 2,
     recv = 3,
+    sendmsg = 4,
+    recvmsg = 5,
 };
 
 pub const CancelOutcome = enum(u8) {
@@ -21,10 +23,17 @@ pub const CancelOutcome = enum(u8) {
     busy = 1,
 };
 
+pub const DatagramInfo = struct {
+    source: contract.Endpoint = .{},
+    message_len: u64 = 0,
+    truncated: bool = false,
+};
+
 pub const CompletionCallback = *const fn (
     context: *anyopaque,
     result: errors.Result,
     accepted_raw: usize,
+    datagram: DatagramInfo,
 ) errors.Error!void;
 
 pub const TokenInfo = struct {
@@ -60,6 +69,8 @@ pub fn contractOp(kind: OpKind) contract.StreamOp {
         .connect => .connect,
         .send => .send,
         .recv => .recv,
+        .sendmsg => .sendmsg,
+        .recvmsg => .recvmsg,
     };
 }
 
@@ -73,8 +84,8 @@ pub fn directSupported(comptime Backend: type, backend: *const Backend, kind: Op
 pub fn direction_matches(kind: OpKind, interest: contract.Interest) bool {
     if (interest.error_event or interest.hangup or interest.rdhup) return true;
     return switch (kind) {
-        .accept, .recv => interest.readable,
-        .send, .connect => interest.writable,
+        .accept, .recv, .recvmsg => interest.readable,
+        .send, .connect, .sendmsg => interest.writable,
     };
 }
 
@@ -83,7 +94,11 @@ pub const FinalizedResult = struct {
     accepted_raw: usize,
 };
 
-pub fn finalizeDirectResult(slot: *Slot, result: errors.Result) FinalizedResult {
+pub fn finalizeDirectResult(
+    slot: *Slot,
+    result: errors.Result,
+    truncated_hint: bool,
+) FinalizedResult {
     var final_result = result;
     var accepted_raw: usize = 0;
     switch (slot.kind) {
@@ -131,6 +146,22 @@ pub fn finalizeDirectResult(slot: *Slot, result: errors.Result) FinalizedResult 
             .failure => result,
         },
         .send => {},
+        .sendmsg => {},
+        .recvmsg => switch (result) {
+            .progress => |progress| {
+                if (socket_mod.finish_datagram_recv(
+                    &slot.datagram,
+                    slot.buffer.len,
+                    @intCast(progress.amount),
+                    truncated_hint,
+                )) |info| {
+                    final_result = .{ .progress = .{ .amount = @intCast(info.copied) } };
+                } else |err| {
+                    final_result = .{ .failure = .{ .kind = err } };
+                }
+            },
+            .failure => {},
+        },
     }
     return .{ .result = final_result, .accepted_raw = accepted_raw };
 }
@@ -168,6 +199,7 @@ pub const Slot = struct {
     endpoint: contract.Endpoint = .{},
     address: [16]u8 align(8) = @splat(0),
     address_len: u32 = 0,
+    datagram: socket_mod.DatagramState = .{},
     accept_state: socket_mod.AcceptState = .{},
     result: errors.Result = .{ .progress = .{ .amount = 0 } },
     accepted_raw: usize = 0,
@@ -212,8 +244,8 @@ pub fn canceled_result() errors.Result {
 
 pub fn direction_interest(kind: OpKind) contract.Interest {
     return switch (kind) {
-        .accept, .recv => .{ .readable = true, .oneshot = true },
-        .send, .connect => .{ .writable = true, .oneshot = true },
+        .accept, .recv, .recvmsg => .{ .readable = true, .oneshot = true },
+        .send, .connect, .sendmsg => .{ .writable = true, .oneshot = true },
     };
 }
 
@@ -299,6 +331,40 @@ pub fn try_ready_syscall(slot: *Slot) errors.Error!bool {
                 },
             }
         },
+        .sendmsg => {
+            const outcome = sock.send_datagram_now(&slot.datagram, slot.buffer) catch |err| {
+                slot.result = .{ .failure = .{ .kind = err } };
+                return true;
+            };
+            switch (outcome) {
+                .progress => |amount| {
+                    slot.result = .{ .progress = .{ .amount = amount } };
+                    return true;
+                },
+                .would_block => return false,
+                .failure => |failure| {
+                    slot.result = .{ .failure = failure };
+                    return true;
+                },
+            }
+        },
+        .recvmsg => {
+            const outcome = sock.recv_datagram_now(&slot.datagram, slot.buffer) catch |err| {
+                slot.result = .{ .failure = .{ .kind = err } };
+                return true;
+            };
+            switch (outcome) {
+                .progress => |info| {
+                    slot.result = .{ .progress = .{ .amount = @intCast(info.copied) } };
+                    return true;
+                },
+                .would_block => return false,
+                .failure => |failure| {
+                    slot.result = .{ .failure = failure };
+                    return true;
+                },
+            }
+        },
     }
 }
 
@@ -312,8 +378,13 @@ pub fn deliver(
     _ = Loop;
     const callback = slot.callback orelse return error.InvalidArgument;
     const context = slot.context orelse return error.InvalidArgument;
+    const datagram: DatagramInfo = .{
+        .source = slot.datagram.source,
+        .message_len = slot.datagram.message_len,
+        .truncated = slot.datagram.truncated,
+    };
     slot.waiting = false;
     slot.wait = null;
     clear_slot(slot);
-    try callback(context, result, accepted_raw);
+    try callback(context, result, accepted_raw, datagram);
 }

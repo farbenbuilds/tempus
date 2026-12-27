@@ -6,12 +6,13 @@ modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and selection
 modules, M3 kqueue/IOCP backends, M4 work requests, caller-supplied `std.Io`
 executor, and bounded concurrency, M5 observers, async, loop phase drivers,
 poll rearm helpers, and tests, and the M6 generic stream core and TCP
-implemented. Local Linux Debug and ReleaseSafe tests cover stream core and
-loopback TCP; kqueue and Windows IOCP stream tests are gated to native targets
-and CI results are not asserted. UDP, pipes/TTY, and other runtime layers remain
-planned, no benchmark suite exists yet, and nothing here is a measured
-guarantee. CI workflows are configured for Linux, macOS, and Windows tests;
-FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not compile-checked
+implemented, and M7 UDP is implemented in `src/network/udp.zig`. Local Linux
+Debug and ReleaseSafe tests cover stream core and loopback TCP and UDP; kqueue
+and Windows IOCP stream and UDP tests are gated to native targets and CI results
+are not asserted. Pipes/TTY and other runtime layers remain planned, no benchmark
+suite exists yet, and nothing here is a measured guarantee. CI workflows are
+configured for Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are
+compile-checked and DragonFly is not compile-checked
 because its libc is unavailable in the verified toolchain. libuv is an API semantics guide
 only; it is not an implementation template, and design choices are optimized for
 Zig rather than C or ABI parity. No source is copied, vendored, or linked.

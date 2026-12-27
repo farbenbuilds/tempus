@@ -114,8 +114,10 @@ pub fn TransportType(comptime Loop: type) type {
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
+            datagram: @import("../../loop/stream_driver/types.zig").DatagramInfo,
         ) errors.Error!void {
             _ = accepted_raw;
+            _ = datagram;
             const req: *Stream.ReadRequest = @ptrCast(@alignCast(context));
             const h = req.request.handle orelse return error.InvalidArgument;
             const stream: *Stream = @fieldParentPtr("handle", h);
@@ -127,8 +129,10 @@ pub fn TransportType(comptime Loop: type) type {
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
+            datagram: @import("../../loop/stream_driver/types.zig").DatagramInfo,
         ) errors.Error!void {
             _ = accepted_raw;
+            _ = datagram;
             const req: *Stream.WriteRequest = @ptrCast(@alignCast(context));
             const h = req.request.handle orelse return error.InvalidArgument;
             const stream: *Stream = @fieldParentPtr("handle", h);
@@ -143,8 +147,10 @@ fn completeConnect(
     context: *anyopaque,
     result: errors.Result,
     accepted_raw: usize,
+    datagram: @import("../../loop/stream_driver/types.zig").DatagramInfo,
 ) errors.Error!void {
     _ = accepted_raw;
+    _ = datagram;
     const Stream = stream_mod.StreamType(Loop, TransportType(Loop));
     const req: *ConnectRequest = @ptrCast(@alignCast(context));
     const h = req.request.handle orelse return error.InvalidArgument;
@@ -168,8 +174,9 @@ pub fn ConnectCompletion(comptime Loop: type) type {
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
+            datagram: @import("../../loop/stream_driver/types.zig").DatagramInfo,
         ) errors.Error!void {
-            return completeConnect(Loop, context, result, accepted_raw);
+            return completeConnect(Loop, context, result, accepted_raw, datagram);
         }
     };
 }
