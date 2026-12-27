@@ -573,9 +573,11 @@ changing the current no-C-ABI policy.
   coverage extended in `tests/platform-test/iocp_binding_test.zig`; local Linux
   runs cover pipe/Unix-socket and PTY behavior, while native Windows/macOS/BSD
   M8 runtime suites remain unverified. Kqueue stream, UDP, and pipe/TTY tests
-  remain gated to native targets. CI workflows are configured for Linux, macOS,
-  and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is
-  not compile-checked because its libc is unavailable in the verified toolchain.
+  remain gated to native targets. CI workflows are configured for native Linux,
+  macOS, Windows, and FreeBSD x86_64 VM tests, locked Nix checks, and compile-only
+  cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
+  is not compile-checked because its libc is unavailable in the verified
+  toolchain.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,

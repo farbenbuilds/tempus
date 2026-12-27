@@ -150,12 +150,13 @@ planned source paths are grouped under `src/network/`, `src/filesystem/`,
 `src/loop/`; no stub files exist yet.
 Signal and process watchers are not implemented.
 GitHub Actions workflows in `.github/workflows/` are configured for formatting,
-native tests on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`, and
-cross-target type checks including macOS, FreeBSD, NetBSD, OpenBSD, and Windows.
-Runtime test suites exist for Linux and Windows IOCP; macOS kqueue tests are
-configured for the native macOS runner, while FreeBSD/NetBSD/OpenBSD remain
-compile-only and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain. CI results are not asserted here; local
+native build/check/test on `ubuntu-latest`, `ubuntu-24.04-arm`,
+`macos-15-intel`, `macos-15`, and `windows-latest`, locked Nix checks, a
+FreeBSD x86_64 VM, and compile-only cross build/check on 20 targets including
+macOS, FreeBSD, NetBSD, OpenBSD, Windows, and riscv64 Linux/BSD. Runtime test suites exist for
+Linux, Windows IOCP, and kqueue; NetBSD and OpenBSD remain compile-only, and
+DragonFly is not compile-checked because its libc is unavailable in the verified
+toolchain. CI results are not asserted here; local
 verification for this tree is Linux Debug and ReleaseSafe and native Windows
 x86_64 Zig 0.17.1 Debug and ReleaseSafe for the earlier stream/TCP/UDP slices;
 M8 Windows/macOS/BSD cross-target compile checks pass locally. See
@@ -458,16 +459,16 @@ Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
 and RISC-V (riscv64). Test suites exist for Linux io_uring/epoll,
 Windows IOCP, and kqueue; Windows IOCP and Linux tests run locally on their
 native targets, while kqueue runtime tests are gated to native targets, with
-macOS kqueue configured for the native macOS CI runner and compile checks on
-macOS, FreeBSD, NetBSD, and OpenBSD. Local verification for this tree is Linux
+macOS and FreeBSD x86_64 VM runners configured in CI and compile checks on
+macOS, FreeBSD, NetBSD, OpenBSD, Windows, and riscv64 Linux/BSD targets. Local verification for this tree is Linux
 Debug and ReleaseSafe and native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe
 (828/894 passed, 66 skipped, 33 per suite on main 4df5f61); CI results are not
 asserted.
 DragonFly is recognized by the kqueue selector but is not compile-checked
 because its libc is unavailable in the verified toolchain. Kqueue uses
 full-generation 64-bit user data and returns `NotSupported` on 32-bit pointer
-targets instead of truncating generation tags. No FreeBSD/NetBSD/OpenBSD
-runtime claim is made without a kqueue runner.
+targets instead of truncating generation tags. NetBSD and OpenBSD remain
+compile-only; no runtime claim is made for them.
 
 ## Compatibility and Limits
 
@@ -510,15 +511,17 @@ direnv exec . pre-commit install   # install hooks from .pre-commit-config.yaml
 pre-commit run --all-files         # run every hook on the tree
 ```
 
-Cross-target checks use `zig build check -Dtarget=<target>`; Linux, Windows
-IOCP, and BSD/macOS kqueue backends are implemented. Linux and Windows x86_64
-tests run locally; kqueue runtime tests are gated to native runners, and CI
-workflows are configured for `zig build test` on Linux, macOS, and Windows.
-CI results are not asserted here; DragonFly is not compile-checked because its
-libc is unavailable in the verified toolchain.
+Cross-target checks use `zig build check -Dtarget=<target>`; CI also runs
+`zig build -Dtarget=<target>` plus the check. Linux, Windows IOCP, and BSD/macOS
+kqueue backends are implemented. Linux and Windows x86_64 tests run locally;
+kqueue runtime tests are gated to native runners, and CI workflows are
+configured for native build/check/test, locked Nix checks, and a FreeBSD x86_64
+VM. CI results are not asserted here; DragonFly is not compile-checked because
+its libc is unavailable in the verified toolchain.
 
 The hooks check staged whitespace and conflict markers, the 600-line cap on non-documentation
-text files, `zig fmt --check` for Zig files and `nix flake check --no-build` for flake changes.
+text files, `zig fmt --check` for Zig files, and
+`nix flake check --no-build --no-update-lock-file` for flake changes.
 Documentation has no line-count limit. Keep Tempus-authored lines within 120 columns and omit emojis.
 See [hook coverage](CONTRIBUTING.md#pre-commit-hooks) for file types. The configuration requires
 pre-commit 4.7.0 or newer.

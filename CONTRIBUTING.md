@@ -83,9 +83,11 @@ source paths are grouped under `src/network/` for DNS, `src/filesystem/`,
 `src/process/`, `src/random/`, and `src/c_api/`, with M16 loop adapters under
 `src/loop/` and no stub files yet.
 Signal and process watchers are not implemented. CI workflows are configured for
-Linux, macOS, and Windows tests and kqueue cases gated to the native macOS
-runner, while FreeBSD/NetBSD/OpenBSD are compile-checked only and DragonFly is
-not compile-checked because its libc is unavailable in the verified toolchain.
+native build/check/test on hosted Linux (x86_64 and arm64), macOS (Intel and
+arm64), Windows, and a FreeBSD x86_64 VM, locked Nix checks, and compile-only
+cross build/check on 20 targets including riscv64 Linux and BSD triples;
+NetBSD and OpenBSD remain compile-only and DragonFly is not compile-checked
+because its libc is unavailable in the verified toolchain.
 
 ## Local Setup
 
@@ -166,12 +168,14 @@ Build rules:
   `zig build check -Dtarget=x86_64-macos`,
   `zig build check -Dtarget=x86_64-freebsd`,
   `zig build check -Dtarget=x86_64-netbsd`, or
-  `zig build check -Dtarget=x86_64-openbsd`. CI workflows are configured to run
-  `zig build test` on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`;
+  `zig build check -Dtarget=x86_64-openbsd`. CI runs `zig build` and
+  `zig build check` for each of 20 cross targets and runs native build, check,
+  and test on `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`,
+  `macos-15`, and `windows-latest`, locked Nix checks, and a FreeBSD 15.1
+  x86_64 VM.
   DragonFly is not compile-checked because its libc is unavailable in the
-  verified toolchain.
-  The native macOS job allows up to 60 minutes for runner queue capacity; the
-  Linux and Windows native jobs keep 15-minute timeouts.
+  verified toolchain. The native macOS jobs allow up to 60 minutes for runner
+  queue capacity; the Linux and Windows native jobs keep 15-minute timeouts.
 - No project uses a different Zig version globally for repository work.
 
 ## Pre-commit Hooks
@@ -191,13 +195,14 @@ The configured local hooks are:
 - `max-file-lines` rejects text files over 600 lines except documentation. It recognizes
   `.md`, `.markdown`, `.rst`, `.adoc` and `.txt` by extension, ignoring case. Source code, tests,
   scripts and client configuration remain subject to the cap, including files in documentation directories.
-- `zig-fmt`: `nix develop -c zig fmt --check` on `.zig` files.
-- `nix-flake-check`: `nix flake check --no-build` when `flake.nix` or
-  `flake.lock` changes.
+- `zig-fmt`: `nix develop --no-update-lock-file -c zig fmt --check` on `.zig`
+  files.
+- `nix-flake-check`: `nix flake check --no-build --no-update-lock-file` when
+  `flake.nix` or `flake.lock` changes.
 
-The `zig-fmt` hook invokes `nix develop`, so Nix is required for it. Installed
-hooks run automatically on commit; `pre-commit run --all-files` checks the whole
-tree.
+The Nix-backed hooks use `--no-update-lock-file`, so Nix is required for them.
+Installed hooks run automatically on commit; `pre-commit run --all-files`
+checks the whole tree.
 
 ## Branch and Commit Convention
 

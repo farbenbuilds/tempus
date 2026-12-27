@@ -33,9 +33,10 @@ M8 runtime suites remain unverified here. Kqueue stream, UDP, and pipe/TTY tests
 remain gated to native targets and CI results are not asserted here. Later runtime layers
 (filesystem, DNS, random, process, signal), SIMD/benchmarks (M13), and examples
 remain planned; signal and process watchers are not implemented. CI workflows
-are configured for Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD
-are compile-checked only and DragonFly is not compile-checked because its libc
-is unavailable.
+are configured for hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
+Windows, a FreeBSD x86_64 VM, locked Nix checks, and compile-only cross
+build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly is not
+compile-checked because its libc is unavailable.
 
 ## Reference Model
 
@@ -744,13 +745,14 @@ The target support matrix covers:
   target and libc support are stable.
 - RISC-V is compile-first and gains runtime gates when CI runners are available.
 
-CI workflows in `.github/workflows/` are configured for formatting, native tests
-on `ubuntu-latest`, `macos-15-intel`, and `windows-latest`, and compile-only
-cross-target type checks including macOS, FreeBSD, NetBSD, OpenBSD, and Windows.
-Runtime test suites exist for Linux and Windows IOCP; macOS kqueue tests are
-configured for the native macOS CI runner, while FreeBSD, NetBSD, and OpenBSD
-remain compile-only, and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain. CI results are not asserted here; local
+CI workflows in `.github/workflows/` are configured for formatting, native
+build/check/test on `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`,
+`macos-15`, and `windows-latest`, locked Nix checks, a FreeBSD x86_64 VM, and
+compile-only cross build/check on 20 targets including macOS, FreeBSD, NetBSD,
+OpenBSD, Windows, and riscv64 Linux/BSD. Runtime test suites exist for Linux, Windows IOCP, and
+kqueue; NetBSD and OpenBSD remain compile-only, and DragonFly is not
+compile-checked because its libc is unavailable in the verified toolchain. CI
+results are not asserted here; local
 evidence recorded in this change is Linux Debug and ReleaseSafe and native
 Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe (828/894 passed, 66 skipped, 33
 per suite on main 4df5f61).

@@ -40,10 +40,12 @@ and lint/test workflows in `.github/workflows/`. Filesystem, DNS, random,
 process, and signal layers and examples remain planned; signal and process
 watchers are not implemented. Remaining planned paths are grouped under
 `src/network/` for DNS, `src/filesystem/`, `src/process/`, `src/random/`, and
-`src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist yet. CI workflows are configured for Linux,
-macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are compile-checked only, and
-DragonFly is not compile-checked because its libc is unavailable in the verified
-toolchain. Role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
+`src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist yet.
+CI workflows are configured for hosted Linux (x86_64 and arm64), macOS (Intel
+and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, and 20 compile-only
+cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
+is not compile-checked because its libc is unavailable in the verified toolchain.
+Role scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 
 ## Client Definitions
 
