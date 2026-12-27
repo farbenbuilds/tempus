@@ -15,9 +15,10 @@ locally. Native M8 runtime suites and kqueue stream, UDP, and pipe/TTY suites
 remain gated and CI results are not asserted. Filesystem and other runtime
 layers remain planned, no benchmark suite exists yet, and nothing here is a
 measured guarantee. CI workflows are
-configured for Linux, macOS, and Windows tests; FreeBSD/NetBSD/OpenBSD are
-compile-checked and DragonFly is not compile-checked
-because its libc is unavailable in the verified toolchain. libuv is an API semantics guide
+configured for hosted Linux, macOS, Windows, a FreeBSD x86_64 VM, locked Nix
+checks, and 20 compile-only cross build/check targets; NetBSD and OpenBSD remain
+compile-only and DragonFly is not compile-checked because its libc is
+unavailable in the verified toolchain. libuv is an API semantics guide
 only; it is not an implementation template, and design choices are optimized for
 Zig rather than C or ABI parity. No source is copied, vendored, or linked.
 All library code is pure Zig 0.17.1 using only the Zig standard library and

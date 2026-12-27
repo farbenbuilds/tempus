@@ -20,13 +20,13 @@ repos:
 
       - id: zig-fmt
         name: zig fmt --check
-        entry: nix develop -c zig fmt --check
+        entry: nix develop --no-update-lock-file -c zig fmt --check
         language: system
         files: \.zig$
 
       - id: nix-flake-check
-        name: nix flake check --no-build
-        entry: nix flake check --no-build
+        name: nix flake check --no-build --no-update-lock-file
+        entry: nix flake check --no-build --no-update-lock-file
         language: system
         files: ^flake\.(nix|lock)$
         pass_filenames: false

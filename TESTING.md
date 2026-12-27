@@ -91,10 +91,12 @@ tooling stays separate from the library.
 - Platform and contract tests include deterministic and live Linux cases,
   live Windows IOCP cases locally verified on native Windows x86_64, and
   kqueue cases gated to kqueue targets; io_uring cases skip when not on Linux or when ring
-  setup or support is unavailable. CI workflows are configured for
-  `zig build test` on Linux, macOS, and Windows; FreeBSD, NetBSD, and OpenBSD are
-  compile-checked only, and DragonFly is not compile-checked because its libc is
-  unavailable in the verified toolchain. CI results are not asserted.
+  setup or support is unavailable. CI workflows are configured for native build,
+  check, and test on hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
+  Windows, and a FreeBSD x86_64 VM, locked Nix checks, and compile-only cross
+  build/check on 20 targets including riscv64 Linux and BSD triples; NetBSD and
+  OpenBSD remain compile-only, and DragonFly is not compile-checked because its
+  libc is unavailable in the verified toolchain. CI results are not asserted.
 
 ## Red-green loop
 
@@ -159,9 +161,10 @@ and rerun. Steps:
   retained close draining without an extra poll or duplicate flush, and close-drain
   callback ordering. Tests drain pipe data before asserting level readiness is
   clear. Tests never read from a pipe write end. On non-kqueue targets the tests
-  compile out without claims; native macOS CI is configured to run them, while
-  FreeBSD/NetBSD/OpenBSD are compile-checked and DragonFly is not compile-checked
-  because its libc is unavailable in the verified toolchain. Kqueue user data
+  compile out without claims; native macOS and FreeBSD VM CI jobs are configured
+  to run them, while NetBSD and OpenBSD remain compile-only and DragonFly is not
+  compile-checked because its libc is unavailable in the verified toolchain.
+  Kqueue user data
   keeps the full generation on 64-bit targets; 32-bit kqueue targets return
   `NotSupported`.
 - IOCP tests run on Windows only, covering `PostQueuedCompletionStatus` wake,
@@ -459,7 +462,27 @@ zig build test --summary all  # Debug and ReleaseSafe over tests/main.zig
 ```
 
 Cross-target type checks use `zig build check -Dtarget=<target>`, including
-`x86_64-netbsd`, `aarch64-netbsd`, `x86_64-openbsd`, and `aarch64-openbsd`.
-CI workflows are configured to run `zig build test --summary all` on
-`ubuntu-latest`, `macos-15-intel`, and `windows-latest`. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full check list.
+`x86_64-netbsd`, `aarch64-openbsd`, and `riscv64-linux-musl`; CI also runs
+`zig build -Dtarget=<target>`. CI workflows are configured to run native build,
+check, and `zig build test --summary all` on `ubuntu-latest`, `ubuntu-24.04-arm`,
+`macos-15-intel`, `macos-15`, and `windows-latest`, locked Nix checks (including
+`pre-commit run --all-files`, `zig-out/lib/libtempus.a` verification, and
+`zig build test -Dtarget=x86_64-linux-musl --summary all` in the locked musl
+shell), and a FreeBSD 15.1 x86_64 VM. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for setup and the full check list.
+
+## CI workflow rationale
+
+`.github/workflows/test.yml` borrows only concepts from libxev's workflow at
+commit `451a2bc03644c2b70fb28a808313d12989bfa8e3`
+(<https://github.com/mitchellh/libxev/blob/451a2bc03644c2b70fb28a808313d12989bfa8e3/.github/workflows/test.yml>):
+a cross-target compile matrix, Nix-locked checks, and native macOS, Windows,
+and FreeBSD VM jobs. It is independently authored for tempus with pinned action
+SHAs, least-privilege permissions, `persist-credentials: false`, concurrency
+cancellation, explicit Zig 0.17.1 assertions and locked Nix shells, a pinned
+FreeBSD 15.1 `x86_64` VM with tarball SHA-256 verification, unfiltered PR/push
+triggers plus `workflow_dispatch`, no Namespace runners or nscloud cache
+action, no
+benchmark/example targets, a 20-target cross matrix including riscv64, a locked
+musl explicit-target test, static-library artifact verification, and pre-commit
+checks. No libxev code is copied.

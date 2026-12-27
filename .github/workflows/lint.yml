@@ -4,11 +4,6 @@ on:
   pull_request:
     branches:
       - main
-    paths:
-      - "**.zig"
-      - "**.zon"
-      - "build.zig"
-      - ".github/workflows/**"
 
 permissions:
   contents: read

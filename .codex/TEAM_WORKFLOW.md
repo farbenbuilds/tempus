@@ -38,10 +38,11 @@ and UDP, and Linux pipe/TTY lifecycle (Windows main 4df5f61: 828/894 passed, 66
 skipped, 33 per suite); M8 Windows/macOS/BSD cross-target compile checks pass
 locally while native M8 runtime suites and kqueue stream, UDP, and pipe/TTY
 suites remain gated. Filesystem, signal and process watchers, and other remaining
-runtime layers stay planned. CI workflows are configured for
-Linux, macOS, and Windows tests; FreeBSD, NetBSD, and OpenBSD are compile-checked,
-and DragonFly is not compile-checked because its libc is unavailable in the
-verified toolchain. Treat role scopes as ownership from `CODEBASE.md`, mark
+runtime layers stay planned. CI workflows are configured for native Linux,
+macOS, Windows, and FreeBSD x86_64 VM tests, locked Nix checks, and compile-only
+cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
+is not compile-checked because its libc is unavailable in the verified toolchain.
+Treat role scopes as ownership from `CODEBASE.md`, mark
 unimplemented or policy-gated work as planned, and never claim unverified CI
 results or unimplemented behavior.
 

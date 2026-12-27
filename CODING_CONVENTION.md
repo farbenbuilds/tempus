@@ -309,7 +309,7 @@ results are not asserted. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`
-files, and `nix flake check --no-build` on flake changes. Install them with
+files, and `nix flake check --no-build --no-update-lock-file` on flake changes. Install them with
 `direnv exec . pre-commit install` and run all hooks with
 `pre-commit run --all-files`. Also review links, the 120-column limit for
 Tempus-authored content, and clean scope. See [TESTING.md](TESTING.md) for

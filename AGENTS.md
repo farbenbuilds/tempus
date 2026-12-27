@@ -11,9 +11,10 @@ lifecycle on io_uring and forced epoll. Native Windows x86_64 Zig 0.17.1 checks
 on main 4df5f61 passed 828/894 tests with 66 skipped (33 per suite), including
 IOCP stream and loopback TCP/UDP test paths; M8 Windows/macOS/BSD cross-target
 compile checks pass locally, while native M8 runtime suites remain unverified in
-this tree. Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets,
-and CI workflows are configured for Linux, macOS, and Windows; CI results are
-not asserted here.
+this tree. Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets.
+CI workflows are configured for hosted Linux (x86_64 and arm64), macOS (Intel
+and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, and 20 compile-only
+cross build/check targets; CI results are not asserted here.
 Implemented paths include `build.zig`, `build.zig.zon`, the `tempus` module and
 static library, the public error surface in `src/root.zig` and `src/core/error.zig`, the M1
 loop and lifecycle modules in `src/loop/loop.zig`, `src/loop/config.zig`,
@@ -136,9 +137,9 @@ and platform, contract, and live OS-backend wake suites. Fixtures also include
 and `socket_pair.zig` for TCP and UDP driver and readiness tests. Planned paths
 are grouped under `src/network/` for DNS,
 `src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16
-adapters under `src/loop/`; no empty stub files exist. CI workflows are configured for Linux, macOS, and Windows tests;
-FreeBSD, NetBSD, and OpenBSD are compile-checked only, and DragonFly is not
-compile-checked because its libc is unavailable in the verified toolchain.
+adapters under `src/loop/`; no empty stub files exist. NetBSD and OpenBSD remain
+compile-only, and DragonFly is not compile-checked because its libc is
+unavailable in the verified toolchain.
 Filesystem, DNS, random, process, and signal layers remain planned;
 signal and process watchers are not implemented. Do not claim unimplemented
 behavior, unverified CI results, platform support, or commands that do not
