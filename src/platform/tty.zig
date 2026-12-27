@@ -179,7 +179,6 @@ pub fn configure(handle: pipe_mod.Handle) errors.Error!void {
 pub fn capabilities_with(comptime console: type, handle: pipe_mod.Handle) errors.Error!Capabilities {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (comptime is_windows) {
-        if (comptime !is_windows) unreachable;
         if (handle.kind != .console) return .{};
         const raw_handle = handle.bound.handle;
         if (!console.is_console(raw_handle)) return .{};
@@ -194,7 +193,6 @@ pub fn capabilities_with(comptime console: type, handle: pipe_mod.Handle) errors
             .shutdown = false,
         };
     } else {
-        if (comptime is_windows) unreachable;
         const terminal = try is_terminal_fd(handle.posix_fd());
         if (!terminal) return .{};
         return .{
@@ -215,7 +213,6 @@ pub fn capabilities(handle: pipe_mod.Handle) errors.Error!Capabilities {
 pub fn query_mode_with(comptime console: type, handle: pipe_mod.Handle) errors.Error!Mode {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (comptime is_windows) {
-        if (comptime !is_windows) unreachable;
         if (handle.kind != .console) return error.NotSupported;
         const raw_handle = handle.bound.handle;
         if (!console.is_console(raw_handle)) return error.NotSupported;
@@ -225,7 +222,6 @@ pub fn query_mode_with(comptime console: type, handle: pipe_mod.Handle) errors.E
         };
         return console_mode_to_mode(native_mode, console_is_output(console, raw_handle));
     } else {
-        if (comptime is_windows) unreachable;
         const fd = handle.posix_fd();
         if (!fd.is_valid()) return error.InvalidArgument;
         const term = std.posix.tcgetattr(fd.value) catch |err| switch (err) {
@@ -248,7 +244,6 @@ pub fn query_mode(handle: pipe_mod.Handle) errors.Error!Mode {
 pub fn set_mode_with(comptime console: type, handle: pipe_mod.Handle, mode: Mode) errors.Error!void {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (comptime is_windows) {
-        if (comptime !is_windows) unreachable;
         if (handle.kind != .console) return error.NotSupported;
         const raw_handle = handle.bound.handle;
         if (!console.is_console(raw_handle)) return error.NotSupported;
@@ -259,7 +254,6 @@ pub fn set_mode_with(comptime console: type, handle: pipe_mod.Handle, mode: Mode
         const updated = apply_console_mode(current, console_is_output(console, raw_handle), mode);
         try console.set_console_mode(raw_handle, updated);
     } else {
-        if (comptime is_windows) unreachable;
         const fd = handle.posix_fd();
         if (!fd.is_valid()) return error.InvalidArgument;
         var term = std.posix.tcgetattr(fd.value) catch |err| switch (err) {
@@ -285,7 +279,6 @@ pub fn set_mode(handle: pipe_mod.Handle, mode: Mode) errors.Error!void {
 pub fn query_window_size_with(comptime console: type, handle: pipe_mod.Handle) errors.Error!WindowSize {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (comptime is_windows) {
-        if (comptime !is_windows) unreachable;
         if (handle.kind != .console) return error.NotSupported;
         const raw_handle = handle.bound.handle;
         const info = console.get_console_screen_buffer_info(raw_handle) catch |err| switch (err) {
@@ -299,7 +292,6 @@ pub fn query_window_size_with(comptime console: type, handle: pipe_mod.Handle) e
             .right = info.window.right,
         });
     } else {
-        if (comptime is_windows) unreachable;
         if (comptime !@hasDecl(std.c.T, "IOCGWINSZ")) return error.NotSupported;
         const fd = handle.posix_fd();
         if (!fd.is_valid()) return error.InvalidArgument;
@@ -316,10 +308,8 @@ pub fn query_window_size(handle: pipe_mod.Handle) errors.Error!WindowSize {
 pub fn set_window_size(handle: pipe_mod.Handle, size: WindowSize) errors.Error!void {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (comptime is_windows) {
-        if (comptime !is_windows) unreachable;
         return error.NotSupported;
     } else {
-        if (comptime is_windows) unreachable;
         if (comptime !@hasDecl(std.c.T, "IOCSWINSZ")) return error.NotSupported;
         const fd = handle.posix_fd();
         if (!fd.is_valid()) return error.InvalidArgument;

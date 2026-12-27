@@ -65,9 +65,8 @@ const PipePair = struct {
     client: windows.BoundHandle,
 
     fn close(self: *PipePair) void {
-        // Best-effort test cleanup: wrapper close failures must not mask assertions.
-        self.server.close() catch {};
-        self.client.close() catch {};
+        self.server.close() catch {}; // Best-effort: close errors must not mask the test result.
+        self.client.close() catch {}; // Best-effort: close errors must not mask the test result.
     }
 };
 
@@ -117,9 +116,8 @@ const SocketPair = struct {
     peer: windows.BoundSocket,
 
     fn close(self: *SocketPair) void {
-        // Best-effort test cleanup: wrapper close failures must not mask assertions.
-        self.client.close() catch {};
-        self.peer.close() catch {};
+        self.client.close() catch {}; // Best-effort: close errors must not mask the test result.
+        self.peer.close() catch {}; // Best-effort: close errors must not mask the test result.
     }
 };
 

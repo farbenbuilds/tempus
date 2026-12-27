@@ -7,6 +7,7 @@ const executor = @import("../executor/executor.zig");
 pub const contract = @import("contract.zig");
 pub const io_uring_state = @import("io_uring/state.zig");
 pub const posix = @import("posix.zig");
+pub const winsock_startup = @import("windows/winsock_startup.zig");
 
 pub const pipe = @import("pipe.zig");
 pub const tty = @import("tty.zig");

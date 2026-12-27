@@ -5,8 +5,6 @@ const support = @import("support");
 pub const gpa = std.testing.allocator;
 pub const testing_io = std.testing.io;
 pub const expect = std.testing.expect;
-pub const expectEqual = std.testing.expectEqual;
-pub const expectDeep = std.testing.expectEqualDeep;
 
 pub const Work = tempus.Work;
 pub const WorkState = tempus.WorkState;
@@ -140,14 +138,14 @@ pub fn allocate_buffer() ![]u8 {
 }
 
 pub fn expect_canceled(probe: *const Probe, calls: usize) !void {
-    try expectEqual(calls, probe.callback_calls.load(.acquire));
-    try expectEqual(@as(usize, 0), probe.work_calls.load(.acquire));
+    try std.testing.expectEqual(calls, probe.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), probe.work_calls.load(.acquire));
     try expect(probe.callback_canceled);
-    try expectEqual(WorkState.callback, probe.callback_state);
-    try expectDeep(@as(?tempus.Failure, .{ .kind = error.Canceled }), probe.callback_failure);
+    try std.testing.expectEqual(WorkState.callback, probe.callback_state);
+    try std.testing.expectEqualDeep(@as(?tempus.Failure, .{ .kind = error.Canceled }), probe.callback_failure);
     try expect(probe.callback_progress == null);
     try expect(probe.buffer_intact);
-    try expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
+    try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
 }
 
 pub fn wait_deadline_ns(io: std.Io) i96 {
@@ -160,7 +158,7 @@ pub fn wait_expired(io: std.Io, deadline_ns: i96) bool {
 
 pub fn wait_pause(io: std.Io, attempt: usize) void {
     if (attempt < wait_yield_attempts) {
-        std.Thread.yield() catch {};
+        support.yield_quiet();
         return;
     }
     const duration = std.Io.Duration.fromNanoseconds(@intCast(wait_sleep_ns));
@@ -172,6 +170,7 @@ pub fn wait_pause(io: std.Io, attempt: usize) void {
 pub fn wait_for_active_zero(exec: *const Executor, io: std.Io) !void {
     const deadline_ns = wait_deadline_ns(io);
     var attempt: usize = 0;
+    // Bounded by the monotonic deadline check below.
     while (true) : (attempt += 1) {
         if (exec.active_count() == 0) return;
         if (wait_expired(io, deadline_ns)) return error.ActiveTimeout;
@@ -187,6 +186,7 @@ pub fn wait_for_callback(
 ) !void {
     const deadline_ns = wait_deadline_ns(io);
     var attempt: usize = 0;
+    // Bounded by the monotonic deadline check below.
     while (true) : (attempt += 1) {
         try loop.run_now(io);
         if (calls.load(.acquire) >= expected) return;

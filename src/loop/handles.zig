@@ -16,6 +16,7 @@ pub fn link(walk_head: *?*handle.Handle, h: *handle.Handle) void {
 pub const Walk = struct {
     current: ?*handle.Handle = null,
 
+    /// Yields the current handle and advances before the caller may close it.
     pub fn next(self: *Walk) ?*handle.Handle {
         const current = self.current orelse return null;
         // Capture the successor before yielding so the caller may close it.
@@ -35,4 +36,31 @@ pub fn unlink(walk_head: *?*handle.Handle, h: *handle.Handle) void {
     if (h.walk_next) |next| next.walk_prev = h.walk_prev;
     h.walk_prev = null;
     h.walk_next = null;
+}
+
+fn apply_alive_delta(comptime Loop: type, loop: *Loop, delta: i8) void {
+    if (delta > 0) loop.alive_handles += @intCast(delta);
+    if (delta < 0) {
+        const amount: u32 = @intCast(-@as(i16, delta));
+        std.debug.assert(loop.alive_handles >= amount);
+        loop.alive_handles -= amount;
+    }
+    std.debug.assert(loop.alive_handles <= loop.config.handle_capacity_max);
+}
+
+pub fn apply_transition(
+    comptime Loop: type,
+    loop: *Loop,
+    h: *handle.Handle,
+    tr: handle.Transition,
+) void {
+    std.debug.assert(h.slot.is_valid());
+    const index: usize = @intCast(h.slot.index);
+    std.debug.assert(index < loop.handle_hot.len);
+    if (tr.effects.has(.release_descriptor)) {
+        std.debug.assert(tr.effects.has(.enqueue_close));
+    }
+    loop.handle_hot[index] = tr.hot;
+    apply_alive_delta(Loop, loop, tr.alive_delta);
+    if (tr.effects.has(.enqueue_close)) loop.close.enqueue(h, loop.config.handle_capacity_max);
 }

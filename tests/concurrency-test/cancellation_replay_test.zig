@@ -6,8 +6,6 @@ const race = @import("cancellation_support.zig");
 const gpa = race.gpa;
 const testing_io = race.testing_io;
 const expect = race.expect;
-const expectEqual = race.expectEqual;
-const expectDeep = race.expectDeep;
 
 const Work = race.Work;
 const WorkState = race.WorkState;
@@ -59,29 +57,29 @@ fn run_race_round(env: *Env, io: std.Io, round: usize) !void {
     try expect(helper.outcome != .none and helper.outcome != .not_submitted);
 
     try wait_for_callback(&env.loop, io, &probe.callback_calls, 1);
-    try expectEqual(@as(usize, 1), probe.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 1), probe.callback_calls.load(.acquire));
     try env.loop.run_now(io);
-    try expectEqual(@as(usize, 1), probe.callback_calls.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 1), probe.callback_calls.load(.acquire));
     try wait_for_active_zero(&env.exec, io);
 
     if (probe.work_calls.load(.acquire) == 1) {
         try expect(!probe.callback_canceled);
         try expect(probe.callback_failure == null);
         try expect(helper.outcome == .busy or helper.outcome == .already_completed);
-        try expectDeep(@as(?tempus.Progress, .{ .amount = @intCast(round) }), probe.callback_progress);
+        try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = @intCast(round) }), probe.callback_progress);
     } else {
-        try expectEqual(@as(usize, 0), probe.work_calls.load(.acquire));
-        try expectEqual(WorkCancelOutcome.accepted, helper.outcome);
+        try std.testing.expectEqual(@as(usize, 0), probe.work_calls.load(.acquire));
+        try std.testing.expectEqual(WorkCancelOutcome.accepted, helper.outcome);
         try expect(probe.callback_canceled);
         try expect(probe.callback_progress == null);
-        try expectDeep(@as(?tempus.Failure, .{ .kind = error.Canceled }), probe.callback_failure);
+        try std.testing.expectEqualDeep(@as(?tempus.Failure, .{ .kind = error.Canceled }), probe.callback_failure);
     }
-    try expectEqual(WorkState.callback, probe.callback_state);
+    try std.testing.expectEqual(WorkState.callback, probe.callback_state);
     try expect(probe.buffer_intact);
-    try expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
-    try expectEqual(@as(usize, 0), probe.buffer.len);
-    try expectEqual(WorkState.idle, work.state());
-    try expectEqual(@as(u32, 0), env.loop.pending_requests);
+    try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
+    try std.testing.expectEqual(@as(usize, 0), probe.buffer.len);
+    try std.testing.expectEqual(WorkState.idle, work.state());
+    try std.testing.expectEqual(@as(u32, 0), env.loop.pending_requests);
     try expect(!env.loop.alive());
 }
 
@@ -99,7 +97,7 @@ test "Concurrency cancel race: bounded multi-thread rounds settle exactly once" 
     var round: usize = 0;
     while (round < 32) : (round += 1) {
         try run_race_round(&env, io, round);
-        try expectEqual(@as(u32, 0), env.exec.active_count());
+        try std.testing.expectEqual(@as(u32, 0), env.exec.active_count());
     }
     watchdog.stop(testing_io);
     try expect(!watchdog.is_fired());
@@ -173,8 +171,8 @@ fn run_replay(seed: u64) !ReplayOutcome {
         if (!deferred.run_next()) break;
     }
     try env.loop.run_now(io);
-    try expectEqual(@as(usize, 0), deferred.pending_count());
-    try expectEqual(@as(u32, 0), env.loop.pending_requests);
+    try std.testing.expectEqual(@as(usize, 0), deferred.pending_count());
+    try std.testing.expectEqual(@as(u32, 0), env.loop.pending_requests);
     try expect(!env.loop.alive());
     var accepted: usize = 0;
     for (outcome.log) |code| {
@@ -182,19 +180,19 @@ fn run_replay(seed: u64) !ReplayOutcome {
     }
     for (&probes, &works, 0..) |*probe, *work, index| {
         const callbacks = probe.callback_calls.load(.acquire);
-        try expectEqual(WorkState.idle, work.state());
-        try expectEqual(accepted_per_work[index], callbacks);
-        try expectEqual(@as(u32, @intCast(1 + callbacks)), work.request.hot.generation);
+        try std.testing.expectEqual(WorkState.idle, work.state());
+        try std.testing.expectEqual(accepted_per_work[index], callbacks);
+        try std.testing.expectEqual(@as(u32, @intCast(1 + callbacks)), work.request.hot.generation);
         outcome.callbacks += callbacks;
     }
-    try expectEqual(accepted, outcome.callbacks);
+    try std.testing.expectEqual(accepted, outcome.callbacks);
     return outcome;
 }
 
 test "Concurrency cancel race: fixed-seed operation replay matches byte for byte" {
     const first = try run_replay(0x5eed_1238);
     const second = try run_replay(0x5eed_1238);
-    try expectDeep(first, second);
+    try std.testing.expectEqualDeep(first, second);
     try expect(first.callbacks > 0);
     try expect(std.mem.indexOfScalar(u8, &first.log, 'A') != null);
 }

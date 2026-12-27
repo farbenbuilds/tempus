@@ -3,6 +3,7 @@
 const std = @import("std");
 const errors = @import("../../core/error.zig");
 const contract = @import("../contract.zig");
+const winsock_startup = @import("winsock_startup.zig");
 const sys = @import("sys.zig");
 
 const Err = errors.Error;
@@ -136,31 +137,29 @@ pub fn load_connect_extension(socket: sys.Socket) Err!ConnectExFn {
     return load_extension(socket.raw(), ConnectExFn, &wsaid_connectex);
 }
 
-var winsock_state = std.atomic.Value(u32).init(0);
+/// Process-wide Winsock startup state shared by Windows callers.
+///
+/// Lifetime: initialized with the module and never returns to uninitialized
+/// after a successful startup. Ordering: 0 means uninitialized, 1 means one
+/// thread is inside WSAStartup, and 2 means ready. The 0->1 compare-exchange is
+/// acq_rel, success publishes 2 with release for acquire loads, and failure
+/// publishes 0 with release before returning the captured raw failure so a
+/// later call can retry. Contenders spin within one bounded iterative budget;
+/// no recursive retry occurs.
+var winsock_state = std.atomic.Value(u32).init(winsock_startup.uninitialized);
+
+fn start_winsock(failure: *?errors.Failure) Err!void {
+    var data: Wsadata = .{};
+    const startup = WSAStartup(0x0202, &data);
+    if (startup == 0) return;
+    const code = winsock_startup.magnitude(startup);
+    const raw_failure = sys.failure_from_code(code);
+    failure.* = raw_failure;
+    return raw_failure.kind;
+}
 
 fn ensure_winsock_failure(failure: *?errors.Failure) Err!void {
-    failure.* = null;
-    if (winsock_state.load(.acquire) == 2) return;
-    if (winsock_state.cmpxchgStrong(0, 1, .acq_rel, .acquire) == null) {
-        var data: Wsadata = .{};
-        const startup = WSAStartup(0x0202, &data);
-        if (startup != 0) {
-            winsock_state.store(0, .release);
-            const code: u32 = @intCast(if (startup > 0) startup else -startup);
-            const raw_failure = sys.failure_from_code(code);
-            failure.* = raw_failure;
-            return raw_failure.kind;
-        }
-        winsock_state.store(2, .release);
-        return;
-    }
-    var attempts: usize = 0;
-    while (attempts < 1_000_000) : (attempts += 1) {
-        if (winsock_state.load(.acquire) == 2) return;
-        if (winsock_state.load(.acquire) == 0) return ensure_winsock_failure(failure);
-        std.atomic.spinLoopHint();
-    }
-    return error.Busy;
+    return winsock_startup.ensure(&winsock_state, failure, start_winsock);
 }
 
 fn ensure_winsock() Err!void {
@@ -226,9 +225,7 @@ pub fn socket_sendto(
     address_len: u32,
     overlapped: *sys.Overlapped,
 ) Err!void {
-    if (!socket.is_valid() or address_len != @sizeOf(SockAddrIn) or address_len > std.math.maxInt(i32)) {
-        return error.InvalidArgument;
-    }
+    if (!socket.is_valid() or address_len != @sizeOf(SockAddrIn)) return error.InvalidArgument;
     overlapped.* = .{};
     const rc = sys.WSASendTo(
         socket.raw(),

@@ -226,7 +226,7 @@ pub const IocpBackend = struct {
         offset: u64,
         token: u64,
     ) errors.Error!void {
-        if (!handle.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        if (!handle.is_valid() or buf.len == 0 or buf.len > sys.max_transfer_len) return error.InvalidArgument;
         const slot = try self.reserve_slot(token, .handle_read, handle.handle.completion_key());
         sys.bind_handle(self.port, handle) catch |err| {
             self.rollback_slot(slot);
@@ -252,7 +252,7 @@ pub const IocpBackend = struct {
         offset: u64,
         token: u64,
     ) errors.Error!void {
-        if (!handle.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        if (!handle.is_valid() or buf.len == 0 or buf.len > sys.max_transfer_len) return error.InvalidArgument;
         const slot = try self.reserve_slot(token, .handle_write, handle.handle.completion_key());
         sys.bind_handle(self.port, handle) catch |err| {
             self.rollback_slot(slot);
@@ -277,7 +277,7 @@ pub const IocpBackend = struct {
         buf: []u8,
         token: u64,
     ) errors.Error!void {
-        if (!socket.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        if (!socket.is_valid() or buf.len == 0 or buf.len > sys.max_transfer_len) return error.InvalidArgument;
         const slot = try self.reserve_slot(token, .socket_recv, socket.socket.completion_key());
         sys.bind_socket(self.port, socket) catch |err| {
             self.rollback_slot(slot);
@@ -295,7 +295,7 @@ pub const IocpBackend = struct {
         buf: []const u8,
         token: u64,
     ) errors.Error!void {
-        if (!socket.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+        if (!socket.is_valid() or buf.len == 0 or buf.len > sys.max_transfer_len) return error.InvalidArgument;
         const slot = try self.reserve_slot(token, .socket_send, socket.socket.completion_key());
         sys.bind_socket(self.port, socket) catch |err| {
             self.rollback_slot(slot);

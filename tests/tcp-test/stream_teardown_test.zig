@@ -34,9 +34,9 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
 
 fn close_adopted_stream(stream: *FakeStream, loop: *FakeLoop, started: bool) void {
     if (started or stream.core.handle.slot.is_valid()) {
-        // Best-effort cleanup after a failed assertion; ownership stays explicit.
-        stream.close() catch {};
-        pump(loop, 8) catch {};
+        // Best-effort teardown, including setup errdefer; loop.deinit reports leaks.
+        support.close_stream_quiet(stream);
+        support.pump_quiet(loop, 8);
     } else {
         stream.core.transport.close(&stream.core);
     }

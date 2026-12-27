@@ -20,6 +20,7 @@ fn RequestBase(
     comptime Callback: type,
 ) type {
     return struct {
+        /// Initializes a caller-owned stream request; keep it stable until callback.
         pub fn init(self: *Self, callback: Callback, userdata: ?*anyopaque) void {
             self.* = .{};
             self.request.init_in_place(Dispatch, userdata);
@@ -53,6 +54,7 @@ fn RequestBase(
     };
 }
 
+/// Builds a caller-owned read request: one active read, buffer borrowed until callback.
 pub fn ReadRequest(comptime dispatch: request.Callback) type {
     return struct {
         request: request.Request = .{},
@@ -69,6 +71,7 @@ pub fn ReadRequest(comptime dispatch: request.Callback) type {
     };
 }
 
+/// Builds a caller-owned write request whose buffer stays borrowed through retries.
 pub fn WriteRequest(comptime dispatch: request.Callback) type {
     return struct {
         request: request.Request = .{},
@@ -105,6 +108,7 @@ pub fn WriteRequest(comptime dispatch: request.Callback) type {
     };
 }
 
+/// Builds a caller-owned shutdown request ordered behind accepted writes.
 pub fn ShutdownRequest(comptime dispatch: request.Callback) type {
     return struct {
         request: request.Request = .{},

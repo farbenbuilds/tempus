@@ -10,6 +10,7 @@ const admit = @import("../../stream/admission.zig");
 const tcp_requests = @import("requests.zig");
 const ConnectRequest = tcp_requests.ConnectRequest;
 
+/// TCP stream transport hooks; called only by the stream core on the loop thread.
 pub fn TransportType(comptime Loop: type) type {
     return struct {
         const Self = @This();
@@ -183,6 +184,7 @@ pub fn ConnectCompletion(comptime Loop: type) type {
     };
 }
 
+/// Loop-thread connect submission; the request owns its endpoint copy until callback.
 pub fn connect(
     comptime Loop: type,
     stream: *TransportType(Loop).Stream,
@@ -239,6 +241,7 @@ pub fn connect(
     req.pending_token = token;
 }
 
+/// Loop-thread cancellation of a connect request; accepted cancels defer callback.
 pub fn cancel_connect(
     comptime Loop: type,
     stream: *TransportType(Loop).Stream,
@@ -250,7 +253,9 @@ pub fn cancel_connect(
     } else if (req.request.load_control_atomic().state != .idle) {
         return error.InvalidArgument;
     }
-    if (req.callback == null or req.request.callback == null) return error.InvalidArgument;
+    if (req.callback == null or req.request.callback != ConnectRequest.dispatch_connect) {
+        return error.InvalidArgument;
+    }
     const state = req.request.load_control_atomic().state;
     switch (state) {
         .idle => return .not_submitted,

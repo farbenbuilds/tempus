@@ -39,10 +39,8 @@ const translate_slot = types.translate_slot;
 pub const Config = types.BackendConfig;
 
 fn close_fd_internal(fd: posix.Fd) void {
-    posix.Runtime.close_fd(fd) catch {
-        // Owned kqueue descriptor cleanup is best-effort during teardown.
-        std.debug.assert(false);
-    };
+    // Owned kqueue descriptor cleanup is best-effort during teardown.
+    posix.Runtime.close_fd(fd) catch {};
 }
 
 fn clear_slot(slot: *HotSlot) void {
@@ -255,32 +253,30 @@ pub const KqueueBackend = struct {
         if (remove_bits != 0) {
             types.remove_slot_bits(self.kq_fd, &self.config, slot, remove_bits) catch |remove_err| {
                 const removed_now = old_bits & ~slot.filters;
-                var rollback_err: ?errors.Error = null;
-                if (removed_now != 0) {
-                    types.add_slot_bits(self.kq_fd, &self.config, slot, old_interest, removed_now, udata) catch |err| {
-                        rollback_err = err;
-                    };
-                }
-                if (rollback_err) |err| return err;
+                if (types.restore_removed_bits(
+                    self.kq_fd,
+                    &self.config,
+                    slot,
+                    old_interest,
+                    removed_now,
+                    udata,
+                )) |err| return err;
                 return remove_err;
             };
         }
         const removed_now = old_bits & ~slot.filters;
         if (add_bits != 0) {
             types.add_slot_bits(self.kq_fd, &self.config, slot, interest, add_bits, udata) catch |add_err| {
-                var rollback_err: ?errors.Error = null;
                 const added_now = slot.filters & add_bits;
-                if (added_now != 0) {
-                    types.remove_slot_bits(self.kq_fd, &self.config, slot, added_now) catch |err| {
-                        rollback_err = err;
-                    };
-                }
-                if (removed_now != 0) {
-                    types.add_slot_bits(self.kq_fd, &self.config, slot, old_interest, removed_now, udata) catch |err| {
-                        rollback_err = rollback_err orelse err;
-                    };
-                }
-                if (rollback_err) |err| return err;
+                if (types.rollback_update_bits(
+                    self.kq_fd,
+                    &self.config,
+                    slot,
+                    old_interest,
+                    added_now,
+                    removed_now,
+                    udata,
+                )) |err| return err;
                 return add_err;
             };
         }
@@ -352,11 +348,13 @@ pub const KqueueBackend = struct {
             // Retain before fallible cleanup so consumed readiness is kept.
             self.retain_event(event);
             slot.flags |= slot_reported_flag;
-            if (slot_interest.oneshot and slot.filters != 0) {
-                types.remove_slot_bits(self.kq_fd, &self.config, slot, slot.filters) catch |err| {
-                    first_error = first_error orelse err;
-                };
-            }
+            types.remove_oneshot_filters(
+                self.kq_fd,
+                &self.config,
+                slot,
+                slot_interest,
+                &first_error,
+            );
         }
         if (first_error) |err| return err;
     }
@@ -450,11 +448,13 @@ pub const KqueueBackend = struct {
                 // error never loses a consumed kernel event or duplicates it later.
                 self.retain_event(event);
                 slot.flags |= slot_reported_flag;
-                if (slot_interest.oneshot and slot.filters != 0) {
-                    types.remove_slot_bits(self.kq_fd, &self.config, slot, slot.filters) catch |err| {
-                        first_error = first_error orelse err;
-                    };
-                }
+                types.remove_oneshot_filters(
+                    self.kq_fd,
+                    &self.config,
+                    slot,
+                    slot_interest,
+                    &first_error,
+                );
             }
             if (first_error) |err| return err;
         }

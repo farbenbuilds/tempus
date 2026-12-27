@@ -75,6 +75,8 @@ pub fn Driver(comptime Backend: type) type {
             for (waits) |*wait| wait.* = .{};
             self.* = .{ .slots = slots, .waits = waits };
         }
+
+        /// Frees driver storage; requires no active slots or waiters.
         pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
             std.debug.assert(self.active_count() == 0);
             for (self.waits) |wait| std.debug.assert(!wait.active);
@@ -113,10 +115,6 @@ pub fn Driver(comptime Backend: type) type {
             return slot;
         }
 
-        fn slot_index(self: *const Self, slot: *const Slot) u32 {
-            return @intCast((@intFromPtr(slot) - @intFromPtr(self.slots.ptr)) / @sizeOf(Slot));
-        }
-
         fn is_waiting(slot: *const Slot, wait: *const WaitSlot) bool {
             return slot.waiting and slot.wait == wait and
                 (slot.state == .active or slot.state == .cancel_retry);
@@ -143,15 +141,7 @@ pub fn Driver(comptime Backend: type) type {
         const direct_supported = types.direct_supported;
         const direction_matches = types.direction_matches;
 
-        fn attach_wait(
-            self: *Self,
-            comptime Loop: type,
-            loop: *Loop,
-            slot: *Slot,
-        ) errors.Error!void {
-            return attach.attach_wait(self, Loop, loop, slot, has_pipe);
-        }
-
+        /// Submits a socket operation on stable driver storage; loop-thread-only.
         pub fn submit(
             self: *Self,
             comptime Loop: type,
@@ -165,7 +155,6 @@ pub fn Driver(comptime Backend: type) type {
             context: *anyopaque,
             callback: CompletionCallback,
         ) errors.Error!u64 {
-            if (comptime !has_stream) return error.NotSupported;
             if (comptime has_stream) {
                 if (!sock.is_valid()) return error.InvalidArgument;
                 if ((kind == .send or kind == .recv) and buffer.len == 0) return error.InvalidArgument;
@@ -173,7 +162,7 @@ pub fn Driver(comptime Backend: type) type {
                 if (needs_native != (native != null)) return error.InvalidArgument;
                 const slot = self.find_free() orelse return error.QueueFull;
                 const generation = next_generation(slot.generation);
-                const token = encode_token(self.slot_index(slot), generation);
+                const token = encode_token(types.slot_index(self.slots, slot), generation);
                 slot.* = .{
                     .token = token,
                     .generation = generation,
@@ -190,105 +179,27 @@ pub fn Driver(comptime Backend: type) type {
                     if (kind == .accept) socket_mod.cleanup_accept(&slot.accept_state);
                     clear_slot(slot);
                 }
-                if (kind == .accept) try socket_mod.prepare_accept(&slot.accept_state);
-                if (kind == .sendmsg) {
-                    const state = types.datagram_send_state(slot) orelse return error.InvalidArgument;
-                    try socket_mod.prepare_datagram_send(state, buffer, endpoint);
-                }
-                if (kind == .recvmsg) {
-                    const state = types.datagram_recv_state(slot) orelse return error.InvalidArgument;
-                    try socket_mod.prepare_datagram_recv(state, slot.buffer);
-                }
+                try attach.prepare_slot(slot, kind, buffer, endpoint);
 
                 if (direct_supported(Backend, &loop.backend, kind)) {
                     slot.mode = .direct;
-                    switch (kind) {
-                        .accept => try Backend.stream_submit_accept(
-                            &loop.backend,
-                            sock,
-                            &slot.accept_state,
-                            token,
-                        ),
-                        .connect => {
-                            const address: *socket_mod.ConnectAddressState =
-                                @ptrCast(@alignCast(native orelse return error.InvalidArgument));
-                            const address_ptr: *const anyopaque = @ptrCast(&address.bytes);
-                            try Backend.stream_submit_connect(
-                                &loop.backend,
-                                sock,
-                                address_ptr,
-                                address.len,
-                                token,
-                            );
-                        },
-                        .send => try Backend.stream_submit_send(&loop.backend, sock, slot.buffer, token),
-                        .recv => try Backend.stream_submit_recv(&loop.backend, sock, slot.buffer, token),
-                        .sendmsg => {
-                            const state = types.datagram_send_state(slot) orelse return error.InvalidArgument;
-                            try Backend.stream_submit_sendmsg(
-                                &loop.backend,
-                                sock,
-                                state,
-                                slot.buffer,
-                                token,
-                            );
-                        },
-                        .recvmsg => {
-                            const state = types.datagram_recv_state(slot) orelse return error.InvalidArgument;
-                            const outcome = try Backend.stream_submit_recvmsg(
-                                &loop.backend,
-                                sock,
-                                state,
-                                slot.buffer,
-                                token,
-                            );
-                            if (outcome == .immediate_truncated) {
-                                const buffer_len = slot.buffer.len;
-                                const info = try socket_mod.finish_datagram_recv(
-                                    state,
-                                    buffer_len,
-                                    buffer_len,
-                                    true,
-                                );
-                                slot.result = .{ .progress = .{ .amount = @intCast(info.copied) } };
-                                slot.state = .pending_complete;
-                            }
-                        },
-                        .pipe_read, .pipe_write => return error.InvalidArgument,
-                    }
+                    try types.submit_direct(Backend, &loop.backend, slot, kind, sock, native, token);
                     return token;
                 }
-
-                slot.mode = .readiness;
-                if (comptime socket_mod.is_windows) return error.NotSupported;
-                if (kind == .connect) {
-                    switch (try sock.connect_start(endpoint)) {
-                        .connected => {
-                            slot.result = .{ .progress = .{ .amount = 0 } };
-                            slot.state = .pending_complete;
-                            return token;
-                        },
-                        .failure => |failure| {
-                            slot.result = .{ .failure = failure };
-                            slot.state = .pending_complete;
-                            return token;
-                        },
-                        .in_progress => {
-                            try self.attach_wait(Loop, loop, slot);
-                            return token;
-                        },
-                    }
-                }
-                if (try try_ready_syscall(slot)) {
-                    slot.state = .pending_complete;
-                    return token;
-                }
-                try self.attach_wait(Loop, loop, slot);
-                return token;
-            }
-            unreachable;
+                return attach.submit_readiness(
+                    self.waits,
+                    Loop,
+                    loop,
+                    slot,
+                    kind,
+                    sock,
+                    endpoint,
+                    has_pipe,
+                );
+            } else return error.NotSupported;
         }
 
+        /// Submits a pipe operation on stable driver storage; loop-thread-only.
         pub fn submit_pipe(
             self: *Self,
             comptime Loop: type,
@@ -300,10 +211,10 @@ pub fn Driver(comptime Backend: type) type {
             context: *anyopaque,
             callback: CompletionCallback,
         ) errors.Error!u64 {
-            if (comptime !has_pipe) return error.NotSupported;
             if (comptime has_pipe) {
                 return pipe_driver.submit(
-                    self,
+                    self.slots,
+                    self.waits,
                     Loop,
                     loop,
                     kind,
@@ -313,8 +224,7 @@ pub fn Driver(comptime Backend: type) type {
                     context,
                     callback,
                 );
-            }
-            unreachable;
+            } else return error.NotSupported;
         }
 
         fn sync_wait(
@@ -373,13 +283,13 @@ pub fn Driver(comptime Backend: type) type {
             };
         }
 
+        /// Cancels one active socket operation; loop-thread-only.
         pub fn cancel(
             self: *Self,
             comptime Loop: type,
             loop: *Loop,
             token: u64,
         ) errors.Error!CancelOutcome {
-            if (comptime !has_stream) return error.NotSupported;
             if (comptime has_stream) {
                 const slot = self.find_by_token(token) orelse return error.InvalidArgument;
                 switch (slot.state) {
@@ -404,10 +314,10 @@ pub fn Driver(comptime Backend: type) type {
                 };
                 slot.state = .cancel_pending;
                 return .accepted;
-            }
-            unreachable;
+            } else return error.NotSupported;
         }
 
+        /// Best-effort close cancellation for every slot bound to a handle.
         pub fn cancel_for_handle(
             self: *Self,
             comptime Loop: type,
@@ -420,63 +330,93 @@ pub fn Driver(comptime Backend: type) type {
                     if (slot.state == .unused or slot.bound_handle != h) continue;
                     if (slot.state == .pending_complete) continue;
                     if (slot.state != .active and slot.state != .cancel_retry) continue;
-                    if (slot.mode == .readiness) {
-                        if (slot.waiting) {
-                            self.detach_wait_slot(Loop, loop, slot) catch {
-                                slot.state = .cancel_retry;
-                                continue;
-                            };
-                        }
-                        slot.result = canceled_result();
-                        slot.state = .pending_complete;
-                        continue;
-                    }
-                    Backend.stream_cancel(&loop.backend, slot.token) catch |err| switch (err) {
-                        error.Busy => {
-                            slot.state = .cancel_pending;
-                        },
-                        else => {
-                            slot.state = .cancel_retry;
-                        },
-                    };
-                    if (slot.state == .active) slot.state = .cancel_pending;
+                    self.cancel_slot_for_handle(Loop, loop, slot);
                 }
             }
         }
 
+        fn cancel_slot_for_handle(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            slot: *Slot,
+        ) void {
+            if (slot.mode != .readiness) {
+                self.cancel_direct_slot(Loop, loop, slot);
+                return;
+            }
+            if (slot.waiting) {
+                self.detach_wait_slot(Loop, loop, slot) catch {
+                    slot.state = .cancel_retry;
+                    return;
+                };
+            }
+            slot.result = canceled_result();
+            slot.state = .pending_complete;
+        }
+
+        fn cancel_direct_slot(self: *Self, comptime Loop: type, loop: *Loop, slot: *Slot) void {
+            _ = self;
+            Backend.stream_cancel(&loop.backend, slot.token) catch |err| switch (err) {
+                error.Busy => {
+                    slot.state = .cancel_pending;
+                    return;
+                },
+                else => {
+                    slot.state = .cancel_retry;
+                    return;
+                },
+            };
+            slot.state = .cancel_pending;
+        }
+
+        /// Retries pending close cancellations and waiter rearms; loop-thread-only.
         pub fn retry_cancels(self: *Self, comptime Loop: type, loop: *Loop) errors.Error!void {
             if (comptime !has_stream) return;
             if (comptime has_stream) {
-                for (self.waits) |*wait| {
-                    if (!wait.active) continue;
-                    if (!self.has_waiters(wait)) {
-                        try self.sync_wait(Loop, loop, wait, false);
-                        continue;
-                    }
-                    const merged = self.combine_interest(wait);
-                    if (wait.needs_rearm or @backingInt(merged) != @backingInt(wait.interest)) {
-                        try self.sync_wait(Loop, loop, wait, false);
-                    }
-                }
+                try self.retry_waits(Loop, loop);
                 for (self.slots) |*slot| {
                     if (slot.state != .cancel_retry) continue;
-                    if (slot.mode == .readiness) {
-                        if (slot.waiting) try self.detach_wait_slot(Loop, loop, slot);
-                        slot.result = canceled_result();
-                        slot.state = .pending_complete;
-                        continue;
-                    }
-                    Backend.stream_cancel(&loop.backend, slot.token) catch |err| switch (err) {
-                        error.QueueFull => continue,
-                        error.Busy => {
-                            slot.state = .cancel_pending;
-                            continue;
-                        },
-                        else => return err,
-                    };
-                    slot.state = .cancel_pending;
+                    try self.retry_cancel_slot(Loop, loop, slot);
                 }
             }
+        }
+
+        fn retry_waits(self: *Self, comptime Loop: type, loop: *Loop) errors.Error!void {
+            for (self.waits) |*wait| {
+                if (!wait.active) continue;
+                if (!self.has_waiters(wait)) {
+                    try self.sync_wait(Loop, loop, wait, false);
+                    continue;
+                }
+                const merged = self.combine_interest(wait);
+                if (wait.needs_rearm or @backingInt(merged) != @backingInt(wait.interest)) {
+                    try self.sync_wait(Loop, loop, wait, false);
+                }
+            }
+        }
+
+        fn retry_cancel_slot(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            slot: *Slot,
+        ) errors.Error!void {
+            if (slot.mode == .readiness) {
+                if (slot.waiting) try self.detach_wait_slot(Loop, loop, slot);
+                slot.result = canceled_result();
+                slot.state = .pending_complete;
+                return;
+            }
+            Backend.stream_cancel(&loop.backend, slot.token) catch |err| switch (err) {
+                error.QueueFull => return,
+                error.Busy => {
+                    slot.state = .cancel_pending;
+                    return;
+                },
+                else => return err,
+            };
+            slot.state = .cancel_pending;
         }
 
         pub fn run_ready(
@@ -489,6 +429,7 @@ pub fn Driver(comptime Backend: type) type {
             _ = io;
             if (comptime !has_stream) return;
             if (comptime has_stream) {
+                // Index loop is bounded by the driver slot capacity.
                 var index: usize = 0;
                 while (index < self.slots.len) : (index += 1) {
                     const slot = &self.slots[index];
@@ -499,6 +440,7 @@ pub fn Driver(comptime Backend: type) type {
                 }
             }
         }
+
         fn finish_direct_event(
             self: *Self,
             comptime Loop: type,
@@ -528,6 +470,7 @@ pub fn Driver(comptime Backend: type) type {
                 return self.fail_wait(Loop, loop, wait, error.Canceled);
             }
             const event_interest = event.get_interest();
+            // Index loop is bounded by the driver slot capacity.
             var index: usize = 0;
             while (index < self.slots.len) : (index += 1) {
                 const slot = &self.slots[index];
@@ -547,6 +490,47 @@ pub fn Driver(comptime Backend: type) type {
             try self.sync_wait(Loop, loop, wait, true);
         }
 
+        fn process_event(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            event: Backend.Event,
+        ) errors.Error!void {
+            if (decode_wait_token(event.token)) |info| {
+                return self.process_wait_event(Loop, loop, event, info);
+            }
+            if (decode_token(event.token)) |info| {
+                return self.process_direct_event(Loop, loop, event, info);
+            }
+        }
+
+        fn process_wait_event(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            event: Backend.Event,
+            info: TokenInfo,
+        ) errors.Error!void {
+            if (info.index >= self.waits.len) return;
+            const wait = &self.waits[info.index];
+            if (!wait.active or wait.generation != info.generation) return;
+            try self.finish_wait_event(Loop, loop, wait, event);
+        }
+
+        fn process_direct_event(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            event: Backend.Event,
+            info: TokenInfo,
+        ) errors.Error!void {
+            if (info.index >= self.slots.len) return;
+            const slot = &self.slots[info.index];
+            if (slot.state == .unused or slot.generation != info.generation or slot.mode != .direct) return;
+            try self.finish_direct_event(Loop, loop, slot, event);
+        }
+
+        /// Processes a bounded backend event batch on the loop thread.
         pub fn process_events(
             self: *Self,
             comptime Loop: type,
@@ -562,23 +546,7 @@ pub fn Driver(comptime Backend: type) type {
             }
             if (comptime has_stream) {
                 for (events, 0..) |event, index| {
-                    if (decode_wait_token(event.token)) |info| {
-                        if (info.index < self.waits.len) {
-                            const wait = &self.waits[info.index];
-                            if (wait.active and wait.generation == info.generation) {
-                                try self.finish_wait_event(Loop, loop, wait, event);
-                            }
-                        }
-                    } else if (decode_token(event.token)) |info| {
-                        if (info.index < self.slots.len) {
-                            const slot = &self.slots[info.index];
-                            if (slot.state != .unused and slot.generation == info.generation and
-                                slot.mode == .direct)
-                            {
-                                try self.finish_direct_event(Loop, loop, slot, event);
-                            }
-                        }
-                    }
+                    try self.process_event(Loop, loop, event);
                     processed.* = index + 1;
                 }
             }

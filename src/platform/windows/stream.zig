@@ -78,7 +78,7 @@ pub fn submit_send(
     buf: []const u8,
     token: u64,
 ) errors.Error!void {
-    if (!sock.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    if (!sock.is_valid() or buf.len == 0 or buf.len > sys.max_transfer_len) return error.InvalidArgument;
     const slot = try self.reserve_slot(token, .socket_send, sock.raw());
     sys.bind_socket(self.port, &sock.bound) catch |err| {
         self.rollback_slot(slot);
@@ -96,7 +96,7 @@ pub fn submit_recv(
     buf: []u8,
     token: u64,
 ) errors.Error!void {
-    if (!sock.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    if (!sock.is_valid() or buf.len == 0 or buf.len > sys.max_transfer_len) return error.InvalidArgument;
     const slot = try self.reserve_slot(token, .socket_recv, sock.raw());
     sys.bind_socket(self.port, &sock.bound) catch |err| {
         self.rollback_slot(slot);

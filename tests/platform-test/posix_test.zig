@@ -42,11 +42,6 @@ const ReadyEventBackend = struct {
     }
 };
 
-// Best-effort test cleanup; close failures are covered by explicit tests.
-fn close_quiet(fd: posix.Fd) void {
-    posix.Runtime.close_fd(fd) catch {};
-}
-
 fn wait_fd(fd: posix.Fd, events: i16) !void {
     var fds = [_]std.posix.pollfd{.{
         .fd = fd.raw(),
@@ -80,8 +75,8 @@ fn runtime_clock() !void {
 
 fn runtime_pipe_roundtrip() !void {
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     try std.testing.expect(pair[0].is_valid());
     try std.testing.expect(pair[1].is_valid());
     try std.testing.expect(pair[0].raw() >= 0);
@@ -99,7 +94,7 @@ fn runtime_pipe_roundtrip() !void {
     try posix.Runtime.set_nonblocking(pair[1]);
     try posix.Runtime.set_cloexec(pair[0]);
     const duplicate = try posix.Runtime.dup_cloexec(pair[1]);
-    defer close_quiet(duplicate);
+    defer support.close_fd_quiet(duplicate);
     const second_write = try posix.Runtime.write_nonblocking(duplicate, "!");
     try std.testing.expectEqual(@as(usize, 1), second_write.progress);
     const second_read = try posix.Runtime.read_nonblocking(pair[0], &buffer);
@@ -130,19 +125,19 @@ fn runtime_invalid_fds() !void {
 
 fn runtime_tcp_loopback() !void {
     const listener = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(listener);
+    defer support.close_fd_quiet(listener);
     try posix.Runtime.bind_ephemeral_loopback(listener);
     try posix.Runtime.listen(listener, 8);
     const bound = try posix.Runtime.getsockname(listener);
     try std.testing.expect(std.mem.bigToNative(u16, bound.port) != 0);
 
     const client = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(client);
+    defer support.close_fd_quiet(client);
     const outcome = try posix.Runtime.connect_nonblocking(client, &bound);
     try std.testing.expect(outcome == .connected or outcome == .in_progress);
 
     const peer = try accept_with_budget(listener);
-    defer close_quiet(peer);
+    defer support.close_fd_quiet(peer);
     try std.testing.expectEqual(@as(i32, 0), try posix.Runtime.get_socket_error(client));
 
     const sent = try posix.Runtime.send_nonblocking(client, "ping");
@@ -169,17 +164,17 @@ fn runtime_tcp_loopback() !void {
 
 fn runtime_sigpipe_safe_send() !void {
     const listener = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(listener);
+    defer support.close_fd_quiet(listener);
     try posix.Runtime.bind_ephemeral_loopback(listener);
     try posix.Runtime.listen(listener, 8);
     const bound = try posix.Runtime.getsockname(listener);
 
     const client = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(client);
+    defer support.close_fd_quiet(client);
     _ = try posix.Runtime.connect_nonblocking(client, &bound);
     {
         const peer = try accept_with_budget(listener);
-        close_quiet(peer);
+        support.close_fd_quiet(peer);
     }
 
     // Without SIGPIPE suppression the first send after the peer closes kills
@@ -490,8 +485,4 @@ test "Platform signatures: POSIX option helpers take concrete option names" {
         std.debug.assert(@TypeOf(posix.UnsupportedRuntime.set_socket_bool_failure) ==
             fn (posix.Fd, u32, bool) tempus.Error!?tempus.Failure);
     }
-}
-
-test {
-    _ = @import("socket_test.zig");
 }

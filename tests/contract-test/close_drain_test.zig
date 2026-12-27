@@ -14,11 +14,6 @@ const io = std.testing.io;
 
 const gpa = std.testing.allocator;
 
-test {
-    _ = @import("close_drain_live.zig");
-    _ = @import("close_drain_ops_test.zig");
-}
-
 const PhaseTracker = struct {
     current: u8 = 255,
 

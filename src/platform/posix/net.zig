@@ -99,6 +99,7 @@ pub fn accept_result(fd: posix.Fd) errors.Error!AcceptResult {
             if (is_again(errno)) return .would_block;
             return .{ .failure = posix.failure_from_errno(errno) };
         }
+        std.debug.assert(rc <= @as(usize, std.math.maxInt(i32)));
         return .{ .accepted = .{ .value = @intCast(rc) } };
     }
     const rc = sys_rc(std.posix.system.accept(fd.value, null, null));
@@ -110,6 +111,7 @@ pub fn accept_result(fd: posix.Fd) errors.Error!AcceptResult {
     std.debug.assert(rc >= 0);
     const peer: posix.Fd = .{ .value = @intCast(rc) };
     if (try posix.configure_socket_failure(peer)) |failure| {
+        // Best-effort close after capturing the setup failure; the failure wins.
         posix.Runtime.close_fd(peer) catch {};
         return .{ .failure = failure };
     }
@@ -126,6 +128,7 @@ pub fn connect_start(fd: posix.Fd, address: *const std.posix.sockaddr.in) errors
         sys_rc(std.posix.system.connect(fd.value, @ptrCast(address_ptr), len));
     const errno = std.posix.errno(rc);
     if (errno == .SUCCESS) return .connected;
+    // EINTR leaves connect running asynchronously; the caller polls writability.
     if (errno == .INPROGRESS or errno == .INTR or is_again(errno)) return .in_progress;
     if (comptime @hasField(std.posix.E, "ALREADY")) {
         if (errno == .ALREADY) return .in_progress;

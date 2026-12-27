@@ -279,7 +279,8 @@ pub fn validate_datagram_endpoint(endpoint: contract.Endpoint) errors.Error!void
 }
 
 pub fn validate_datagram_buffer_len(len: usize) errors.Error!void {
-    if (len > std.math.maxInt(u32)) return error.InvalidArgument;
+    // ReadyEvent.result_code is i32; larger buffers cannot report completion.
+    if (len > @as(usize, std.math.maxInt(i32))) return error.InvalidArgument;
 }
 
 /// Prepares stable native sendmsg metadata in the caller-owned request state.
@@ -357,7 +358,7 @@ fn decode_posix_source(state: *const PosixRecvDatagramState) errors.Error!contra
 
 fn decode_windows_source(state: *const WindowsRecvDatagramState) errors.Error!contract.Endpoint {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
+    if (state.source_len < 0) return error.InvalidArgument;
     const len: usize = @intCast(state.source_len);
     if (len != @sizeOf(windows_net.SockAddrIn)) return error.InvalidArgument;
     const raw: *const windows_net.SockAddrIn = @ptrCast(@alignCast(&state.address));

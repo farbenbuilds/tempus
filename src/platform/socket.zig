@@ -98,9 +98,7 @@ pub const PosixSocket = struct {
 
     pub fn from_raw(raw_value: usize) errors.Error!PosixSocket {
         if (raw_value > @as(usize, std.math.maxInt(i32))) return error.InvalidArgument;
-        const value: i32 = @intCast(raw_value);
-        if (value < 0) return error.InvalidArgument;
-        const socket: PosixSocket = .{ .fd = .{ .value = value } };
+        const socket: PosixSocket = .{ .fd = .{ .value = @intCast(raw_value) } };
         try socket.configure();
         return socket;
     }
@@ -119,6 +117,7 @@ pub const PosixSocket = struct {
         const fd = self.fd;
         self.fd = .invalid;
         if (!fd.is_valid()) return;
+        // Best-effort close: the wrapper is already invalidated and owns nothing on error.
         posix.Runtime.close_fd(fd) catch {};
     }
 
@@ -278,7 +277,6 @@ pub const WindowsSocket = struct {
 
     pub fn is_valid(self: WindowsSocket) bool {
         if (comptime !is_windows) return false;
-        if (comptime !is_windows) unreachable;
         return self.bound.is_valid();
     }
 
@@ -289,14 +287,12 @@ pub const WindowsSocket = struct {
 
     pub fn create() errors.Error!WindowsSocket {
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         const socket = try windows_net.socket_create();
         return .{ .bound = windows_sys.BoundSocket.init(socket) };
     }
 
     pub fn from_raw(raw_value: usize) errors.Error!WindowsSocket {
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         const sys = windows_sys;
         if (raw_value == 0 or raw_value == sys.Socket.invalid_raw) return error.InvalidArgument;
         return .{ .bound = sys.BoundSocket.init(sys.Socket.from_raw(raw_value)) };
@@ -306,7 +302,6 @@ pub const WindowsSocket = struct {
 
     pub fn take_raw(self: *WindowsSocket) usize {
         if (comptime !is_windows) return 0;
-        if (comptime !is_windows) unreachable;
         const result = self.bound.raw();
         self.bound = .{ .socket = .invalid };
         self.bound_once = false;
@@ -318,7 +313,8 @@ pub const WindowsSocket = struct {
             self.* = .invalid;
             return;
         }
-        if (comptime !is_windows) unreachable;
+        // Best-effort close: BoundSocket invalidates itself before closing, and the
+        // wrapper drops its association even if the OS close reports failure.
         if (self.bound.is_valid()) self.bound.close() catch {};
         self.bound = .{ .socket = .invalid };
         self.bound_once = false;
@@ -331,7 +327,6 @@ pub const WindowsSocket = struct {
     ) errors.Error!void {
         failure.* = null;
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         try datagram.windows_datagram.bind(self.bound.socket, endpoint, failure);
         self.bound_once = true;
     }
@@ -347,7 +342,6 @@ pub const WindowsSocket = struct {
 
     pub fn listen(self: *WindowsSocket, backlog: u32) errors.Error!void {
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         try windows_net.socket_listen(self.bound.socket, backlog);
     }
 
@@ -357,7 +351,6 @@ pub const WindowsSocket = struct {
     ) errors.Error!contract.Endpoint {
         failure.* = null;
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         return datagram.windows_datagram.local_endpoint(self.bound.socket, failure);
     }
 
@@ -368,13 +361,11 @@ pub const WindowsSocket = struct {
 
     pub fn shutdown_write(self: *WindowsSocket) errors.Error!?errors.Failure {
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         return windows_net.socket_shutdown(self.bound.socket, windows_net.sd_send);
     }
 
     pub fn finish_connect(self: *WindowsSocket) errors.Error!void {
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         try windows_net.socket_set_connect_context(self.bound.socket);
     }
 
@@ -401,7 +392,6 @@ pub const WindowsSocket = struct {
     pub fn create_datagram_failure(failure: *?errors.Failure) errors.Error!WindowsSocket {
         failure.* = null;
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         const socket = try datagram.windows_datagram.create(failure);
         return .{ .bound = windows_sys.BoundSocket.init(socket) };
     }
@@ -419,7 +409,6 @@ pub const WindowsSocket = struct {
     ) errors.Error!void {
         failure.* = null;
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         return datagram.windows_datagram.configure(self.bound.socket, reuse_address, broadcast, failure);
     }
 
@@ -455,7 +444,6 @@ pub fn submit_overlapped_datagram_send(
     overlapped: *anyopaque,
 ) errors.Error!void {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     const sock = socket.bound.socket;
     const ov: *windows_sys.Overlapped = @ptrCast(@alignCast(overlapped));
     try windows_net.socket_sendto(sock, &state.wsabuf, &state.address, state.address_len, ov);
@@ -467,7 +455,6 @@ pub fn submit_overlapped_datagram_recv(
     overlapped: *anyopaque,
 ) errors.Error!contract.DatagramSubmitOutcome {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     const sock = socket.bound.socket;
     const ov: *windows_sys.Overlapped = @ptrCast(@alignCast(overlapped));
     return windows_net.socket_recvfrom(
@@ -508,7 +495,6 @@ pub fn cleanup_accept(state: *AcceptState) void {
 
 pub fn take_accepted(state: *AcceptState, listener: *Socket) errors.Error!usize {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     try windows_net.socket_set_accept_context(state.accepted.bound.socket, listener.bound.socket);
     return state.accepted.take_raw();
 }
@@ -529,14 +515,12 @@ pub fn prepare_connect_endpoint(state: *ConnectAddressState, endpoint: contract.
 
 pub fn validate_overlapped_accept(listener: *Socket, state: *AcceptState) errors.Error!void {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     if (!listener.is_valid()) return error.InvalidArgument;
     if (!state.accepted.is_valid()) return error.InvalidArgument;
 }
 
 pub fn probe_overlapped_accept(listener: *Socket, fail_extension: bool) errors.Error!AcceptPlan {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     if (fail_extension) return error.NotSupported;
     return windows_net.load_accept_extension(listener.bound.socket);
 }
@@ -548,7 +532,6 @@ pub fn submit_overlapped_accept(
     overlapped: *anyopaque,
 ) errors.Error!void {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     try validate_overlapped_accept(listener, state);
     const raw_overlapped: *windows_sys.Overlapped = @ptrCast(@alignCast(overlapped));
     try windows_net.socket_accept(
@@ -562,21 +545,18 @@ pub fn submit_overlapped_accept(
 
 pub fn validate_overlapped_connect(socket: *Socket, address_len: u32) errors.Error!void {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     if (!socket.is_valid()) return error.InvalidArgument;
     if (address_len != @sizeOf(windows_net.SockAddrIn)) return error.InvalidArgument;
 }
 
 pub fn probe_overlapped_connect(socket: *Socket, fail_extension: bool) errors.Error!ConnectPlan {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     if (fail_extension) return error.NotSupported;
     return windows_net.load_connect_extension(socket.bound.socket);
 }
 
 pub fn bind_connect_ephemeral(socket: *Socket) errors.Error!void {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     if (!socket.bound_once) try socket.bind_any_ephemeral();
 }
 
@@ -588,7 +568,6 @@ pub fn submit_overlapped_connect(
     overlapped: *anyopaque,
 ) errors.Error!void {
     if (comptime !is_windows) return error.NotSupported;
-    if (comptime !is_windows) unreachable;
     try validate_overlapped_connect(socket, address_len);
     if (!socket.bound_once) try socket.bind_any_ephemeral();
     const native: *const windows_net.SockAddrIn = @ptrCast(@alignCast(address));

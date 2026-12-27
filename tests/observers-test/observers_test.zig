@@ -126,10 +126,10 @@ const PollProbe = struct {
         self.log.record('R');
         if (self.close_peer) |peer| {
             self.close_peer = null;
-            if (self.loop) |loop| loop.close_handle(&peer.handle) catch {};
+            if (self.loop) |loop| loop.close_handle(&peer.handle) catch {}; // Best-effort: test asserts close effect.
         }
         if (self.stop_self) {
-            if (self.loop) |loop| loop.poll_stop(p) catch {};
+            if (self.loop) |loop| loop.poll_stop(p) catch {}; // Best-effort: test asserts stop effect.
         }
     }
 
@@ -153,11 +153,11 @@ const TimerProbe = struct {
         self.fired += 1;
         if (self.stop_target) |target| {
             self.stop_target = null;
-            self.loop.timer_stop(target) catch {};
+            self.loop.timer_stop(target) catch {}; // Best-effort: test asserts timer disarm state.
         }
         if (self.arm_target) |target| {
             self.arm_target = null;
-            self.loop.timer_arm(target, 0, 0) catch {};
+            self.loop.timer_arm(target, 0, 0) catch {}; // Best-effort: test asserts timer arm state.
         }
     }
 
@@ -500,8 +500,8 @@ const LivePollProbe = struct {
         const self: *LivePollProbe = @ptrCast(@alignCast(p.userdata.?));
         self.calls += 1;
         self.phase = self.tracker.current;
-        self.loop.poll_stop(p) catch {};
-        self.loop.close_handle(&p.handle) catch {};
+        self.loop.poll_stop(p) catch {}; // Best-effort: test asserts poll drain state.
+        self.loop.close_handle(&p.handle) catch {}; // Best-effort: test asserts close callback and drain.
     }
 
     fn close(h: *Handle) void {
@@ -510,10 +510,6 @@ const LivePollProbe = struct {
         self.close_phase = self.tracker.current;
     }
 };
-
-fn close_quiet_fd(fd: Platform.posix.Fd) void {
-    Platform.posix.Runtime.close_fd(fd) catch {};
-}
 
 fn live_tracker_hook(context: ?*anyopaque, phase: Phase) void {
     const self: *LiveTracker = @ptrCast(@alignCast(context.?));
@@ -559,8 +555,8 @@ fn run_linux_poll(comptime preference: tempus.LinuxBackendPreference) !void {
     tracker.watchdog = &watchdog;
 
     const pair = try Platform.posix.Runtime.pipe_nonblocking();
-    defer close_quiet_fd(pair[0]);
-    defer close_quiet_fd(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const written = try Platform.posix.Runtime.write_nonblocking(pair[1], "x");
     try std.testing.expectEqual(@as(usize, 1), written.progress);
 

@@ -112,6 +112,7 @@ const LiveProbe = struct {
         self.record('R');
         self.release_phase = self.tracker.current;
         self.fd_open_at_release = self.read_fd.is_valid() and !is_fd_closed(self.read_fd.raw());
+        // Best-effort: the fd_closed_after_release check below fails if close did not take effect.
         posix.Runtime.close_fd(self.read_fd) catch {};
         self.fd_closed_after_release = is_fd_closed(self.read_fd.raw());
         self.active_zero_at_release = self.loop.backend.active_count() == 0;
@@ -239,7 +240,7 @@ fn epoll_close_drain() !void {
     tracker.watchdog = &watchdog;
 
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer posix.Runtime.close_fd(pair[1]) catch {};
+    defer support.close_fd_quiet(pair[1]);
 
     const h = try gpa.create(Handle);
     const req = try gpa.create(Request);
@@ -304,7 +305,7 @@ fn epoll_end_to_end_tick() !void {
     tracker.watchdog = &watchdog;
 
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer posix.Runtime.close_fd(pair[1]) catch {};
+    defer support.close_fd_quiet(pair[1]);
     _ = try posix.Runtime.write_nonblocking(pair[1], "x");
 
     const h = try gpa.create(Handle);
@@ -416,7 +417,7 @@ fn io_uring_close_drain() !void {
     tracker.watchdog = &watchdog;
 
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer posix.Runtime.close_fd(pair[1]) catch {};
+    defer support.close_fd_quiet(pair[1]);
 
     const h = try gpa.create(Handle);
     const req = try gpa.create(Request);
@@ -477,7 +478,7 @@ fn io_uring_end_to_end_tick() !void {
     tracker.watchdog = &watchdog;
 
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer posix.Runtime.close_fd(pair[1]) catch {};
+    defer support.close_fd_quiet(pair[1]);
     const written = try posix.Runtime.write_nonblocking(pair[1], "ping");
     try std.testing.expectEqual(@as(usize, 4), written.progress);
 

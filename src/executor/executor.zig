@@ -25,12 +25,17 @@ pub const Config = struct {
 
 /// Loop-owned slot storage with a worker-visible free/dispatched state.
 pub const Slot = struct {
+    /// Release publishes generation and work before a worker's acquire load;
+    /// worker release publishes .free before the loop reserves it again.
     state: std.atomic.Value(u8) = .init(@backingInt(SlotState.free)),
     generation: u32 = 0,
     work: ?*work_mod.Work = null,
 };
 
 /// Comptime-specialized executor over one loop type.
+///
+/// The caller supplies and owns io, loop, and Work storage; the executor owns
+/// only its bounded slot table, which must drain before deinit.
 pub fn ExecutorType(comptime Loop: type) type {
     comptime {
         if (!@hasDecl(Loop, "submit_request")) @compileError("executor Loop must declare submit_request");
@@ -91,10 +96,12 @@ pub fn ExecutorType(comptime Loop: type) type {
             return self.active.load(.acquire);
         }
 
+        /// Acquire load pairs with the release stores of lifecycle transitions.
         pub fn lifecycle(self: *const Self) Lifecycle {
             return @fromBackingInt(self.lifecycle_state.load(.acquire));
         }
 
+        /// Loop-thread-only slot generation accessor for diagnostics and tests.
         pub fn slot_generation(self: *const Self, index: usize) u32 {
             std.debug.assert(index < self.slots.len);
             return self.slots[index].generation;
@@ -127,9 +134,12 @@ pub fn ExecutorType(comptime Loop: type) type {
             self.loop.enqueue_request(&w.request) catch |err| {
                 return self.handle_dispatch_failure(slot, w, err);
             };
-            // .reserved always transitions to .dispatched.
-            const dispatched = state_ops.dispatch_slot(.reserved) catch unreachable;
+            const dispatched = state_ops.dispatch_slot(.reserved) catch |err| {
+                return self.handle_dispatch_failure(slot, w, err);
+            };
             std.debug.assert(dispatched == .dispatched);
+            // Release publishes slot.generation and slot.work before the
+            // worker's acquire load observes .dispatched.
             slot.state.store(@backingInt(dispatched), .release);
             if (comptime asynchronous) {
                 self.group.async(self.io, worker_entry, .{ self, slot });
@@ -157,9 +167,13 @@ pub fn ExecutorType(comptime Loop: type) type {
             const current = self.lifecycle();
             if (current == .stopped) return;
             const next = state_ops.begin_shutdown(current) catch {
+                // Invariant: a stopped executor returns above; only a reentrant
+                // shutdown from .shutting_down can reject, which is loop misuse.
                 std.debug.assert(false);
                 return;
             };
+            // Release publishes .shutting_down before group.cancel so workers
+            // that load lifecycle with acquire observe cancellation.
             self.lifecycle_state.store(@backingInt(next), .release);
             self.group.cancel(self.io);
             std.debug.assert(self.active.load(.acquire) == 0);
@@ -168,6 +182,7 @@ pub fn ExecutorType(comptime Loop: type) type {
                 slot.work = null;
             }
             const stopped = state_ops.finish_shutdown(next, self.active.load(.acquire)) catch {
+                // Invariant: group.cancel drained every worker, so active is zero.
                 std.debug.assert(false);
                 return;
             };
@@ -176,13 +191,17 @@ pub fn ExecutorType(comptime Loop: type) type {
 
         fn reserve_slot(self: *Self, w: *work_mod.Work) errors.Error!*Slot {
             const free = @backingInt(SlotState.free);
-            // .free always transitions to .reserved.
-            const reserved = state_ops.reserve_slot(.free) catch unreachable;
+            const reserved = state_ops.reserve_slot(.free) catch |err| return err;
             std.debug.assert(reserved == .reserved);
             for (self.slots) |*slot| {
+                // Acquire observes the worker's release of .free before reuse;
+                // the later release store of .dispatched publishes generation
+                // and work to the worker's acquire load.
                 if (slot.state.cmpxchgStrong(free, @backingInt(reserved), .acq_rel, .acquire) != null) continue;
                 slot.generation = state_ops.next_generation(slot.generation);
                 slot.work = w;
+                // acq_rel pairs with release_slot's decrement so shutdown's
+                // acquire load never misses an admitted slot.
                 _ = self.active.fetchAdd(1, .acq_rel);
                 return slot;
             }
@@ -192,10 +211,13 @@ pub fn ExecutorType(comptime Loop: type) type {
         fn abort_reserved_slot(self: *Self, slot: *Slot) void {
             const current: SlotState = @fromBackingInt(slot.state.load(.acquire));
             const next = state_ops.abort_slot(current) catch {
+                // Invariant: only a reserved or dispatched slot rolls back.
                 std.debug.assert(false);
                 return;
             };
             std.debug.assert(next == .free);
+            // acq_rel balances reserve_slot; release store publishes cleared
+            // work before the slot is reserved again.
             _ = self.active.fetchSub(1, .acq_rel);
             slot.work = null;
             slot.state.store(@backingInt(next), .release);
@@ -218,6 +240,8 @@ pub fn ExecutorType(comptime Loop: type) type {
                 &w.request,
                 work_mod.canceled_result(),
             ) catch {
+                // Invariant: an accepted cancel already reserved completion
+                // capacity, so its terminal post cannot be rejected.
                 std.debug.assert(false);
             };
             self.abort_reserved_slot(slot);
@@ -225,6 +249,8 @@ pub fn ExecutorType(comptime Loop: type) type {
         }
 
         fn worker_entry(self: *Self, slot: *Slot) void {
+            // Acquire pairs with the loop's release store so slot.work and
+            // generation are visible before the worker executes the request.
             std.debug.assert(slot.state.load(.acquire) == @backingInt(SlotState.dispatched));
             defer self.release_slot(slot);
             const w = slot.work orelse {
@@ -243,11 +269,15 @@ pub fn ExecutorType(comptime Loop: type) type {
                         &w.request,
                         work_mod.canceled_result(),
                     ) catch {
+                        // Invariant: accepted cancel completion capacity was
+                        // reserved before the cancel became visible.
                         std.debug.assert(false);
                     };
                     return;
                 },
                 else => {
+                    // Invariant: dispatched work is submitted or queued and
+                    // only cancellation wins before activation.
                     std.debug.assert(false);
                     return;
                 },
@@ -263,11 +293,14 @@ pub fn ExecutorType(comptime Loop: type) type {
         fn release_slot(self: *Self, slot: *Slot) void {
             const current: SlotState = @fromBackingInt(slot.state.load(.acquire));
             const next = state_ops.release_slot(current) catch {
+                // Invariant: a worker releases only a dispatched slot.
                 std.debug.assert(false);
                 return;
             };
             std.debug.assert(next == .free);
-            // Decrement before freeing so active never exceeds the slot bound.
+            // Decrement before freeing so active never exceeds the slot bound;
+            // acq_rel publishes the worker's last use and release store
+            // publishes .free after the decrement.
             _ = self.active.fetchSub(1, .acq_rel);
             slot.state.store(@backingInt(next), .release);
         }

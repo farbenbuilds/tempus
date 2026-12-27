@@ -6,6 +6,7 @@
 const std = @import("std");
 const errors = @import("../../core/error.zig");
 const contract = @import("../contract.zig");
+const winsock_startup = @import("winsock_startup.zig");
 
 pub const windows = std.os.windows;
 pub const Err = errors.Error;
@@ -33,6 +34,7 @@ pub const wsa_error_connection_reset: u32 = 10054;
 pub const wsa_error_connection_refused: u32 = 10061;
 pub const wsa_error_timed_out: u32 = 10060;
 pub const wsa_error_msgsize: u32 = 10040;
+pub const max_transfer_len: usize = std.math.maxInt(i32); // ReadyEvent.result_code is i32.
 
 /// Win32 OVERLAPPED with the native pointer-sized prefix and offset union.
 pub const Overlapped = extern struct {
@@ -240,8 +242,7 @@ pub fn get_last_error() u32 {
 }
 
 pub fn get_wsa_last_error() u32 {
-    const raw = WSAGetLastError();
-    return if (raw > 0) @intCast(raw) else @intCast(-raw);
+    return winsock_startup.magnitude(WSAGetLastError());
 }
 
 pub fn create_completion_port() Err!windows.HANDLE {
@@ -386,6 +387,9 @@ pub fn poll_entries(
     entries: []OverlappedEntry,
     timeout_ns: ?u64,
 ) Err!usize {
+    if (entries.len == 0 or entries.len > std.math.maxInt(windows.DWORD)) {
+        return error.InvalidArgument;
+    }
     const timeout_ms: windows.DWORD = if (timeout_ns) |ns|
         @intCast(posix_timeout_ms(ns))
     else
@@ -431,14 +435,14 @@ fn handle_submit_outcome(ok: windows.BOOL) HandleSubmitOutcome {
 }
 
 pub fn submit_read(handle: Handle, buf: []u8, offset: u64, overlapped: *Overlapped) Err!HandleSubmitOutcome {
-    if (!handle.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    if (!handle.is_valid() or buf.len == 0 or buf.len > max_transfer_len) return error.InvalidArgument;
     overlapped.* = .{ .Offset = @truncate(offset), .OffsetHigh = @truncate(offset >> 32) };
     const ok = ReadFile(handle.raw(), buf.ptr, @intCast(buf.len), null, overlapped);
     return handle_submit_outcome(ok);
 }
 
 pub fn submit_write(handle: Handle, buf: []const u8, offset: u64, overlapped: *Overlapped) Err!HandleSubmitOutcome {
-    if (!handle.is_valid() or buf.len == 0 or buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    if (!handle.is_valid() or buf.len == 0 or buf.len > max_transfer_len) return error.InvalidArgument;
     overlapped.* = .{ .Offset = @truncate(offset), .OffsetHigh = @truncate(offset >> 32) };
     const ok = WriteFile(handle.raw(), buf.ptr, @intCast(buf.len), null, overlapped);
     return handle_submit_outcome(ok);
@@ -446,7 +450,7 @@ pub fn submit_write(handle: Handle, buf: []const u8, offset: u64, overlapped: *O
 
 pub fn submit_socket_recv(socket: Socket, buf: []u8, overlapped: *Overlapped) Err!void {
     if (!socket.is_valid() or buf.len == 0) return error.InvalidArgument;
-    if (buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    if (buf.len > max_transfer_len) return error.InvalidArgument;
     overlapped.* = .{};
     var wsabuf: Wsabuf = .{ .len = @intCast(buf.len), .buf = buf.ptr };
     var flags: windows.DWORD = 0;
@@ -459,7 +463,7 @@ pub fn submit_socket_recv(socket: Socket, buf: []u8, overlapped: *Overlapped) Er
 
 pub fn submit_socket_send(socket: Socket, buf: []const u8, overlapped: *Overlapped) Err!void {
     if (!socket.is_valid() or buf.len == 0) return error.InvalidArgument;
-    if (buf.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    if (buf.len > max_transfer_len) return error.InvalidArgument;
     overlapped.* = .{};
     var wsabuf: Wsabuf = .{ .len = @intCast(buf.len), .buf = @constCast(buf.ptr) };
     const rc = WSASend(socket.raw(), @ptrCast(&wsabuf), 1, null, 0, overlapped, null);
@@ -504,6 +508,7 @@ pub fn socket_result_datagram_recv(
     overlapped: *Overlapped,
     buffer_len: u32,
 ) DatagramCompletion {
+    std.debug.assert(buffer_len <= max_transfer_len);
     var bytes: windows.DWORD = 0;
     var flags: windows.DWORD = 0;
     if (WSAGetOverlappedResult(socket.raw(), overlapped, &bytes, windows.BOOL.FALSE, &flags).toBool()) {
@@ -511,8 +516,7 @@ pub fn socket_result_datagram_recv(
     }
     const code = get_wsa_last_error();
     if (code == wsa_error_msgsize) {
-        const copied = @max(@as(u32, @intCast(bytes)), buffer_len);
-        return .{ .value = @intCast(copied), .truncated = true };
+        return .{ .value = @intCast(buffer_len), .truncated = true };
     }
     return .{ .value = -@as(i32, @intCast(code)) };
 }
@@ -555,7 +559,7 @@ pub fn failure_from_code(code: u32) errors.Failure {
 pub fn event_result_for_direction(event: contract.ReadyEvent, direction: ErrorDirection) errors.Result {
     if (event.get_flags().canceled) {
         const raw: u32 = if (event.result_code < 0)
-            @intCast(-event.result_code)
+            @intCast(-@as(i64, event.result_code))
         else
             error_operation_aborted;
         return .{ .failure = .{

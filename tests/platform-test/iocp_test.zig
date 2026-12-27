@@ -238,6 +238,17 @@ fn cancel_blocked_read_record() !void {
     try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
 }
 
+fn mark_found_token(
+    found: *[4]?contract.ReadyEvent,
+    tokens: []const u64,
+    event: contract.ReadyEvent,
+) void {
+    std.debug.assert(tokens.len <= found.len);
+    for (tokens, 0..) |token, index| {
+        if (event.token == token) found[index] = event;
+    }
+}
+
 fn poll_until_tokens(
     backend: *windows.IocpBackend,
     found: *[4]?contract.ReadyEvent,
@@ -246,9 +257,7 @@ fn poll_until_tokens(
     var attempts: usize = 0;
     while (attempts < 200) : (attempts += 1) {
         for (try backend.poll(1_000_000)) |event| {
-            for (tokens, 0..) |token, index| {
-                if (event.token == token) found[index] = event;
-            }
+            mark_found_token(found, tokens, event);
         }
         var complete = true;
         for (found[0..tokens.len]) |entry| {

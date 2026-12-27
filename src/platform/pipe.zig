@@ -166,6 +166,7 @@ const LinuxSigpipe = if (is_linux) struct {
         var previous: linux.sigset_t = undefined;
         try set_mask(linux.SIG.BLOCK, &mask, &previous);
         const pending_before = pending_pipe() catch |err| {
+            // Mask restoration failure wins so the caller is not left masked.
             restore_mask(&previous) catch |restore_err| return restore_err;
             return err;
         };
@@ -193,6 +194,7 @@ const PosixThreadSigpipe = if (thread_sigpipe_supported) struct {
     extern "c" fn sigpending(set: *std.c.sigset_t) c_int;
 
     fn error_number(code: c_int) errors.Error {
+        if (code < 0) return error.Os;
         const raw: u32 = @intCast(code);
         const errno = std.enums.fromInt(std.posix.E, raw) orelse return error.Os;
         return posix.map_errno(errno);
@@ -240,8 +242,9 @@ const PosixThreadSigpipe = if (thread_sigpipe_supported) struct {
                 std.debug.assert(received == @as(c_int, @intCast(@backingInt(std.c.SIG.PIPE))));
                 return;
             }
-            if (error_number(rc) == error.Interrupted) continue;
-            return error_number(rc);
+            const wait_error = error_number(rc);
+            if (wait_error == error.Interrupted) continue;
+            return wait_error;
         }
         return error.Interrupted;
     }
@@ -253,10 +256,12 @@ const PosixThreadSigpipe = if (thread_sigpipe_supported) struct {
         if (block_rc != 0) return error_number(block_rc);
         const pending_before = blk: {
             const pending = pending_set() catch |err| {
+                // Mask restoration failure wins so the caller is not left masked.
                 restore_mask(&previous) catch |restore_err| return restore_err;
                 return err;
             };
             break :blk pending_pipe(&pending) catch |err| {
+                // Mask restoration failure wins so the caller is not left masked.
                 restore_mask(&previous) catch |restore_err| return restore_err;
                 return err;
             };
@@ -370,9 +375,7 @@ pub const PosixHandle = struct {
 
     pub fn from_raw(raw_value: usize, kind: Kind) errors.Error!PosixHandle {
         if (raw_value > @as(usize, std.math.maxInt(i32))) return error.InvalidArgument;
-        const value: i32 = @intCast(raw_value);
-        if (value < 0) return error.InvalidArgument;
-        return from_fd(.{ .value = value }, kind);
+        return from_fd(.{ .value = @intCast(raw_value) }, kind);
     }
 
     pub fn read_now(self: PosixHandle, buf: []u8) errors.Error!IoOutcome {
@@ -409,19 +412,16 @@ pub const WindowsHandle = struct {
 
     pub fn is_valid(self: WindowsHandle) bool {
         if (comptime !is_windows) return false;
-        if (comptime !is_windows) unreachable;
         return self.bound.is_valid();
     }
 
     pub fn raw(self: WindowsHandle) usize {
         if (comptime !is_windows) return 0;
-        if (comptime !is_windows) unreachable;
         return @intFromPtr(self.bound.raw());
     }
 
     pub fn configure(self: WindowsHandle) errors.Error!void {
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         if (!self.bound.is_valid()) return error.InvalidArgument;
         switch (self.kind) {
             .named_pipe => try windows_pipe.validate_overlapped_named_pipe(self.bound.handle),
@@ -435,7 +435,6 @@ pub const WindowsHandle = struct {
             self.* = .invalid;
             return;
         }
-        if (comptime !is_windows) unreachable;
         // Best-effort close: the bound wrapper is invalidated even if
         // CloseHandle reports a failure.
         if (self.bound.is_valid()) self.bound.close() catch {};
@@ -444,7 +443,6 @@ pub const WindowsHandle = struct {
 
     pub fn from_raw(raw_value: usize, kind: Kind) errors.Error!WindowsHandle {
         if (comptime !is_windows) return error.NotSupported;
-        if (comptime !is_windows) unreachable;
         if (raw_value == 0) return error.InvalidArgument;
         const raw_handle: windows_sys.windows.HANDLE = @ptrFromInt(raw_value);
         if (raw_handle == windows_sys.windows.INVALID_HANDLE_VALUE) return error.InvalidArgument;
@@ -543,12 +541,14 @@ pub fn create_unix_pair() errors.Error!UnixPair {
     }
 }
 
-pub fn pipe_direct_unsupported(_: anytype) bool {
+/// Readiness-only direct pipe hook; the backend pointer is type-erased because
+/// the Linux backend imports this module. Direct pipe submission is unsupported.
+pub fn pipe_direct_unsupported(_: *const anyopaque) bool {
     return false;
 }
 
 pub fn pipe_read_unsupported(
-    _: anytype,
+    _: *const anyopaque,
     _: *Handle,
     _: []u8,
     _: u64,
@@ -557,10 +557,40 @@ pub fn pipe_read_unsupported(
 }
 
 pub fn pipe_write_unsupported(
-    _: anytype,
+    _: *const anyopaque,
     _: *Handle,
     _: []const u8,
     _: u64,
 ) errors.Error!void {
     return error.NotSupported;
+}
+
+/// Backend-shaped wrappers around the readiness-only stubs.
+///
+/// The backend type is supplied by the caller so this module does not import
+/// the Linux backend; direct pipe submission is always rejected.
+pub fn UnsupportedPipeHooks(comptime Backend: type) type {
+    return struct {
+        pub fn supports_direct(backend: *const Backend) bool {
+            return pipe_direct_unsupported(backend);
+        }
+
+        pub fn read(
+            backend: *Backend,
+            handle: *Handle,
+            buf: []u8,
+            token: u64,
+        ) errors.Error!void {
+            return pipe_read_unsupported(backend, handle, buf, token);
+        }
+
+        pub fn write(
+            backend: *Backend,
+            handle: *Handle,
+            buf: []const u8,
+            token: u64,
+        ) errors.Error!void {
+            return pipe_write_unsupported(backend, handle, buf, token);
+        }
+    };
 }

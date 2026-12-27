@@ -4,9 +4,6 @@ const support = @import("support");
 
 const gpa = std.testing.allocator;
 const expect = std.testing.expect;
-const expectEqual = std.testing.expectEqual;
-const expectError = std.testing.expectError;
-const expectDeep = std.testing.expectEqualDeep;
 
 const Work = tempus.Work;
 const WorkState = tempus.WorkState;
@@ -116,28 +113,28 @@ test "Concurrency inline: submit_async runs work inline and defers callback to p
     init_work(&work, &probe);
 
     try exec.submit_async(&work);
-    try expectEqual(@as(usize, 1), probe.work_calls);
-    try expectEqual(@as(?std.Thread.Id, loop_thread), probe.work_thread);
-    try expectEqual(@as(usize, 0), probe.callback_calls);
-    try expectEqual(WorkState.completing, work.state());
-    try expectEqual(@as(u32, 1), loop.pending_requests);
-    try expectEqual(@as(u32, 0), exec.active_count());
-    try expectEqual(@as(u32, 1), exec.slot_generation(0));
+    try std.testing.expectEqual(@as(usize, 1), probe.work_calls);
+    try std.testing.expectEqual(@as(?std.Thread.Id, loop_thread), probe.work_thread);
+    try std.testing.expectEqual(@as(usize, 0), probe.callback_calls);
+    try std.testing.expectEqual(WorkState.completing, work.state());
+    try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(@as(u32, 1), exec.slot_generation(0));
     try expect(loop.backend.wake_count >= 1);
     try expect(!loop.completions.is_empty(io));
     try expect(loop.alive());
 
     try loop.run_now(io);
-    try expectEqual(@as(usize, 1), probe.callback_calls);
-    try expectEqual(@as(?std.Thread.Id, loop_thread), probe.callback_thread);
-    try expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
-    try expectEqual(WorkState.callback, probe.callback_state);
+    try std.testing.expectEqual(@as(usize, 1), probe.callback_calls);
+    try std.testing.expectEqual(@as(?std.Thread.Id, loop_thread), probe.callback_thread);
+    try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
+    try std.testing.expectEqual(WorkState.callback, probe.callback_state);
     try expect(!probe.callback_canceled);
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 41 }), probe.callback_progress);
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 41 }), probe.callback_progress);
     try expect(probe.callback_failure == null);
-    try expectEqual(WorkState.idle, work.state());
-    try expectEqual(@as(u32, 2), work.request.hot.generation);
-    try expectEqual(@as(u32, 0), loop.pending_requests);
+    try std.testing.expectEqual(WorkState.idle, work.state());
+    try std.testing.expectEqual(@as(u32, 2), work.request.hot.generation);
+    try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
     try expect(!loop.alive());
 
     exec.shutdown();
@@ -163,16 +160,16 @@ test "Concurrency inline: consecutive submissions reuse one slot with advancing 
 
     probe.result = .{ .progress = .{ .amount = 7 } };
     try exec.submit_async(&work);
-    try expectEqual(WorkState.completing, work.state());
-    try expectEqual(@as(u32, 1), exec.slot_generation(0));
+    try std.testing.expectEqual(WorkState.completing, work.state());
+    try std.testing.expectEqual(@as(u32, 1), exec.slot_generation(0));
     try loop.run_now(io);
-    try expectEqual(@as(usize, 1), probe.callback_calls);
-    try expectEqual(@as(?std.Thread.Id, loop_thread), probe.work_thread);
-    try expectEqual(@as(?std.Thread.Id, loop_thread), probe.callback_thread);
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 7 }), probe.callback_progress);
+    try std.testing.expectEqual(@as(usize, 1), probe.callback_calls);
+    try std.testing.expectEqual(@as(?std.Thread.Id, loop_thread), probe.work_thread);
+    try std.testing.expectEqual(@as(?std.Thread.Id, loop_thread), probe.callback_thread);
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 7 }), probe.callback_progress);
     try expect(probe.callback_failure == null);
-    try expectEqual(WorkState.idle, work.state());
-    try expectEqual(@as(u32, 2), work.request.hot.generation);
+    try std.testing.expectEqual(WorkState.idle, work.state());
+    try std.testing.expectEqual(@as(u32, 2), work.request.hot.generation);
 
     const raw_failure: tempus.Failure = .{
         .kind = error.Busy,
@@ -180,26 +177,26 @@ test "Concurrency inline: consecutive submissions reuse one slot with advancing 
     };
     probe.result = .{ .failure = raw_failure };
     try exec.submit_async(&work);
-    try expectEqual(WorkState.completing, work.state());
-    try expectEqual(@as(u32, 2), exec.slot_generation(0));
-    try expectEqual(@as(usize, 1), probe.callback_calls);
+    try std.testing.expectEqual(WorkState.completing, work.state());
+    try std.testing.expectEqual(@as(u32, 2), exec.slot_generation(0));
+    try std.testing.expectEqual(@as(usize, 1), probe.callback_calls);
     try loop.run_now(io);
-    try expectEqual(@as(usize, 2), probe.callback_calls);
+    try std.testing.expectEqual(@as(usize, 2), probe.callback_calls);
     try expect(probe.callback_progress == null);
-    try expectDeep(@as(?tempus.Failure, raw_failure), probe.callback_failure);
-    try expectEqual(WorkState.idle, work.state());
-    try expectEqual(@as(u32, 3), work.request.hot.generation);
+    try std.testing.expectEqualDeep(@as(?tempus.Failure, raw_failure), probe.callback_failure);
+    try std.testing.expectEqual(WorkState.idle, work.state());
+    try std.testing.expectEqual(@as(u32, 3), work.request.hot.generation);
 
     probe.result = .{ .progress = .{ .amount = 9 } };
     try exec.submit_async(&work);
-    try expectEqual(@as(u32, 3), exec.slot_generation(0));
+    try std.testing.expectEqual(@as(u32, 3), exec.slot_generation(0));
     try loop.run_now(io);
-    try expectEqual(@as(usize, 3), probe.callback_calls);
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 9 }), probe.callback_progress);
+    try std.testing.expectEqual(@as(usize, 3), probe.callback_calls);
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 9 }), probe.callback_progress);
     try expect(probe.callback_failure == null);
-    try expectEqual(WorkState.idle, work.state());
-    try expectEqual(@as(u32, 4), work.request.hot.generation);
-    try expectEqual(@as(u32, 0), loop.pending_requests);
+    try std.testing.expectEqual(WorkState.idle, work.state());
+    try std.testing.expectEqual(@as(u32, 4), work.request.hot.generation);
+    try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
     try expect(!loop.alive());
     try expect(loop.backend.wake_count >= 3);
 
@@ -232,28 +229,28 @@ test "Concurrency inline: bound handle close drains inline work before phase eig
     work.init_in_place_on_handle(&h, Probe.perform, Probe.completed, &probe);
 
     try exec.submit_async(&work);
-    try expectEqual(@as(usize, 1), probe.work_calls);
-    try expectEqual(@as(usize, 0), probe.callback_calls);
-    try expectEqual(WorkState.completing, work.state());
-    try expectEqual(@as(u32, 1), loop.handle_hot[h.slot.index].pending_ops);
-    try expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(@as(usize, 1), probe.work_calls);
+    try std.testing.expectEqual(@as(usize, 0), probe.callback_calls);
+    try std.testing.expectEqual(WorkState.completing, work.state());
+    try std.testing.expectEqual(@as(u32, 1), loop.handle_hot[h.slot.index].pending_ops);
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
 
     try loop.close_handle(&h);
-    try expectEqual(tempus.HandleState.closing, loop.handle_hot[h.slot.index].get_state());
-    try expectEqual(@as(usize, 0), close_probe.close_calls);
-    try expectEqual(@as(usize, 0), probe.callback_calls);
-    try expectEqual(@as(u32, 1), loop.handle_hot[h.slot.index].pending_ops);
+    try std.testing.expectEqual(tempus.HandleState.closing, loop.handle_hot[h.slot.index].get_state());
+    try std.testing.expectEqual(@as(usize, 0), close_probe.close_calls);
+    try std.testing.expectEqual(@as(usize, 0), probe.callback_calls);
+    try std.testing.expectEqual(@as(u32, 1), loop.handle_hot[h.slot.index].pending_ops);
 
     try loop.run_now(io);
-    try expectEqual(@as(usize, 1), probe.callback_calls);
-    try expectEqual(@as(usize, 1), close_probe.close_calls);
+    try std.testing.expectEqual(@as(usize, 1), probe.callback_calls);
+    try std.testing.expectEqual(@as(usize, 1), close_probe.close_calls);
     try std.testing.expectEqualStrings("WC", probe.order_slice());
-    try expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
-    try expectEqual(@as(u8, @backingInt(Phase.close)), close_probe.close_phase);
-    try expectDeep(@as(?tempus.Progress, .{ .amount = 8 }), probe.callback_progress);
+    try std.testing.expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
+    try std.testing.expectEqual(@as(u8, @backingInt(Phase.close)), close_probe.close_phase);
+    try std.testing.expectEqualDeep(@as(?tempus.Progress, .{ .amount = 8 }), probe.callback_progress);
     try expect(!h.slot.is_valid());
-    try expectEqual(WorkState.idle, work.state());
-    try expectEqual(@as(u32, 0), loop.pending_requests);
+    try std.testing.expectEqual(WorkState.idle, work.state());
+    try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
     try expect(!loop.alive());
 
     exec.shutdown();
@@ -281,21 +278,21 @@ test "Concurrency inline: blocking submit rejects when concurrency is unavailabl
     const generation_before = work.request.hot.generation;
     const sequence_before = work.request.hot.sequence;
 
-    try expectError(error.ConcurrencyUnavailable, exec.submit(&work));
-    try expectEqual(@as(usize, 0), probe.work_calls);
-    try expectEqual(@as(usize, 0), probe.callback_calls);
-    try expectEqual(WorkState.idle, work.state());
-    try expectEqual(generation_before, work.request.hot.generation);
-    try expectEqual(sequence_before, work.request.hot.sequence);
-    try expectEqual(@as(u32, 0), loop.pending_requests);
-    try expectEqual(@as(u32, 0), exec.active_count());
-    try expectEqual(WorkCancelOutcome.none, work.cancel_outcome());
-    try expectEqual(@as(usize, 0), loop.backend.wake_count);
+    try std.testing.expectError(error.ConcurrencyUnavailable, exec.submit(&work));
+    try std.testing.expectEqual(@as(usize, 0), probe.work_calls);
+    try std.testing.expectEqual(@as(usize, 0), probe.callback_calls);
+    try std.testing.expectEqual(WorkState.idle, work.state());
+    try std.testing.expectEqual(generation_before, work.request.hot.generation);
+    try std.testing.expectEqual(sequence_before, work.request.hot.sequence);
+    try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
+    try std.testing.expectEqual(WorkCancelOutcome.none, work.cancel_outcome());
+    try std.testing.expectEqual(@as(usize, 0), loop.backend.wake_count);
     try expect(!loop.alive());
 
     try loop.run_now(io);
-    try expectEqual(@as(usize, 0), probe.callback_calls);
-    try expectEqual(@as(usize, 0), probe.work_calls);
+    try std.testing.expectEqual(@as(usize, 0), probe.callback_calls);
+    try std.testing.expectEqual(@as(usize, 0), probe.work_calls);
 
     exec.shutdown();
     exec.deinit(gpa);

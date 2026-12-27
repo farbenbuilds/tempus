@@ -23,6 +23,11 @@ pub const ConnectRequest = tcp_requests.ConnectRequest;
 pub const ListenerType = tcp_listener.ListenerType;
 pub const ListenerState = tcp_listener.State;
 
+/// Comptime-specialized caller-owned TCP stream over one loop.
+///
+/// The caller keeps the stream at a stable address until its once-only close
+/// callback; requests and borrowed buffers stay stable until their deferred
+/// callbacks return. Stream methods are loop-thread-only.
 pub fn StreamType(comptime Loop: type) type {
     const Transport = tcp_transport.TransportType(Loop);
     const Core = stream_mod.StreamType(Loop, Transport);
@@ -39,6 +44,7 @@ pub fn StreamType(comptime Loop: type) type {
         pub const ShutdownCallback = Core.ShutdownCallback;
         pub const State = Core.State;
 
+        /// Initializes a caller-owned TCP stream; the socket is connected later.
         pub fn init_in_place(
             self: *Self,
             loop: *Loop,
@@ -59,6 +65,8 @@ pub fn StreamType(comptime Loop: type) type {
             );
         }
 
+        /// Initializes a stream that takes ownership of an adopted socket; close
+        /// releases the socket once after pending operations settle.
         pub fn init_adopted_in_place(
             self: *Self,
             loop: *Loop,
@@ -82,6 +90,8 @@ pub fn StreamType(comptime Loop: type) type {
             );
         }
 
+        /// Transfers ownership of a configured socket to an initialized stream;
+        /// busy while connected or connecting.
         pub fn adopt(self: *Self, socket: Socket) errors.Error!void {
             if (self.core.state() != .open) return error.Closing;
             if (!socket.is_valid()) return error.InvalidArgument;
@@ -92,6 +102,7 @@ pub fn StreamType(comptime Loop: type) type {
             self.core.transport.connected = true;
         }
 
+        /// Loop-thread registration and activation; adopted release runs before close.
         pub fn start(self: *Self, adopted: bool) errors.Error!void {
             return self.core.start(adopted);
         }
@@ -108,22 +119,27 @@ pub fn StreamType(comptime Loop: type) type {
             return self.core.pending_write_count();
         }
 
+        /// Loop-thread single active read admission; buffer stays borrowed until callback.
         pub fn read(self: *Self, req: *ReadRequest, buffer: []u8) errors.Error!void {
             return self.core.read(req, buffer);
         }
 
+        /// Loop-thread bounded FIFO write admission; buffer stays borrowed until callback.
         pub fn write(self: *Self, req: *WriteRequest, buffer: []const u8) errors.Error!void {
             return self.core.write(req, buffer);
         }
 
+        /// Loop-thread shutdown admission ordered after accepted writes.
         pub fn shutdown(self: *Self, req: *ShutdownRequest) errors.Error!void {
             return self.core.shutdown(req);
         }
 
+        /// Loop-thread connect submission; request storage stays stable until callback.
         pub fn connect(self: *Self, req: *ConnectRequest, endpoint: Endpoint) errors.Error!void {
             return tcp_transport.connect(Loop, &self.core, req, endpoint);
         }
 
+        /// Loop-thread cancellation of connect, read, write, or shutdown requests.
         pub fn cancel(self: *Self, req: *request.Request) errors.Error!request.CancelOutcome {
             if (req.callback == ConnectRequest.dispatch_connect) {
                 const connect_req: *ConnectRequest = @fieldParentPtr("request", req);
@@ -132,6 +148,7 @@ pub fn StreamType(comptime Loop: type) type {
             return self.core.cancel(req);
         }
 
+        /// Loop-thread asynchronous close draining pending work before the callback.
         pub fn close(self: *Self) errors.Error!void {
             return self.core.close();
         }

@@ -60,8 +60,10 @@ tooling stays separate from the library.
   and validation clearing, platform socket tests asserting UDP
   configure/local-endpoint raw failure capture across cleanup plus validation
   and success clearing, pre-acceptance
-  oversized-buffer rejection, simultaneous sends, zero-length readiness
-  datagrams, deterministic direct and readiness capability selection with EAGAIN
+  oversized-buffer rejection with `maxInt(i32)` representable lengths admitted
+  and `maxInt(i32)+1` rejected before acceptance, simultaneous sends,
+  zero-length readiness datagrams, deterministic direct and readiness capability
+  selection with EAGAIN
   rearm and no replay, synthetic cancel with no OS code, raw failure mapping,
   backend cancel/finish retry, Windows IOCP truncation/source and slot retention,
   and Linux independent SENDMSG/RECVMSG SQE probes with per-kind readiness
@@ -81,6 +83,9 @@ tooling stays separate from the library.
   runtime suites remain unverified; local cross-target compile checks pass.
   Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
   results are not asserted.
+  `tests/check-test/style_test.zig` enforces test naming, loop-bound comments,
+  forbidden builtins, marker comments, catch conventions, and direct
+  `tests/main.zig` aggregation across `tests/`.
   `tests/check-test/layout_test.zig` keeps the grouped source layout
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
   `src/network/`), the implemented TCP test/helper paths, and removed flattened
@@ -88,6 +93,10 @@ tooling stays separate from the library.
   `tests/check-test/root_surface_test.zig` read repository paths from the
   process working directory; `build.zig` pins test runs to the repository root
   with `setCwd`, so direct runs must match.
+- `tests/platform-test/winsock_startup_test.zig` covers the pure Winsock
+  startup state machine deterministically: bounded contention without starting,
+  signed raw-code magnitude without overflow, failure preserving the raw code
+  and returning to uninitialized for retry, and a one-time ready transition.
 - Platform and contract tests include deterministic and live Linux cases,
   live Windows IOCP cases locally verified on native Windows x86_64, and
   kqueue cases gated to kqueue targets; io_uring cases skip when not on Linux or when ring

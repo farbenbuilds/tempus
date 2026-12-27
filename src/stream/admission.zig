@@ -47,6 +47,18 @@ pub fn completion_owned(req: *request.Request) bool {
     };
 }
 
+pub fn disposition_to_outcome(disposition: CancelDisposition) request.CancelOutcome {
+    return switch (disposition) {
+        .accepted => .accepted,
+        .busy => .busy,
+    };
+}
+
+/// Builds a typed failure result with no raw OS code.
+pub fn failure_result(kind: errors.Error) errors.Result {
+    return .{ .failure = .{ .kind = kind } };
+}
+
 /// Race-aware admission helpers scoped to one loop and host type. Hosts expose
 /// `loop`, `io`, and `handle` fields; typed request, hook, and context
 /// parameters keep call sites explicit without structural contract validators.

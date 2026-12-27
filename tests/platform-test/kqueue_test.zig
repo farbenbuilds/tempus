@@ -19,17 +19,14 @@ const Handle = tempus.Handle;
 const Request = tempus.Request;
 const io = std.testing.io;
 const gpa = std.testing.allocator;
-fn close_quiet(fd: posix.Fd) void {
-    // Best-effort test cleanup: close failures must not mask the assertion under test.
-    posix.Runtime.close_fd(fd) catch {};
-}
 fn unregister_quiet(backend: *kqueue.KqueueBackend, id: contract.RegistrationId) void {
     // Best-effort test cleanup: deinit asserts that no active registrations remain.
     backend.unregister_fd(id) catch {};
 }
 fn drain_cancels_quiet(backend: *kqueue.KqueueBackend) void {
     // Best-effort test cleanup: deinit asserts that no deferred cancels remain.
-    while (backend.pending_cancel_count() > 0) {
+    var attempts: usize = 0;
+    while (backend.pending_cancel_count() > 0 and attempts < 64) : (attempts += 1) {
         _ = backend.poll(0) catch return;
     }
 }
@@ -55,9 +52,9 @@ fn pipe_readiness_and_hangup() !void {
     var backend = try kqueue.KqueueBackend.init(allocator);
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[0]);
     var write_fd = pair[1];
-    defer if (write_fd.is_valid()) close_quiet(write_fd);
+    defer if (write_fd.is_valid()) support.close_fd_quiet(write_fd);
 
     const id = try backend.register_fd(pair[0], .{ .readable = true }, 0x11);
     defer unregister_quiet(&backend, id);
@@ -92,8 +89,8 @@ fn wake_readiness_ordering() !void {
     var backend = try kqueue.KqueueBackend.init(allocator);
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
 
     const id = try backend.register_fd(pair[0], .{ .readable = true }, 0x12);
     defer unregister_quiet(&backend, id);
@@ -156,8 +153,8 @@ fn rearm_and_update_interest() !void {
     var backend = try kqueue.KqueueBackend.init(allocator);
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
 
     const oneshot: contract.Interest = .{ .readable = true, .oneshot = true };
     const read_id = try backend.register_fd(pair[0], oneshot, 0x31);
@@ -178,8 +175,8 @@ fn rearm_and_update_interest() !void {
     try backend.unregister_fd(read_id);
 
     const other = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(other[0]);
-    defer close_quiet(other[1]);
+    defer support.close_fd_quiet(other[0]);
+    defer support.close_fd_quiet(other[1]);
     const write_id = try backend.register_fd(other[1], .{ .writable = true }, 0x32);
     defer unregister_quiet(&backend, write_id);
     const writable = try backend.poll(0);
@@ -198,8 +195,8 @@ fn cancel_deferred_translation() !void {
     defer backend.deinit();
     defer drain_cancels_quiet(&backend);
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const id = try backend.register_fd(pair[0], .{ .readable = true }, 0x41);
     defer unregister_quiet(&backend, id);
     try std.testing.expectEqual(@as(u32, 1), backend.active_count());
@@ -227,8 +224,8 @@ fn submit_before_cancel_ordering() !void {
     var backend = try kqueue.KqueueBackend.init(std.testing.allocator);
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const id = try backend.register_fd(pair[0], .{ .readable = true }, 0x51);
     _ = try posix.Runtime.write_nonblocking(pair[1], "ready");
     try std.testing.expectError(error.Busy, backend.cancel(id));
@@ -261,9 +258,9 @@ fn stale_generation_and_close() !void {
     var backend = try kqueue.KqueueBackend.init(allocator);
     defer backend.deinit();
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[1]);
     var read_fd = pair[0];
-    defer if (read_fd.is_valid()) close_quiet(read_fd);
+    defer if (read_fd.is_valid()) support.close_fd_quiet(read_fd);
 
     const first_id = try backend.register_fd(read_fd, .{ .readable = true }, 0x61);
     defer unregister_quiet(&backend, first_id);
@@ -302,14 +299,14 @@ fn bounded_capacity_and_batch() !void {
     try (kqueue.Config{}).validate();
 
     const p1 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p1[0]);
-    defer close_quiet(p1[1]);
+    defer support.close_fd_quiet(p1[0]);
+    defer support.close_fd_quiet(p1[1]);
     const p2 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p2[0]);
-    defer close_quiet(p2[1]);
+    defer support.close_fd_quiet(p2[0]);
+    defer support.close_fd_quiet(p2[1]);
     const p3 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p3[0]);
-    defer close_quiet(p3[1]);
+    defer support.close_fd_quiet(p3[0]);
+    defer support.close_fd_quiet(p3[1]);
 
     var limited = try kqueue.KqueueBackend.init_with_config(allocator, .{
         .max_registrations = 2,
@@ -421,8 +418,8 @@ fn loop_close_drain() !void {
     try loop.init_in_place(gpa, clock, .{});
     defer loop.deinit(gpa);
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
 
     var h: Handle = undefined;
     h.init_in_place_with_release(.stream, Probe.close, Probe.release, &probe);
@@ -449,11 +446,11 @@ fn flush_drains_ready_behind_batch_limit() !void {
     });
     defer backend.deinit();
     const first_pipe = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(first_pipe[0]);
-    defer close_quiet(first_pipe[1]);
+    defer support.close_fd_quiet(first_pipe[0]);
+    defer support.close_fd_quiet(first_pipe[1]);
     const second_pipe = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(second_pipe[0]);
-    defer close_quiet(second_pipe[1]);
+    defer support.close_fd_quiet(second_pipe[0]);
+    defer support.close_fd_quiet(second_pipe[1]);
 
     const first_id = try backend.register_fd(first_pipe[0], .{ .readable = true }, 0x81);
     defer unregister_quiet(&backend, first_id);
@@ -496,11 +493,11 @@ fn cancel_leaves_other_level_fd_pollable() !void {
     defer backend.deinit();
     defer drain_cancels_quiet(&backend);
     const first = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(first[0]);
-    defer close_quiet(first[1]);
+    defer support.close_fd_quiet(first[0]);
+    defer support.close_fd_quiet(first[1]);
     const second = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(second[0]);
-    defer close_quiet(second[1]);
+    defer support.close_fd_quiet(second[0]);
+    defer support.close_fd_quiet(second[1]);
     const first_id = try backend.register_fd(first[0], .{ .readable = true }, 0x83);
     defer unregister_quiet(&backend, first_id);
     const second_id = try backend.register_fd(second[0], .{ .readable = true }, 0x84);

@@ -61,6 +61,16 @@ fn pump(loop: *RingLoop, steps: usize) !void {
     }
 }
 
+fn pump_quiet(loop: *RingLoop, steps: usize) void {
+    // Best-effort teardown drain; loop.deinit below reports leaked state.
+    pump(loop, steps) catch {};
+}
+
+fn close_socket_quiet(sock: *UdpSocket) void {
+    // Best-effort teardown after assertions; loop.deinit reports leaked handles.
+    sock.close() catch {};
+}
+
 const Counts = struct {
     poll_add: usize = 0,
     sendmsg: usize = 0,
@@ -128,9 +138,9 @@ fn wait(loop: *RingLoop, probe: *Probe, comptime predicate: fn (*Probe) bool) !v
 }
 
 fn close_pair(loop: *RingLoop, server: *UdpSocket, client: *UdpSocket) void {
-    if (server.state() == .bound) server.close() catch {};
-    if (client.state() == .bound) client.close() catch {};
-    pump(loop, 16) catch {};
+    if (server.state() == .bound) close_socket_quiet(server);
+    if (client.state() == .bound) close_socket_quiet(client);
+    pump_quiet(loop, 16);
 }
 
 test "UDP ring capability: direct sendmsg and recvmsg SQEs avoid poll_add" {

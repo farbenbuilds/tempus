@@ -55,12 +55,74 @@ pub fn init_completing_request(
 ) void {
     const tempus = @import("tempus");
     req.init_in_place(callback, userdata);
+    // Proof: init_in_place resets hot to idle, so transition_submit cannot return Busy.
     const submitted = tempus.request.transition_submit(req.hot, 1) catch unreachable;
+    // Proof: submitted hot is in submitted state, which transition_activate accepts.
     const active = tempus.request.transition_activate(submitted.hot) catch unreachable;
+    // Proof: active hot is in active state with no cancel flag, which transition_post_completion accepts.
     const completing = tempus.request.transition_post_completion(active.hot) catch unreachable;
     req.hot = completing.hot;
     req.store_control_atomic(completing.hot.get_control());
 }
+
+/// Best-effort thread yield: yield is advisory and callers bound retries by
+/// deadline or attempt count, so a yield failure cannot affect correctness.
+pub fn yield_quiet() void {
+    // Best-effort: yield is advisory and all callers bound retries by count or deadline.
+    std.Thread.yield() catch {};
+}
+
+/// Best-effort descriptor close for test teardown and setup `errdefer` cleanup.
+/// Close errors are ignored to preserve the original test result or setup error;
+/// the descriptor is not reused.
+pub fn close_fd_quiet(fd: @import("tempus").platform.posix.Fd) void {
+    @import("tempus").platform.posix.Runtime.close_fd(fd) catch {}; // Best-effort: not reused.
+}
+
+/// Best-effort teardown drain shared by loop fixtures. Drains may run from
+/// setup `errdefer` paths, so loop errors are ignored to avoid masking the
+/// original failure; loop `deinit` and leak checks still report leftover state.
+pub fn pump_quiet(loop: anytype, steps: usize) void {
+    var index: usize = 0;
+    while (index < steps) : (index += 1) {
+        loop.update_time();
+        loop.run_now(std.testing.io) catch return; // Best-effort: deinit reports leftover state.
+    }
+}
+
+/// Best-effort stream teardown, including setup `errdefer`. Errors cannot mask
+/// the test result and `loop.deinit` still reports leaked handles.
+pub fn close_stream_quiet(stream: anytype) void {
+    stream.close() catch {}; // Best-effort: loop.deinit still reports leaked handles.
+}
+
+/// Best-effort listener teardown, including setup `errdefer`. Errors cannot mask
+/// the test result and `loop.deinit` still reports leaked handles.
+pub fn close_listener_quiet(listener: anytype) void {
+    listener.close() catch {}; // Best-effort: loop.deinit still reports leaked handles.
+}
+
+/// Best-effort handle teardown; errors cannot mask the test result because
+/// `loop.deinit` still reports leaked handles.
+pub fn close_handle_quiet(loop: anytype, handle: *@import("tempus").Handle) void {
+    loop.close_handle(handle) catch {}; // Best-effort: loop.deinit reports leaked handles.
+}
+
+/// Thread entry for one async send; records any error for the joining test.
+pub const AsyncSendAttempt = struct {
+    target: *@import("tempus").Async,
+    error_value: ?@import("tempus").Error = null,
+
+    pub fn run(self: *AsyncSendAttempt) void {
+        self.target.send() catch |err| {
+            self.error_value = err;
+        };
+    }
+
+    pub fn expect_ok(self: *const AsyncSendAttempt) !void {
+        try std.testing.expectEqual(@as(?@import("tempus").Error, null), self.error_value);
+    }
+};
 
 /// Bounded recheck budget so a blocked test fails instead of hanging.
 pub const WaitBudget = struct {
@@ -96,6 +158,7 @@ pub const FutexGate = struct {
     pub fn wait(self: *FutexGate, io: std.Io, timeout_ns: u64) bool {
         const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
             @as(i96, @intCast(timeout_ns));
+        // Bounded by the monotonic deadline check below.
         while (!self.is_open()) {
             const now_ns = std.Io.Clock.awake.now(io).nanoseconds;
             if (now_ns >= deadline_ns) return false;
@@ -137,15 +200,20 @@ pub const Watchdog = struct {
         self.thread = try std.Thread.spawn(.{}, run, .{ self, io });
     }
 
+    fn mark_fired(self: *Watchdog) void {
+        self.fired.store(true, .release);
+        if (self.wake_fn) |wake_fn| wake_fn(self.wake_context);
+    }
+
     fn run(self: *Watchdog, io: std.Io) void {
         const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
             @as(i96, @intCast(self.timeout_ns));
+        // Bounded by the deadline check below and stop_word polling.
         while (self.stop_word.load(.acquire) == 0) {
             const now_ns = std.Io.Clock.awake.now(io).nanoseconds;
             if (now_ns >= deadline_ns) {
                 if (self.stop_word.load(.acquire) == 0) {
-                    self.fired.store(true, .release);
-                    if (self.wake_fn) |wake_fn| wake_fn(self.wake_context);
+                    self.mark_fired();
                 }
                 return;
             }
@@ -277,7 +345,7 @@ pub const GatedWakeBackend = struct {
         if (self.wake_release) |gate| {
             var attempts: usize = 0;
             while (!gate.is_open() and attempts < 20_000_000) : (attempts += 1) {
-                std.Thread.yield() catch {};
+                yield_quiet();
             }
             std.debug.assert(gate.is_open());
         }
@@ -443,7 +511,7 @@ const wait_sleep_ns: u64 = std.time.ns_per_ms;
 
 fn wait_pause(io: std.Io, attempt: usize) void {
     if (attempt < wait_yield_attempts) {
-        std.Thread.yield() catch {};
+        yield_quiet();
         return;
     }
     const duration = std.Io.Duration.fromNanoseconds(@intCast(wait_sleep_ns));
@@ -479,6 +547,7 @@ pub fn wait_until(
 ) !void {
     const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds + @as(i96, @intCast(timeout_ns));
     var attempt: usize = 0;
+    // Bounded by the monotonic deadline check and loop-alive check below.
     while (true) : (attempt += 1) {
         if (before_tick) |tick| try tick(context);
         try loop.run_now(io);
@@ -519,57 +588,4 @@ pub fn phase_recorder_hook(comptime Phase: type) type {
             recorder.record(@backingInt(phase));
         }
     };
-}
-
-fn wait_flag_set(flag: *bool) bool {
-    return flag.*;
-}
-
-test "Support: wait_for observes immediate predicate with zero poll timeout and no handles" {
-    const tempus = @import("tempus");
-    const Loop = tempus.LoopType(FakeOpsBackend, *Clock);
-    var clock: Clock = .{};
-    const backend: FakeOpsBackend = .{ .pending_cancels = 1 };
-    var loop: Loop = undefined;
-    try loop.init_in_place_with_backend(std.testing.allocator, &clock, backend, .{});
-    defer loop.deinit(std.testing.allocator);
-    var ready = true;
-    try wait_for(Loop, &loop, std.testing.io, &ready, wait_flag_set, 0);
-    try std.testing.expectEqual(@as(?u64, 0), loop.backend.last_timeout_ns);
-    try std.testing.expectEqual(@as(usize, 1), loop.backend.polls);
-    try std.testing.expect(!loop.alive());
-}
-
-const WaitCloseContext = struct {
-    closed: bool = false,
-
-    fn on_check(_: *@import("tempus").Check) void {}
-
-    fn on_close(h: *@import("tempus").Handle) void {
-        const self: *@This() = @ptrCast(@alignCast(h.userdata.?));
-        self.closed = true;
-    }
-};
-
-fn wait_closed(context: *WaitCloseContext) bool {
-    return context.closed;
-}
-
-test "Support: wait_for observes close-phase predicate on the same tick" {
-    const tempus = @import("tempus");
-    const Loop = tempus.LoopType(FakeBackend, *Clock);
-    var clock: Clock = .{};
-    var loop: Loop = undefined;
-    try loop.init_in_place(std.testing.allocator, &clock, .{});
-    defer loop.deinit(std.testing.allocator);
-    var context: WaitCloseContext = .{};
-    var check: tempus.Check = undefined;
-    check.init_in_place(WaitCloseContext.on_check, WaitCloseContext.on_close, &context);
-    try loop.register_handle(&check.handle, false);
-    try loop.close_handle(&check.handle);
-    try wait_for(Loop, &loop, std.testing.io, &context, wait_closed, io_wait_timeout_ns);
-    try std.testing.expect(context.closed);
-    try std.testing.expectEqual(@as(?u64, 0), loop.backend.last_timeout_ns);
-    try std.testing.expectEqual(@as(usize, 1), loop.backend.polls);
-    try std.testing.expect(!loop.alive());
 }

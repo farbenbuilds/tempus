@@ -99,86 +99,164 @@ pub const FinalizedResult = struct {
     accepted_raw: usize,
 };
 
+pub fn slot_index(slots: []const Slot, slot: *const Slot) u32 {
+    std.debug.assert(slots.len > 0);
+    const base = @intFromPtr(slots.ptr);
+    const address = @intFromPtr(slot);
+    std.debug.assert(address >= base);
+    const span = address - base;
+    std.debug.assert(span % @sizeOf(Slot) == 0);
+    const index = span / @sizeOf(Slot);
+    std.debug.assert(index < slots.len);
+    return @intCast(index);
+}
+
 pub fn finalize_direct_result(
     slot: *Slot,
     result: errors.Result,
     truncated_hint: bool,
 ) FinalizedResult {
+    return switch (slot.kind) {
+        .accept => finalize_accept(slot, result),
+        .connect => finalize_connect(slot, result),
+        .recv, .pipe_read => finalize_receive(result),
+        .recvmsg => finalize_recvmsg(slot, result, truncated_hint),
+        .send, .sendmsg, .pipe_write => .{ .result = result, .accepted_raw = 0 },
+    };
+}
+
+fn finalize_accept(slot: *Slot, result: errors.Result) FinalizedResult {
     var final_result = result;
     var accepted_raw: usize = 0;
-    switch (slot.kind) {
-        .accept => switch (result) {
-            .progress => |progress| {
-                if (comptime socket_mod.is_windows) {
-                    const listener = slot.socket.?;
-                    accepted_raw = socket_mod.take_accepted(&slot.accept_state, listener) catch |err| blk: {
-                        socket_mod.cleanup_accept(&slot.accept_state);
-                        final_result = .{ .failure = .{ .kind = err } };
-                        break :blk 0;
+    switch (result) {
+        .progress => |progress| {
+            if (comptime socket_mod.is_windows) {
+                const listener = slot.socket orelse {
+                    socket_mod.cleanup_accept(&slot.accept_state);
+                    return .{
+                        .result = .{ .failure = .{ .kind = error.InvalidArgument } },
+                        .accepted_raw = 0,
                     };
-                    switch (final_result) {
-                        .progress => final_result = .{ .progress = .{ .amount = 0 } },
-                        .failure => {},
-                    }
-                } else {
-                    accepted_raw = @intCast(progress.amount);
-                    final_result = .{ .progress = .{ .amount = 0 } };
-                }
-            },
-            .failure => socket_mod.cleanup_accept(&slot.accept_state),
-        },
-        .connect => switch (result) {
-            .progress => {
-                if (comptime socket_mod.is_windows) {
-                    if (slot.socket) |sock| {
-                        sock.finish_connect() catch |err| {
-                            final_result = .{ .failure = .{ .kind = err } };
-                        };
-                    }
-                }
+                };
+                accepted_raw = socket_mod.take_accepted(&slot.accept_state, listener) catch |err| blk: {
+                    socket_mod.cleanup_accept(&slot.accept_state);
+                    final_result = .{ .failure = .{ .kind = err } };
+                    break :blk 0;
+                };
                 switch (final_result) {
                     .progress => final_result = .{ .progress = .{ .amount = 0 } },
                     .failure => {},
                 }
-            },
-            .failure => {},
+            } else {
+                accepted_raw = @intCast(progress.amount);
+                final_result = .{ .progress = .{ .amount = 0 } };
+            }
         },
-        .recv => final_result = switch (result) {
-            .progress => |progress| if (progress.amount == 0)
-                .{ .failure = .{ .kind = error.EndOfStream } }
-            else
-                result,
-            .failure => result,
-        },
-        .send, .sendmsg, .pipe_write => {},
-        .pipe_read => final_result = switch (result) {
-            .progress => |progress| if (progress.amount == 0)
-                .{ .failure = .{ .kind = error.EndOfStream } }
-            else
-                result,
-            .failure => result,
-        },
-        .recvmsg => switch (result) {
-            .progress => |progress| {
-                const state = datagram_recv_state(slot) orelse {
-                    final_result = .{ .failure = .{ .kind = error.InvalidArgument } };
-                    return .{ .result = final_result, .accepted_raw = accepted_raw };
-                };
-                if (socket_mod.finish_datagram_recv(
-                    state,
-                    slot.buffer.len,
-                    @intCast(progress.amount),
-                    truncated_hint,
-                )) |info| {
-                    final_result = .{ .progress = .{ .amount = @intCast(info.copied) } };
-                } else |err| {
-                    final_result = .{ .failure = .{ .kind = err } };
-                }
-            },
-            .failure => {},
-        },
+        .failure => socket_mod.cleanup_accept(&slot.accept_state),
     }
     return .{ .result = final_result, .accepted_raw = accepted_raw };
+}
+
+fn finalize_connect(slot: *Slot, result: errors.Result) FinalizedResult {
+    var final_result = result;
+    switch (result) {
+        .progress => {
+            if (comptime socket_mod.is_windows) {
+                if (slot.socket) |sock| {
+                    sock.finish_connect() catch |err| {
+                        final_result = .{ .failure = .{ .kind = err } };
+                    };
+                }
+            }
+            switch (final_result) {
+                .progress => final_result = .{ .progress = .{ .amount = 0 } },
+                .failure => {},
+            }
+        },
+        .failure => {},
+    }
+    return .{ .result = final_result, .accepted_raw = 0 };
+}
+
+fn finalize_receive(result: errors.Result) FinalizedResult {
+    const final_result: errors.Result = switch (result) {
+        .progress => |progress| if (progress.amount == 0)
+            .{ .failure = .{ .kind = error.EndOfStream } }
+        else
+            result,
+        .failure => result,
+    };
+    return .{ .result = final_result, .accepted_raw = 0 };
+}
+
+fn finalize_recvmsg(slot: *Slot, result: errors.Result, truncated_hint: bool) FinalizedResult {
+    var final_result = result;
+    switch (result) {
+        .progress => |progress| {
+            const state = datagram_recv_state(slot) orelse {
+                return .{
+                    .result = .{ .failure = .{ .kind = error.InvalidArgument } },
+                    .accepted_raw = 0,
+                };
+            };
+            final_result = if (socket_mod.finish_datagram_recv(
+                state,
+                slot.buffer.len,
+                @intCast(progress.amount),
+                truncated_hint,
+            )) |info|
+                .{ .progress = .{ .amount = @intCast(info.copied) } }
+            else |err|
+                .{ .failure = .{ .kind = err } };
+        },
+        .failure => {},
+    }
+    return .{ .result = final_result, .accepted_raw = 0 };
+}
+
+/// Submits a direct socket operation for an active slot; caller validates kind.
+pub fn submit_direct(
+    comptime Backend: type,
+    backend: *Backend,
+    slot: *Slot,
+    kind: OpKind,
+    sock: *socket_mod.Socket,
+    native: ?*anyopaque,
+    token: u64,
+) errors.Error!void {
+    switch (kind) {
+        .accept => try Backend.stream_submit_accept(backend, sock, &slot.accept_state, token),
+        .connect => {
+            const address: *socket_mod.ConnectAddressState =
+                @ptrCast(@alignCast(native orelse return error.InvalidArgument));
+            const address_ptr: *const anyopaque = @ptrCast(&address.bytes);
+            try Backend.stream_submit_connect(backend, sock, address_ptr, address.len, token);
+        },
+        .send => try Backend.stream_submit_send(backend, sock, slot.buffer, token),
+        .recv => try Backend.stream_submit_recv(backend, sock, slot.buffer, token),
+        .sendmsg => {
+            const state = datagram_send_state(slot) orelse return error.InvalidArgument;
+            try Backend.stream_submit_sendmsg(backend, sock, state, slot.buffer, token);
+        },
+        .recvmsg => {
+            const state = datagram_recv_state(slot) orelse return error.InvalidArgument;
+            const outcome = try Backend.stream_submit_recvmsg(backend, sock, state, slot.buffer, token);
+            if (outcome == .immediate_truncated) {
+                try complete_truncated_recvmsg(slot, state, slot.buffer.len);
+            }
+        },
+        .pipe_read, .pipe_write => return error.InvalidArgument,
+    }
+}
+
+fn complete_truncated_recvmsg(
+    slot: *Slot,
+    state: *socket_mod.DatagramRecvState,
+    buffer_len: usize,
+) errors.Error!void {
+    const info = try socket_mod.finish_datagram_recv(state, buffer_len, buffer_len, true);
+    slot.result = .{ .progress = .{ .amount = @intCast(info.copied) } };
+    slot.state = .pending_complete;
 }
 
 pub fn next_generation(current: u32) u32 {
@@ -256,6 +334,7 @@ pub const WaitSlot = struct {
 };
 
 pub fn clear_slot(slot: *Slot) void {
+    std.debug.assert(slot.state != .unused);
     const generation = slot.generation;
     slot.* = .{ .generation = generation };
 }
@@ -266,6 +345,7 @@ pub fn discard_accepted(slot: *Slot) void {
     const raw = slot.accepted_raw;
     slot.accepted_raw = 0;
     var socket = socket_mod.Socket.from_raw(raw) catch {
+        // Invariant: accepted_raw came from a successful backend accept.
         std.debug.assert(false);
         return;
     };
@@ -273,6 +353,7 @@ pub fn discard_accepted(slot: *Slot) void {
 }
 
 pub fn clear_wait(wait: *WaitSlot) void {
+    std.debug.assert(wait.active);
     const generation = wait.generation;
     wait.* = .{ .generation = generation };
 }
@@ -340,6 +421,7 @@ fn try_pipe_syscall(pipe: *pipe_mod.Handle, kind: OpKind, buffer: []u8, result: 
 }
 
 pub fn try_ready_syscall(slot: *Slot) errors.Error!bool {
+    std.debug.assert(slot.state == .active or slot.state == .cancel_retry);
     if (slot.pipe) |pipe| {
         return try_pipe_syscall(pipe, slot.kind, slot.buffer, &slot.result);
     }
@@ -478,6 +560,7 @@ pub fn deliver(
     accepted_raw: usize,
 ) errors.Error!void {
     _ = Loop;
+    std.debug.assert(slot.state != .unused);
     const callback = slot.callback orelse return error.InvalidArgument;
     const context = slot.context orelse return error.InvalidArgument;
     const datagram: DatagramInfo = if (slot.kind == .recvmsg) blk: {

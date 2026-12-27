@@ -68,6 +68,7 @@ fn validate_fds(fds: []const linux.fd_t) Err!void {
 
 pub fn register_files(backend: *Backend, fds: []const linux.fd_t) Err!void {
     try require_registered_files(backend);
+    if (fds.len > std.math.maxInt(u32)) return error.InvalidArgument;
     try validate_fds(fds);
     const res = linux.io_uring_register(
         backend.ring.fd,
@@ -80,6 +81,7 @@ pub fn register_files(backend: *Backend, fds: []const linux.fd_t) Err!void {
 
 pub fn update_registered_files(backend: *Backend, offset: u32, fds: []const linux.fd_t) Err!void {
     try require_registered_files(backend);
+    if (fds.len > std.math.maxInt(u32)) return error.InvalidArgument;
     try validate_fds(fds);
     const FilesUpdate = extern struct {
         offset: u32,
@@ -106,6 +108,7 @@ pub fn unregister_files(backend: *Backend) Err!void {
 pub fn register_buffers(backend: *Backend, buffers: []const std.posix.iovec) Err!void {
     try require_registered_buffers(backend);
     if (buffers.len == 0) return error.InvalidArgument;
+    if (buffers.len > std.math.maxInt(u32)) return error.InvalidArgument;
     for (buffers) |buffer| {
         if (buffer.len == 0) return error.InvalidArgument;
     }

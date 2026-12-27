@@ -17,6 +17,7 @@ fn RequestBase(
     comptime Callback: type,
 ) type {
     return struct {
+        /// Initializes a caller-owned UDP request; keep it stable until callback.
         pub fn init(self: *Self, callback: Callback, userdata: ?*anyopaque) void {
             self.* = .{};
             self.request.init_in_place(Dispatch, userdata);
@@ -50,6 +51,10 @@ fn RequestBase(
     };
 }
 
+/// Caller-owned UDP send request with stable native datagram metadata.
+///
+/// Keep the request, borrowed buffer, and native metadata stable until the
+/// once-only loop-thread callback returns.
 pub const SendRequest = struct {
     request: request.Request = .{},
     callback: ?SendCallback = null,
@@ -65,6 +70,7 @@ pub const SendRequest = struct {
     pub const result = Common.result;
     pub const is_canceled = Common.is_canceled;
 
+    /// Loop-thread completion trampoline invoking the caller callback once.
     pub fn dispatch_send(req: *request.Request) void {
         const typed: *SendRequest = @fieldParentPtr("request", req);
         const callback = typed.callback orelse {
@@ -75,6 +81,10 @@ pub const SendRequest = struct {
     }
 };
 
+/// Caller-owned UDP receive request with stable native metadata and source storage.
+///
+/// Keep the request and borrowed buffer stable until the once-only callback;
+/// source endpoint, message length, and truncation become visible there.
 pub const ReceiveRequest = struct {
     request: request.Request = .{},
     callback: ?ReceiveCallback = null,
@@ -105,6 +115,7 @@ pub const ReceiveRequest = struct {
         return self.truncated;
     }
 
+    /// Loop-thread completion trampoline invoking the caller callback once.
     pub fn dispatch_receive(req: *request.Request) void {
         const typed: *ReceiveRequest = @fieldParentPtr("request", req);
         const callback = typed.callback orelse {

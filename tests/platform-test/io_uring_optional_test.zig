@@ -1,5 +1,6 @@
 const std = @import("std");
 const tempus = @import("tempus");
+const support = @import("support");
 
 const platform = tempus.platform;
 
@@ -15,11 +16,6 @@ const optional = if (platform.is_linux) platform.io_uring_optional else struct {
 
 const ecanceled: i32 = -@as(i32, @intCast(@backingInt(std.posix.E.CANCELED)));
 
-fn close_quiet(fd: posix.Fd) void {
-    // Best-effort close in test cleanup.
-    posix.Runtime.close_fd(fd) catch {};
-}
-
 fn require_capability(ok: bool) !void {
     if (!ok) return error.SkipZigTest;
 }
@@ -31,7 +27,7 @@ fn map_optional(err: anyerror) anyerror {
 
 fn close_valid(fds: []const posix.Fd) void {
     for (fds) |fd| {
-        if (fd.is_valid()) close_quiet(fd);
+        if (fd.is_valid()) support.close_fd_quiet(fd);
     }
 }
 
@@ -58,12 +54,12 @@ fn poll_token(
 
 fn connected_tcp_pair(backend: *io_uring.IoUringBackend) ![2]posix.Fd {
     const listener = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(listener);
+    defer support.close_fd_quiet(listener);
     try posix.Runtime.bind_ephemeral_loopback(listener);
     try posix.Runtime.listen(listener, 4);
     const bound = try posix.Runtime.getsockname(listener);
     const client = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    errdefer close_quiet(client);
+    errdefer support.close_fd_quiet(client);
     _ = try posix.Runtime.connect_nonblocking(client, &bound);
     const flags = std.posix.SOCK.NONBLOCK | std.posix.SOCK.CLOEXEC;
     _ = try backend.submit_accept(listener, null, null, flags, 0xA00);
@@ -100,11 +96,11 @@ fn registered_files_lifecycle() !void {
     defer backend.deinit();
     try require_capability(backend.capabilities().registered_files);
     const p1 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p1[0]);
-    defer close_quiet(p1[1]);
+    defer support.close_fd_quiet(p1[0]);
+    defer support.close_fd_quiet(p1[1]);
     const p2 = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(p2[0]);
-    defer close_quiet(p2[1]);
+    defer support.close_fd_quiet(p2[0]);
+    defer support.close_fd_quiet(p2[1]);
     try std.testing.expectError(error.InvalidArgument, optional.register_files(&backend, &.{}));
     const table = [_]std.posix.fd_t{ p1[0].raw(), p1[1].raw() };
     optional.register_files(&backend, &table) catch |err| return map_optional(err);
@@ -132,8 +128,8 @@ fn registered_buffers_fixed_io() !void {
     };
     optional.register_buffers(&backend, &iovecs) catch |err| return map_optional(err);
     const pair = try posix.Runtime.pipe_nonblocking();
-    defer close_quiet(pair[0]);
-    defer close_quiet(pair[1]);
+    defer support.close_fd_quiet(pair[0]);
+    defer support.close_fd_quiet(pair[1]);
     const write_id = try optional.submit_write_fixed(&backend, pair[1], source[0..6], 0, 0, 0x801);
     try std.testing.expect(backend.is_buffer_pinned(write_id));
     const write_event = try poll_token(&backend, 0x801, 200);
@@ -155,7 +151,7 @@ fn multishot_accept_connections() !void {
     defer backend.deinit();
     try require_capability(backend.capabilities().multishot_accept);
     const listener = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    defer close_quiet(listener);
+    defer support.close_fd_quiet(listener);
     try posix.Runtime.bind_ephemeral_loopback(listener);
     try posix.Runtime.listen(listener, 8);
     const bound = try posix.Runtime.getsockname(listener);
@@ -297,5 +293,29 @@ test "Platform io_uring optional: multishot recv with provided buffer ring lifec
 test "Platform io_uring optional: provided buffer groups stay independent" {
     if (comptime platform.is_linux) {
         try provided_buffer_groups_are_independent();
+    }
+}
+
+fn oversized_file_table_rejects_before_walk() !void {
+    if (comptime @sizeOf(usize) <= 4) return error.SkipZigTest;
+    var backend: io_uring.IoUringBackend = undefined;
+    backend.config = .{ .enable_registered_files = true };
+    backend.caps = .{ .registered_files = true };
+    const tiny = [_]std.posix.fd_t{0};
+    const too_large: usize = @as(usize, std.math.maxInt(u32)) + 1;
+    const fds: []const std.posix.fd_t = @as([*]const std.posix.fd_t, &tiny)[0..too_large];
+    try std.testing.expectError(
+        error.InvalidArgument,
+        optional.register_files(&backend, fds),
+    );
+    try std.testing.expectError(
+        error.InvalidArgument,
+        optional.update_registered_files(&backend, 0, fds),
+    );
+}
+
+test "Platform io_uring optional: registered files reject oversized count before walk" {
+    if (comptime platform.is_linux) {
+        try oversized_file_table_rejects_before_walk();
     }
 }

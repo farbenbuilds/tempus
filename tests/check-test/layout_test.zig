@@ -47,6 +47,7 @@ const implemented_paths = [_][]const u8{
     "src/platform/windows.zig",
     "src/platform/windows/sys.zig",
     "src/platform/windows/net.zig",
+    "src/platform/windows/winsock_startup.zig",
     "src/platform/windows/datagram.zig",
     "src/platform/windows/pipe.zig",
     "src/platform/windows/stream.zig",

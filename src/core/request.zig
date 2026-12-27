@@ -152,6 +152,9 @@ pub const Request = struct {
     next: ?*Request = null,
     handle: ?*Handle = null,
 
+    /// Initializes a caller-owned request in place and clears prior lifecycle
+    /// state. Keep the request at one stable address from submission until its
+    /// deferred loop-thread callback returns.
     pub fn init_in_place(self: *Request, callback: Callback, userdata: ?*anyopaque) void {
         self.* = .{
             .hot = .{},
@@ -164,6 +167,8 @@ pub const Request = struct {
         std.debug.assert(self.hot.generation == HotRecord.initial_generation);
     }
 
+    /// Initializes a request bound to a registered handle so close drains it
+    /// before its once-only callback and handle release.
     pub fn init_in_place_on_handle(
         self: *Request,
         h: *Handle,
@@ -172,6 +177,17 @@ pub const Request = struct {
     ) void {
         self.init_in_place(callback, userdata);
         self.handle = h;
+    }
+
+    /// Loop-thread snapshot of the atomic control word plus the loop-owned
+    /// generation and sequence. Never read the latter two off-loop.
+    pub fn hot_snapshot(self: *const Request) HotRecord {
+        const ctrl = self.load_control_atomic();
+        return .{
+            .control = @backingInt(ctrl),
+            .generation = self.hot.generation,
+            .sequence = self.hot.sequence,
+        };
     }
 
     pub fn matches_generation(self: *const Request, expected_generation: u32) bool {

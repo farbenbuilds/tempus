@@ -24,8 +24,9 @@ M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and loop drivers
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, and `src/platform/linux.zig`, the M3 kqueue
 and IOCP backends `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, `src/platform/windows/sys.zig`, and
-`src/platform/windows/net.zig`, the M4 executor `src/executor/work.zig`,
+`src/platform/windows.zig`, `src/platform/windows/sys.zig`,
+`src/platform/windows/net.zig`, and `src/platform/windows/winsock_startup.zig`,
+the M4 executor `src/executor/work.zig`,
 `src/executor/executor.zig`, and `src/executor/state.zig` with platform executor
 aliases, the M6 generic stream core `src/stream/stream.zig` with request types in
 `src/stream/requests.zig`, admission in `src/stream/admission.zig`, loop socket
@@ -200,7 +201,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
 - `platform` owns the shared POSIX layer, socket helpers, and Linux, kqueue, and
   Windows backends in `src/platform/platform.zig`, `src/platform/**/*.zig`,
   `src/platform/socket.zig`, `src/platform/datagram.zig`,
-  `src/platform/posix/net.zig`, and `src/platform/windows/net.zig`. It uses compile-time dispatch, per-loop Linux
+  `src/platform/posix/net.zig`, `src/platform/windows/net.zig`, and
+  `src/platform/windows/winsock_startup.zig`. It uses compile-time dispatch, per-loop Linux
   ring setup and opcode probes with typed forced selection and documented epoll
   fallback, bounded SQ/CQ batches, stable target storage until the terminal
   target CQE, and distinct cancellation CQEs and callbacks. Ring core
@@ -229,7 +231,10 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `BlockingWakeBackend`/`FakeStreamTransportState`/`FakeStreamBackend` fixtures,
   `stream_stubs.zig` (`support.UnsupportedStreamBackend`), `socket_pair.zig`,
   bounded waits, loopback and self-owned process fixtures, the
-  `tests/check-test/layout_test.zig` source and TCP test/helper layout check, and
+  `tests/check-test/layout_test.zig` source and TCP test/helper layout check,
+  `tests/check-test/style_test.zig` test style and import-aggregation scan,
+  `tests/platform-test/winsock_startup_test.zig` deterministic Winsock startup
+  state checks, and
   stream core, TCP loopback, capability/fallback/no-replay, token isolation,
   teardown/rearm rollback, synthetic no-OS-code and late partial cancellation,
   close-drain, accepted-socket adoption/SIGPIPE suppression, Windows pre-bind

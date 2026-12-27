@@ -295,7 +295,7 @@ pub const IoUringBackend = struct {
 
             // Best-effort cleanup: all ignored errors are retried across bounded iterations.
             if (self.submit_pending(0)) |submitted| {
-                if (submitted > 0) progressed = true;
+                progressed = progressed or submitted > 0;
             } else |_| {}
             if ((self.reap_internal(0) catch 0) > 0) progressed = true;
             if (self.stage_cleanup_cancels(&cancel_wake, &cancel_timeouts)) progressed = true;
@@ -303,7 +303,7 @@ pub const IoUringBackend = struct {
             if (self.state.staged_sqes > 0 or self.ring.sq_ready() > 0) {
                 // Best-effort cleanup: retry after reaping any available completions.
                 if (self.submit_pending(0)) |submitted| {
-                    if (submitted > 0) progressed = true;
+                    progressed = progressed or submitted > 0;
                 } else |_| {}
             }
             if ((self.reap_internal(0) catch 0) > 0) progressed = true;
@@ -366,16 +366,9 @@ pub const IoUringBackend = struct {
                 !self.timeout_spec_pinned and
                 self.state.can_accept_control_sqe())
             {
-                if (self.state.stage_timeout()) |timeout_ud| {
-                    self.timeout_spec = sys.timespec_from_ns(requested);
-                    if (self.ring.timeout(timeout_ud, &self.timeout_spec, 1, 0)) |_| {
-                        self.timeout_spec_pinned = true;
-                        timeout_staged = true;
-                    } else |_| {
-                        self.state.rollback_timeout();
-                    }
-                } else |_| {
-                    // Control reserve is full; fall through to a non-blocking flush below.
+                if (sys.try_stage_timeout(&self.state, &self.ring, &self.timeout_spec, requested)) {
+                    self.timeout_spec_pinned = true;
+                    timeout_staged = true;
                 }
             }
         }
@@ -416,7 +409,7 @@ pub const IoUringBackend = struct {
                 },
                 .multishot_event => |ms_event| {
                     var event = ms_event.event;
-                    if (ms_event.buffer_id) |buffer_id| event.reserved = buffer_id;
+                    event.reserved = ms_event.buffer_id orelse event.reserved;
                     std.debug.assert(out_len < batch_max);
                     self.ready_events[out_len] = event;
                     out_len += 1;

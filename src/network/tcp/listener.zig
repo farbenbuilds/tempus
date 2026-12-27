@@ -28,6 +28,12 @@ pub const State = enum(u8) {
     closed = 3,
 };
 
+/// Comptime-specialized caller-owned TCP listener over one loop.
+///
+/// The caller keeps the listener at a stable address from init until its
+/// once-only close callback returns. Accept requests and their callbacks are
+/// loop-thread-only; the listener owns the created socket and closes it during
+/// asynchronous close after active accepts settle.
 pub fn ListenerType(comptime Loop: type) type {
     return struct {
         const Self = @This();
@@ -79,8 +85,11 @@ pub fn ListenerType(comptime Loop: type) type {
             ) void {
                 if (kind == .activate and listener.accept_active == req) {
                     listener.accept_active = null;
+                    listener.accept_token = 0;
                 }
                 if (req.linked) listener.unlink_accept(req);
+                req.pending_token = 0;
+                restore_failed_accept(req);
             }
             pub fn start(listener: *Self, req: *AcceptRequest, _: void) errors.Error!void {
                 const token = try listener.loop.stream_ops.submit(
@@ -100,6 +109,7 @@ pub fn ListenerType(comptime Loop: type) type {
             }
         };
 
+        /// Initializes a caller-owned listener; registration occurs in listen.
         pub fn init_in_place(
             self: *Self,
             loop: *Loop,
@@ -123,6 +133,8 @@ pub fn ListenerType(comptime Loop: type) type {
             return self.state_value;
         }
 
+        /// Creates and binds the listening socket, then registers and activates
+        /// the caller-owned handle; the listener owns the socket until close.
         pub fn listen(self: *Self, endpoint: Endpoint, backlog: u32) errors.Error!void {
             if (self.state_value != .initial) return error.Busy;
             if (self.socket.is_valid()) return error.Busy;
@@ -154,40 +166,60 @@ pub fn ListenerType(comptime Loop: type) type {
             return self.socket.local_endpoint();
         }
 
+        /// Admits one caller-owned accept request into the bounded queue; the
+        /// request stays stable until its once-only loop-thread callback, where
+        /// it owns the accepted socket until taken or closed.
         pub fn accept(self: *Self, req: *AcceptRequest) errors.Error!void {
             if (self.state_value != .listening) return error.Closing;
             try req.validate_submission();
             if (self.accept_count >= self.config.accept_queue_max) return error.QueueFull;
-            if (self.accept_active == null and self.accept_head == null) {
-                _ = try Admission.activate(AcceptRequest, AcceptHooks, void, self, req, {});
-                return;
-            }
-            _ = try Admission.enqueue(AcceptRequest, AcceptHooks, void, self, req, {});
+            req.request.callback = dispatch_accept;
+            const outcome = if (self.accept_active == null and self.accept_head == null)
+                Admission.activate(AcceptRequest, AcceptHooks, void, self, req, {})
+            else
+                Admission.enqueue(AcceptRequest, AcceptHooks, void, self, req, {});
+            _ = outcome catch |err| {
+                restore_failed_accept(req);
+                return err;
+            };
         }
 
+        /// Loop-thread cancellation of an accept request; accepted cancels keep
+        /// the request and accepted socket storage alive until the deferred callback.
         pub fn cancel(self: *Self, req: *request.Request) errors.Error!request.CancelOutcome {
+            const ctrl = req.load_control_atomic();
             if (req.handle) |bound| {
                 if (bound != &self.handle) return error.InvalidArgument;
-            } else if (req.load_control_atomic().state != .idle) {
+            } else if (ctrl.state != .idle) {
                 return error.InvalidArgument;
             }
-            if (req.callback == null or req.callback != AcceptRequest.dispatch_accept) {
-                return error.InvalidArgument;
-            }
-            switch (req.load_control_atomic().state) {
-                .idle => return .not_submitted,
+            const callback = req.callback orelse return error.InvalidArgument;
+            const original = callback == AcceptRequest.dispatch_accept;
+            const installed = callback == dispatch_accept;
+            if (!original and !installed) return error.InvalidArgument;
+            switch (ctrl.state) {
+                .idle => {
+                    if (!original) return error.InvalidArgument;
+                    return .not_submitted;
+                },
+                .callback => return .already_completed,
                 .submitted, .queued => {
+                    if (!installed) return error.InvalidArgument;
+                    const acc: *AcceptRequest = @fieldParentPtr("request", req);
+                    if (!self.contains_accept(acc)) return error.InvalidArgument;
                     const outcome = try self.loop.cancel_request(self.io, req);
                     if (outcome == .accepted) {
-                        const acc: *AcceptRequest = @fieldParentPtr("request", req);
                         if (acc != self.accept_active and acc.linked) self.unlink_accept(acc);
                     }
                     return outcome;
                 },
                 .active => {
+                    if (!installed) return error.InvalidArgument;
                     const acc: *AcceptRequest = @fieldParentPtr("request", req);
-                    if (self.accept_active != acc) return error.InvalidArgument;
-                    if (acc.pending_token == 0) return error.InvalidArgument;
+                    if (self.accept_active != acc or !acc.linked) return error.InvalidArgument;
+                    if (acc.pending_token == 0 or acc.pending_token != self.accept_token) {
+                        return error.InvalidArgument;
+                    }
                     const outcome = try self.loop.stream_ops.cancel(
                         Loop,
                         self.loop,
@@ -198,10 +230,15 @@ pub fn ListenerType(comptime Loop: type) type {
                         .busy => .busy,
                     };
                 },
-                .completing, .callback => return .already_completed,
+                .completing => {
+                    if (!installed) return error.InvalidArgument;
+                    return .already_completed;
+                },
             }
         }
 
+        /// Requests asynchronous close; queued accepts drain and the socket
+        /// closes in phase eight before the once-only close callback.
         pub fn close(self: *Self) errors.Error!void {
             if (self.state_value != .listening) return error.Closing;
             return self.loop.close_handle(&self.handle);
@@ -225,6 +262,17 @@ pub fn ListenerType(comptime Loop: type) type {
             std.debug.assert(self.accept_count <= self.config.accept_queue_max);
         }
 
+        fn contains_accept(self: *const Self, req: *const AcceptRequest) bool {
+            var remaining = self.accept_count;
+            var current = self.accept_head;
+            while (remaining > 0) : (remaining -= 1) {
+                const acc = current orelse return false;
+                if (acc == req) return true;
+                current = acc.queue_next;
+            }
+            return false;
+        }
+
         fn unlink_accept(self: *Self, req: *AcceptRequest) void {
             std.debug.assert(req.linked);
             if (req.queue_prev) |prev| {
@@ -246,6 +294,13 @@ pub fn ListenerType(comptime Loop: type) type {
             req.linked = false;
             std.debug.assert(self.accept_count > 0);
             self.accept_count -= 1;
+        }
+
+        fn restore_failed_accept(req: *AcceptRequest) void {
+            if (req.request.load_control_atomic().state != .idle) return;
+            if (req.request.callback != dispatch_accept) return;
+            req.request.callback = AcceptRequest.dispatch_accept;
+            req.pending_token = 0;
         }
 
         fn complete_accept(
@@ -299,6 +354,7 @@ pub fn ListenerType(comptime Loop: type) type {
                 listener.unlink_accept(acc);
             }
             acc.pending_token = 0;
+            req.callback = AcceptRequest.dispatch_accept;
             const callback = acc.callback orelse {
                 std.debug.assert(false);
                 return;
@@ -307,9 +363,27 @@ pub fn ListenerType(comptime Loop: type) type {
             listener.pump_accepts();
         }
 
+        fn settle_accept_start_failure(
+            self: *Self,
+            head: *AcceptRequest,
+            start_err: errors.Error,
+        ) void {
+            self.loop.post_completion_or_retain(
+                self.io,
+                &head.request,
+                .{ .failure = .{ .kind = start_err } },
+            ) catch |post_err| switch (post_err) {
+                error.Canceled, error.Busy, error.InvalidArgument => {},
+                // Proof: QueueFull is retained by the loop, so no other post
+                // error reaches this branch after an active start failed.
+                else => unreachable,
+            };
+        }
+
         fn pump_accepts(self: *Self) void {
             if (self.state_value != .listening) return;
             if (self.accept_active != null) return;
+            // Queue length is bounded by config.accept_queue_max.
             while (self.accept_head) |head| {
                 if (head.request.load_control_atomic().state != .queued) {
                     self.unlink_accept(head);
@@ -341,11 +415,7 @@ pub fn ListenerType(comptime Loop: type) type {
                     complete_accept,
                 ) catch |err| {
                     head.pending_token = 0;
-                    self.loop.post_completion_or_retain(
-                        self.io,
-                        &head.request,
-                        .{ .failure = .{ .kind = err } },
-                    ) catch {};
+                    self.settle_accept_start_failure(head, err);
                     return;
                 };
                 self.accept_token = token;
@@ -358,6 +428,7 @@ pub fn ListenerType(comptime Loop: type) type {
             const listener: *Self = @fieldParentPtr("handle", h);
             if (listener.state_value != .listening) return error.Closing;
             var current = listener.accept_head;
+            // Both passes walk the queue bounded by config.accept_queue_max.
             while (current) |acc| {
                 if (acc != listener.accept_active) {
                     try Admission.cancel_queued(listener, &acc.request);

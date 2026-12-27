@@ -9,6 +9,7 @@ test {
     _ = @import("async-test/async_test.zig");
     _ = @import("check-test/layout_test.zig");
     _ = @import("check-test/root_surface_test.zig");
+    _ = @import("check-test/style_test.zig");
     _ = @import("check-test/support_test.zig");
     _ = @import("completion-test/completion_test.zig");
     _ = @import("concurrency-test/cancellation_race_test.zig");
@@ -17,6 +18,8 @@ test {
     _ = @import("concurrency-test/live_executor_test.zig");
     _ = @import("concurrency-test/overload_test.zig");
     _ = @import("contract-test/cancel_operation_test.zig");
+    _ = @import("contract-test/close_drain_live.zig");
+    _ = @import("contract-test/close_drain_ops_test.zig");
     _ = @import("contract-test/close_drain_test.zig");
     _ = @import("contract-test/completion_reservation_test.zig");
     _ = @import("contract-test/event_retention_test.zig");
@@ -39,6 +42,7 @@ test {
     _ = @import("platform-test/iocp_binding_test.zig");
     _ = @import("platform-test/iocp_ops_test.zig");
     _ = @import("platform-test/iocp_pipe_test.zig");
+    _ = @import("platform-test/iocp_stream_test.zig");
     _ = @import("platform-test/iocp_test.zig");
     _ = @import("platform-test/iocp_udp_test.zig");
     _ = @import("platform-test/io_uring_optional_test.zig");
@@ -49,6 +53,8 @@ test {
     _ = @import("platform-test/io_uring_state_test.zig");
     _ = @import("platform-test/io_uring_test.zig");
     _ = @import("platform-test/posix_test.zig");
+    _ = @import("platform-test/socket_test.zig");
+    _ = @import("platform-test/winsock_startup_test.zig");
     _ = @import("request-test/lifecycle_test.zig");
     _ = @import("stream-test/cancel_race_test.zig");
     _ = @import("stream-test/stream_test.zig");

@@ -182,6 +182,7 @@ pub fn submit_user_change(kq_fd: posix.Fd, flags: ChangeFlags, fflags: ChangeFfl
 }
 
 pub fn apply_changes(kq_fd: posix.Fd, changes: []const Change) errors.Error!void {
+    if (changes.len > std.math.maxInt(c_int)) return error.InvalidArgument;
     var dummy = [1]Change{std.mem.zeroes(Change)};
     var attempt: usize = 0;
     while (attempt < retry_max) : (attempt += 1) {
@@ -314,6 +315,72 @@ pub fn remove_slot_bits(
     if (first_error) |err| return err;
 }
 
+/// Restores filters removed during a failed update; returns the first rollback error.
+pub fn restore_removed_bits(
+    kq_fd: posix.Fd,
+    config: *BackendConfig,
+    slot: *HotSlot,
+    old_interest: contract.Interest,
+    removed_now: u8,
+    udata: usize,
+) ?errors.Error {
+    if (removed_now == 0) return null;
+    add_slot_bits(kq_fd, config, slot, old_interest, removed_now, udata) catch |err| return err;
+    return null;
+}
+
+pub fn rollback_added_bits(
+    kq_fd: posix.Fd,
+    config: *BackendConfig,
+    slot: *HotSlot,
+    added_now: u8,
+) ?errors.Error {
+    if (added_now == 0) return null;
+    remove_slot_bits(kq_fd, config, slot, added_now) catch |err| return err;
+    return null;
+}
+
+pub fn rollback_update_bits(
+    kq_fd: posix.Fd,
+    config: *BackendConfig,
+    slot: *HotSlot,
+    old_interest: contract.Interest,
+    added_now: u8,
+    removed_now: u8,
+    udata: usize,
+) ?errors.Error {
+    var rollback_err = rollback_added_bits(kq_fd, config, slot, added_now);
+    if (restore_removed_bits(kq_fd, config, slot, old_interest, removed_now, udata)) |err| {
+        rollback_err = rollback_err orelse err;
+    }
+    return rollback_err;
+}
+
+/// Removes consumed one-shot filters while preserving the first cleanup error.
+pub fn remove_oneshot_filters(
+    kq_fd: posix.Fd,
+    config: *BackendConfig,
+    slot: *HotSlot,
+    interest: contract.Interest,
+    first_error: *?errors.Error,
+) void {
+    if (!interest.oneshot or slot.filters == 0) return;
+    remove_slot_bits(kq_fd, config, slot, slot.filters) catch |err| {
+        first_error.* = first_error.* orelse err;
+    };
+}
+
+/// Converts nanoseconds to a saturated kqueue timespec.
+pub fn timespec_from_ns(ns: u64) c.timespec {
+    const second_type = @TypeOf(@as(c.timespec, undefined).sec);
+    const max_seconds: u64 = @intCast(std.math.maxInt(second_type));
+    const seconds = ns / std.time.ns_per_s;
+    if (seconds > max_seconds) {
+        return .{ .sec = std.math.maxInt(second_type), .nsec = std.time.ns_per_s - 1 };
+    }
+    return .{ .sec = @intCast(seconds), .nsec = @intCast(ns % std.time.ns_per_s) };
+}
+
 pub fn wait_raw(
     kq_fd: posix.Fd,
     raw_events: []Change,
@@ -324,10 +391,7 @@ pub fn wait_raw(
     var ts: c.timespec = undefined;
     var timeout_ptr: ?*const c.timespec = null;
     if (timeout_ns) |ns| {
-        ts = .{
-            .sec = @intCast(ns / std.time.ns_per_s),
-            .nsec = @intCast(ns % std.time.ns_per_s),
-        };
+        ts = timespec_from_ns(ns);
         timeout_ptr = &ts;
     }
     const empty_changes = [1]Change{std.mem.zeroes(Change)};
