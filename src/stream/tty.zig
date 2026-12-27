@@ -25,7 +25,9 @@ pub const Capabilities = platform_tty.Capabilities;
 pub const Pty = platform_tty.Pty;
 pub const open_pty = platform_tty.open_pty;
 
-pub fn StreamType(comptime Loop: type) type {
+/// Builds a TTY stream over a platform terminal module; production uses
+/// `platform_tty`, while tests can substitute console operations.
+pub fn stream_type_with(comptime Loop: type, comptime PlatformTty: type) type {
     const Transport = pipe_mod.TransportType(Loop);
     const Core = stream_mod.StreamType(Loop, Transport);
     return struct {
@@ -63,9 +65,9 @@ pub fn StreamType(comptime Loop: type) type {
             userdata: ?*anyopaque,
         ) errors.Error!void {
             if (!tty.is_valid()) return error.InvalidArgument;
-            const caps = try platform_tty.capabilities(tty);
+            const caps = try PlatformTty.capabilities(tty);
             if (!caps.terminal) return error.NotSupported;
-            try tty.configure();
+            try PlatformTty.configure(tty);
             self.* = .{ .capabilities_value = caps };
             try self.core.init_in_place(
                 loop,
@@ -81,9 +83,9 @@ pub fn StreamType(comptime Loop: type) type {
             if (self.core.state() != .open) return error.Closing;
             if (!tty.is_valid()) return error.InvalidArgument;
             if (self.core.transport.handle.is_valid() or self.core.transport.connected) return error.Busy;
-            const caps = try platform_tty.capabilities(tty);
+            const caps = try PlatformTty.capabilities(tty);
             if (!caps.terminal) return error.NotSupported;
-            try tty.configure();
+            try PlatformTty.configure(tty);
             self.core.transport.handle = tty;
             self.core.transport.connected = true;
             self.capabilities_value = caps;
@@ -131,22 +133,22 @@ pub fn StreamType(comptime Loop: type) type {
 
         pub fn mode(self: *Self) errors.Error!Mode {
             const tty = try self.require_handle();
-            return platform_tty.query_mode(tty);
+            return PlatformTty.query_mode(tty);
         }
 
         pub fn set_mode(self: *Self, value: Mode) errors.Error!void {
             const tty = try self.require_handle();
-            return platform_tty.set_mode(tty, value);
+            return PlatformTty.set_mode(tty, value);
         }
 
         pub fn window_size(self: *Self) errors.Error!WindowSize {
             const tty = try self.require_handle();
-            return platform_tty.query_window_size(tty);
+            return PlatformTty.query_window_size(tty);
         }
 
         pub fn set_window_size(self: *Self, size: WindowSize) errors.Error!void {
             const tty = try self.require_handle();
-            return platform_tty.set_window_size(tty, size);
+            return PlatformTty.set_window_size(tty, size);
         }
 
         fn require_handle(self: *Self) errors.Error!Handle {
@@ -159,4 +161,8 @@ pub fn StreamType(comptime Loop: type) type {
             std.debug.assert(@offsetOf(Core, "handle") == 0);
         }
     };
+}
+
+pub fn StreamType(comptime Loop: type) type {
+    return stream_type_with(Loop, platform_tty);
 }

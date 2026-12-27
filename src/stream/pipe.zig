@@ -30,8 +30,10 @@ pub fn TransportType(comptime Loop: type) type {
 
         handle: Handle = .invalid,
         connected: bool = false,
-        read_token: u64 = 0,
-        write_token: u64 = 0,
+        // Match Handle alignment so the core's handle stays first on 32-bit
+        // targets where u64 is over-aligned relative to pointers.
+        read_token: u64 align(@alignOf(Handle)) = 0,
+        write_token: u64 align(@alignOf(Handle)) = 0,
 
         pub fn start_read(self: *Self, stream: *Stream, req: *Stream.ReadRequest) errors.Error!void {
             if (!self.connected or !self.handle.is_valid()) return error.InvalidArgument;

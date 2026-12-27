@@ -101,6 +101,14 @@ fn is_terminal_fd(fd: posix.Fd) errors.Error!bool {
     }
 }
 
+/// Preserves the 32-bit ioctl request bit pattern when std.c.ioctl declares
+/// `c_int`, including BSD commands whose high bit would trap an integer cast.
+pub fn libc_ioctl_request(request: usize) c_int {
+    std.debug.assert(request <= std.math.maxInt(u32));
+    const bits: u32 = if (comptime @bitSizeOf(usize) == 32) request else @truncate(request);
+    return @bitCast(bits);
+}
+
 fn ioctl_pointer(fd: posix.Fd, request: usize, ptr: *anyopaque) errors.Error!void {
     if (comptime is_windows) unreachable;
     if (comptime builtin.target.os.tag == .linux) {
@@ -110,7 +118,7 @@ fn ioctl_pointer(fd: posix.Fd, request: usize, ptr: *anyopaque) errors.Error!voi
         if (errno == .NOTTY) return error.NotSupported;
         if (errno != .SUCCESS) return posix.map_errno(errno);
     } else {
-        const rc = std.c.ioctl(fd.value, @intCast(request), ptr);
+        const rc = std.c.ioctl(fd.value, libc_ioctl_request(request), ptr);
         if (rc < 0) {
             const errno = std.posix.errno(rc);
             if (errno == .NOTTY) return error.NotSupported;
@@ -119,9 +127,9 @@ fn ioctl_pointer(fd: posix.Fd, request: usize, ptr: *anyopaque) errors.Error!voi
     }
 }
 
-fn console_is_output(handle: anytype) bool {
+fn console_is_output(comptime console: type, handle: anytype) bool {
     if (comptime !is_windows) unreachable;
-    if (windows_pipe.get_console_screen_buffer_info(handle)) |_| return true else |_| return false;
+    if (console.get_console_screen_buffer_info(handle)) |_| return true else |_| return false;
 }
 
 pub fn console_mode_to_mode(native_mode: u32, is_output: bool) Mode {
@@ -164,15 +172,19 @@ pub fn window_size_from_console_bounds(bounds: ConsoleBounds) errors.Error!Windo
     return .{ .rows = @intCast(rows), .cols = @intCast(cols) };
 }
 
-pub fn capabilities(handle: pipe_mod.Handle) errors.Error!Capabilities {
+pub fn configure(handle: pipe_mod.Handle) errors.Error!void {
+    return handle.configure();
+}
+
+pub fn capabilities_with(comptime console: type, handle: pipe_mod.Handle) errors.Error!Capabilities {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (comptime is_windows) {
         if (comptime !is_windows) unreachable;
         if (handle.kind != .console) return .{};
         const raw_handle = handle.bound.handle;
-        if (!windows_pipe.is_console(raw_handle)) return .{};
-        const mode_ok = if (windows_pipe.get_console_mode(raw_handle)) |_| true else |_| false;
-        const window_ok = console_is_output(raw_handle);
+        if (!console.is_console(raw_handle)) return .{};
+        const mode_ok = if (console.get_console_mode(raw_handle)) |_| true else |_| false;
+        const window_ok = console_is_output(console, raw_handle);
         return .{
             .terminal = true,
             .async_stream = false,
@@ -196,18 +208,22 @@ pub fn capabilities(handle: pipe_mod.Handle) errors.Error!Capabilities {
     }
 }
 
-pub fn query_mode(handle: pipe_mod.Handle) errors.Error!Mode {
+pub fn capabilities(handle: pipe_mod.Handle) errors.Error!Capabilities {
+    return capabilities_with(if (is_windows) windows_pipe else struct {}, handle);
+}
+
+pub fn query_mode_with(comptime console: type, handle: pipe_mod.Handle) errors.Error!Mode {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (comptime is_windows) {
         if (comptime !is_windows) unreachable;
         if (handle.kind != .console) return error.NotSupported;
         const raw_handle = handle.bound.handle;
-        if (!windows_pipe.is_console(raw_handle)) return error.NotSupported;
-        const native_mode = windows_pipe.get_console_mode(raw_handle) catch |err| switch (err) {
+        if (!console.is_console(raw_handle)) return error.NotSupported;
+        const native_mode = console.get_console_mode(raw_handle) catch |err| switch (err) {
             error.InvalidArgument => return error.NotSupported,
             else => return err,
         };
-        return console_mode_to_mode(native_mode, console_is_output(raw_handle));
+        return console_mode_to_mode(native_mode, console_is_output(console, raw_handle));
     } else {
         if (comptime is_windows) unreachable;
         const fd = handle.posix_fd();
@@ -225,19 +241,23 @@ pub fn query_mode(handle: pipe_mod.Handle) errors.Error!Mode {
     }
 }
 
-pub fn set_mode(handle: pipe_mod.Handle, mode: Mode) errors.Error!void {
+pub fn query_mode(handle: pipe_mod.Handle) errors.Error!Mode {
+    return query_mode_with(if (is_windows) windows_pipe else struct {}, handle);
+}
+
+pub fn set_mode_with(comptime console: type, handle: pipe_mod.Handle, mode: Mode) errors.Error!void {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (comptime is_windows) {
         if (comptime !is_windows) unreachable;
         if (handle.kind != .console) return error.NotSupported;
         const raw_handle = handle.bound.handle;
-        if (!windows_pipe.is_console(raw_handle)) return error.NotSupported;
-        const current = windows_pipe.get_console_mode(raw_handle) catch |err| switch (err) {
+        if (!console.is_console(raw_handle)) return error.NotSupported;
+        const current = console.get_console_mode(raw_handle) catch |err| switch (err) {
             error.InvalidArgument => return error.NotSupported,
             else => return err,
         };
-        const updated = apply_console_mode(current, console_is_output(raw_handle), mode);
-        try windows_pipe.set_console_mode(raw_handle, updated);
+        const updated = apply_console_mode(current, console_is_output(console, raw_handle), mode);
+        try console.set_console_mode(raw_handle, updated);
     } else {
         if (comptime is_windows) unreachable;
         const fd = handle.posix_fd();
@@ -258,13 +278,17 @@ pub fn set_mode(handle: pipe_mod.Handle, mode: Mode) errors.Error!void {
     }
 }
 
-pub fn query_window_size(handle: pipe_mod.Handle) errors.Error!WindowSize {
+pub fn set_mode(handle: pipe_mod.Handle, mode: Mode) errors.Error!void {
+    return set_mode_with(if (is_windows) windows_pipe else struct {}, handle, mode);
+}
+
+pub fn query_window_size_with(comptime console: type, handle: pipe_mod.Handle) errors.Error!WindowSize {
     if (!handle.is_valid()) return error.InvalidArgument;
     if (comptime is_windows) {
         if (comptime !is_windows) unreachable;
         if (handle.kind != .console) return error.NotSupported;
         const raw_handle = handle.bound.handle;
-        const info = windows_pipe.get_console_screen_buffer_info(raw_handle) catch |err| switch (err) {
+        const info = console.get_console_screen_buffer_info(raw_handle) catch |err| switch (err) {
             error.InvalidArgument => return error.NotSupported,
             else => return err,
         };
@@ -283,6 +307,10 @@ pub fn query_window_size(handle: pipe_mod.Handle) errors.Error!WindowSize {
         try ioctl_pointer(fd, @intCast(std.c.T.IOCGWINSZ), @ptrCast(&size));
         return .{ .rows = size.row, .cols = size.col };
     }
+}
+
+pub fn query_window_size(handle: pipe_mod.Handle) errors.Error!WindowSize {
+    return query_window_size_with(if (is_windows) windows_pipe else struct {}, handle);
 }
 
 pub fn set_window_size(handle: pipe_mod.Handle, size: WindowSize) errors.Error!void {

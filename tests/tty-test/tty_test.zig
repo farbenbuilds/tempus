@@ -4,6 +4,7 @@ const support = @import("support");
 const socket_pair = @import("../support/socket_pair.zig");
 
 const platform = tempus.platform;
+const platform_tty = platform.tty;
 const posix = platform.posix;
 const Loop = if (platform.is_linux)
     tempus.LinuxLoop
@@ -311,7 +312,8 @@ extern "kernel32" fn CreateNamedPipeA(
 extern "kernel32" fn CloseHandle(handle: HANDLE) callconv(.winapi) win.BOOL;
 extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
 
-fn windows_tty_scenario() !void {
+fn open_named_pipe_handle(suffix: usize) !Handle {
+    if (comptime !platform.is_windows) return error.SkipZigTest;
     const file_flag_overlapped: DWORD = 0x4000_0000;
     const pipe_access_duplex: DWORD = 0x0000_0003;
     const file_flag_first_pipe_instance: DWORD = 0x0008_0000;
@@ -320,7 +322,7 @@ fn windows_tty_scenario() !void {
     const written = try std.fmt.bufPrint(
         name_buffer[0 .. name_buffer.len - 1],
         "\\\\.\\pipe\\tempus-tty-{d}-{d}",
-        .{ win.GetCurrentProcessId(), 0 },
+        .{ win.GetCurrentProcessId(), suffix },
     );
     name_buffer[written.len] = 0;
     const name: [*:0]const u8 = @ptrCast(&name_buffer);
@@ -335,20 +337,25 @@ fn windows_tty_scenario() !void {
         null,
     );
     try std.testing.expect(raw_pipe != win.INVALID_HANDLE_VALUE);
-    var named_pipe = try Handle.from_raw(@intFromPtr(raw_pipe), .named_pipe);
+    return Handle.from_raw(@intFromPtr(raw_pipe), .named_pipe);
+}
+
+fn windows_tty_scenario() !void {
+    var named_pipe = try open_named_pipe_handle(0);
     defer named_pipe.close();
-    const caps = try platform.tty.capabilities(named_pipe);
+    const raw_pipe = @as(HANDLE, @ptrFromInt(named_pipe.raw()));
+    const caps = try platform_tty.capabilities(named_pipe);
     try std.testing.expect(!caps.terminal);
     try std.testing.expect(!caps.async_stream);
     try std.testing.expect(!caps.mode_control);
     try std.testing.expect(!caps.window_size_query);
     try std.testing.expect(!caps.window_size_resize);
-    try std.testing.expectError(error.NotSupported, platform.tty.query_mode(named_pipe));
-    try std.testing.expectError(error.NotSupported, platform.tty.set_mode(named_pipe, Mode.raw));
-    try std.testing.expectError(error.NotSupported, platform.tty.query_window_size(named_pipe));
+    try std.testing.expectError(error.NotSupported, platform_tty.query_mode(named_pipe));
+    try std.testing.expectError(error.NotSupported, platform_tty.set_mode(named_pipe, Mode.raw));
+    try std.testing.expectError(error.NotSupported, platform_tty.query_window_size(named_pipe));
     try std.testing.expectError(
         error.NotSupported,
-        platform.tty.set_window_size(named_pipe, .{ .rows = 24, .cols = 80 }),
+        platform_tty.set_window_size(named_pipe, .{ .rows = 24, .cols = 80 }),
     );
     try std.testing.expectError(
         error.NotSupported,
@@ -368,6 +375,149 @@ fn windows_tty_scenario() !void {
 
 test "TTY: Windows named pipe handles reject console controls without host console" {
     if (comptime platform.is_windows) try windows_tty_scenario();
+}
+
+const FakeConsoleInfo = struct {
+    window: struct {
+        top: i16 = 0,
+        bottom: i16 = 0,
+        left: i16 = 0,
+        right: i16 = 0,
+    } = .{},
+};
+
+const FakeConsole = struct {
+    pub fn is_console(_: anytype) bool {
+        return true;
+    }
+
+    pub fn get_console_mode(_: anytype) tempus.Error!u32 {
+        return platform_tty.enable_line_input |
+            platform_tty.enable_echo_input |
+            platform_tty.enable_processed_output;
+    }
+
+    pub fn set_console_mode(_: anytype, _: u32) tempus.Error!void {}
+
+    pub fn get_console_screen_buffer_info(_: anytype) tempus.Error!FakeConsoleInfo {
+        return .{ .window = .{ .top = 0, .bottom = 23, .left = 0, .right = 79 } };
+    }
+};
+
+const ConsoleSubstituteTty = struct {
+    pub fn configure(_: Handle) tempus.Error!void {}
+
+    pub fn capabilities(handle: Handle) tempus.Error!platform_tty.Capabilities {
+        return platform_tty.capabilities_with(FakeConsole, handle);
+    }
+
+    pub fn query_mode(handle: Handle) tempus.Error!Mode {
+        return platform_tty.query_mode_with(FakeConsole, handle);
+    }
+
+    pub fn set_mode(handle: Handle, mode: Mode) tempus.Error!void {
+        return platform_tty.set_mode_with(FakeConsole, handle, mode);
+    }
+
+    pub fn query_window_size(handle: Handle) tempus.Error!WindowSize {
+        return platform_tty.query_window_size_with(FakeConsole, handle);
+    }
+
+    pub fn set_window_size(handle: Handle, size: WindowSize) tempus.Error!void {
+        return platform_tty.set_window_size(handle, size);
+    }
+};
+
+fn console_test_context(comptime ConsoleStream: type) type {
+    return struct {
+        close_calls: usize = 0,
+
+        pub fn on_read(_: *ConsoleStream.ReadRequest) void {}
+        pub fn on_write(_: *ConsoleStream.WriteRequest) void {}
+        pub fn on_shutdown(_: *ConsoleStream.ShutdownRequest) void {}
+
+        pub fn on_close(h: *tempus.Handle) void {
+            const self: *@This() = @ptrCast(@alignCast(h.userdata.?));
+            self.close_calls += 1;
+        }
+    };
+}
+
+fn close_wait_ready(comptime Context: type) type {
+    return struct {
+        fn ready(context: *Context) bool {
+            return context.close_calls >= 1;
+        }
+    };
+}
+
+fn windows_console_scenario() !void {
+    if (comptime !platform.is_windows) return error.SkipZigTest;
+    const ConsoleStream = tempus.tty.stream_type_with(Loop, ConsoleSubstituteTty);
+    const ConsoleContext = console_test_context(ConsoleStream);
+
+    var console_handle = try open_named_pipe_handle(1);
+    defer console_handle.close();
+    console_handle.kind = .console;
+
+    const caps = try platform_tty.capabilities_with(FakeConsole, console_handle);
+    try std.testing.expect(caps.terminal);
+    try std.testing.expect(!caps.async_stream);
+    try std.testing.expect(caps.mode_control);
+    try std.testing.expect(caps.window_size_query);
+    try std.testing.expect(!caps.window_size_resize);
+    try std.testing.expect(!caps.shutdown);
+    const mode = try platform_tty.query_mode_with(FakeConsole, console_handle);
+    try std.testing.expect(!mode.echo);
+    try std.testing.expect(!mode.canonical);
+    try std.testing.expect(mode.output_processing);
+    const window = try platform_tty.query_window_size_with(FakeConsole, console_handle);
+    try std.testing.expectEqual(@as(u16, 24), window.rows);
+    try std.testing.expectEqual(@as(u16, 80), window.cols);
+
+    var loop: Loop = undefined;
+    try init_loop(&loop, false);
+    defer loop.deinit(gpa);
+    var stream: ConsoleStream = undefined;
+    var ctx: ConsoleContext = .{};
+    try stream.init_adopted_in_place(&loop, io, console_handle, .{}, ConsoleContext.on_close, &ctx);
+    console_handle = .invalid;
+    try stream.start(true);
+    const stream_caps = stream.capabilities();
+    try std.testing.expect(stream_caps.terminal);
+    try std.testing.expect(!stream_caps.async_stream);
+    try std.testing.expectEqual(@as(u16, 24), (try stream.window_size()).rows);
+
+    var buffer: [4]u8 = @splat(0);
+    var read_req: ConsoleStream.ReadRequest = undefined;
+    read_req.init_in_place(ConsoleContext.on_read, &ctx);
+    try std.testing.expectError(error.NotSupported, stream.read(&read_req, &buffer));
+    var write_req: ConsoleStream.WriteRequest = undefined;
+    write_req.init_in_place(ConsoleContext.on_write, &ctx);
+    try std.testing.expectError(error.NotSupported, stream.write(&write_req, "x"));
+    var shutdown_req: ConsoleStream.ShutdownRequest = undefined;
+    shutdown_req.init_in_place(ConsoleContext.on_shutdown, &ctx);
+    try std.testing.expectError(error.NotSupported, stream.shutdown(&shutdown_req));
+    try stream.set_mode(Mode.raw);
+    try std.testing.expectError(error.NotSupported, stream.set_window_size(.{ .rows = 24, .cols = 80 }));
+
+    try stream.close();
+    try wait(&loop, ConsoleContext, &ctx, close_wait_ready(ConsoleContext).ready);
+    try std.testing.expect(!loop.alive());
+}
+
+test "TTY: Windows console substitute reports capabilities and rejects async streams" {
+    if (comptime platform.is_windows) try windows_console_scenario();
+}
+
+test "TTY: high-bit POSIX ioctl request bits are preserved" {
+    if (comptime !platform.is_posix) return error.SkipZigTest;
+    const set_request: usize = 0x8008_7467;
+    const set_bits: u32 = @bitCast(platform_tty.libc_ioctl_request(set_request));
+    try std.testing.expectEqual(@as(u32, 0x8008_7467), set_bits);
+    const get_request: usize = 0x4008_7468;
+    const get_bits: u32 = @bitCast(platform_tty.libc_ioctl_request(get_request));
+    try std.testing.expectEqual(@as(u32, 0x4008_7468), get_bits);
 }
 
 test "TTY: console mode and signed window bounds convert hermetically" {

@@ -349,19 +349,21 @@ and rerun. Steps:
   `tests/pipe-test/sigpipe_test.zig` proves a preblocked pending Linux SIGPIPE
   is preserved, newly generated SIGPIPE is consumed, and the thread mask is
   restored to its prior state. Windows named pipe adoption, exact EOF OS code,
-  immediate and deferred broken writes with raw Windows codes, active
-  cancellation, close drain, shutdown `NotSupported`, and synchronous anonymous
-  handle rejection live in `tests/platform-test/iocp_pipe_test.zig` and
-  `iocp_binding_test.zig`.
+  a broken write whose synchronous or deferred completion is reported by Windows
+  with the raw code preserved, active cancellation, close drain, shutdown
+  `NotSupported`, and synchronous anonymous handle rejection live in
+  `tests/platform-test/iocp_pipe_test.zig` and `iocp_binding_test.zig`.
 - `tests/tty-test/tty_test.zig` uses hermetic POSIX pseudo-terminals where
   supported for real terminal read/write, raw and cooked termios mode round
   trips, split query/resize capability assertions, window-size controls where
   supported, active read cancellation, close drain, and explicit shutdown
   `NotSupported`; non-terminal descriptors report no capabilities and return
-  `NotSupported` for mode and window controls and adoption. Windows coverage
-  uses named pipes as non-console substitutes plus pure console mode and signed
-  window-bound conversion checks and ABI assertions, without requiring a host
-  console.
+  `NotSupported` for mode and window controls and adoption. High-bit POSIX ioctl
+  request bits are preserved through the libc argument conversion. Windows
+  coverage uses an isolated overlapped named-pipe handle with a console
+  substitute to prove positive capability queries and async stream rejection,
+  named pipes for non-console rejection, and pure console mode, signed
+  window-bound conversion, and ABI assertions, without requiring a host console.
 - Pipe and TTY tests print no host-dependent output, bound every wait, and keep
   callback storage caller-owned through cancellation and close drain.
 
