@@ -113,7 +113,7 @@ const ReplayOutcome = struct {
     callbacks: usize = 0,
 };
 
-fn submitCode(err: tempus.Error) u8 {
+fn submit_code(err: tempus.Error) u8 {
     return switch (err) {
         error.ConcurrencyUnavailable => 'C',
         error.Busy => 'B',
@@ -122,7 +122,7 @@ fn submitCode(err: tempus.Error) u8 {
     };
 }
 
-fn runReplay(seed: u64) !ReplayOutcome {
+fn run_replay(seed: u64) !ReplayOutcome {
     var deferred = support.DeferredIo.init(gpa, testing_io, .{ .concurrent_limit = 1 });
     defer deferred.deinit();
     const io = deferred.io();
@@ -149,7 +149,7 @@ fn runReplay(seed: u64) !ReplayOutcome {
                     slot.* = 'A';
                     accepted_per_work[index] += 1;
                 } else |err| {
-                    slot.* = submitCode(err);
+                    slot.* = submit_code(err);
                 }
             },
             1 => slot.* = switch (env.exec.cancel_work(&works[index])) {
@@ -192,8 +192,8 @@ fn runReplay(seed: u64) !ReplayOutcome {
 }
 
 test "Concurrency cancel race: fixed-seed operation replay matches byte for byte" {
-    const first = try runReplay(0x5eed_1238);
-    const second = try runReplay(0x5eed_1238);
+    const first = try run_replay(0x5eed_1238);
+    const second = try run_replay(0x5eed_1238);
     try expectDeep(first, second);
     try expect(first.callbacks > 0);
     try expect(std.mem.indexOfScalar(u8, &first.log, 'A') != null);

@@ -458,13 +458,13 @@ const DirectCtx = struct {
     close_calls: usize = 0,
     result: ?R = null,
     canceled: bool = false,
-    fn onWrite(req: *DirectStream.WriteRequest) void {
+    fn on_write(req: *DirectStream.WriteRequest) void {
         const self: *DirectCtx = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
         self.canceled = req.is_canceled();
     }
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *DirectCtx = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
     }
@@ -481,12 +481,12 @@ test "Stream: direct partial completion after accepted cancel settles once" {
     var ctx: DirectCtx = .{};
     var adopted_sock = try tempus.TcpSocket.create();
     defer adopted_sock.close();
-    try stream.init_adopted_in_place(&loop, io, adopted_sock, .{}, DirectCtx.onClose, &ctx);
+    try stream.init_adopted_in_place(&loop, io, adopted_sock, .{}, DirectCtx.on_close, &ctx);
     adopted_sock = .invalid;
     try stream.start(false);
 
     var req: DirectStream.WriteRequest = undefined;
-    req.init_in_place(DirectCtx.onWrite, &ctx);
+    req.init_in_place(DirectCtx.on_write, &ctx);
     var buf: [4]u8 = .{ 'a', 'b', 'c', 'd' };
     try stream.write(&req, &buf);
     try std.testing.expectEqual(@as(usize, 1), loop.backend.send_calls);

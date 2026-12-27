@@ -19,7 +19,7 @@ const Result = tempus.Result;
 const io = std.testing.io;
 const gpa = std.testing.allocator;
 
-fn initLoop(loop: *Loop, force_epoll: bool) !void {
+fn init_loop(loop: *Loop, force_epoll: bool) !void {
     const config: tempus.LoopConfig = .{
         .handle_capacity_max = 32,
         .completion_capacity_max = 64,
@@ -55,7 +55,7 @@ fn wait(
     return support.wait_for(Loop, loop, io, context, predicate, support.io_wait_timeout_ns);
 }
 
-fn expectFailure(result: Result, kind: tempus.Error) !tempus.Failure {
+fn expect_failure(result: Result, kind: tempus.Error) !tempus.Failure {
     return switch (result) {
         .failure => |failure| blk: {
             try std.testing.expectEqual(kind, failure.kind);
@@ -94,14 +94,14 @@ const ExchangeCtx = struct {
         self.order_len += 1;
     }
 
-    fn onSend(req: *SendRequest) void {
+    fn on_send(req: *SendRequest) void {
         const self: *ExchangeCtx = @ptrCast(@alignCast(req.userdata.?));
         self.send_calls += 1;
         self.send_result = req.result();
         self.record('s');
     }
 
-    fn onRecv(req: *ReceiveRequest) void {
+    fn on_recv(req: *ReceiveRequest) void {
         const self: *ExchangeCtx = @ptrCast(@alignCast(req.userdata.?));
         self.recv_calls += 1;
         self.recv_result = req.result();
@@ -111,7 +111,7 @@ const ExchangeCtx = struct {
         self.record('r');
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *ExchangeCtx = @ptrCast(@alignCast(h.userdata.?));
         if (@intFromPtr(h) == @intFromPtr(&self.server.handle)) {
             self.server_close_calls += 1;
@@ -126,31 +126,31 @@ const ExchangeCtx = struct {
     }
 };
 
-fn exchangeDone(ctx: *ExchangeCtx) bool {
+fn exchange_done(ctx: *ExchangeCtx) bool {
     return ctx.send_calls >= 1 and ctx.recv_calls >= 1;
 }
 
-fn closeDone(ctx: *ExchangeCtx) bool {
+fn close_done(ctx: *ExchangeCtx) bool {
     return ctx.server_close_calls >= 1 and ctx.client_close_calls >= 1;
 }
 
-fn expectProgress(result: Result, expected: u64) !void {
+fn expect_progress(result: Result, expected: u64) !void {
     switch (result) {
         .progress => |progress| try std.testing.expectEqual(expected, progress.amount),
         .failure => return error.ExpectedProgress,
     }
 }
 
-fn loopbackScenario(force_epoll: bool) !void {
+fn loopback_scenario(force_epoll: bool) !void {
     var loop: Loop = undefined;
-    try initLoop(&loop, force_epoll);
+    try init_loop(&loop, force_epoll);
     defer loop.deinit(gpa);
 
     var server: UdpSocket = undefined;
     var client: UdpSocket = undefined;
     var ctx: ExchangeCtx = .{ .loop = &loop, .server = &server, .client = &client };
-    try server.init_in_place(&loop, io, .{}, ExchangeCtx.onClose, &ctx);
-    try client.init_in_place(&loop, io, .{}, ExchangeCtx.onClose, &ctx);
+    try server.init_in_place(&loop, io, .{}, ExchangeCtx.on_close, &ctx);
+    try client.init_in_place(&loop, io, .{}, ExchangeCtx.on_close, &ctx);
     try server.bind(Endpoint.loopback(0));
     try client.bind(Endpoint.loopback(0));
     const server_ep = try server.local_endpoint();
@@ -162,13 +162,13 @@ fn loopbackScenario(force_epoll: bool) !void {
     var recv_req: ReceiveRequest = undefined;
 
     // Exact-size datagram.
-    send_req.init_in_place(ExchangeCtx.onSend, &ctx);
-    recv_req.init_in_place(ExchangeCtx.onRecv, &ctx);
+    send_req.init_in_place(ExchangeCtx.on_send, &ctx);
+    recv_req.init_in_place(ExchangeCtx.on_recv, &ctx);
     try server.receive(&recv_req, &ctx.guard.data);
     try client.send(&send_req, "ping", server_ep);
-    try wait(&loop, ExchangeCtx, &ctx, exchangeDone);
-    try expectProgress(ctx.send_result.?, 4);
-    try expectProgress(ctx.recv_result.?, 4);
+    try wait(&loop, ExchangeCtx, &ctx, exchange_done);
+    try expect_progress(ctx.send_result.?, 4);
+    try expect_progress(ctx.recv_result.?, 4);
     try std.testing.expect(ctx.source.eql(client_ep));
     try std.testing.expectEqual(@as(u64, 4), ctx.message_len);
     try std.testing.expect(!ctx.truncated);
@@ -182,13 +182,13 @@ fn loopbackScenario(force_epoll: bool) !void {
     ctx.recv_result = null;
     ctx.message_len = 99;
     ctx.truncated = true;
-    send_req.init_in_place(ExchangeCtx.onSend, &ctx);
-    recv_req.init_in_place(ExchangeCtx.onRecv, &ctx);
+    send_req.init_in_place(ExchangeCtx.on_send, &ctx);
+    recv_req.init_in_place(ExchangeCtx.on_recv, &ctx);
     try server.receive(&recv_req, &ctx.guard.data);
     try client.send(&send_req, "", server_ep);
-    try wait(&loop, ExchangeCtx, &ctx, exchangeDone);
-    try expectProgress(ctx.send_result.?, 0);
-    try expectProgress(ctx.recv_result.?, 0);
+    try wait(&loop, ExchangeCtx, &ctx, exchange_done);
+    try expect_progress(ctx.send_result.?, 0);
+    try expect_progress(ctx.recv_result.?, 0);
     try std.testing.expectEqual(@as(u64, 0), ctx.message_len);
     try std.testing.expect(!ctx.truncated);
     try std.testing.expect(ctx.source.eql(client_ep));
@@ -199,14 +199,14 @@ fn loopbackScenario(force_epoll: bool) !void {
     ctx.recv_calls = 0;
     ctx.send_result = null;
     ctx.recv_result = null;
-    send_req.init_in_place(ExchangeCtx.onSend, &ctx);
-    recv_req.init_in_place(ExchangeCtx.onRecv, &ctx);
+    send_req.init_in_place(ExchangeCtx.on_send, &ctx);
+    recv_req.init_in_place(ExchangeCtx.on_recv, &ctx);
     const oversized = "0123456789abcdefghijklmnopqrstuv";
     try server.receive(&recv_req, ctx.guard.data[0..8]);
     try client.send(&send_req, oversized, server_ep);
-    try wait(&loop, ExchangeCtx, &ctx, exchangeDone);
-    try expectProgress(ctx.send_result.?, oversized.len);
-    try expectProgress(ctx.recv_result.?, 8);
+    try wait(&loop, ExchangeCtx, &ctx, exchange_done);
+    try expect_progress(ctx.send_result.?, oversized.len);
+    try expect_progress(ctx.recv_result.?, 8);
     if (comptime platform.is_linux) {
         try std.testing.expectEqual(@as(u64, oversized.len), ctx.message_len);
     } else {
@@ -219,7 +219,7 @@ fn loopbackScenario(force_epoll: bool) !void {
 
     try server.close();
     try client.close();
-    try wait(&loop, ExchangeCtx, &ctx, closeDone);
+    try wait(&loop, ExchangeCtx, &ctx, close_done);
     try std.testing.expectEqual(@as(usize, 1), ctx.server_close_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.client_close_calls);
     try std.testing.expect(!ctx.socket_valid_at_close);
@@ -227,11 +227,11 @@ fn loopbackScenario(force_epoll: bool) !void {
 }
 
 test "UDP: loopback exact, empty, oversized sentinel, source, and close" {
-    if (comptime Loop != void) try loopbackScenario(false);
+    if (comptime Loop != void) try loopback_scenario(false);
 }
 
 test "UDP: forced epoll readiness fallback performs loopback exchange" {
-    if (comptime platform.is_linux) try loopbackScenario(true);
+    if (comptime platform.is_linux) try loopback_scenario(true);
 }
 
 const CancelCtx = struct {
@@ -251,14 +251,14 @@ const CancelCtx = struct {
         self.order_len += 1;
     }
 
-    fn onRecv(req: *ReceiveRequest) void {
+    fn on_recv(req: *ReceiveRequest) void {
         const self: *CancelCtx = @ptrCast(@alignCast(req.userdata.?));
         self.recv_calls += 1;
         self.recv_result = req.result();
         self.record('r');
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *CancelCtx = @ptrCast(@alignCast(h.userdata.?));
         if (@intFromPtr(h) == @intFromPtr(&self.server.handle)) {
             self.server_close_calls += 1;
@@ -271,36 +271,36 @@ const CancelCtx = struct {
     }
 };
 
-fn recvDone(ctx: *CancelCtx) bool {
+fn recv_done(ctx: *CancelCtx) bool {
     return ctx.recv_calls >= 1;
 }
 
-fn cancelCloseDone(ctx: *CancelCtx) bool {
+fn cancel_close_done(ctx: *CancelCtx) bool {
     return ctx.server_close_calls >= 1 and ctx.client_close_calls >= 1;
 }
 
 test "UDP: active receive cancellation settles once with backend code" {
     if (comptime Loop == void) return error.SkipZigTest;
     var loop: Loop = undefined;
-    try initLoop(&loop, false);
+    try init_loop(&loop, false);
     defer loop.deinit(gpa);
 
     var server: UdpSocket = undefined;
     var client: UdpSocket = undefined;
     var ctx: CancelCtx = .{ .loop = &loop, .server = &server, .client = &client };
-    try server.init_in_place(&loop, io, .{}, CancelCtx.onClose, &ctx);
-    try client.init_in_place(&loop, io, .{}, CancelCtx.onClose, &ctx);
+    try server.init_in_place(&loop, io, .{}, CancelCtx.on_close, &ctx);
+    try client.init_in_place(&loop, io, .{}, CancelCtx.on_close, &ctx);
     try server.bind(Endpoint.loopback(0));
     try client.bind(Endpoint.loopback(0));
 
     var req: ReceiveRequest = undefined;
-    req.init_in_place(CancelCtx.onRecv, &ctx);
+    req.init_in_place(CancelCtx.on_recv, &ctx);
     var buf: [8]u8 = @splat(0);
     try server.receive(&req, &buf);
     try std.testing.expectEqual(tempus.RequestCancelOutcome.accepted, try server.cancel(&req.request));
-    try wait(&loop, CancelCtx, &ctx, recvDone);
+    try wait(&loop, CancelCtx, &ctx, recv_done);
     try std.testing.expectEqual(@as(usize, 1), ctx.recv_calls);
-    const failure = try expectFailure(ctx.recv_result.?, error.Canceled);
+    const failure = try expect_failure(ctx.recv_result.?, error.Canceled);
     switch (loop.backend.active_kind()) {
         .epoll, .kqueue => {
             try std.testing.expectEqual(tempus.OsDomain.none, failure.os.domain);
@@ -320,34 +320,34 @@ test "UDP: active receive cancellation settles once with backend code" {
 
     try server.close();
     try client.close();
-    try wait(&loop, CancelCtx, &ctx, cancelCloseDone);
+    try wait(&loop, CancelCtx, &ctx, cancel_close_done);
     try std.testing.expect(!loop.alive());
 }
 
 test "UDP: close drains active receive with Canceled before close callback" {
     if (comptime Loop == void) return error.SkipZigTest;
     var loop: Loop = undefined;
-    try initLoop(&loop, true);
+    try init_loop(&loop, true);
     defer loop.deinit(gpa);
 
     var server: UdpSocket = undefined;
     var client: UdpSocket = undefined;
     var ctx: CancelCtx = .{ .loop = &loop, .server = &server, .client = &client };
-    try server.init_in_place(&loop, io, .{}, CancelCtx.onClose, &ctx);
-    try client.init_in_place(&loop, io, .{}, CancelCtx.onClose, &ctx);
+    try server.init_in_place(&loop, io, .{}, CancelCtx.on_close, &ctx);
+    try client.init_in_place(&loop, io, .{}, CancelCtx.on_close, &ctx);
     try server.bind(Endpoint.loopback(0));
     try client.bind(Endpoint.loopback(0));
 
     var req: ReceiveRequest = undefined;
-    req.init_in_place(CancelCtx.onRecv, &ctx);
+    req.init_in_place(CancelCtx.on_recv, &ctx);
     var buf: [8]u8 = @splat(0);
     try server.receive(&req, &buf);
     try server.close();
     try client.close();
-    try wait(&loop, CancelCtx, &ctx, cancelCloseDone);
+    try wait(&loop, CancelCtx, &ctx, cancel_close_done);
     try std.testing.expectEqual(@as(usize, 1), ctx.recv_calls);
     try std.testing.expectEqual(@as(usize, 1), ctx.server_close_calls);
-    _ = try expectFailure(ctx.recv_result.?, error.Canceled);
+    _ = try expect_failure(ctx.recv_result.?, error.Canceled);
     var recv_index: ?usize = null;
     var close_index: ?usize = null;
     for (ctx.order[0..ctx.order_len], 0..) |code, index| {
@@ -363,13 +363,13 @@ test "UDP: close drains active receive with Canceled before close callback" {
 test "UDP: colliding bind captures raw OS failure and retry clears it" {
     if (comptime Loop == void) return error.SkipZigTest;
     var loop: Loop = undefined;
-    try initLoop(&loop, false);
+    try init_loop(&loop, false);
     defer loop.deinit(gpa);
 
     var owner: UdpSocket = undefined;
     var contender: UdpSocket = undefined;
-    try owner.init_in_place(&loop, io, .{}, noopClose, null);
-    try contender.init_in_place(&loop, io, .{ .reuse_address = false }, noopClose, null);
+    try owner.init_in_place(&loop, io, .{}, noop_close, null);
+    try contender.init_in_place(&loop, io, .{ .reuse_address = false }, noop_close, null);
     try owner.bind(Endpoint.loopback(0));
     const occupied = try owner.local_endpoint();
     try std.testing.expect(occupied.port != 0);
@@ -402,22 +402,22 @@ test "UDP: colliding bind captures raw OS failure and retry clears it" {
 
     try owner.close();
     try contender.close();
-    waitClosed(&loop);
+    wait_closed(&loop);
     try std.testing.expect(!loop.alive());
 }
 
 test "UDP: validation rejects invalid endpoints, bound state, and duplicate binds" {
     if (comptime Loop == void) return error.SkipZigTest;
     var loop: Loop = undefined;
-    try initLoop(&loop, true);
+    try init_loop(&loop, true);
     defer loop.deinit(gpa);
 
     var server: UdpSocket = undefined;
-    try server.init_in_place(&loop, io, .{}, noopClose, null);
+    try server.init_in_place(&loop, io, .{}, noop_close, null);
     var send_req: SendRequest = undefined;
-    send_req.init_in_place(noopSend, null);
+    send_req.init_in_place(noop_send, null);
     var recv_req: ReceiveRequest = undefined;
-    recv_req.init_in_place(noopRecv, null);
+    recv_req.init_in_place(noop_recv, null);
     var buf: [8]u8 = @splat(0);
     try std.testing.expectError(error.InvalidArgument, server.send(&send_req, "x", Endpoint.loopback(1)));
     try std.testing.expectError(error.InvalidArgument, server.receive(&recv_req, &buf));
@@ -432,7 +432,7 @@ test "UDP: validation rejects invalid endpoints, bound state, and duplicate bind
 
     try server.receive(&recv_req, &buf);
     var second: ReceiveRequest = undefined;
-    second.init_in_place(noopRecv, null);
+    second.init_in_place(noop_recv, null);
     try std.testing.expectError(error.Busy, server.receive(&second, &buf));
     try std.testing.expectEqual(
         tempus.RequestCancelOutcome.accepted,
@@ -441,21 +441,21 @@ test "UDP: validation rejects invalid endpoints, bound state, and duplicate bind
 
     const bound = try server.local_endpoint();
     var duplicate: UdpSocket = undefined;
-    try duplicate.init_in_place(&loop, io, .{}, noopClose, null);
+    try duplicate.init_in_place(&loop, io, .{}, noop_close, null);
     try std.testing.expectError(error.Os, duplicate.bind(bound));
     try std.testing.expectEqual(tempus.UdpState.initial, duplicate.state());
     try std.testing.expect(!duplicate.socket.is_valid());
 
     try server.close();
-    waitClosed(&loop);
+    wait_closed(&loop);
     try std.testing.expect(!loop.alive());
 }
 
-fn noopClose(_: *tempus.Handle) void {}
-fn noopSend(_: *SendRequest) void {}
-fn noopRecv(_: *ReceiveRequest) void {}
+fn noop_close(_: *tempus.Handle) void {}
+fn noop_send(_: *SendRequest) void {}
+fn noop_recv(_: *ReceiveRequest) void {}
 
-fn waitClosed(loop: *Loop) void {
+fn wait_closed(loop: *Loop) void {
     var attempts: usize = 0;
     while (loop.alive() and attempts < 16) : (attempts += 1) loop.run_now(io) catch break;
 }

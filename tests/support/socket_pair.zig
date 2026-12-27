@@ -25,7 +25,7 @@ fn sys_rc(raw: SysResult) isize {
     return @bitCast(raw);
 }
 
-fn closeQuiet(fd: posix.Fd) void {
+fn close_quiet(fd: posix.Fd) void {
     posix.Runtime.close_fd(fd) catch {};
 }
 
@@ -180,8 +180,8 @@ pub fn open_backpressure() !Pair {
         std.debug.assert(rc >= 0);
         const first: posix.Fd = .{ .value = @intCast(raw[0]) };
         const second: posix.Fd = .{ .value = @intCast(raw[1]) };
-        errdefer closeQuiet(first);
-        errdefer closeQuiet(second);
+        errdefer close_quiet(first);
+        errdefer close_quiet(second);
         const client = try tempus.TcpSocket.from_raw(@intCast(first.value));
         const peer = try tempus.TcpSocket.from_raw(@intCast(second.value));
         return .{ .client = client, .peer = peer };
@@ -197,7 +197,7 @@ pub fn open() !Pair {
             std.posix.SOCK.STREAM,
             0,
         );
-        defer closeQuiet(listener_fd);
+        defer close_quiet(listener_fd);
         try posix.Runtime.bind_ephemeral_loopback(listener_fd);
         try posix.Runtime.listen(listener_fd, 4);
         const address = try posix.Runtime.getsockname(listener_fd);
@@ -207,7 +207,7 @@ pub fn open() !Pair {
             std.posix.SOCK.STREAM,
             0,
         );
-        errdefer closeQuiet(client_fd);
+        errdefer close_quiet(client_fd);
         _ = try posix.Runtime.connect_nonblocking(client_fd, &address);
 
         const io = std.testing.io;
@@ -229,7 +229,7 @@ pub fn open() !Pair {
             };
         }
         const accepted = peer_fd orelse return error.ExpectedAcceptedSocket;
-        errdefer closeQuiet(accepted);
+        errdefer close_quiet(accepted);
 
         return .{
             .client = try tempus.TcpSocket.from_raw(@intCast(client_fd.value)),

@@ -63,7 +63,7 @@ pub fn decode_wait_token(raw: u64) ?TokenInfo {
     return .{ .index = decoded.index & ~index_wait_mask, .generation = decoded.generation };
 }
 
-pub fn contractOp(kind: OpKind) contract.StreamOp {
+pub fn contract_op(kind: OpKind) contract.StreamOp {
     return switch (kind) {
         .accept => .accept,
         .connect => .connect,
@@ -74,9 +74,9 @@ pub fn contractOp(kind: OpKind) contract.StreamOp {
     };
 }
 
-pub fn directSupported(comptime Backend: type, backend: *const Backend, kind: OpKind) bool {
+pub fn direct_supported(comptime Backend: type, backend: *const Backend, kind: OpKind) bool {
     if (comptime @hasDecl(Backend, "stream_supports_kind")) {
-        return Backend.stream_supports_kind(backend, contractOp(kind));
+        return Backend.stream_supports_kind(backend, contract_op(kind));
     }
     return Backend.stream_supports_direct(backend);
 }
@@ -94,7 +94,7 @@ pub const FinalizedResult = struct {
     accepted_raw: usize,
 };
 
-pub fn finalizeDirectResult(
+pub fn finalize_direct_result(
     slot: *Slot,
     result: errors.Result,
     truncated_hint: bool,
@@ -149,7 +149,7 @@ pub fn finalizeDirectResult(
         .sendmsg => {},
         .recvmsg => switch (result) {
             .progress => |progress| {
-                const state = datagramRecvState(slot) orelse {
+                const state = datagram_recv_state(slot) orelse {
                     final_result = .{ .failure = .{ .kind = error.InvalidArgument } };
                     return .{ .result = final_result, .accepted_raw = accepted_raw };
                 };
@@ -209,13 +209,13 @@ pub const Slot = struct {
     wait: ?*WaitSlot = null,
 };
 
-pub fn datagramSendState(slot: *const Slot) ?*socket_mod.DatagramSendState {
+pub fn datagram_send_state(slot: *const Slot) ?*socket_mod.DatagramSendState {
     if (slot.kind != .sendmsg) return null;
     const raw = slot.native orelse return null;
     return @ptrCast(@alignCast(raw));
 }
 
-pub fn datagramRecvState(slot: *const Slot) ?*socket_mod.DatagramRecvState {
+pub fn datagram_recv_state(slot: *const Slot) ?*socket_mod.DatagramRecvState {
     if (slot.kind != .recvmsg) return null;
     const raw = slot.native orelse return null;
     return @ptrCast(@alignCast(raw));
@@ -358,7 +358,7 @@ pub fn try_ready_syscall(slot: *Slot) errors.Error!bool {
             }
         },
         .sendmsg => {
-            const state = datagramSendState(slot) orelse {
+            const state = datagram_send_state(slot) orelse {
                 slot.result = .{ .failure = .{ .kind = error.InvalidArgument } };
                 return true;
             };
@@ -379,7 +379,7 @@ pub fn try_ready_syscall(slot: *Slot) errors.Error!bool {
             }
         },
         .recvmsg => {
-            const state = datagramRecvState(slot) orelse {
+            const state = datagram_recv_state(slot) orelse {
                 slot.result = .{ .failure = .{ .kind = error.InvalidArgument } };
                 return true;
             };
@@ -413,7 +413,7 @@ pub fn deliver(
     const callback = slot.callback orelse return error.InvalidArgument;
     const context = slot.context orelse return error.InvalidArgument;
     const datagram: DatagramInfo = if (slot.kind == .recvmsg) blk: {
-        const state = datagramRecvState(slot) orelse break :blk .{};
+        const state = datagram_recv_state(slot) orelse break :blk .{};
         break :blk .{
             .source = state.source,
             .message_len = state.message_len,

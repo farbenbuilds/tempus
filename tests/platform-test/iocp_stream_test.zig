@@ -63,7 +63,7 @@ fn pump(loop: *WindowsLoop, steps: usize) !void {
     }
 }
 
-fn expectUnboundAndRebindable(
+fn expect_unbound_and_rebindable(
     socket: *Socket,
     backend_b: *windows.IocpBackend,
 ) !void {
@@ -88,7 +88,7 @@ fn invalid_connect_length_keeps_binding_unbound() !void {
     );
     try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
     try std.testing.expect(!socket.bound_once);
-    try expectUnboundAndRebindable(&socket, &backend_b);
+    try expect_unbound_and_rebindable(&socket, &backend_b);
 }
 
 fn invalid_accept_state_keeps_binding_unbound() !void {
@@ -106,7 +106,7 @@ fn invalid_accept_state_keeps_binding_unbound() !void {
         backend_a.stream_submit_accept(&listener, &state, 0x111),
     );
     try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
-    try expectUnboundAndRebindable(&listener, &backend_b);
+    try expect_unbound_and_rebindable(&listener, &backend_b);
 }
 
 fn extension_lookup_failure_keeps_binding_unbound() !void {
@@ -126,7 +126,7 @@ fn extension_lookup_failure_keeps_binding_unbound() !void {
     );
     try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
     try std.testing.expect(!socket.bound_once);
-    try expectUnboundAndRebindable(&socket, &backend_b);
+    try expect_unbound_and_rebindable(&socket, &backend_b);
 
     var listener = try Socket.create();
     defer listener.close();
@@ -141,7 +141,7 @@ fn extension_lookup_failure_keeps_binding_unbound() !void {
         backend_a.stream_submit_accept(&listener, &state, 0x122),
     );
     try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
-    try expectUnboundAndRebindable(&listener, &backend_b);
+    try expect_unbound_and_rebindable(&listener, &backend_b);
 }
 
 const AcceptCancelProbe = struct {
@@ -160,7 +160,7 @@ const AcceptCancelProbe = struct {
         self.order_len += 1;
     }
 
-    fn onAccept(req: *AcceptRequest) void {
+    fn on_accept(req: *AcceptRequest) void {
         const self: *AcceptCancelProbe = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
@@ -168,7 +168,7 @@ const AcceptCancelProbe = struct {
         self.record('A');
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *AcceptCancelProbe = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
         self.listener_socket_valid_at_close = self.listener.socket.is_valid();
@@ -184,10 +184,10 @@ fn canceled_accept_retains_slot_and_closes_socket() !void {
 
     var listener: Listener = undefined;
     var probe: AcceptCancelProbe = .{ .listener = &listener };
-    try listener.init_in_place(&loop, io, .{}, AcceptCancelProbe.onClose, &probe);
+    try listener.init_in_place(&loop, io, .{}, AcceptCancelProbe.on_close, &probe);
     try listener.listen(Endpoint.loopback(0), 8);
     var req: AcceptRequest = undefined;
-    req.init_in_place(AcceptCancelProbe.onAccept, &probe);
+    req.init_in_place(AcceptCancelProbe.on_accept, &probe);
     try listener.accept(&req);
     try std.testing.expectEqual(@as(u32, 1), loop.backend.active_count());
     try std.testing.expectEqual(@as(u32, 1), loop.stream_ops.active_count());
@@ -256,21 +256,21 @@ const ConnectCloseProbe = struct {
         self.order_len += 1;
     }
 
-    fn onConnect(req: *ConnectRequest) void {
+    fn on_connect(req: *ConnectRequest) void {
         const self: *ConnectCloseProbe = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
         self.record('E');
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *ConnectCloseProbe = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
         self.socket_valid_at_close = self.client.core.transport.socket.is_valid();
         self.record('C');
     }
 
-    fn onListenerClose(_: *tempus.Handle) void {}
+    fn on_listener_close(_: *tempus.Handle) void {}
 };
 
 fn connect_close_waits_for_packet_and_invalidates_socket() !void {
@@ -280,16 +280,16 @@ fn connect_close_waits_for_packet_and_invalidates_socket() !void {
     defer loop.deinit(gpa);
 
     var listener: Listener = undefined;
-    try listener.init_in_place(&loop, io, .{}, ConnectCloseProbe.onListenerClose, null);
+    try listener.init_in_place(&loop, io, .{}, ConnectCloseProbe.on_listener_close, null);
     try listener.listen(Endpoint.loopback(0), 8);
     const endpoint = try listener.local_endpoint();
 
     var client: Stream = undefined;
     var probe: ConnectCloseProbe = .{ .client = &client };
-    try client.init_in_place(&loop, io, .{}, ConnectCloseProbe.onClose, &probe);
+    try client.init_in_place(&loop, io, .{}, ConnectCloseProbe.on_close, &probe);
     try client.start(false);
     var req: ConnectRequest = undefined;
-    req.init_in_place(ConnectCloseProbe.onConnect, &probe);
+    req.init_in_place(ConnectCloseProbe.on_connect, &probe);
     try client.connect(&req, endpoint);
     try std.testing.expectEqual(@as(u32, 1), loop.backend.active_count());
     try std.testing.expectEqual(@as(u32, 1), loop.stream_ops.active_count());
@@ -393,7 +393,7 @@ fn slot_rejection_keeps_stream_wrappers_unbound() !void {
         error.QueueFull,
         backend_a.stream_submit_accept(&target_listener, &target_state, 0x202),
     );
-    try expectUnboundAndRebindable(&target_listener, &backend_b);
+    try expect_unbound_and_rebindable(&target_listener, &backend_b);
 
     var target_socket = try Socket.create();
     defer target_socket.close();
@@ -417,7 +417,7 @@ fn slot_rejection_keeps_stream_wrappers_unbound() !void {
         ),
     );
     try std.testing.expect(!target_socket.bound_once);
-    try expectUnboundAndRebindable(&target_socket, &backend_b);
+    try expect_unbound_and_rebindable(&target_socket, &backend_b);
 
     try backend_a.cancel_token(0x201);
     try finish_canceled_slot(&backend_a, 0x201);

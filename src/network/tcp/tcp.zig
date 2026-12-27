@@ -127,7 +127,7 @@ pub fn StreamType(comptime Loop: type) type {
         pub fn cancel(self: *Self, req: *request.Request) errors.Error!request.CancelOutcome {
             if (req.callback == ConnectRequest.dispatch_connect) {
                 const connect_req: *ConnectRequest = @fieldParentPtr("request", req);
-                return tcp_transport.cancelConnect(Loop, &self.core, connect_req);
+                return tcp_transport.cancel_connect(Loop, &self.core, connect_req);
             }
             return self.core.cancel(req);
         }

@@ -14,7 +14,7 @@ const FakeStream = tempus.tcp.StreamType(FakeLoop);
 const FakeListener = tempus.tcp.ListenerType(FakeLoop);
 const Result = tempus.Result;
 
-fn initLoop(loop: *FakeLoop, clock: *support.Clock, backend: FakeBackend) !void {
+fn init_loop(loop: *FakeLoop, clock: *support.Clock, backend: FakeBackend) !void {
     try loop.init_in_place_with_backend(gpa, clock, backend, .{
         .stream_op_capacity_max = 16,
         .poll_event_batch_max = 32,
@@ -30,7 +30,7 @@ fn pump(loop: *FakeLoop, steps: usize) !void {
     }
 }
 
-fn closeAdoptedStream(stream: *FakeStream, loop: *FakeLoop, started: bool) void {
+fn close_adopted_stream(stream: *FakeStream, loop: *FakeLoop, started: bool) void {
     if (started or stream.core.handle.slot.is_valid()) {
         stream.close() catch {};
         pump(loop, 8) catch {};
@@ -44,13 +44,13 @@ const WriteCtx = struct {
     result: ?Result = null,
     close_calls: usize = 0,
 
-    fn onWrite(req: *FakeStream.WriteRequest) void {
+    fn on_write(req: *FakeStream.WriteRequest) void {
         const self: *WriteCtx = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *WriteCtx = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
     }
@@ -69,24 +69,24 @@ test "Stream fallback: per-kind capability gap falls back to readiness without r
         .direct_ops = .{ true, true, false, true, true, true },
         .legacy_supports_direct = true,
     };
-    try initLoop(&loop, &clock, backend);
+    try init_loop(&loop, &clock, backend);
     var stream: FakeStream = undefined;
     var stream_initialized = false;
     var stream_started = false;
     defer {
-        if (stream_initialized) closeAdoptedStream(&stream, &loop, stream_started);
+        if (stream_initialized) close_adopted_stream(&stream, &loop, stream_started);
         loop.deinit(gpa);
     }
 
     var ctx: WriteCtx = .{};
-    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, WriteCtx.onClose, &ctx);
+    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, WriteCtx.on_close, &ctx);
     stream_initialized = true;
     pair.client = .invalid;
     try stream.start(false);
     stream_started = true;
 
     var req: FakeStream.WriteRequest = undefined;
-    req.init_in_place(WriteCtx.onWrite, &ctx);
+    req.init_in_place(WriteCtx.on_write, &ctx);
     const payload = "ping";
     try stream.write(&req, payload);
     try std.testing.expectEqual(@as(u32, 0), loop.backend.direct_submit_calls);
@@ -168,24 +168,24 @@ test "Stream fallback: repeated blocked writes wait until peer drains then progr
         .direct_ops = .{ true, true, false, true, true, true },
         .legacy_supports_direct = true,
     };
-    try initLoop(&loop, &clock, backend);
+    try init_loop(&loop, &clock, backend);
     var stream: FakeStream = undefined;
     var stream_initialized = false;
     var stream_started = false;
     defer {
-        if (stream_initialized) closeAdoptedStream(&stream, &loop, stream_started);
+        if (stream_initialized) close_adopted_stream(&stream, &loop, stream_started);
         loop.deinit(gpa);
     }
 
     var ctx: WriteCtx = .{};
-    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, WriteCtx.onClose, &ctx);
+    try stream.init_adopted_in_place(&loop, io, pair.client, .{}, WriteCtx.on_close, &ctx);
     stream_initialized = true;
     pair.client = .invalid;
     try stream.start(false);
     stream_started = true;
 
     var req: FakeStream.WriteRequest = undefined;
-    req.init_in_place(WriteCtx.onWrite, &ctx);
+    req.init_in_place(WriteCtx.on_write, &ctx);
     const payload = "ping";
     try stream.write(&req, payload);
     try std.testing.expectEqual(@as(u32, 1), loop.backend.watch_calls);
@@ -245,7 +245,7 @@ const AcceptCtx = struct {
     accepted_valid: bool = false,
     close_calls: usize = 0,
 
-    fn onAccept(req: *tempus.TcpAcceptRequest) void {
+    fn on_accept(req: *tempus.TcpAcceptRequest) void {
         const self: *AcceptCtx = @ptrCast(@alignCast(req.userdata.?));
         self.calls += 1;
         self.result = req.result();
@@ -259,7 +259,7 @@ const AcceptCtx = struct {
         }
     }
 
-    fn onClose(h: *tempus.Handle) void {
+    fn on_close(h: *tempus.Handle) void {
         const self: *AcceptCtx = @ptrCast(@alignCast(h.userdata.?));
         self.close_calls += 1;
     }
@@ -273,7 +273,7 @@ test "Stream fallback: accept readiness fallback accepts exactly once" {
         .direct_ops = .{ false, true, true, true, true, true },
         .legacy_supports_direct = true,
     };
-    try initLoop(&loop, &clock, backend);
+    try init_loop(&loop, &clock, backend);
     var listener: FakeListener = undefined;
     defer {
         if (loop.alive() or loop.stream_ops.active_count() != 0) {
@@ -284,13 +284,13 @@ test "Stream fallback: accept readiness fallback accepts exactly once" {
     }
 
     var ctx: AcceptCtx = .{};
-    try listener.init_in_place(&loop, io, .{}, AcceptCtx.onClose, &ctx);
+    try listener.init_in_place(&loop, io, .{}, AcceptCtx.on_close, &ctx);
     try listener.listen(tempus.TcpEndpoint.loopback(0), 8);
     defer listener.socket.close();
     const endpoint = try listener.local_endpoint();
 
     var req: tempus.TcpAcceptRequest = undefined;
-    req.init_in_place(AcceptCtx.onAccept, &ctx);
+    req.init_in_place(AcceptCtx.on_accept, &ctx);
     try listener.accept(&req);
     try std.testing.expectEqual(@as(u32, 0), loop.backend.direct_submit_calls);
     try std.testing.expectEqual(@as(u32, 1), loop.backend.watch_calls);
@@ -338,7 +338,7 @@ test "Stream fallback: canceling ready accept in pending_complete closes accepte
         .direct_ops = .{ false, true, true, true, true, true },
         .legacy_supports_direct = true,
     };
-    try initLoop(&loop, &clock, backend);
+    try init_loop(&loop, &clock, backend);
     var listener: FakeListener = undefined;
     defer {
         if (loop.alive() or loop.stream_ops.active_count() != 0) {
@@ -350,7 +350,7 @@ test "Stream fallback: canceling ready accept in pending_complete closes accepte
     defer listener.socket.close();
 
     var ctx: AcceptCtx = .{};
-    try listener.init_in_place(&loop, io, .{}, AcceptCtx.onClose, &ctx);
+    try listener.init_in_place(&loop, io, .{}, AcceptCtx.on_close, &ctx);
     try listener.listen(tempus.TcpEndpoint.loopback(0), 8);
     const endpoint = try listener.local_endpoint();
 
@@ -368,7 +368,7 @@ test "Stream fallback: canceling ready accept in pending_complete closes accepte
     try std.testing.expect((readable & std.posix.POLL.IN) != 0);
 
     var req: tempus.TcpAcceptRequest = undefined;
-    req.init_in_place(AcceptCtx.onAccept, &ctx);
+    req.init_in_place(AcceptCtx.on_accept, &ctx);
     try listener.accept(&req);
     try std.testing.expectEqual(@as(u32, 0), loop.backend.watch_calls);
     try std.testing.expectEqual(@as(u32, 0), loop.backend.active_registrations);

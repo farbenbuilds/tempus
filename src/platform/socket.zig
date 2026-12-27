@@ -66,7 +66,7 @@ pub const WindowsAcceptState = struct {
     buffer: [128]u8 align(8) = @splat(0),
 };
 
-fn posixAddress(endpoint: contract.Endpoint) std.posix.sockaddr.in {
+fn posix_address(endpoint: contract.Endpoint) std.posix.sockaddr.in {
     return .{
         .port = std.mem.nativeToBig(u16, endpoint.port),
         .addr = std.mem.nativeToBig(u32, endpoint.addr),
@@ -162,7 +162,7 @@ pub const PosixSocket = struct {
     pub fn finish_connect(_: *PosixSocket) errors.Error!void {}
 
     pub fn connect_start(self: *PosixSocket, endpoint: contract.Endpoint) errors.Error!ConnectOutcome {
-        var address = posixAddress(endpoint);
+        var address = posix_address(endpoint);
         return switch (try posix_net.connect_start(self.fd, &address)) {
             .connected => .connected,
             .in_progress => .in_progress,
@@ -490,7 +490,7 @@ pub fn encode_endpoint(storage: *[16]u8, endpoint: contract.Endpoint) u32 {
         return @intCast(@sizeOf(windows_net.SockAddrIn));
     } else {
         const native: *std.posix.sockaddr.in = @ptrCast(@alignCast(storage));
-        native.* = posixAddress(endpoint);
+        native.* = posix_address(endpoint);
         return @intCast(@sizeOf(std.posix.sockaddr.in));
     }
 }

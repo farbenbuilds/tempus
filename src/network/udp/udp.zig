@@ -67,8 +67,8 @@ pub fn SocketType(comptime Loop: type) type {
                 .config = config,
                 .close_callback = close_callback,
             };
-            self.handle.init_in_place(.stream, dispatchClose, userdata);
-            try self.handle.set_prepare_close(prepareClose);
+            self.handle.init_in_place(.stream, dispatch_close, userdata);
+            try self.handle.set_prepare_close(prepare_close);
         }
 
         pub fn state(self: *const Self) State {
@@ -129,7 +129,7 @@ pub fn SocketType(comptime Loop: type) type {
             };
         }
 
-        fn requireBound(self: *Self) errors.Error!void {
+        fn require_bound(self: *Self) errors.Error!void {
             return switch (self.state_value) {
                 .bound => if (self.socket.is_valid()) {} else error.InvalidArgument,
                 .initial => error.InvalidArgument,
@@ -140,7 +140,7 @@ pub fn SocketType(comptime Loop: type) type {
         /// Sends one datagram to the caller-supplied destination endpoint.
         pub fn send(self: *Self, req: *SendRequest, buffer: []const u8, endpoint: Endpoint) errors.Error!void {
             self.failure_value = null;
-            try self.requireBound();
+            try self.require_bound();
             try socket_mod.validate_datagram_endpoint(endpoint);
             try req.validate_submission();
             try socket_mod.validate_datagram_buffer_len(buffer.len);
@@ -161,7 +161,7 @@ pub fn SocketType(comptime Loop: type) type {
                 endpoint,
                 &req.datagram,
                 req,
-                completeSend,
+                complete_send,
             ) catch |err| {
                 const owned = Admission.resolve_failure(self, &req.request, err) catch |resolve_err| {
                     return resolve_err;
@@ -175,7 +175,7 @@ pub fn SocketType(comptime Loop: type) type {
         /// Starts the single active receive for this socket state.
         pub fn receive(self: *Self, req: *ReceiveRequest, buffer: []u8) errors.Error!void {
             self.failure_value = null;
-            try self.requireBound();
+            try self.require_bound();
             try req.validate_submission();
             if (self.receive_active != null) return error.Busy;
             try socket_mod.validate_datagram_buffer_len(buffer.len);
@@ -200,7 +200,7 @@ pub fn SocketType(comptime Loop: type) type {
                 .{},
                 &req.datagram,
                 req,
-                completeReceive,
+                complete_receive,
             ) catch |err| {
                 self.receive_active = null;
                 const owned = Admission.resolve_failure(self, &req.request, err) catch |resolve_err| {
@@ -254,7 +254,7 @@ pub fn SocketType(comptime Loop: type) type {
             return self.loop.close_handle(&self.handle);
         }
 
-        fn completeSend(
+        fn complete_send(
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
@@ -269,7 +269,7 @@ pub fn SocketType(comptime Loop: type) type {
             return self.loop.post_completion_or_retain(self.io, &req.request, result);
         }
 
-        fn completeReceive(
+        fn complete_receive(
             context: *anyopaque,
             result: errors.Result,
             accepted_raw: usize,
@@ -287,13 +287,13 @@ pub fn SocketType(comptime Loop: type) type {
             return self.loop.post_completion_or_retain(self.io, &req.request, result);
         }
 
-        fn prepareClose(h: *handle.Handle) errors.Error!void {
+        fn prepare_close(h: *handle.Handle) errors.Error!void {
             const self: *Self = @fieldParentPtr("handle", h);
             if (self.state_value != .bound) return error.Closing;
             self.state_value = .closing;
         }
 
-        fn dispatchClose(h: *handle.Handle) void {
+        fn dispatch_close(h: *handle.Handle) void {
             const self: *Self = @fieldParentPtr("handle", h);
             std.debug.assert(self.state_value == .closing);
             self.socket.close();

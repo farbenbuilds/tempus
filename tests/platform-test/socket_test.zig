@@ -23,7 +23,7 @@ fn sys_rc(raw: if (builtin.link_libc) isize else usize) isize {
     return @bitCast(raw);
 }
 
-fn initStreamLoop(loop: *StreamLoop) !void {
+fn init_stream_loop(loop: *StreamLoop) !void {
     if (comptime platform.is_linux) {
         try loop.init_in_place_with_backend_config(
             gpa,
@@ -39,7 +39,7 @@ fn initStreamLoop(loop: *StreamLoop) !void {
     }
 }
 
-fn fcntlGet(fd: posix.Fd, cmd: i32) !usize {
+fn fcntl_get(fd: posix.Fd, cmd: i32) !usize {
     const rc = if (builtin.link_libc)
         sys_rc(std.posix.system.fcntl(fd.value, cmd, @as(c_int, 0)))
     else
@@ -49,7 +49,7 @@ fn fcntlGet(fd: posix.Fd, cmd: i32) !usize {
     return @intCast(rc);
 }
 
-fn fcntlSet(fd: posix.Fd, cmd: i32, value: usize) !void {
+fn fcntl_set(fd: posix.Fd, cmd: i32, value: usize) !void {
     const rc = if (builtin.link_libc)
         sys_rc(std.posix.system.fcntl(fd.value, cmd, @as(c_int, @intCast(value))))
     else
@@ -287,21 +287,21 @@ fn datagram_failure_validation_and_success_clear() !void {
 fn raw_unconfigured_socket() !posix.Fd {
     const fd = try posix.Runtime.socket_nonblocking(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
     errdefer posix.Runtime.close_fd(fd) catch {};
-    const flags = try fcntlGet(fd, std.posix.F.GETFL);
+    const flags = try fcntl_get(fd, std.posix.F.GETFL);
     const nonblock: usize = @as(usize, 1) << @bitOffsetOf(std.posix.O, "NONBLOCK");
-    try fcntlSet(fd, std.posix.F.SETFL, flags & ~nonblock);
-    const fd_flags = try fcntlGet(fd, std.posix.F.GETFD);
+    try fcntl_set(fd, std.posix.F.SETFL, flags & ~nonblock);
+    const fd_flags = try fcntl_get(fd, std.posix.F.GETFD);
     const cloexec: usize = @intCast(std.posix.FD_CLOEXEC);
-    try fcntlSet(fd, std.posix.F.SETFD, fd_flags & ~cloexec);
+    try fcntl_set(fd, std.posix.F.SETFD, fd_flags & ~cloexec);
     try set_nosigpipe_value(fd, 0);
     return fd;
 }
 
 fn expect_adopted_config(fd: posix.Fd) !void {
-    const flags = try fcntlGet(fd, std.posix.F.GETFL);
+    const flags = try fcntl_get(fd, std.posix.F.GETFL);
     const nonblock: usize = @as(usize, 1) << @bitOffsetOf(std.posix.O, "NONBLOCK");
     try std.testing.expect((flags & nonblock) != 0);
-    const fd_flags = try fcntlGet(fd, std.posix.F.GETFD);
+    const fd_flags = try fcntl_get(fd, std.posix.F.GETFD);
     const cloexec: usize = @intCast(std.posix.FD_CLOEXEC);
     try std.testing.expect((fd_flags & cloexec) != 0);
     try expect_nosigpipe_option(fd);
@@ -318,7 +318,7 @@ fn from_raw_configures_adopted_socket() !void {
 fn stream_adopt_configures_socket() !void {
     if (comptime StreamLoop == void) return;
     var loop: StreamLoop = undefined;
-    try initStreamLoop(&loop);
+    try init_stream_loop(&loop);
     defer loop.deinit(gpa);
     const Close = struct {
         fn noop(_: *tempus.Handle) void {}
@@ -348,7 +348,7 @@ fn adopt_setup_failure_returns_typed_error() !void {
 
     if (comptime StreamLoop == void) return;
     var loop: StreamLoop = undefined;
-    try initStreamLoop(&loop);
+    try init_stream_loop(&loop);
     defer loop.deinit(gpa);
     const Close = struct {
         fn noop(_: *tempus.Handle) void {}

@@ -26,7 +26,7 @@ pub const FakeStreamTransportState = struct {
     write_buffers: [16][]const u8 = @splat(&.{}),
     write_buffer_count: usize = 0,
 
-    pub fn canceledResult(self: *const @This()) tempus.Result {
+    pub fn canceled_result(self: *const @This()) tempus.Result {
         return .{ .failure = .{
             .kind = error.Canceled,
             .os = .{ .domain = .posix, .value = self.canceled_os_value },
@@ -76,7 +76,7 @@ pub fn Transport(comptime Loop: type) type {
             if (self.state.cancel_error) |err| return err;
             const disposition = self.state.cancel_read;
             if (disposition == .accepted and !self.state.cancel_defer_completion) {
-                try stream.complete_read(req, self.state.canceledResult());
+                try stream.complete_read(req, self.state.canceled_result());
             }
             return disposition;
         }
@@ -90,7 +90,7 @@ pub fn Transport(comptime Loop: type) type {
             if (self.state.cancel_error) |err| return err;
             const disposition = self.state.cancel_write;
             if (disposition == .accepted and !self.state.cancel_defer_completion) {
-                try stream.complete_write(req, self.state.canceledResult());
+                try stream.complete_write(req, self.state.canceled_result());
             }
             return disposition;
         }
@@ -104,7 +104,7 @@ pub fn Transport(comptime Loop: type) type {
             if (self.state.cancel_error) |err| return err;
             const disposition = self.state.cancel_shutdown;
             if (disposition == .accepted and !self.state.cancel_defer_completion) {
-                try stream.complete_shutdown(req, self.state.canceledResult());
+                try stream.complete_shutdown(req, self.state.canceled_result());
             }
             return disposition;
         }

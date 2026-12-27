@@ -55,7 +55,7 @@ const Probe = struct {
         self.order_len += 1;
     }
 
-    fn orderSlice(self: *const Probe) []const u8 {
+    fn order_slice(self: *const Probe) []const u8 {
         return self.order[0..self.order_len];
     }
 
@@ -327,7 +327,7 @@ test "Executor: bound handle close drains work callback before phase eight close
     try loop.run_now(io);
     try expectEqual(@as(usize, 1), probe.callback_calls.load(.acquire));
     try expectEqual(@as(usize, 1), close_probe.close_calls);
-    try std.testing.expectEqualStrings("WC", probe.orderSlice());
+    try std.testing.expectEqualStrings("WC", probe.order_slice());
     try expectEqual(@as(u8, @backingInt(Phase.completions)), probe.callback_phase);
     try expectEqual(@as(u8, @backingInt(Phase.close)), close_probe.close_phase);
     try expect(!h.slot.is_valid());
