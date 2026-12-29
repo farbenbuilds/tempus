@@ -486,7 +486,7 @@ read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
 paths, behavioral contrasts, and deliberate differences for every row. Short
 aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-### Implemented (M0-M8 through pipes/TTY plus M9 filesystem and fs_poll)
+### Implemented (M0-M9 plus M10 tree and transfer slice)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
@@ -548,8 +548,8 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/stream/tty.zig` | Terminal/console streams and controls | uv unix/tty.c, win/tty.c; xev stream.zig |
 | `src/platform/pipe.zig` | Descriptor/handle wrapper, SIGPIPE-safe I/O | uv unix/pipe.c, win/pipe.c; xev posix.zig |
 | `src/platform/tty.zig` | Terminal/console capabilities and controls | uv unix/tty.c, win/tty.c; xev stream.zig |
-| `src/filesystem/{fs,admission}.zig` | FS requests, plan, admission, FsPoll | uv fs.c, fs-poll.c; zio fs.zig |
-| `src/platform/fs.zig`, `src/platform/fs/*.zig` | Filesystem facade and native helpers | uv unix/fs.c; zio fs.zig |
+| `src/filesystem/{fs,admission}.zig` | FS requests, plan, admission, FsPoll, tree/copy | uv fs.c, fs-poll.c; zio |
+| `src/platform/fs.zig`, `src/platform/fs/*.zig` | FS facade, path/tree/transfer helpers | uv unix/fs.c; zio fs.zig |
 | `src/platform/windows/pipe.zig` | Named-pipe validation, console wrappers | uv win/pipe.c; xev windows.zig |
 | `src/platform/windows/stream.zig` | Stream/pipe IOCP submission helpers | uv win/stream.c, win/pipe.c; xev iocp.zig |
 | `src/loop/stream_driver/pipe.zig` | Pipe submission over loop token driver | uv unix/stream.c; xev backend ops |
@@ -615,7 +615,7 @@ mapping a documented platform difference.
 | Timers and loop observers | timer start and stop, idle, prepare, check, poll |
 | Streams | TCP/UDP, pipes/Unix sockets, Windows named pipes, TTY/console streams and controls |
 | Filesystem I/O | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink, fs_poll |
-| Filesystem tree and links | readlink, realpath, copyfile, sendfile; fs_event |
+| Filesystem tree and links | readlink, realpath, walk, copyfile, sendfile; fs_event (planned) |
 | Name resolution and entropy | getaddrinfo, getnameinfo, OS random |
 | Process and signals | spawn, exit notification, kill; signal watchers on POSIX and Windows console equivalents |
 | Work requests | generic blocking work request over supplied `std.Io`; bounded, cancellable, completed |
@@ -633,9 +633,16 @@ Intentional non-goals for the baseline:
 - no liburing, libuv, or third-party io_uring wrapper; use only Zig std directly.
 
 Platform features that do not exist on a target return `NotSupported` rather
-than silently emulating different semantics. fs_event, TTY details, process
-signals, copyfile, and sendfile are planned extended coverage after the core
-loop, streams, caller-supplied `std.Io` integration, and filesystem baseline.
+than silently emulating different semantics. fs_event, TTY details, and process
+signals remain planned extended coverage. The tree and transfer slice
+(readlink, realpath, walk, copyfile, sendfile) is implemented on the bounded
+worker plan: io_uring read/write SQEs are individual operations rather than an
+atomic copyfile or sendfile capability, so transfer requests are classified
+before submission with no replay. copyfile requires a regular source, bounds by
+the initial source size and optional `max_bytes`, opens overwrite destinations
+without truncation to compare file identity before truncating, and sendfile
+uses positional offsets without changing descriptor cursors; walk reports
+symlinks without descending and resolves unknown dirent types with stat.
 
 ## Platform Backends
 

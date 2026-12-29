@@ -4,6 +4,7 @@
 //! selected Linux backend supports them. Every other operation, and direct
 //! read/write on epoll, kqueue, or Windows, runs on the caller-owned bounded
 //! executor as one selected plan with no post-submit fallback or replay.
+//! Tree and transfer ops stay on the worker plan; ring read/write SQEs are not an atomic copy/sendfile capability.
 
 const std = @import("std");
 const errors = @import("../core/error.zig");
@@ -25,6 +26,10 @@ pub const OpenOptions = platform_fs.OpenOptions;
 pub const AccessOptions = platform_fs.AccessOptions;
 pub const Timespec = platform_fs.Timespec;
 pub const Timestamps = platform_fs.Timestamps;
+pub const WalkEntry = platform_fs.WalkEntry;
+pub const WalkOptions = platform_fs.WalkOptions;
+pub const CopyOptions = platform_fs.CopyOptions;
+pub const max_walk_depth = platform_fs.max_walk_depth;
 pub const Op = platform_fs.Op;
 pub const Plan = enum { direct, worker };
 pub const Callback = *const fn (*Request) void;
@@ -38,7 +43,8 @@ const max_offset: u64 = std.math.maxInt(i64);
 /// callback. The embedded Work owns no allocation; all execution state is
 /// carried in caller storage.
 pub const Request = struct {
-    work: work_mod.Work = .{},
+    // Auto layout reorders equal-alignment fields; pin Work first for @offsetOf invariants.
+    work: work_mod.Work align(16) = .{},
     callback: ?Callback = null,
     userdata: ?*anyopaque = null,
     operation: Op = .open,
@@ -57,6 +63,19 @@ pub const Request = struct {
     timestamps: Timestamps = .{},
     file_out: ?*File = null,
     stat_out: ?*Stat = null,
+    output_file: File = File.invalid,
+    buffer: []u8 = &.{},
+    output_offset: u64 = 0,
+    count: u64 = 0,
+    scratch: []u8 = &.{},
+    walk_path_buffer: []u8 = &.{},
+    walk_entries: []WalkEntry = &.{},
+    walk_scratch: []u8 = &.{},
+    walk_options: WalkOptions = .{},
+    copy_options: CopyOptions = .{},
+    transferred_bytes: u64 = 0,
+    walk_entry_count: usize = 0,
+    walk_path_bytes: usize = 0,
 
     /// Initializes a caller-owned request; keep it stable until callback.
     pub fn init_in_place(self: *Request, callback: Callback, userdata: ?*anyopaque) void {
@@ -84,6 +103,18 @@ pub const Request = struct {
         return self.selected_plan;
     }
 
+    pub fn transferred(self: *const Request) u64 {
+        return self.transferred_bytes;
+    }
+
+    pub fn entry_count(self: *const Request) usize {
+        return self.walk_entry_count;
+    }
+
+    pub fn path_bytes(self: *const Request) usize {
+        return self.walk_path_bytes;
+    }
+
     pub fn is_canceled(self: *const Request) bool {
         const ctrl = self.work.request.load_control_atomic();
         if (ctrl.cancel_outcome == .accepted) return true;
@@ -97,13 +128,18 @@ pub const Request = struct {
     }
 };
 
+fn request_from_work(work: *work_mod.Work) *Request {
+    const aligned: *align(16) work_mod.Work = @alignCast(work);
+    return @fieldParentPtr("work", aligned);
+}
+
 fn execute_worker(work: *work_mod.Work) errors.Result {
-    const req: *Request = @fieldParentPtr("work", work);
+    const req: *Request = request_from_work(work);
     return execute_blocking(req);
 }
 
 fn complete_work(work: *work_mod.Work) void {
-    const req: *Request = @fieldParentPtr("work", work);
+    const req: *Request = request_from_work(work);
     const callback = req.callback orelse {
         std.debug.assert(false);
         return;
@@ -136,6 +172,33 @@ fn execute_blocking(req: *Request) errors.Result {
         .mkdir => platform_fs.mkdir(req.path, req.mode),
         .rename => platform_fs.rename(req.path, req.new_path),
         .unlink => platform_fs.unlink(req.path),
+        .readlink => platform_fs.readlink(req.path, req.buffer, &req.transferred_bytes),
+        .realpath => platform_fs.realpath(req.path, req.buffer, &req.transferred_bytes),
+        .walk => platform_fs.walk(
+            req.path,
+            req.walk_path_buffer,
+            req.walk_entries,
+            req.walk_scratch,
+            req.walk_options,
+            &req.walk_entry_count,
+            &req.walk_path_bytes,
+        ),
+        .copyfile => platform_fs.copyfile(
+            req.path,
+            req.new_path,
+            req.scratch,
+            req.copy_options,
+            &req.transferred_bytes,
+        ),
+        .sendfile => platform_fs.sendfile(
+            req.file,
+            req.output_file,
+            req.offset,
+            req.output_offset,
+            req.count,
+            req.scratch,
+            &req.transferred_bytes,
+        ),
     };
 }
 
@@ -172,9 +235,24 @@ pub fn FsType(comptime Loop: type) type {
             request.timestamps = .{};
             request.file_out = null;
             request.stat_out = null;
+            request.output_file = File.invalid;
+            request.buffer = &.{};
+            request.output_offset = 0;
+            request.count = 0;
+            request.scratch = &.{};
+            request.walk_path_buffer = &.{};
+            request.walk_entries = &.{};
+            request.walk_scratch = &.{};
+            request.walk_options = .{};
+            request.copy_options = .{};
+            request.transferred_bytes = 0;
+            request.walk_entry_count = 0;
+            request.walk_path_bytes = 0;
         }
 
         fn select_plan(self: *Self, request: *const Request) Plan {
+            // Only single-op read/write have matching ring SQEs; copyfile and
+            // sendfile have no direct atomic capability and stay on workers.
             if (request.operation != .read and request.operation != .write) return .worker;
             if (comptime @hasDecl(@TypeOf(self.loop.backend), "as_io_uring")) {
                 const ring = self.loop.backend.as_io_uring() orelse return .worker;
@@ -403,7 +481,95 @@ pub fn FsType(comptime Loop: type) type {
             return self.submit_selected(request);
         }
 
-        /// Best-effort loop-thread cancellation; queued worker ops cancel, active direct ops report Busy.
+        pub fn readlink(self: *Self, request: *Request, path: []const u8, buffer: []u8) errors.Error!void {
+            try self.begin(request, .readlink);
+            try platform_fs.validate_path(path);
+            if (buffer.len == 0) return error.BufferTooSmall;
+            request.path = path;
+            request.buffer = buffer;
+            return self.submit_selected(request);
+        }
+
+        pub fn realpath(self: *Self, request: *Request, path: []const u8, buffer: []u8) errors.Error!void {
+            try self.begin(request, .realpath);
+            try platform_fs.validate_path(path);
+            if (buffer.len == 0) return error.BufferTooSmall;
+            request.path = path;
+            request.buffer = buffer;
+            return self.submit_selected(request);
+        }
+
+        pub fn walk(
+            self: *Self,
+            request: *Request,
+            root: []const u8,
+            path_buffer: []u8,
+            entries: []WalkEntry,
+            scratch: []u8,
+            options: WalkOptions,
+        ) errors.Error!void {
+            try self.begin(request, .walk);
+            try platform_fs.validate_path(root);
+            try options.validate();
+            if (path_buffer.len == 0 or entries.len == 0) return error.BufferTooSmall;
+            if (scratch.len <= root.len) return error.BufferTooSmall;
+            request.path = root;
+            request.walk_path_buffer = path_buffer;
+            request.walk_entries = entries;
+            request.walk_scratch = scratch;
+            request.walk_options = options;
+            return self.submit_selected(request);
+        }
+
+        /// Copies a regular source; overwrite rejects aliases before truncating.
+        pub fn copyfile(
+            self: *Self,
+            request: *Request,
+            source_path: []const u8,
+            dest_path: []const u8,
+            scratch: []u8,
+            options: CopyOptions,
+        ) errors.Error!void {
+            try self.begin(request, .copyfile);
+            try platform_fs.validate_path(source_path);
+            try platform_fs.validate_path(dest_path);
+            try options.validate();
+            if (std.mem.eql(u8, source_path, dest_path)) return error.InvalidArgument;
+            if (scratch.len == 0) return error.BufferTooSmall;
+            request.path = source_path;
+            request.new_path = dest_path;
+            request.scratch = scratch;
+            request.copy_options = options;
+            return self.submit_selected(request);
+        }
+
+        /// Positional transfer between explicit offsets; preserves both cursors.
+        pub fn sendfile(
+            self: *Self,
+            request: *Request,
+            input: File,
+            output: File,
+            input_offset: u64,
+            output_offset: u64,
+            count: u64,
+            scratch: []u8,
+        ) errors.Error!void {
+            try self.begin(request, .sendfile);
+            if (!input.is_valid() or !output.is_valid()) return error.InvalidArgument;
+            if (input_offset > max_offset or output_offset > max_offset or count > max_offset) {
+                return error.InvalidArgument;
+            }
+            if (scratch.len == 0) return error.BufferTooSmall;
+            request.file = input;
+            request.output_file = output;
+            request.offset = input_offset;
+            request.output_offset = output_offset;
+            request.count = count;
+            request.scratch = scratch;
+            return self.submit_selected(request);
+        }
+
+        /// Cancels queued worker work; active work reports Busy and drains on shutdown.
         pub fn cancel(self: *Self, request: *Request) request_mod.CancelOutcome {
             if (request.selected_plan == .direct) {
                 const ctrl = request.work.request.load_control_atomic();

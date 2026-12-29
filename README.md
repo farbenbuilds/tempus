@@ -34,13 +34,14 @@ references for backend organization and completion-oriented design.
 ## Status
 
 M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY,
-and the M9 filesystem baseline plus `fs_poll` descriptor readiness are implemented.
-M9 correctness work is complete; M13/M17 parity and benchmark gates remain
-deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
+the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree
+and transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`) are
+implemented. M9 correctness work is complete; M13/M17 parity and benchmark gates
+remain deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline requests and
-plans, and `fs_poll` readiness, update, stop, and close drain on forced epoll and
-io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
+plans, tree/transfer hardening, and `fs_poll` readiness, update, stop, and close
+drain on forced epoll and io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
 528/567 tests per suite with 39 skipped per suite in Debug and ReleaseSafe,
 including IOCP stream/TCP/UDP and M8/M9 Windows paths; see
 [TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
@@ -122,17 +123,22 @@ and TTY/console transports:
   deferred completions; TTY/console controls are capability-gated with split
   window query/resize flags and explicit `NotSupported` for unsupported async
   consoles and non-terminal descriptors,
-- M9 filesystem baseline and `fs_poll` descriptor readiness:
-  `src/filesystem/{fs,admission}.zig` and `src/platform/fs.zig` with native
-  helpers in `src/platform/fs/{types,posix,windows}.zig`; bounded caller-supplied
-  executor work for baseline operations, direct Linux io_uring read/write plans
-  when selected with no post-submit fallback, borrowed paths/buffers/output
-  storage, raw OS error preservation, mode validation through 0o7777, Windows
-  ACL access probes, and `FsPoll` descriptor readiness over the shared M5 poll
-  registry/driver with `.fs_poll` handle kind, interest update, stop, stale-token
-  filtering, no inline callbacks, bounded capacity, borrowed caller descriptor
-  ownership, and async close drain; Windows IOCP rejects `fs_poll_start` with
-  `NotSupported`; path polling and fs_event are not implemented,
+- M9 filesystem baseline, `fs_poll` descriptor readiness, and the M10 tree and
+  transfer slice: `src/filesystem/{fs,admission}.zig` and `src/platform/fs.zig`
+  with native helpers in `src/platform/fs/{types,posix,windows}.zig` and split
+  path/tree/transfer helpers in `src/platform/fs/`; bounded caller-supplied
+  executor work for baseline and extended operations, direct Linux io_uring
+  read/write plans when selected with no post-submit fallback, borrowed
+  paths/buffers/output storage, raw OS error preservation, mode validation
+  through 0o7777, Windows ACL access probes, and `FsPoll` descriptor readiness
+  over the shared M5 poll registry/driver with `.fs_poll` handle kind, interest
+  update, stop, stale-token filtering, no inline callbacks, bounded capacity,
+  borrowed caller descriptor ownership, and async close drain; readlink,
+  realpath, walk, copyfile, and sendfile run on the bounded worker plan with
+  buffer prefix progress, symlink-safe traversal, unknown dirent stat fallback,
+  regular-source bounds, handle-identity alias rejection, and positional
+  sendfile offsets; Windows IOCP rejects `fs_poll_start` with `NotSupported`;
+  path polling and fs_event are not implemented,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
@@ -160,10 +166,11 @@ and TTY/console transports:
   controls, split window capabilities, Windows named-pipe broken writes, active
   cancellation, close drain, and synchronous rejection.
 
-The M9 filesystem baseline request layer and `fs_poll` descriptor readiness are
-implemented; fs_event, DNS, random, process, and signal runtime layers, M13/M17
-parity and benchmarks, and examples are still planned or deferred. There are no examples
-or released API yet. Remaining planned source paths and extensions are grouped
+The M9 filesystem baseline request layer, `fs_poll` descriptor readiness, and
+the M10 tree and transfer slice (`readlink`, `realpath`, `walk`, `copyfile`,
+`sendfile`) are implemented; fs_event, DNS, random, process, and signal runtime
+layers, M13/M17 parity and benchmarks, and examples are still planned or
+deferred. There are no examples or released API yet. Remaining planned source paths and extensions are grouped
 under `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`, and
 `src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist yet.
 Signal and process watchers are not implemented.
@@ -235,22 +242,28 @@ are omitted.
 | Handles | timer, idle, prepare, check, poll, async, signal, process, fs_event, fs_poll |
 | Streams | TCP/UDP, pipes/Unix sockets, Windows named pipes, TTY streams and controls |
 | Filesystem | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink, fs_poll |
-| Paths and copy | readlink, realpath, copyfile, sendfile, fs_event (planned) |
+| Paths and copy | readlink, realpath, walk, copyfile, sendfile; fs_event (planned) |
 | DNS and work | getaddrinfo, getnameinfo, random, generic work requests |
 | Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
 
 The loop, lifecycle, timer, completion, observer, async, generic stream core,
-TCP, UDP, pipe/TTY, filesystem baseline request layer, `fs_poll` descriptor
-readiness, work request, executor, and platform modules exist today; fs_event,
-DNS, random, process, and signal remain planned. M9 correctness work is complete,
-with M13/M17 parity deferred. Filesystem requests select one pre-submit plan:
-direct Linux io_uring reads/writes where ring read/write is selected, otherwise
-bounded caller-supplied executor work for read/write and baseline open, close,
-stat, access, chmod, chown, utime, link, mkdir, rename, and unlink. Paths,
-buffers, and output storage are validated before submission and borrowed until
-loop-thread callbacks; raw OS errors and `BufferTooSmall` are preserved, mode
-inputs accept only POSIX permission bits through 0o7777, and Windows access
-probes read/write/execute ACL rights via CreateFileW (`FILE_READ_DATA`,
+TCP, UDP, pipe/TTY, filesystem baseline and tree/transfer slice, `fs_poll`
+descriptor readiness, work request, executor, and platform modules exist today;
+fs_event, DNS, random, process, and signal remain planned. M9 correctness work
+is complete, with M13/M17 parity deferred. Filesystem requests select one
+pre-submit plan: direct Linux io_uring reads/writes where ring read/write is
+selected, otherwise bounded caller-supplied executor work for read/write,
+baseline open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink, and
+readlink/realpath/walk/copyfile/sendfile. Ring read/write SQEs are not an atomic
+copyfile or sendfile capability, so extended transfers remain on the worker plan
+selected before submission with no replay. Paths, buffers, and output storage
+are validated before submission and borrowed until loop-thread callbacks; raw OS
+errors and `BufferTooSmall` are preserved, copyfile rejects non-regular sources
+and bounds by initial source size, overwrite rejects destination aliases before
+truncating, sendfile uses positional offsets without changing descriptor
+cursors, walk does not descend symlinks and resolves unknown dirent kinds via
+stat, mode inputs accept only POSIX permission bits through 0o7777, and Windows
+access probes read/write/execute ACL rights via CreateFileW (`FILE_READ_DATA`,
 `FILE_WRITE_DATA`, `FILE_EXECUTE`), with no flags checking existence and chown
 returning `NotSupported` before admission. `FsPoll` watches a caller-borrowed
 pollable descriptor, reuses the M5 poll registry/driver with the `.fs_poll`
