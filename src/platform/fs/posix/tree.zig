@@ -2,9 +2,9 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const errors = @import("../../core/error.zig");
-const types = @import("types.zig");
-const common = @import("posix_common.zig");
+const errors = @import("../../../core/error.zig");
+const types = @import("../types.zig");
+const common = @import("common.zig");
 
 const is_linux = builtin.os.tag == .linux;
 const walk_batch_bytes: usize = 1024;

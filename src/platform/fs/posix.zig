@@ -1,10 +1,10 @@
 //! Native POSIX filesystem facade over path, tree, and transfer helpers.
 
 const types = @import("types.zig");
-const base = @import("posix_common.zig");
-const path_ops = @import("posix_path.zig");
-const tree_ops = @import("posix_tree.zig");
-const transfer_ops = @import("posix_transfer.zig");
+const base = @import("posix/common.zig");
+const path_ops = @import("posix/path.zig");
+const tree_ops = @import("posix/tree.zig");
+const transfer_ops = @import("posix/transfer.zig");
 
 pub const File = base.File;
 pub const FileInfo = base.FileInfo;

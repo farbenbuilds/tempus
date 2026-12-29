@@ -70,7 +70,10 @@ and TTY/console transports:
   `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
   `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
   `src/platform/io_uring/optional.zig`, `src/platform/fs.zig`,
-  `src/platform/fs/{types,posix,windows}.zig`, and `src/platform/linux.zig`,
+  `src/platform/fs/{types,transfer,posix,windows}.zig`,
+  `src/platform/fs/posix/{common,path,tree,transfer}.zig`,
+  `src/platform/fs/windows/{common,path,tree,transfer,nt_path}.zig`, and
+  `src/platform/linux.zig`,
 - M3 backends: `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
   `src/platform/windows.zig`, `src/platform/windows/sys.zig`, and
   `src/platform/windows/net.zig`,
@@ -128,8 +131,9 @@ and TTY/console transports:
   consoles and non-terminal descriptors,
 - M9 filesystem baseline, `fs_poll` descriptor readiness, and the M10 tree and
   transfer slice: `src/filesystem/{fs,admission}.zig` and `src/platform/fs.zig`
-  with native helpers in `src/platform/fs/{types,posix,windows}.zig` and split
-  path/tree/transfer helpers in `src/platform/fs/`; bounded caller-supplied
+  with native helpers in `src/platform/fs/{types,transfer,posix,windows}.zig`
+  and split path/tree/transfer helpers in `src/platform/fs/posix/` and
+  `src/platform/fs/windows/`; bounded caller-supplied
   executor work for baseline and extended operations, direct Linux io_uring
   read/write plans when selected with no post-submit fallback, borrowed
   paths/buffers/output storage, raw OS error preservation, mode validation

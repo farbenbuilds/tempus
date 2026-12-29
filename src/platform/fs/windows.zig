@@ -1,10 +1,10 @@
 //! Native Windows filesystem facade over path, tree, and transfer helpers.
 
 const types = @import("types.zig");
-const base = @import("windows_common.zig");
-const path_ops = @import("windows_path.zig");
-const tree_ops = @import("windows_tree.zig");
-const transfer_ops = @import("windows_transfer.zig");
+const base = @import("windows/common.zig");
+const path_ops = @import("windows/path.zig");
+const tree_ops = @import("windows/tree.zig");
+const transfer_ops = @import("windows/transfer.zig");
 
 pub const File = base.File;
 pub const FileInfo = base.FileInfo;

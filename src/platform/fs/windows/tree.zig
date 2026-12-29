@@ -1,10 +1,10 @@
 //! Windows bounded recursive directory walk with caller-owned path and entry storage.
 
 const std = @import("std");
-const errors = @import("../../core/error.zig");
-const types = @import("types.zig");
-const common = @import("windows_common.zig");
-const win_sys = @import("../windows/sys.zig");
+const errors = @import("../../../core/error.zig");
+const types = @import("../types.zig");
+const common = @import("common.zig");
+const win_sys = @import("../../windows/sys.zig");
 
 const Handle = *anyopaque;
 const Dword = u32;
