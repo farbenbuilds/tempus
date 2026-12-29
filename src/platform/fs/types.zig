@@ -69,6 +69,37 @@ pub fn validate_mode(mode: u32) errors.Error!void {
     if ((mode & ~max_mode) != 0) return error.InvalidArgument;
 }
 
+pub const max_walk_depth: u16 = 32;
+
+pub const WalkEntry = struct {
+    path: []const u8 = &.{},
+    name: []const u8 = &.{},
+    kind: FileKind = .unknown,
+    depth: u16 = 0,
+};
+
+pub const WalkOptions = struct {
+    max_depth: u16 = 16,
+    include_root: bool = false,
+
+    pub fn validate(self: WalkOptions) errors.Error!void {
+        if (self.max_depth == 0 or self.max_depth > max_walk_depth) return error.InvalidArgument;
+    }
+};
+
+/// Copyfile transfers a regular source file bounded by the source size observed
+/// at open and by `max_bytes` when set. Overwrite rejects destination aliases
+/// of the source before truncating.
+pub const CopyOptions = struct {
+    overwrite: bool = true,
+    max_bytes: ?u64 = null,
+    mode: u32 = 0o666,
+
+    pub fn validate(self: CopyOptions) errors.Error!void {
+        try validate_mode(self.mode);
+    }
+};
+
 pub const Op = enum {
     open,
     close,
@@ -83,6 +114,11 @@ pub const Op = enum {
     mkdir,
     rename,
     unlink,
+    readlink,
+    realpath,
+    walk,
+    copyfile,
+    sendfile,
 };
 
 pub const max_path_len: usize = 4096;
@@ -113,6 +149,28 @@ pub fn file_kind_from_mode(mode: u32) FileKind {
         0o140000 => .socket,
         else => .unknown,
     };
+}
+
+/// Maps POSIX dirent d_type values to file kinds.
+pub fn kind_from_dirent_type(dtype: u8) FileKind {
+    return switch (dtype) {
+        1 => .fifo,
+        2 => .character_device,
+        4 => .directory,
+        6 => .block_device,
+        8 => .file,
+        10 => .symlink,
+        12 => .socket,
+        else => .unknown,
+    };
+}
+
+/// Resolves a dirent kind, falling back to a stat mode when d_type is unknown.
+pub fn classify_dirent_kind(dtype: u8, stat_mode: ?u32) FileKind {
+    const kind = kind_from_dirent_type(dtype);
+    if (kind != .unknown) return kind;
+    const mode = stat_mode orelse return .unknown;
+    return file_kind_from_mode(mode);
 }
 
 pub fn timestamp_ns(sec: i64, nsec: u32) i64 {

@@ -25,8 +25,12 @@ test {
     _ = @import("contract-test/event_retention_test.zig");
     _ = @import("contract-test/platform_hardening_live_test.zig");
     _ = @import("error-test/error_test.zig");
+    _ = @import("fs-test/copy_hardening_test.zig");
+    _ = @import("fs-test/copy_test.zig");
     _ = @import("fs-test/fs_admission_test.zig");
     _ = @import("fs-test/fs_plan_test.zig");
+    _ = @import("fs-test/fs_tree_test.zig");
+    _ = @import("fs-test/tree_hardening_test.zig");
     _ = @import("fs-test/fs_poll_test.zig");
     _ = @import("fs-test/fs_poll_update_test.zig");
     _ = @import("fs-test/fs_test.zig");

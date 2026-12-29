@@ -1,12 +1,13 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-M0-M5 are complete. The M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, and
-the M9 filesystem baseline plus `fs_poll` descriptor readiness are implemented
-with local Linux Debug and ReleaseSafe verification of stream core,
+M0-M5 are complete. The M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, the
+M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree and
+transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`) are
+implemented with local Linux Debug and ReleaseSafe verification of stream core,
 deterministic capability/fallback/token/teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline operations
-and planning, and `fs_poll` readiness, update, stop, and close drain. Native
-Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests
+and planning, tree/transfer hardening, and `fs_poll` readiness, update, stop, and
+close drain. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests
 per suite with 39 skipped per suite in Debug and ReleaseSafe, including IOCP
 stream/TCP/UDP and M8/M9 Windows paths; see [TESTING.md](TESTING.md) for central
 evidence and guard notes. M8/M9 Windows/macOS/BSD cross-target compile checks
@@ -43,7 +44,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux/Windows verified) |
 | [M9][m9-status] | File I/O | Complete (Linux/Windows verified, M13/M17 parity deferred) |
-| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Planned |
+| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Partial |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Planned |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
 | [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates) | Performance | Planned |
@@ -659,13 +660,24 @@ sendfile progress explicit; bounded buffers and capacities; unsupported targets 
 fs_event callbacks delivered on the loop thread in completion phase, never from a worker; close drain
 cancels watchers; no external data or host-specific locale assumptions in tests.
 
+**Implementation notes:** readlink, realpath, walk, copyfile, and sendfile run on the worker plan
+selected before submit onto bounded std.Io concurrency with no replay; io_uring read/write SQEs are not
+an atomic copyfile or sendfile capability, and no semantics-equivalent direct ring operation exists, so
+worker routing is documented rather than emulated. Native fs_event remains planned; copyfile bounds
+regular sources by initial size and rejects destination aliases before truncating; sendfile preserves
+positional offsets.
+
 **Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls,
 one backend plan per request before submit, no replay; FS extended parity via M13/M17.
 
 ### File tasks for M10
 
-- [ ] src/filesystem/fs.zig - readlink, realpath, copyfile, sendfile, fs_event with capability checks and no replay.
-- [ ] tests/fs-test/fs_tree_test.zig - prove readlink, realpath, copy progress, capacities, cancel.
+- [~] src/filesystem/fs.zig - readlink, realpath, walk, copyfile, sendfile on the worker plan;
+  fs_event remains planned with no replay.
+- [x] tests/fs-test/fs_tree_test.zig and fs-test/tree_hardening_test.zig - prove readlink, realpath,
+  walk, capacities, raw codes, and symlink safety.
+- [x] tests/fs-test/copy_test.zig and fs-test/copy_hardening_test.zig - prove copy progress, bounds,
+  aliases, sendfile offsets, and cancel.
 - [ ] tests/fs-test/fs_event_test.zig - prove delivery, rearm, cancel, drain, NotSupported path.
 
 ## M11: DNS and OS Random

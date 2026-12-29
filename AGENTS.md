@@ -4,14 +4,15 @@
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 0.17.1. M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY,
-and the M9 filesystem baseline plus `fs_poll` descriptor readiness are implemented.
+the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree and
+transfer slice (readlink, realpath, walk, copyfile, sendfile) are implemented.
 M9 correctness work is complete, with M13/M17 parity and benchmark gates deferred;
-later runtime layers such as fs_event, DNS, random, process, and signal remain
+fs_event and later runtime layers such as DNS, random, process, and signal remain
 planned. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline operations
-and plans, and `fs_poll` readiness, update, stop, and close drain on forced epoll
-and io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76
+and plans, tree/transfer hardening, and `FsPoll` readiness, update, stop, and close
+drain on forced epoll and io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76
 passed 528/567 tests per suite with 39 skipped per suite in Debug and
 ReleaseSafe, including IOCP stream/TCP/UDP and M8/M9 Windows paths; see
 TESTING.md for central evidence and guard notes. M8/M9 Windows/macOS/BSD
@@ -35,8 +36,11 @@ in `src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/io_uring/sys.zig`, `src/platform/io_uring/datagram.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`,
-`src/platform/fs.zig`, `src/platform/fs/{types,posix,windows}.zig`, the shared
-`FsPoll` readiness handle in `src/loop/observers.zig` and `src/filesystem/fs.zig`,
+`src/platform/fs.zig`, `src/platform/fs/{types,posix,windows}.zig`,
+`src/platform/fs/{posix_common,posix_path,posix_tree,posix_transfer,transfer}.zig`,
+`src/platform/fs/{windows_common,windows_path,windows_tree,windows_transfer}.zig`,
+`src/platform/fs/nt_path.zig`, the shared `FsPoll` readiness handle in
+`src/loop/observers.zig` and `src/filesystem/fs.zig`,
 and `src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
 `src/platform/kqueue/types.zig`, `src/platform/windows.zig`,
 `src/platform/windows/sys.zig`, `src/platform/windows/net.zig`,
@@ -141,8 +145,11 @@ writes. Non-terminal descriptors are rejected instead of emulated.
 Filesystem requests in `src/filesystem/fs.zig` select one plan before submission:
 Linux io_uring direct loop reads and writes when ring read/write is selected,
 otherwise bounded caller-supplied executor work for reads, writes, open, close,
-stat, access, chmod, chown, utime, link, mkdir, rename, and unlink. Platform
-helpers in `src/platform/fs.zig` and `src/platform/fs/{types,posix,windows}.zig`
+stat, access, chmod, chown, utime, link, mkdir, rename, and unlink. Tree and
+transfer operations (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`)
+always select the bounded worker plan before submission because io_uring
+read/write SQEs are not atomic copy or sendfile capabilities, with no replay.
+Platform helpers in `src/platform/fs.zig` and `src/platform/fs/`
 preserve raw OS errors, borrow paths, buffers, and output storage until loop
 callbacks, validate permission modes to 0o7777 before submission, report
 `BufferTooSmall` for zero-capacity reads, and return `NotSupported` only where
@@ -170,6 +177,7 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/udp-test/{udp,udp_deterministic,udp_deterministic_lifecycle,udp_ring_capability}_test.zig`,
 `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`, `tests/tty-test/tty_test.zig`,
 `tests/fs-test/{fs,fs_admission,fs_plan,fs_poll,fs_poll_update}_test.zig`,
+`tests/fs-test/{fs_tree,tree_hardening,copy,copy_hardening}_test.zig`,
 `tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,socket,winsock_startup}_test.zig`,
 `tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`,
