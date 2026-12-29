@@ -3,12 +3,16 @@
 Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0-M5
 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, and the
-M9 filesystem baseline plus `fs_poll` descriptor readiness are implemented. M9
-correctness work is complete; M13/M17 parity and benchmark gates remain
-deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
+M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree and
+transfer slice plus native `fs_event` are implemented. M9 correctness work is
+complete; M13/M17 parity and benchmark gates remain deferred. Local Linux Debug
+and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and
 UDP, pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline
-requests, and `fs_poll` readiness, update, stop, and close drain. Native Windows
+requests, `fs_poll` readiness, update, stop, and close drain, and `fs_event`
+delivery, rearm, cancellation, close drain, capability rejection, async
+path-preparation, backpressure, and race handling on Linux epoll and io_uring.
+Native Windows
 x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests per suite
 with 39 skipped per suite in Debug and ReleaseSafe, including IOCP
 stream/TCP/UDP and M8/M9 Windows paths; see TESTING.md for central evidence and
@@ -21,7 +25,8 @@ remain gated to native targets. Existing paths include `build.zig`,
 `src/core/request.zig`, `src/core/completion.zig`, and `src/loop/timer.zig`, the
 M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and loop drivers
 `src/loop/drive.zig`, `src/loop/snapshot.zig`, `src/loop/observers_driver.zig`,
-`src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`, the M2 platform layer
+`src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`, and
+`src/loop/fs_event_driver.zig`, the M2 platform layer
 `src/platform/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
 `src/platform/socket.zig`, `src/platform/posix/net.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
@@ -30,7 +35,9 @@ M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and loop drivers
 and IOCP backends `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`,
 `src/platform/windows/net.zig`, and `src/platform/windows/winsock_startup.zig`,
-the M9 filesystem baseline `src/filesystem/fs.zig` and `admission.zig`, shared
+the M9 filesystem baseline `src/filesystem/fs.zig` and `admission.zig`, native
+`fs_event` in `src/filesystem/fs_event.zig` with `src/platform/fs_event.zig` and
+`src/platform/fs_event/{types,linux,kqueue,windows}.zig`, shared
 `FsPoll` readiness in `src/loop/observers.zig` and `src/filesystem/fs.zig`, plus
 `src/platform/fs.zig` and `src/platform/fs/{types,posix,windows}.zig`,
 the M4 executor `src/executor/work.zig`,
@@ -48,11 +55,11 @@ platform socket/IOCP stream/pipe tests,
 and support helpers under `tests/support/` (including `deferred_io.zig`,
 `gated_io.zig`, `observer_backend.zig`, `blocking_wake_backend.zig`,
 `stream_transport.zig`, `stream_fixture.zig`, `fake_stream_backend.zig`,
-`stream_stubs.zig`, and `socket_pair.zig`), and lint/test workflows in
-`.github/workflows/`. The M9 filesystem baseline request layer and `fs_poll`
-descriptor readiness are implemented; fs_event, DNS, random, process, and signal
-layers, M13/M17 deferred parity work, and examples remain planned. Signal and
-process watchers are not implemented.
+`stream_stubs.zig`, `socket_pair.zig`, and `fs_event_backend.zig`), and
+lint/test workflows in `.github/workflows/`. The M9 filesystem baseline request
+layer, `fs_poll` descriptor readiness, and native `fs_event` are implemented;
+DNS, random, process, and signal layers, M13/M17 deferred parity work, and
+examples remain planned. Signal and process watchers are not implemented.
 Remaining planned paths and extensions are grouped under `src/network/` for DNS,
 `src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16 loop
 adapters under `src/loop/`; no stub files exist yet.
@@ -145,8 +152,9 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   including `src/loop/loop.zig`, `src/loop/timer.zig`, `src/loop/observers.zig`,
   `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
   `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
-  `src/loop/async_driver.zig`, `src/loop/stream_driver.zig`, and
-  `src/loop/stream_driver/types.zig`. It enforces the single loop thread,
+  `src/loop/async_driver.zig`, `src/loop/fs_event_driver.zig`,
+  `src/loop/stream_driver.zig`, and `src/loop/stream_driver/types.zig`. It
+  enforces the single loop thread,
   eight-phase order, pure transitions plus explicit effects, bounded fair
   snapshots, caller-owned stable storage, borrowed buffers, async close ordering,
   typed async send outcomes, disjoint observer/operation/stream token namespaces
@@ -202,13 +210,20 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   with raw Windows codes; TTY/console controls are capability-gated with split
   window query/resize flags and unsupported async consoles or non-terminal
   descriptors return `NotSupported`.
-- `filesystem` owns filesystem requests, `FsPoll` descriptor readiness,
-  fs_event, DNS, and random entropy in `src/filesystem/fs.zig`,
-  `src/network/dns.zig`, and `src/random/random.zig`. Unsupported file
-  operations are classified before submit onto bounded caller concurrency with
-  no replay; OS internal storage is released before callbacks; paths, buffers,
-  results, and capacities are caller-owned; `FsPoll` borrows caller descriptors
-  through the shared M5 poll driver and does not poll paths.
+- `filesystem` owns filesystem requests, `FsPoll` descriptor readiness, and
+  native `fs_event`, plus planned DNS and random entropy in
+  `src/filesystem/{fs,fs_event}.zig`, `src/network/dns.zig`, and
+  `src/random/random.zig`. Unsupported file operations are classified before
+  submit onto bounded caller concurrency with no replay; OS internal storage is
+  released before callbacks; paths, buffers, results, and capacities are
+  caller-owned; `FsPoll` borrows caller descriptors through the shared M5 poll
+  driver and does not poll paths. `FsEvent` keeps caller paths, native record
+  buffers, and name storage bound to the handle; path preparation runs on the
+  caller-supplied bounded executor touching only caller state, backend
+  registration runs on the loop in the completion phase, and pending starts drain
+  on stop/close. It reports platform flag differences and overflow, preserves raw
+  OS codes on failures, delivers callbacks only in the completions phase, and
+  drains stop/close cancellation asynchronously through the platform layer.
 - `process` owns process lifecycle and signal watchers in
   `src/process/{process,signal}.zig`. Callbacks run only on the loop thread in
   the completion phase, never from a signal handler or worker, and tests use
@@ -251,6 +266,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   bounded waits, loopback and self-owned process fixtures, the
   `tests/check-test/layout_test.zig` grouped source and test/helper layout check
   including `tests/tcp-test/accept_queue_test.zig`, the syntactic
+  `tests/fs-test/fs_event_hardening_test.zig` and platform fs_event cases, the
   `tests/check-test/style_test.zig` scan with helpers
   `style_{core,naming,rules,tree}.zig` over `build.zig`, `src/`, and `tests/`
   for naming, size, `<Area>: <behavior>` test strings, anonymous aggregation,
@@ -310,15 +326,18 @@ stream core, TCP, UDP, and pipes/TTY, plus the completed M9 filesystem baseline
 and `fs_poll` descriptor readiness. Local Linux Debug and ReleaseSafe checks
 cover the stream core, deterministic capability/fallback/token and teardown
 cases, loopback TCP and UDP, pipe/TTY lifecycle on io_uring and forced epoll,
-filesystem baseline planning/admission/cancellation, and `fs_poll` fake plus live
-epoll/io_uring readiness and close drain. Native Windows x86_64 Zig 0.17.1
+filesystem baseline planning/admission/cancellation, `fs_poll` fake plus live
+epoll/io_uring readiness and close drain, and `fs_event` fake plus live
+epoll/io_uring delivery, async path preparation, backpressure/race drain, raw
+failure codes, rearm, cancellation, and close drain. Native Windows x86_64 Zig 0.17.1
 verification on commit d7e2e76 passed 528/567 tests per suite with 39 skipped
 per suite in Debug and ReleaseSafe, including M8/M9 Windows paths; see
 TESTING.md for central evidence and guard notes. M8/M9 Windows/macOS/BSD
 cross-target compile checks pass locally, and CI results are not asserted here.
-Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets. M9
-correctness work is complete; M13/M17 parity and benchmark gates remain
-deferred, and later M10+ slices are planned. Code changes use the
+Kqueue stream, UDP, pipe/TTY, and fs_event tests remain gated to native targets.
+M9 correctness work and the native `fs_event` slice with async path preparation
+are complete; M13/M17 parity and benchmark gates remain deferred, and DNS,
+random, process, signal, and later slices are planned. Code changes use the
 verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not

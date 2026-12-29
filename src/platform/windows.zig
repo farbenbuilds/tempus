@@ -68,6 +68,7 @@ pub const OpKind = enum(u8) {
     socket_connect = 5,
     socket_send_to = 6,
     socket_recv_from = 7,
+    fs_event = 8,
 };
 
 /// Stable overlapped slot; OVERLAPPED is first so a packet pointer resolves to
@@ -338,6 +339,33 @@ pub const IocpBackend = struct {
         self.active_ops -= 1;
     }
 
+    /// Reuses a completed slot for one rearm attempt; a failed submit restores it.
+    pub fn reopen_completed_slot(
+        self: *IocpBackend,
+        token: u64,
+        kind: OpKind,
+        handle_value: usize,
+    ) errors.Error!*OpSlot {
+        const slot = self.find_slot_by_token(token) orelse return error.InvalidArgument;
+        if (slot_state(slot.*) != .completed) return error.Busy;
+        slot.* = .{
+            .token = token,
+            .generation = slot.generation,
+            .handle_value = handle_value,
+            .kind = @backingInt(kind),
+            .state = @backingInt(OpState.active),
+        };
+        return slot;
+    }
+
+    /// Restores a reopened slot after a synchronous rearm submission failure.
+    pub fn restore_completed_slot(self: *IocpBackend, slot: *OpSlot) void {
+        _ = self;
+        std.debug.assert(slot_state(slot.*) == .active);
+        slot.overlapped = .{};
+        slot.state = @backingInt(OpState.completed);
+    }
+
     pub fn wake(self: *IocpBackend) void {
         sys.post_wake(self.port);
     }
@@ -374,7 +402,7 @@ pub const IocpBackend = struct {
 
             var datagram_truncated = false;
             const result_code: i32 = switch (slot_kind(slot.*)) {
-                .handle_read, .handle_write => blk: {
+                .handle_read, .handle_write, .fs_event => blk: {
                     const raw_handle: sys.windows.HANDLE = @ptrFromInt(slot.handle_value);
                     break :blk sys.handle_result(raw_handle, &slot.overlapped);
                 },

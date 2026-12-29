@@ -28,6 +28,8 @@ test {
     _ = @import("fs-test/copy_hardening_test.zig");
     _ = @import("fs-test/copy_test.zig");
     _ = @import("fs-test/fs_admission_test.zig");
+    _ = @import("fs-test/fs_event_test.zig");
+    _ = @import("fs-test/fs_event_hardening_test.zig");
     _ = @import("fs-test/fs_plan_test.zig");
     _ = @import("fs-test/fs_tree_test.zig");
     _ = @import("fs-test/tree_hardening_test.zig");
@@ -52,12 +54,14 @@ test {
     _ = @import("pipe-test/sigpipe_test.zig");
     _ = @import("platform-test/epoll_test.zig");
     _ = @import("platform-test/iocp_binding_test.zig");
+    _ = @import("platform-test/iocp_fs_event_test.zig");
     _ = @import("platform-test/iocp_ops_test.zig");
     _ = @import("platform-test/iocp_pipe_test.zig");
     _ = @import("platform-test/iocp_stream_test.zig");
     _ = @import("platform-test/iocp_test.zig");
     _ = @import("platform-test/iocp_udp_test.zig");
     _ = @import("platform-test/io_uring_optional_test.zig");
+    _ = @import("platform-test/kqueue_fs_event_test.zig");
     _ = @import("platform-test/kqueue_ops_test.zig");
     _ = @import("platform-test/kqueue_test.zig");
     _ = @import("platform-test/io_uring_ops_test.zig");

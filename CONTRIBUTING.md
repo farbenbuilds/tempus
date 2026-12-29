@@ -13,13 +13,17 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 ## Repository Scope
 
 The repository has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP,
-M8 pipes/TTY, and the M9 filesystem baseline plus `fs_poll` descriptor readiness
-implemented. M9 correctness work is complete; M13/M17 parity and benchmark gates
-remain deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
+M8 pipes/TTY, the M9 filesystem baseline plus `fs_poll` descriptor readiness,
+and the M10 tree/transfer slice plus native `fs_event` implemented. M9
+correctness work is complete; M13/M17 parity and benchmark gates remain
+deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline requests,
-and `fs_poll` readiness, update, stop, and close drain on forced epoll and
-io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76
+`fs_poll` readiness, update, stop, and close drain on forced epoll and
+io_uring, and native `fs_event` deterministic plus live epoll/io_uring delivery,
+rearm, cancellation, raw failure codes, async path-preparation backpressure and
+race handling, close drain, and rejection cases. Native Windows x86_64 Zig
+0.17.1 verification on commit d7e2e76
 passed 528/567 tests per suite with 39 skipped per suite in Debug and
 ReleaseSafe, including IOCP stream/TCP/UDP and M8/M9 Windows paths; see
 [TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
@@ -47,8 +51,11 @@ M2 platform layer (`src/platform/platform.zig`, `src/platform/contract.zig`,
 executor aliases in `src/platform/platform.zig` and `src/root.zig`, and the M5
 observer/async modules (`src/loop/observers.zig`, `src/loop/async.zig`) with loop phase
 drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
-`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, and
-`src/loop/async_driver.zig`, and the M6 generic stream core
+`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
+`src/loop/async_driver.zig`, and `src/loop/fs_event_driver.zig`, the M9
+filesystem baseline and native `fs_event` in `src/filesystem/{fs,fs_event}.zig`
+with `src/platform/fs_event.zig` and `src/platform/fs_event/*.zig`, and the M6
+generic stream core
 `src/stream/stream.zig` with request types in `src/stream/requests.zig` and
 race-aware admission in `src/stream/admission.zig`, the loop socket driver in
 `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, TCP in
@@ -83,9 +90,11 @@ preservation/mask restoration, pipe-only hook rejection, Unix half-close and raw
 SIGPIPE-safe errors, hermetic POSIX PTY controls, split window capabilities,
 Windows named-pipe broken writes/active cancellation/close drain, and
 synchronous-handle rejection with host-console-free checks. The M9 filesystem
-baseline request layer and `fs_poll` descriptor readiness are implemented;
-fs_event, DNS, random, process, and signal layers, M13/M17 deferred parity and
-benchmarks, and examples remain planned. Remaining source paths and extensions
+baseline request layer, `fs_poll` descriptor readiness, and native `fs_event`
+with executor path preparation, loop-completion registration, raw failure
+preservation, and pending-start stop/close drain are implemented; DNS, random,
+process, and signal layers, M13/M17 deferred
+parity and benchmarks, and examples remain planned. Remaining source paths and extensions
 are grouped under `src/network/` for DNS, `src/filesystem/`, `src/process/`,
 `src/random/`, and `src/c_api/`, with M16 loop adapters under `src/loop/` and no
 stub files yet.

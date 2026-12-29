@@ -1,21 +1,25 @@
 # tempus Implementation and libxev Replacement Roadmap
 
 M0-M5 are complete. The M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, the
-M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree and
-transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`) are
-implemented with local Linux Debug and ReleaseSafe verification of stream core,
+M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree,
+transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`), and
+native `fs_event` are implemented with local Linux Debug and ReleaseSafe
+verification of stream core,
 deterministic capability/fallback/token/teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline operations
-and planning, tree/transfer hardening, and `fs_poll` readiness, update, stop, and
-close drain. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests
-per suite with 39 skipped per suite in Debug and ReleaseSafe, including IOCP
+and planning, tree/transfer hardening, `fs_poll` readiness, update, stop, and
+close drain, and native `fs_event` deterministic plus live epoll/io_uring
+delivery, async path preparation, backpressure and race drain, rearm, raw failure
+codes, cancellation, close drain, and rejection cases.
+Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
+528/567 tests per suite with 39 skipped per suite in Debug and ReleaseSafe, including IOCP
 stream/TCP/UDP and M8/M9 Windows paths; see [TESTING.md](TESTING.md) for central
 evidence and guard notes. M8/M9 Windows/macOS/BSD cross-target compile checks
 pass locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to native
 targets. CI results are not asserted here. See
 [CODEBASE.md](CODEBASE.md) for implemented paths. M9 correctness work is
-complete; M13/M17 parity and benchmark gates remain deferred, and fs_event, DNS,
-random, process, signal, examples, and the uWebZockets migration remain planned.
+complete; M13/M17 parity and benchmark gates remain deferred, and DNS, random,
+process, signal, examples, and the uWebZockets migration remain planned.
 No released API exists.
 
 ## Milestone guide
@@ -44,7 +48,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux/Windows verified) |
 | [M9][m9-status] | File I/O | Complete (Linux/Windows verified, M13/M17 parity deferred) |
-| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File operations and events | Partial |
+| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Implemented (Linux; parity later) |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Planned |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
 | [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates) | Performance | Planned |
@@ -663,22 +667,35 @@ cancels watchers; no external data or host-specific locale assumptions in tests.
 **Implementation notes:** readlink, realpath, walk, copyfile, and sendfile run on the worker plan
 selected before submit onto bounded std.Io concurrency with no replay; io_uring read/write SQEs are not
 an atomic copyfile or sendfile capability, and no semantics-equivalent direct ring operation exists, so
-worker routing is documented rather than emulated. Native fs_event remains planned; copyfile bounds
-regular sources by initial size and rejects destination aliases before truncating; sendfile preserves
-positional offsets.
+worker routing is documented rather than emulated. Native `fs_event` uses Linux inotify over epoll or
+io_uring readiness, kqueue vnode events on BSD/macOS, and Windows overlapped ReadDirectoryChangesW with
+cancel/drain. Path preparation runs on the caller-supplied bounded executor and touches only caller
+state; backend registration runs on the loop in the completion phase, pending starts drain on stop and
+close, and failures preserve raw OS codes. Caller paths, buffers, and per-watcher scratch stay borrowed;
+callbacks run in the completions phase only. Flags expose create, delete, modify, rename, attrib, revoked,
+and overflow with platform differences: Linux maps inotify masks and suppresses `IN_IGNORED`-only records,
+kqueue maps vnode notes, and Windows maps create/delete/modify/rename and reports overflow for
+notify-enum-dir. Windows supports recursive watches and rejects file watches. Unsupported options and
+watchers return `NotSupported`. copyfile bounds regular sources by initial size and rejects destination
+aliases before truncating; sendfile preserves positional offsets.
 
 **Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls,
 one backend plan per request before submit, no replay; FS extended parity via M13/M17.
 
 ### File tasks for M10
 
-- [~] src/filesystem/fs.zig - readlink, realpath, walk, copyfile, sendfile on the worker plan;
-  fs_event remains planned with no replay.
+- [x] src/filesystem/fs.zig - readlink, realpath, walk, copyfile, sendfile on the worker plan.
+- [x] src/filesystem/fs_event.zig, src/loop/fs_event_driver.zig, src/platform/fs_event.zig, and
+  src/platform/fs_event/*.zig - native Linux inotify (epoll/io_uring), kqueue vnode, and Windows
+  overlapped ReadDirectoryChangesW watchers with caller storage, executor path preparation,
+  loop-completion registration, pending-start stop/close drain, completions-phase callbacks,
+  raw failure codes, rearm, stale-event rejection, cancellation, and close drain.
 - [x] tests/fs-test/fs_tree_test.zig and fs-test/tree_hardening_test.zig - prove readlink, realpath,
   walk, capacities, raw codes, and symlink safety.
 - [x] tests/fs-test/copy_test.zig and fs-test/copy_hardening_test.zig - prove copy progress, bounds,
   aliases, sendfile offsets, and cancel.
-- [ ] tests/fs-test/fs_event_test.zig - prove delivery, rearm, cancel, drain, NotSupported path.
+- [x] tests/fs-test/fs_event_test.zig and fs_event_hardening_test.zig - prove delivery, rearm, cancel,
+  drain, async path preparation, backpressure, races, raw failures, and NotSupported path.
 
 ## M11: DNS and OS Random
 

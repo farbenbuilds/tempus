@@ -14,6 +14,7 @@ const loop_drive = @import("drive.zig");
 const snapshot = @import("snapshot.zig");
 const observers_driver = @import("observers_driver.zig");
 const async_driver = @import("async_driver.zig");
+const fs_event_driver = @import("fs_event_driver.zig");
 const observers = @import("observers.zig");
 const async_mod = @import("async.zig");
 const contract = @import("../platform/contract.zig");
@@ -28,7 +29,6 @@ pub const Config = loop_config.Config;
 pub const derive_poll_timeout_ns = loop_config.derive_poll_timeout_ns;
 
 pub const is_alive_state = loop_config.is_alive_state;
-
 /// Snapshot-safe iterator over registered handles in the intrusive walk list.
 pub const HandleWalk = loop_handles.Walk;
 
@@ -56,6 +56,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
     }
     return struct {
         const Self = @This();
+        pub const Executor = @import("../executor/executor.zig").ExecutorType(Self);
         const OpDriver = ops.Driver(Backend);
         const BackendConfig = if (@hasDecl(Backend, "Config") and @hasDecl(Backend, "init_with_config"))
             Backend.Config
@@ -334,6 +335,10 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
                 try async_driver.prepare_close(Self, self, a);
                 hot = try self.validated_hot(h);
             }
+            if (h.kind == .fs_event) {
+                try fs_event_driver.prepare_close(Self, self, h);
+                hot = try self.validated_hot(h);
+            }
             if (h.prepare_close) |prepare| {
                 try prepare(h);
                 hot = try self.validated_hot(h);
@@ -468,7 +473,20 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         pub fn fs_poll_stop(self: *Self, p: *observers.FsPoll) errors.Error!void {
             return observers_driver.poll_stop(Self, .fs_poll, self, p);
         }
-
+        /// Loop-thread filesystem watcher start; path preparation runs on executor.
+        pub fn fs_event_start(
+            self: *Self,
+            e: *@import("../filesystem/fs_event.zig").FsEvent,
+            executor: *Executor,
+            path: []const u8,
+            buffer: []u8,
+            options: @import("../filesystem/fs_event.zig").Options,
+        ) errors.Error!void {
+            return fs_event_driver.start(Self, self, e, executor, path, buffer, options);
+        }
+        pub fn fs_event_stop(self: *Self, e: *@import("../filesystem/fs_event.zig").FsEvent) errors.Error!void {
+            return fs_event_driver.stop(Self, self, e);
+        }
         /// Initializes, registers, and activates an async handle in one step.
         pub fn async_init(
             self: *Self,
@@ -481,21 +499,17 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             try self.register_handle(&a.handle, false);
             try async_driver.start(Self, self, a);
         }
-
         pub fn async_start(self: *Self, a: *async_mod.Async) errors.Error!void {
             return async_driver.start(Self, self, a);
         }
-
         pub fn async_stop(self: *Self, a: *async_mod.Async) errors.Error!void {
             return async_driver.stop(Self, self, a);
         }
-
         /// Thread-safe async send delegated to the handle's published wake hook.
         pub fn async_send(self: *Self, a: *async_mod.Async) errors.Error!void {
             _ = self;
             return a.send();
         }
-
         /// Stops a timer and deactivates its handle, including timers popped into the batch.
         pub fn timer_stop(self: *Self, t: *timer.Timer) errors.Error!void {
             const hot = try self.validated_hot(&t.handle);
@@ -509,22 +523,18 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             if (hot.get_state() == .active and !t.is_armed())
                 self.apply_handle_transition(&t.handle, try handle.transition_deactivate(hot.*));
         }
-
         /// Accepts one active request on the loop thread; its callback runs later.
         pub fn submit_request(self: *Self, req: *request.Request) errors.Error!void {
             return loop_drive.submit_request(Self, self, req);
         }
-
         pub fn enqueue_request(self: *Self, req: *request.Request) errors.Error!void {
             _ = self;
             _ = try req.try_enqueue_atomic();
         }
-
         pub fn activate_request(self: *Self, req: *request.Request) errors.Error!void {
             _ = self;
             _ = try req.try_activate_atomic();
         }
-
         /// Requests explicit cancellation of an active backend operation through a
         /// distinct caller-owned cancel request; both callbacks run on the loop.
         pub fn cancel_operation(
@@ -536,12 +546,10 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             _ = io;
             return self.ops.cancel_operation(Self, self, target, cancel);
         }
-
         /// Thread-safe cancellation; an accepted cancel defers its callback to a later turn.
         pub fn cancel_request(self: *Self, io: std.Io, req: *request.Request) errors.Error!request.CancelOutcome {
             return ops.cancel_submitted_request(Self, self, io, req);
         }
-
         /// Thread-safe completion post for finished requests, including executor
         /// workers; wakes the poller and never calls user code inline.
         pub fn post_completion(
@@ -552,7 +560,6 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         ) errors.Error!void {
             return ops.post_completion(Self, self, io, req, result);
         }
-
         /// Posts a loop-thread completion, retaining it in bounded loop storage
         /// when the completion queue is full; inherited by the next completion phase.
         pub fn post_completion_or_retain(
@@ -563,7 +570,6 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         ) errors.Error!void {
             return loop_drive.post_completion_or_retain(Self, self, io, req, result);
         }
-
         /// Performs one nonblocking eight-phase iteration with a zero poll timeout.
         pub fn run_now(self: *Self, io: std.Io) errors.Error!void {
             if (self.iterating) return error.Busy;
@@ -574,7 +580,6 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             }
             try self.iterate(io, true);
         }
-
         /// Runs eight-phase iterations until stopped or no live work remains.
         pub fn run(self: *Self, io: std.Io) errors.Error!void {
             if (self.iterating) return error.Busy;
@@ -588,7 +593,6 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
                 try self.iterate(io, false);
             }
         }
-
         fn iterate(self: *Self, io: std.Io, run_now_mode: bool) errors.Error!void {
             return loop_drive.iterate(Self, self, io, run_now_mode);
         }

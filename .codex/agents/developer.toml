@@ -11,15 +11,17 @@ complete change, and report paths and checks.
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
 exact paths and ownership boundaries, and wait for prerequisites. The tree has
 M0-M5 complete and the M6 generic stream core, TCP, M7 UDP, M8
-pipes/TTY, and the M9 filesystem baseline plus descriptor `FsPoll` readiness
-implemented. M9 correctness work is complete, with M13/M17 parity and benchmark
-gates deferred; fs_event, later layers, and the policy-gated C facade remain
-planned. Local Linux Debug and ReleaseSafe checks cover the stream core, TCP,
-UDP, filesystem baseline, and `FsPoll` readiness/close drain; Windows tests run
-on native Windows CI runners. Windows main 4df5f61
+pipes/TTY, the M9 filesystem baseline plus descriptor `FsPoll` readiness, and the
+M10 tree/transfer slice plus native `fs_event` implemented. M9 correctness work
+is complete, with M13/M17 parity and benchmark gates deferred; DNS, random,
+process, signal, later layers, and the policy-gated C facade remain planned.
+Local Linux Debug and ReleaseSafe checks cover the stream core, TCP, UDP,
+filesystem baseline, `FsPoll` readiness/close drain, and `fs_event` delivery,
+async path preparation, backpressure/races, raw failures, and close drain;
+Windows tests run on native Windows CI runners. Windows main 4df5f61
 passed 828/894 tests with 66 skipped (33 per suite), and M8/M9 Windows/macOS/BSD
-cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY
-suites remain gated to native targets and CI results are not asserted.
+cross-target compile checks pass locally. Kqueue stream, UDP, pipe/TTY, and
+fs_event suites remain gated to native targets and CI results are not asserted.
 Do not present unimplemented behavior or unverified CI results as shipped.
 Documentation and agent updates do not require version bumps.
 

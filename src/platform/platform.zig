@@ -11,6 +11,7 @@ pub const posix = @import("posix.zig");
 pub const winsock_startup = @import("windows/winsock_startup.zig");
 
 pub const fs = @import("fs.zig");
+pub const fs_event = @import("fs_event.zig");
 pub const pipe = @import("pipe.zig");
 pub const tty = @import("tty.zig");
 pub const is_posix = posix.is_posix;

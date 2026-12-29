@@ -10,6 +10,7 @@ const posix = @import("../posix.zig");
 const socket_mod = @import("../socket.zig");
 const pipe_mod = @import("../pipe.zig");
 const kqueue = @import("../kqueue.zig");
+const fs_event_types = @import("../fs_event/types.zig");
 
 const c = std.c;
 
@@ -23,6 +24,7 @@ pub const slot_registered: u8 = 1;
 pub const slot_reported_flag: u8 = 1 << 0;
 pub const read_filter_bit: u8 = 1 << 0;
 pub const write_filter_bit: u8 = 1 << 1;
+pub const vnode_filter_bit: u8 = 1 << 2;
 pub const max_registrations_limit: u32 = if (@sizeOf(usize) >= 8) 1 << 24 else 1 << 17;
 
 /// Fixed capacities for the kqueue backend; per-operation work never allocates.
@@ -41,7 +43,7 @@ pub const BackendConfig = struct {
             return error.InvalidArgument;
         }
         if (self.event_batch_max == 0) return error.InvalidArgument;
-        const filter_mask = read_filter_bit | write_filter_bit;
+        const filter_mask = read_filter_bit | write_filter_bit | vnode_filter_bit;
         if ((self.test_fail_filter_bits & ~filter_mask) != 0) return error.InvalidArgument;
         if ((self.test_fail_remove_bits & ~filter_mask) != 0) return error.InvalidArgument;
         _ = try raw_scratch_capacity(self);
@@ -128,7 +130,35 @@ pub fn merge_event(existing: *contract.ReadyEvent, incoming: contract.ReadyEvent
     if (next_interest.rdhup) merged.rdhup = true;
     existing.set_interest(merged);
     if (incoming.result_code != 0) existing.result_code = incoming.result_code;
+    existing.reserved |= incoming.reserved;
     return true;
+}
+
+pub fn is_interest_filter(filter: ChangeFilter) bool {
+    return filter == c.EVFILT.READ or filter == c.EVFILT.WRITE or filter == c.EVFILT.VNODE;
+}
+
+fn vnode_note_mask() ChangeFflags {
+    const notes = c.NOTE.DELETE | c.NOTE.WRITE | c.NOTE.EXTEND | c.NOTE.ATTRIB |
+        c.NOTE.LINK | c.NOTE.RENAME | c.NOTE.REVOKE;
+    return @intCast(notes);
+}
+
+pub fn add_vnode_filter(
+    kq_fd: posix.Fd,
+    config: *const BackendConfig,
+    fd: i32,
+    udata: usize,
+) errors.Error!void {
+    if ((config.test_fail_filter_bits & vnode_filter_bit) != 0) return error.Os;
+    const changes = [1]Change{make_change(
+        @intCast(fd),
+        c.EVFILT.VNODE,
+        c.EV.ADD | c.EV.CLEAR,
+        vnode_note_mask(),
+        udata,
+    )};
+    try apply_changes(kq_fd, changes[0..]);
 }
 
 pub fn translate_slot(slot: *const HotSlot, raw: Change) ?contract.ReadyEvent {
@@ -141,6 +171,15 @@ pub fn translate_slot(slot: *const HotSlot, raw: Change) ?contract.ReadyEvent {
         interest.rdhup = true;
     }
     var event: contract.ReadyEvent = .{ .token = slot.token, .result_code = 0 };
+    if (raw.filter == c.EVFILT.VNODE) {
+        var event_flags: fs_event_types.EventFlags = .{};
+        if ((raw.fflags & c.NOTE.DELETE) != 0) event_flags.delete = true;
+        if ((raw.fflags & (c.NOTE.WRITE | c.NOTE.EXTEND)) != 0) event_flags.modify = true;
+        if ((raw.fflags & (c.NOTE.ATTRIB | c.NOTE.LINK)) != 0) event_flags.attrib = true;
+        if ((raw.fflags & c.NOTE.RENAME) != 0) event_flags.rename = true;
+        if ((raw.fflags & c.NOTE.REVOKE) != 0) event_flags.revoked = true;
+        event.reserved = @backingInt(event_flags);
+    }
     if ((flags & c.EV.ERROR) != 0) {
         if (raw.data > 0) event.result_code = -@as(i32, @intCast(raw.data));
     }
@@ -291,6 +330,8 @@ fn delete_filter_bit(
         try delete_filter(kq_fd, fd, c.EVFILT.READ);
     } else if (bit == write_filter_bit) {
         try delete_filter(kq_fd, fd, c.EVFILT.WRITE);
+    } else if (bit == vnode_filter_bit) {
+        try delete_filter(kq_fd, fd, c.EVFILT.VNODE);
     } else {
         return error.InvalidArgument;
     }
@@ -314,6 +355,13 @@ pub fn remove_slot_bits(
     if ((selected & write_filter_bit) != 0) {
         if (delete_filter_bit(kq_fd, config, slot.fd, write_filter_bit)) |_| {
             slot.filters &= ~write_filter_bit;
+        } else |err| {
+            first_error = first_error orelse err;
+        }
+    }
+    if ((selected & vnode_filter_bit) != 0) {
+        if (delete_filter_bit(kq_fd, config, slot.fd, vnode_filter_bit)) |_| {
+            slot.filters &= ~vnode_filter_bit;
         } else |err| {
             first_error = first_error orelse err;
         }

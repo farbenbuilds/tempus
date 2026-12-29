@@ -113,8 +113,10 @@ and `tests/platform-test/{socket,iocp_stream}_test.zig`, plus
 `tests/platform-test/iocp_pipe_test.zig`. Local Linux Debug and ReleaseSafe runs
 verify the stream core, deterministic capability/fallback/token and teardown
 paths, loopback TCP and UDP, pipe/TTY lifecycle, filesystem baseline requests,
-and `fs_poll` descriptor readiness plus close drain. Native Windows x86_64 Zig
-0.17.1 verification on commit d7e2e76 passed 528/567 tests per suite with 39
+and `fs_poll` descriptor readiness plus close drain, and native `fs_event`
+delivery, async path preparation, backpressure/race drain, rearm, raw failure
+codes, cancellation, close drain, and capability rejection. Native
+Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests per suite with 39
 skipped per suite in Debug and ReleaseSafe, covering IOCP stream/TCP/UDP and
 M8/M9 Windows paths (see
 [TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
@@ -122,8 +124,9 @@ guard notes). M8 Windows/macOS/BSD cross-target compile checks pass locally.
 Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets and CI
 results are not asserted. The M9 filesystem baseline and descriptor `fs_poll`
 are implemented; M9 correctness work is complete with M13/M17 parity and
-benchmark gates deferred; fs_event and later paths remain planned. Policy-gated M15 C facade paths are
-documented below without changing the current no-C-ABI policy.
+benchmark gates deferred; native `fs_event` is implemented and later paths remain
+planned. Policy-gated M15 C facade paths are documented below without changing
+the current no-C-ABI policy.
 
 ### Build, public surface, and errors
 
@@ -363,8 +366,15 @@ documented below without changing the current no-C-ABI policy.
   open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink, descriptor
   `FsPoll` readiness over the shared M5 poll driver with update/stop/stale-token
   filtering/transactional failure handling/duplicate-descriptor rejection/close
-  drain and no path polling or descriptor ownership, fs_event planned with native
-  support or `NotSupported`, and OS internal storage released before callback.
+  drain and no path polling or descriptor ownership, native `fs_event` in
+  `src/filesystem/fs_event.zig` with Linux inotify records over epoll/io_uring
+  readiness, kqueue vnode events on BSD/macOS, Windows overlapped
+  ReadDirectoryChangesW cancel/drain, bounded caller path/buffer/name storage,
+  executor path preparation with loop-completion registration and pending-start
+  stop/close drain, raw OS failure preservation, platform flag differences and
+  overflow, completion-phase callbacks, stale-token rejection, stop/close drain,
+  and `NotSupported` for unsupported watchers, plus OS internal storage released
+  before callback.
   libuv path-based `fs_poll` (`src/fs-poll.c`, `fs_poll.rst`) is a semantic
   reference only; Tempus never polls paths or owns descriptors.
 - `src/network/dns.zig`
