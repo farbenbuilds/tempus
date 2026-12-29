@@ -444,6 +444,84 @@ test "Filesystem event hardening: cancel race and backend next failure preserve 
     try std.testing.expectEqual(@as(usize, 1), cancel_probe.close_calls);
 }
 
+test "Filesystem event hardening: readiness during cancel retry releases registration" {
+    var clock: support.Clock = .{};
+    var tracker: PhaseTracker = .{};
+    var loop: FakeLoop = undefined;
+    try init_fake(&loop, &clock, .{ .async_cancel = true, .fail_cancel_queue_full = 2 }, &tracker);
+    defer loop.deinit(gpa);
+    var exec: FakeExecutor = undefined;
+    try init_exec(&exec, &loop, io, 1);
+    defer deinit_exec(&exec);
+
+    var probe: Probe = .{ .tracker = &tracker };
+    var event: FsEvent = undefined;
+    event.init_in_place(Probe.callback, Probe.close, &probe);
+    try loop.register_handle(&event.handle, false);
+    var buffer: [1024]u8 = undefined;
+    try loop.fs_event_start(&event, &exec, "cancel-retry", &buffer, .{});
+    try wait_started(&loop, &event);
+    const token = event.token;
+    try loop.close_handle(&event.handle);
+    try std.testing.expectEqual(tempus.fs_event.Status.cancelling, event.state);
+    try std.testing.expect(event.cancel_retry);
+    try std.testing.expectEqual(@as(u32, 1), loop.backend.active_count());
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.pending_cancel_count());
+
+    try loop.backend.inject_ready(token, 0);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 0), probe.calls);
+    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.active_count());
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.pending_cancel_count());
+    try std.testing.expectEqual(@as(u32, 1), loop.backend.finish_stop_calls);
+    try std.testing.expect(!loop.alive());
+}
+
+fn run_linux_start_registration_failure() !void {
+    if (comptime !platform.is_linux) return error.SkipZigTest;
+    var backend = try platform.linux.Backend.init_with_config(gpa, .{ .preference = .force_epoll });
+    defer backend.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile(io, "regular.bin", .{ .read = true });
+    defer file.close(io);
+
+    var state: platform.fs_event.State = .{ .fd = .{ .value = file.handle } };
+    var buffer: [4096]u8 = undefined;
+    const result = platform.fs_event.start(platform.linux.Backend, &backend, &state, 0x99, &buffer);
+    const failure = switch (result) {
+        .failure => |value| value,
+        .progress => return error.ExpectedRegistrationFailure,
+    };
+    try std.testing.expectEqual(error.AccessDenied, failure.kind);
+    try std.testing.expectEqual(tempus.OsDomain.posix, failure.os.domain);
+    try std.testing.expectEqual(
+        @as(u32, @intCast(@backingInt(std.posix.E.PERM))),
+        failure.os.value,
+    );
+
+    var invalid_state: platform.fs_event.State = .{};
+    const invalid_result = platform.fs_event.start(
+        platform.linux.Backend,
+        &backend,
+        &invalid_state,
+        0x9a,
+        &buffer,
+    );
+    const invalid_failure = switch (invalid_result) {
+        .failure => |value| value,
+        .progress => return error.ExpectedValidationFailure,
+    };
+    try std.testing.expectEqual(error.InvalidArgument, invalid_failure.kind);
+    try std.testing.expectEqual(tempus.OsDomain.none, invalid_failure.os.domain);
+    try std.testing.expectEqual(@as(u32, 0), invalid_failure.os.value);
+}
+
+test "Filesystem event hardening: linux registration failure preserves raw errno" {
+    if (comptime platform.is_linux) try run_linux_start_registration_failure();
+}
+
 fn run_linux_prepare_failure() !void {
     if (comptime !platform.is_linux) return error.SkipZigTest;
     var tracker: PhaseTracker = .{};

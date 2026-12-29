@@ -181,7 +181,15 @@ pub fn start(
 ) errors.Result {
     if (!state.bound.is_valid()) return .{ .failure = .{ .kind = error.InvalidArgument } };
     validate_native_buffer(buffer) catch |err| return .{ .failure = .{ .kind = err } };
-    backend.bind_handle(&state.bound) catch |err| return .{ .failure = .{ .kind = err } };
+    var failure: ?errors.Failure = null;
+    state.bound.binding.bind_failure(
+        state.bound.raw(),
+        backend.port,
+        state.bound.handle.completion_key(),
+        &failure,
+    ) catch |err| {
+        return .{ .failure = failure orelse errors.Failure{ .kind = err } };
+    };
     return submit_notify_start(backend, state, token, buffer);
 }
 

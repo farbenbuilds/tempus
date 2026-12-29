@@ -19,10 +19,20 @@ fn vnode_fault_and_retry_cancel_cleanup() !void {
         .test_fail_filter_bits = kqueue.types.vnode_filter_bit,
     });
     defer backend.deinit();
-    try std.testing.expectError(
-        error.Os,
-        kqueue.types.add_vnode_filter(backend.kq_fd, &backend.config, 0, 0),
-    );
+    const fault_pair = try posix.Runtime.pipe_nonblocking();
+    defer support.close_fd_quiet(fault_pair[1]);
+    var fault_state: platform.fs_event.State = .{ .watch_fd = fault_pair[0] };
+    var buffer: [1]u8 = .{0};
+    const result = platform.fs_event.start(kqueue.KqueueBackend, &backend, &fault_state, 0x61, &buffer);
+    const failure = switch (result) {
+        .failure => |value| value,
+        .progress => return error.ExpectedRegistrationFailure,
+    };
+    try std.testing.expectEqual(error.Os, failure.kind);
+    try std.testing.expectEqual(tempus.OsDomain.none, failure.os.domain);
+    try std.testing.expectEqual(@as(u32, 0), failure.os.value);
+    platform.fs_event.discard(kqueue.KqueueBackend, &fault_state);
+    try std.testing.expect(!fault_state.watch_fd.is_valid());
     backend.config.test_fail_filter_bits = 0;
 
     const pair = try posix.Runtime.pipe_nonblocking();
@@ -33,6 +43,46 @@ fn vnode_fault_and_retry_cancel_cleanup() !void {
     try std.testing.expect(!state.watch_fd.is_valid());
 }
 
+fn vnode_raw_registration_failure() !void {
+    var backend = try kqueue.KqueueBackend.init(gpa);
+    defer backend.deinit();
+    var state: platform.fs_event.State = .{ .watch_fd = .{ .value = std.math.maxInt(i32) } };
+    var buffer: [1]u8 = .{0};
+    const result = platform.fs_event.start(kqueue.KqueueBackend, &backend, &state, 0x66, &buffer);
+    const failure = switch (result) {
+        .failure => |value| value,
+        .progress => return error.ExpectedRegistrationFailure,
+    };
+    try std.testing.expectEqual(error.Os, failure.kind);
+    try std.testing.expectEqual(tempus.OsDomain.posix, failure.os.domain);
+    try std.testing.expectEqual(
+        @as(u32, @intCast(@backingInt(std.posix.E.BADF))),
+        failure.os.value,
+    );
+    platform.fs_event.discard(kqueue.KqueueBackend, &state);
+    try std.testing.expect(!state.watch_fd.is_valid());
+
+    var invalid_state: platform.fs_event.State = .{};
+    const invalid_result = platform.fs_event.start(
+        kqueue.KqueueBackend,
+        &backend,
+        &invalid_state,
+        0x67,
+        &buffer,
+    );
+    const invalid_failure = switch (invalid_result) {
+        .failure => |value| value,
+        .progress => return error.ExpectedValidationFailure,
+    };
+    try std.testing.expectEqual(error.InvalidArgument, invalid_failure.kind);
+    try std.testing.expectEqual(tempus.OsDomain.none, invalid_failure.os.domain);
+    try std.testing.expectEqual(@as(u32, 0), invalid_failure.os.value);
+}
+
 test "Platform kqueue fs event: vnode fault config and retry cancel cleanup" {
     if (comptime is_kqueue_target) try vnode_fault_and_retry_cancel_cleanup();
+}
+
+test "Platform kqueue fs event: registration failure preserves raw errno" {
+    if (comptime is_kqueue_target) try vnode_raw_registration_failure();
 }

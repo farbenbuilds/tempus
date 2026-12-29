@@ -110,8 +110,15 @@ pub fn start(
     _ = buffer;
     if (!state.fd.is_valid()) return .{ .failure = .{ .kind = error.InvalidArgument } };
     if (backend.poll_observer_fd_supported()) {
-        const id = backend.register_fd(state.fd, .{ .readable = true }, token) catch |err| {
-            return .{ .failure = .{ .kind = err } };
+        const epoll_backend = backend.as_epoll() orelse return .{ .failure = .{ .kind = error.NotSupported } };
+        var failure: ?errors.Failure = null;
+        const id = epoll_backend.register_fd_failure(
+            state.fd,
+            .{ .readable = true },
+            token,
+            &failure,
+        ) catch |err| {
+            return .{ .failure = failure orelse errors.Failure{ .kind = err } };
         };
         state.registration = id;
         state.persistent = true;

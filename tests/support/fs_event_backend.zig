@@ -185,7 +185,6 @@ pub const FakeFsEventBackend = struct {
         _ = state;
         self.finish_stop_calls += 1;
         const registration = self.find_any(token) orelse return;
-        if (!registration.cancel_pending) return;
         self.deactivate(registration);
     }
 

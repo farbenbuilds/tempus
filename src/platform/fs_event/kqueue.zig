@@ -71,6 +71,24 @@ fn fd_in_use(backend: anytype, fd: i32) bool {
     return false;
 }
 
+fn add_vnode_filter_failure(
+    backend: anytype,
+    fd: i32,
+    udata: usize,
+    failure: *?errors.Failure,
+) errors.Error!void {
+    failure.* = null;
+    if ((backend.config.test_fail_filter_bits & kqueue_types.vnode_filter_bit) != 0) return error.Os;
+    const changes = [1]kqueue_types.Change{kqueue_types.make_change(
+        @intCast(fd),
+        c.EVFILT.VNODE,
+        c.EV.ADD | c.EV.CLEAR,
+        @intCast(kqueue_types.vnode_notes),
+        udata,
+    )};
+    try kqueue_types.apply_changes_failure(backend.kq_fd, changes[0..], failure);
+}
+
 pub fn prepare(
     state: *State,
     path: []const u8,
@@ -126,15 +144,11 @@ pub fn start(
         return .{ .failure = .{ .kind = err } };
     };
     slot.generation = generation;
-    kqueue_types.add_vnode_filter(
-        backend.kq_fd,
-        &backend.config,
-        watch_fd.raw(),
-        udata,
-    ) catch |err| {
+    var failure: ?errors.Failure = null;
+    add_vnode_filter_failure(backend, watch_fd.raw(), udata, &failure) catch |err| {
         // Best-effort filter cleanup after a failed add; the watcher is rejected.
         kqueue_types.delete_filter(backend.kq_fd, watch_fd.raw(), c.EVFILT.VNODE) catch {};
-        return .{ .failure = .{ .kind = err } };
+        return .{ .failure = failure orelse errors.Failure{ .kind = err } };
     };
     slot.* = .{
         .token = token,

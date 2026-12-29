@@ -240,6 +240,18 @@ pub const EpollBackend = struct {
         interest: contract.Interest,
         token: u64,
     ) errors.Error!RegistrationId {
+        var ignored: ?errors.Failure = null;
+        return self.register_fd_failure(fd, interest, token, &ignored);
+    }
+
+    pub fn register_fd_failure(
+        self: *EpollBackend,
+        fd: posix.Fd,
+        interest: contract.Interest,
+        token: u64,
+        failure: *?errors.Failure,
+    ) errors.Error!RegistrationId {
+        failure.* = null;
         if (!fd.is_valid()) return error.InvalidArgument;
         try validate_interest(interest);
         if (self.token_in_use(token)) return error.AlreadyExists;
@@ -258,7 +270,11 @@ pub const EpollBackend = struct {
 
         const rc = linux.epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_ADD, fd.raw(), &event);
         const errno = linux.errno(rc);
-        if (errno != .SUCCESS) return posix.map_errno(errno);
+        if (errno != .SUCCESS) {
+            const value = posix.failure_from_errno(errno);
+            failure.* = value;
+            return value.kind;
+        }
         slot.* = .{
             .token = token,
             .generation = generation,

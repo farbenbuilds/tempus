@@ -1,7 +1,4 @@
 //! Shared kqueue configuration, dense slots, and kevent user-data helpers.
-//!
-//! Kept separate from the backend body so layout and encoding invariants stay
-//! small and the backend file remains under the repository file-size limit.
 
 const std = @import("std");
 const errors = @import("../../core/error.zig");
@@ -138,24 +135,16 @@ pub fn is_interest_filter(filter: ChangeFilter) bool {
     return filter == c.EVFILT.READ or filter == c.EVFILT.WRITE or filter == c.EVFILT.VNODE;
 }
 
-fn vnode_note_mask() ChangeFflags {
-    const notes = c.NOTE.DELETE | c.NOTE.WRITE | c.NOTE.EXTEND | c.NOTE.ATTRIB |
-        c.NOTE.LINK | c.NOTE.RENAME | c.NOTE.REVOKE;
-    return @intCast(notes);
-}
+pub const vnode_notes = c.NOTE.DELETE | c.NOTE.WRITE | c.NOTE.EXTEND | c.NOTE.ATTRIB |
+    c.NOTE.LINK | c.NOTE.RENAME | c.NOTE.REVOKE;
 
-pub fn add_vnode_filter(
-    kq_fd: posix.Fd,
-    config: *const BackendConfig,
-    fd: i32,
-    udata: usize,
-) errors.Error!void {
+pub fn add_vnode_filter(kq_fd: posix.Fd, config: *const BackendConfig, fd: i32, udata: usize) errors.Error!void {
     if ((config.test_fail_filter_bits & vnode_filter_bit) != 0) return error.Os;
     const changes = [1]Change{make_change(
         @intCast(fd),
         c.EVFILT.VNODE,
         c.EV.ADD | c.EV.CLEAR,
-        vnode_note_mask(),
+        @intCast(vnode_notes),
         udata,
     )};
     try apply_changes(kq_fd, changes[0..]);
@@ -227,6 +216,16 @@ pub fn checked_change_count(count: usize) errors.Error!c_int {
 }
 
 pub fn apply_changes(kq_fd: posix.Fd, changes: []const Change) errors.Error!void {
+    var ignored: ?errors.Failure = null;
+    return apply_changes_failure(kq_fd, changes, &ignored);
+}
+
+pub fn apply_changes_failure(
+    kq_fd: posix.Fd,
+    changes: []const Change,
+    failure: *?errors.Failure,
+) errors.Error!void {
+    failure.* = null;
     const count = try checked_change_count(changes.len);
     var dummy = [1]Change{std.mem.zeroes(Change)};
     var attempt: usize = 0;
@@ -235,8 +234,11 @@ pub fn apply_changes(kq_fd: posix.Fd, changes: []const Change) errors.Error!void
         if (rc >= 0) return;
         const errno = std.posix.errno(rc);
         if (errno == .INTR) continue;
-        return posix.map_errno(errno);
+        const value = posix.failure_from_errno(errno);
+        failure.* = value;
+        return value.kind;
     }
+    failure.* = posix.failure_from_errno(.INTR);
     return error.Interrupted;
 }
 
