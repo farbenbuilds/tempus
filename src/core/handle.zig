@@ -20,6 +20,7 @@ pub const HandleKind = enum(u8) {
     process = 8,
     signal = 9,
     fs_poll = 10,
+    fs_event = 11,
 };
 
 /// Lifecycle states. A closing handle stays alive until its callback runs.

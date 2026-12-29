@@ -5,14 +5,17 @@
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 0.17.1. M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY,
 the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree and
-transfer slice (readlink, realpath, walk, copyfile, sendfile) are implemented.
-M9 correctness work is complete, with M13/M17 parity and benchmark gates deferred;
-fs_event and later runtime layers such as DNS, random, process, and signal remain
+transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`) plus native
+`fs_event` are implemented. M9 correctness work is complete, with M13/M17 parity
+and benchmark gates deferred; DNS, random, process, and signal runtime layers remain
 planned. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline operations
-and plans, tree/transfer hardening, and `FsPoll` readiness, update, stop, and close
-drain on forced epoll and io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76
+and plans, tree/transfer hardening, `FsPoll` readiness, update, stop, and close
+drain on forced epoll and io_uring, and native `fs_event` delivery, rearm, stop,
+cancellation, stale-event rejection, raw failure codes, async path-preparation
+backpressure and race handling, close drain, and capability/rejection cases.
+Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76
 passed 528/567 tests per suite with 39 skipped per suite in Debug and
 ReleaseSafe, including IOCP stream/TCP/UDP and M8/M9 Windows paths; see
 TESTING.md for central evidence and guard notes. M8/M9 Windows/macOS/BSD
@@ -29,7 +32,8 @@ loop and lifecycle modules in `src/loop/loop.zig`, `src/loop/config.zig`,
 `src/loop/timer.zig`, the M5 observer/async modules in
 `src/loop/observers.zig` and `src/loop/async.zig` with loop phase drivers
 `src/loop/drive.zig`, `src/loop/snapshot.zig`, `src/loop/observers_driver.zig`,
-`src/loop/poll_rearm.zig`, and `src/loop/async_driver.zig`, the M2 platform layer
+`src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`, and
+`src/loop/fs_event_driver.zig`, the M2 platform layer
 in `src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/posix.zig`, `src/platform/posix/net.zig`, `src/platform/socket.zig`,
 `src/platform/datagram.zig`, `src/platform/epoll.zig`, `src/platform/io_uring.zig`,
@@ -38,6 +42,8 @@ in `src/platform/platform.zig`, `src/platform/contract.zig`,
 `src/platform/io_uring/optional.zig`,
 `src/platform/fs.zig`, `src/platform/fs/{types,posix,windows}.zig`,
 `src/platform/fs/{posix_common,posix_path,posix_tree,posix_transfer,transfer}.zig`,
+`src/platform/fs_event.zig` and `src/platform/fs_event/{types,linux,kqueue,windows}.zig`,
+`src/filesystem/fs_event.zig`,
 `src/platform/fs/{windows_common,windows_path,windows_tree,windows_transfer}.zig`,
 `src/platform/fs/nt_path.zig`, the shared `FsPoll` readiness handle in
 `src/loop/observers.zig` and `src/filesystem/fs.zig`,
@@ -167,8 +173,22 @@ descriptor registry: duplicate active descriptors across either kind return
 descriptor for reuse. Failed interest updates preserve the old interest;
 one-shot updates that canceled their old token publish a fresh generation and
 restore or retry only the old interest, preventing stale delivery or drain
-leaks. Windows IOCP returns `NotSupported` from `fs_poll_start`; no path polling
-or M10 fs_event work is included.
+leaks. Windows IOCP returns `NotSupported` from `fs_poll_start`; path polling is not
+included. Native `fs_event` uses Linux inotify through epoll or io_uring
+readiness, kqueue vnode events on BSD/macOS, and Windows overlapped
+ReadDirectoryChangesW with IOCP cancel/drain. Path preparation runs on the
+caller-supplied bounded executor and touches only caller state; backend
+registration runs on the loop in the completion phase, and pending starts drain
+on stop/close. Caller paths, event buffers, and the per-watcher name scratch stay
+in caller storage. Events expose create, delete, modify, rename, attrib, revoked,
+and overflow flags with platform differences: Linux maps inotify masks and
+suppresses `IN_IGNORED`-only records, kqueue maps vnode notes, and Windows maps
+create/delete/modify/rename and reports overflow for notify-enum-dir.
+`recursive` is supported only on Windows, and Windows rejects file watches.
+Callbacks run only on the loop thread in the completion phase, never from poll or
+a worker. Rearm uses generation-tagged tokens, stale events are ignored, failures
+preserve raw OS codes, stop/close drain asynchronous backend cancel, and
+unsupported watchers return `NotSupported` before acceptance.
 
 Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/check-test/style_test.zig`, `tests/observers-test/`, `tests/async-test/`,
@@ -177,24 +197,26 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/udp-test/{udp,udp_deterministic,udp_deterministic_lifecycle,udp_ring_capability}_test.zig`,
 `tests/pipe-test/{pipe,readiness,sigpipe}_test.zig`, `tests/tty-test/tty_test.zig`,
 `tests/fs-test/{fs,fs_admission,fs_plan,fs_poll,fs_poll_update}_test.zig`,
-`tests/fs-test/{fs_tree,tree_hardening,copy,copy_hardening}_test.zig`,
-`tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,socket,winsock_startup}_test.zig`,
+`tests/fs-test/{fs_tree,tree_hardening,copy,copy_hardening,fs_event,fs_event_hardening}_test.zig`,
+`tests/platform-test/{iocp_stream,iocp_udp,iocp_pipe,iocp_binding,iocp_fs_event,socket}_test.zig`,
+`tests/platform-test/{winsock_startup,kqueue_fs_event}_test.zig`,
 `tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`,
 `tests/loop-test/{ops_admission,ops_write,standalone_ops}_test.zig`, fixtures
 `tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend}.zig`,
 `tests/support/{ops_write_backend,stream_transport,stream_fixture}.zig`,
-and platform, contract, and live OS-backend wake suites. Fixtures also include
-`fake_stream_backend.zig`, `stream_stubs.zig` (`support.UnsupportedStreamBackend`),
-and `socket_pair.zig` for TCP and UDP driver and readiness tests. Planned paths
+`tests/support/fs_event_backend.zig`, and platform, contract, and live OS-backend
+wake suites. Fixtures also include `fake_stream_backend.zig`, `stream_stubs.zig`
+(`support.UnsupportedStreamBackend`), and `socket_pair.zig` for TCP and UDP driver
+and readiness tests. Planned paths
 are grouped under `src/network/` for DNS,
 `src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16
 adapters under `src/loop/`; no empty stub files exist. NetBSD and OpenBSD remain
 compile-only, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain.
-fs_event, DNS, random, process, and signal layers remain planned; M13
-SIMD/parity benchmarks and M17 downstream migration remain deferred; signal and
-process watchers are not implemented. Do not claim unimplemented behavior,
+DNS, random, process, and signal layers remain planned; M13 SIMD/parity
+benchmarks and M17 downstream migration remain deferred; signal and process
+watchers are not implemented. Do not claim unimplemented behavior,
 unverified CI results, platform support, or commands that do not exist.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a

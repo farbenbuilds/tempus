@@ -34,14 +34,17 @@ references for backend organization and completion-oriented design.
 ## Status
 
 M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY,
-the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree
-and transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`) are
-implemented. M9 correctness work is complete; M13/M17 parity and benchmark gates
-remain deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
-deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
-pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline requests and
-plans, tree/transfer hardening, and `fs_poll` readiness, update, stop, and close
-drain on forced epoll and io_uring. Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
+the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree,
+transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`), and
+native `fs_event` are implemented. M9 correctness work is complete; M13/M17
+parity and benchmark gates remain deferred. Local Linux Debug and ReleaseSafe
+checks cover the stream core, deterministic capability/fallback/token and
+teardown cases, loopback TCP and UDP, pipe/TTY lifecycle on io_uring and forced
+epoll, filesystem baseline requests and plans, tree/transfer hardening,
+`fs_poll` readiness, update, stop, and close drain on forced epoll and io_uring,
+and native `fs_event` delivery, async path preparation, backpressure/race drain,
+rearm, raw failure codes, cancellation, and close drain.
+Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
 528/567 tests per suite with 39 skipped per suite in Debug and ReleaseSafe,
 including IOCP stream/TCP/UDP and M8/M9 Windows paths; see
 [TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
@@ -138,7 +141,11 @@ and TTY/console transports:
   buffer prefix progress, symlink-safe traversal, unknown dirent stat fallback,
   regular-source bounds, handle-identity alias rejection, and positional
   sendfile offsets; Windows IOCP rejects `fs_poll_start` with `NotSupported`;
-  path polling and fs_event are not implemented,
+  path polling is not implemented, and native `fs_event` uses inotify, kqueue
+  vnode, or overlapped ReadDirectoryChangesW with executor path preparation,
+  loop-completion registration, pending-start stop/close drain, completion-phase
+  callbacks, caller storage, raw failure codes, platform flag differences and
+  overflow reporting, stale-event rejection, and cancel/close drain,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
@@ -168,9 +175,11 @@ and TTY/console transports:
 
 The M9 filesystem baseline request layer, `fs_poll` descriptor readiness, and
 the M10 tree and transfer slice (`readlink`, `realpath`, `walk`, `copyfile`,
-`sendfile`) are implemented; fs_event, DNS, random, process, and signal runtime
+`sendfile`) plus native `fs_event` with executor path preparation and loop
+completion registration are implemented; DNS, random, process, and signal runtime
 layers, M13/M17 parity and benchmarks, and examples are still planned or
-deferred. There are no examples or released API yet. Remaining planned source paths and extensions are grouped
+deferred. There are no examples or released API yet. Remaining
+planned source paths and extensions are grouped
 under `src/network/`, `src/filesystem/`, `src/process/`, `src/random/`, and
 `src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist yet.
 Signal and process watchers are not implemented.
@@ -241,15 +250,16 @@ are omitted.
 | Loop | init and close, run, run_now, stop, cached monotonic time, loop alive state, handle walk, ref and unref |
 | Handles | timer, idle, prepare, check, poll, async, signal, process, fs_event, fs_poll |
 | Streams | TCP/UDP, pipes/Unix sockets, Windows named pipes, TTY streams and controls |
-| Filesystem | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink, fs_poll |
-| Paths and copy | readlink, realpath, walk, copyfile, sendfile; fs_event (planned) |
+| Filesystem | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink |
+| Descriptor and event handles | fs_poll, fs_event |
+| Paths and copy | readlink, realpath, walk, copyfile, sendfile |
 | DNS and work | getaddrinfo, getnameinfo, random, generic work requests |
 | Lifecycle | cancellation, handle close callbacks, typed errors with preserved OS codes |
 
 The loop, lifecycle, timer, completion, observer, async, generic stream core,
 TCP, UDP, pipe/TTY, filesystem baseline and tree/transfer slice, `fs_poll`
-descriptor readiness, work request, executor, and platform modules exist today;
-fs_event, DNS, random, process, and signal remain planned. M9 correctness work
+descriptor readiness, native `fs_event`, work request, executor, and platform
+modules exist today; DNS, random, process, and signal remain planned. M9 correctness work
 is complete, with M13/M17 parity deferred. Filesystem requests select one
 pre-submit plan: direct Linux io_uring reads/writes where ring read/write is
 selected, otherwise bounded caller-supplied executor work for read/write,

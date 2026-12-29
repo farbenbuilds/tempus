@@ -47,7 +47,9 @@ tests including `tests/observers-test/`, `tests/async-test/`,
 `FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
 (`support.UnsupportedStreamBackend`), and `socket_pair.zig`.
 Local Linux Debug and ReleaseSafe runs verify these paths including the M9
-filesystem baseline request layer and `fs_poll` descriptor readiness. Native
+filesystem baseline request layer, `fs_poll` descriptor readiness, and native
+`fs_event` with async path preparation, loop-completion registration, raw
+failure preservation, and pending-start stop/close drain. Native
 Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests per
 suite with 39 skipped per suite in Debug and ReleaseSafe, covering IOCP
 stream/TCP/UDP and M8/M9 Windows paths (see
@@ -55,8 +57,8 @@ stream/TCP/UDP and M8/M9 Windows paths (see
 guard limits); M8/M9 Windows/macOS/BSD cross-target compile checks pass locally,
 while macOS/BSD runtime suites remain gated and CI results are not asserted
 here. M9 correctness work is complete; M13/M17 parity and benchmark
-gates remain deferred. fs_event, DNS, random, process, and signal runtime layers,
-examples, packaging, and release do not exist yet. This policy applies to the
+gates remain deferred. DNS, random, process, and signal runtime layers, examples,
+packaging, and release do not exist yet. This policy applies to the
 library and tooling as they are added.
 
 ## Scope
@@ -101,12 +103,15 @@ Security-relevant areas include:
   msghdr/iovec/WSABUF and endpoint storage through cancellation/close, source
   endpoint validation, independent Linux SENDMSG/RECVMSG probes with
   pre-acceptance readiness fallback and no replay, and ephemeral loopback tests.
-- Filesystem baseline requests, descriptor `fs_poll` readiness, and work
-  requests (implemented), with fs_event, DNS, and random requests planned: path
-  handling, mode and result-capacity validation, borrowed descriptor and mode
-  validation, stale-token rejection, close drain, temporary OS allocation
-  release, entropy source correctness, and bounded work admission and
-  cancellation.
+- Filesystem baseline requests, descriptor `fs_poll` readiness, native
+  `fs_event`, and work requests (implemented), with DNS and random requests
+  planned: path handling, mode and result-capacity validation, borrowed
+  descriptor/path/buffer validation, bounded caller watcher scratch, executor
+  path preparation that touches no loop state, loop-completion registration and
+  pending-start stop/close drain, raw OS failure preservation, platform flag and
+  overflow reporting, completion-phase callback delivery, stale-token rejection,
+  asynchronous cancel/close drain, temporary OS allocation release, entropy
+  source correctness, and bounded work admission and cancellation.
 - Concurrency policy: callbacks executing off the loop thread or while internal
   locks are held; misuse of `std.Io.async` to offload blocking loop work;
   unbounded `std.Io.concurrent` submissions or missing

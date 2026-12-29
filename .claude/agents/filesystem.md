@@ -1,6 +1,6 @@
 ---
 name: filesystem
-description: "Filesystem baseline plus fs_poll, with planned fs_event, DNS, and OS entropy requests."
+description: "Filesystem baseline, fs_poll, and native fs_event, with planned DNS and OS entropy requests."
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: inherit
 skills:
@@ -11,14 +11,16 @@ skills:
 
 Own the filesystem, DNS, and OS entropy operations. The M9 filesystem baseline
 (open, close, read, write, stat, access, chmod, chown, utime, link, mkdir,
-rename, unlink) and descriptor `FsPoll` readiness are implemented with
-admission, shared poll registration/driver, and platform helpers; fs_event,
-DNS, and OS entropy remain planned.
+rename, unlink), descriptor `FsPoll` readiness, M10 tree/transfer operations,
+and native `fs_event` are implemented with admission, shared poll
+registration/driver, platform helpers, and executor path preparation; DNS and OS
+entropy remain planned.
 
 ## Scope
 
-`src/filesystem/fs.zig`, `src/filesystem/admission.zig`,
-`src/network/dns.zig`, and `src/random/random.zig`. Tests belong to the `testing`
+`src/filesystem/fs.zig`, `src/filesystem/fs_event.zig`,
+`src/filesystem/admission.zig`, `src/network/dns.zig`, and
+`src/random/random.zig`. Tests belong to the `testing`
 agent; hand test changes there instead of editing `tests/`. Never edit loop
 core, platform modules, streams, executor, process/signal, build, or CI files.
 
@@ -30,9 +32,13 @@ caller-supplied concurrency with no replay. Implemented baseline requests cover 
 utime, link, mkdir, rename, unlink, and read/write; `FsPoll` watches
 caller-borrowed pollable descriptors through the shared M5 poll driver with
 update, stop, stale-token rejection, and close drain, without path polling or
-descriptor ownership, and returns `NotSupported` on Windows IOCP. Add fs_event
-with native support or `NotSupported`. Release OS internal storage before callbacks, return typed capacity errors, and
-preserve raw OS errors. Run getaddrinfo/getnameinfo over bounded caller concurrency with caller
+descriptor ownership, and returns `NotSupported` on Windows IOCP. `fs_event`
+prepares paths on the caller-supplied bounded executor without touching loop
+state, registers on the loop in the completion phase, drains pending starts on
+stop/close, preserves raw OS failure codes, and reports platform flag
+differences or `NotSupported`. Release OS internal storage before callbacks,
+return typed capacity errors, and preserve raw OS errors. Run
+getaddrinfo/getnameinfo over bounded caller concurrency with caller
 capacity and OS entropy requests into caller buffers. Use deterministic resolver and clock
 seams, no external DNS or locale dependence, no blocking calls on the loop thread, and no Tempus
 per-request allocation.

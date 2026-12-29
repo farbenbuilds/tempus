@@ -40,10 +40,13 @@ and UDP, Linux pipe/TTY lifecycle, filesystem baseline, and `FsPoll` readiness
 and close drain; Windows tests run on native Windows CI runners. Windows main
 4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8/M9 Windows/macOS/BSD
 cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY
-suites remain gated to native targets. M9 filesystem baseline and `FsPoll`
-descriptor readiness are implemented; M9 correctness work is complete with
-M13/M17 parity and benchmark gates deferred, and fs_event, signal and process
-watchers, and other remaining runtime layers stay planned. CI workflows are configured for native Linux,
+suites remain gated to native targets. M9 filesystem baseline, `FsPoll`
+descriptor readiness, M10 tree/transfer operations, and native `fs_event` with
+executor path preparation, loop-completion registration, raw failure
+preservation, and pending-start stop/close drain are implemented; M9 correctness
+work is complete with M13/M17 parity and benchmark gates deferred, and DNS,
+random, signal and process watchers, and other remaining runtime layers stay
+planned. CI workflows are configured for native Linux,
 macOS, Windows, and FreeBSD x86_64 VM tests, locked Nix checks, and compile-only
 cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
 is not compile-checked because its libc is unavailable in the verified toolchain.

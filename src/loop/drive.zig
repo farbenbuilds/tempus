@@ -16,6 +16,7 @@ const poll_rearm = @import("poll_rearm.zig");
 const async_driver = @import("async_driver.zig");
 const async_mod = @import("async.zig");
 const stream_driver = @import("stream_driver.zig");
+const fs_event_driver = @import("fs_event_driver.zig");
 
 const Phase = loop_config.Phase;
 
@@ -105,6 +106,7 @@ pub fn iterate(
     var deferred_error = try poll_and_process(Loop, Backend, loop, io, run_now_mode);
     observe_phase(Loop, loop, .completions);
     try async_driver.run_phase(Loop, loop);
+    try fs_event_driver.deliver_ready(Loop, loop, io);
     const retained_error = try run_retained_completions(Loop, Backend, loop, io);
     if (deferred_error == null) deferred_error = retained_error;
     try run_observer_phase(Loop, .check, loop, &loop.check_cursor, loop.config.check_batch_max);
@@ -215,6 +217,7 @@ fn poll_and_process(
     run_now_mode: bool,
 ) errors.Error!?errors.Error {
     const had_pending_cancels = loop.ops.has_pending_cancels() or loop.stream_ops.has_pending_cancels();
+    try fs_event_driver.retry_pending(Loop, loop);
     try observers_driver.retry_cancels(Loop, loop);
     try poll_rearm.retry_rearms(Loop, loop);
     try loop.ops.retry_cancels(Loop, loop);
@@ -228,7 +231,8 @@ fn poll_and_process(
     const cancel_retry = loop.poll_registry.needs_cancel_retry();
     const rearm_pending = loop.poll_registry.needs_rearm();
     const close_progress = cancel_retry or rearm_pending or
-        async_driver.has_closing_progress(Loop, loop);
+        async_driver.has_closing_progress(Loop, loop) or
+        fs_event_driver.has_pending_work(Loop, loop);
     // Retained completions and events, pending async sends, active idle handles,
     // poll rearm retries, and close progress keep the next poll nonblocking.
     const runnable = !loop.completions.is_empty(io) or loop.retained_completion_len != 0 or
@@ -291,6 +295,7 @@ fn process_events(
 ) errors.Error!?errors.Error {
     var observer_error: ?errors.Error = null;
     // Retained batches were already observed; replay only pending stream and op work.
+    try fs_event_driver.process_events(Loop, loop, events);
     if (run_observers and comptime observers_driver.events_supported(Backend)) {
         observers_driver.process_events(Loop, loop, events) catch |err| {
             observer_error = err;
@@ -398,6 +403,7 @@ fn run_closes(
         if (loop.backend.pending_cancel_count() > 0) return;
     }
     if (loop.poll_registry.close_pending_count() > 0) return;
+    if (fs_event_driver.close_pending_count(Loop, loop) > 0) return;
 
     const count = loop.close.pop_batch(loop.close_batch);
     std.debug.assert(count <= loop.config.close_batch_max);

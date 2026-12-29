@@ -99,8 +99,21 @@ tooling stays separate from the library.
   temporary-file filesystem baseline, admission and worker-path planning,
   deterministic `FsPoll` registry cases, and the IOCP `NotSupported` path; it
   does not claim Linux epoll/io_uring or kqueue `FsPoll` runtime behavior.
-  Kqueue stream, UDP, and pipe/TTY tests remain gated to native
-  targets.
+  M10 adds `tests/fs-test/fs_event_test.zig` and
+  `tests/fs-test/fs_event_hardening_test.zig` covering root/fs exports and
+  `.fs_event` kind, deterministic fake event delivery in the completions phase,
+  rearm retry and hard-failure delivery, overflow/failure flags with raw codes,
+  stop/restart stale-token rejection, executor path-preparation offload and
+  backpressure, pending-start stop/close drain races, cancel completion races,
+  asynchronous cancel retry and close drain ordering, unsupported start and
+  validation, plus native-gated temporary-directory live coverage for Linux
+  epoll/io_uring delivery/rearm/stop/close drain and prepare failure raw errno,
+  kqueue vnode delivery, and Windows directory changes. Local Linux Debug and
+  ReleaseSafe runs verify the deterministic and Linux live cases; kqueue and
+  Windows native cases remain gated to native targets, and cross-target compile
+  checks pass locally. Platform cases also cover kqueue vnode fault config and
+  retry cleanup plus Windows IOCP rearm slot reopen/restore. Kqueue stream, UDP,
+  pipe/TTY, and fs_event tests remain gated to native targets.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
   scans `build.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
@@ -160,6 +173,29 @@ baseline requests in temporary files, admission and worker-path planning,
 deterministic `FsPoll` registry behavior, and IOCP `fs_poll_start` returning
 `NotSupported`. POSIX pipe, PTY, epoll, io_uring, and kqueue runtime behavior is
 not claimed from this run, and no CI result is asserted.
+
+Local Linux `fs_event` verification with Zig 0.17.1 at commit `6cfb1b6`:
+
+- `zig build test --summary all` succeeded in 5/5 steps with 1216/1218 tests
+  passed (2 skipped); `tempus-test-debug` and `tempus-test-safe` each reported
+  608 passed, 1 skipped, 0 failed (609 total). Coverage includes deterministic
+  `FakeFsEventBackend` delivery/rearm/overflow/failure/stale-token/cancel/close
+  cases, cancel-retry readiness cleanup, async executor path-preparation offload
+  and backpressure, pending-start stop/close drain races, hard rearm and
+  next-event failure raw codes, cancel completion races, Linux prepare and
+  registration failure raw errno preservation, and live Linux epoll and
+  io_uring temporary-directory delivery, rearm, stop, cancellation, and close
+  drain. The kqueue vnode fault-config/retry-cleanup and raw errno
+  registration-failure tests and Windows IOCP slot-restore and raw bind-failure
+  regression tests are target-gated and not claimed from this Linux run.
+  `zig fmt --check .`, `zig build`, `zig build check`, and
+  `pre-commit run --all-files` passed.
+- Local cross-target `zig build check -Dtarget=<target>` passed in this pass for
+  `x86_64-linux-gnu`, `x86_64-linux-musl`, `aarch64-linux-gnu`,
+  `riscv64-linux-gnu`, `x86_64-macos`, `aarch64-macos`, `x86_64-freebsd`,
+  `aarch64-freebsd`, `x86_64-netbsd`, `x86_64-openbsd`, `x86_64-windows`, and
+  `aarch64-windows`. Kqueue and Windows native runtime suites remain gated to
+  native targets; 32-bit `x86-linux-musl` was not rerun in this pass.
 
 ## Red-green loop
 
@@ -312,6 +348,18 @@ and rerun. Steps:
   root exports with `.fs_poll` kind, deterministic fake behavior, live Linux
   epoll/io_uring pipe readiness, native-gated kqueue readiness, and explicit
   Windows IOCP `NotSupported`; path polling is intentionally absent.
+- `tests/fs-test/fs_event_test.zig` proves native `fs_event` watch delivery,
+  rearm retry, overflow and failure flags, stop/restart stale-token rejection,
+  asynchronous cancel retry and close drain ordering, bounded caller buffer/path
+  validation, completions-phase callback delivery, and `NotSupported`/capability
+  differences with deterministic `FakeFsEventBackend` plus native-gated
+  temporary-directory epoll, io_uring, kqueue, and Windows cases.
+- `tests/fs-test/fs_event_hardening_test.zig` and the native-gated platform
+  fs_event tests prove executor path preparation offload, loop-completion
+  registration, bounded executor backpressure, stop/close drain of pending starts,
+  start/rearm/next-event failure delivery with raw OS codes, retry exhaustion,
+  cancel completion races, Linux prepare errno preservation, kqueue vnode fault
+  configuration and retry cleanup, and Windows IOCP rearm slot reopen/restore.
 
 ## Work, executor, and concurrency scenarios
 

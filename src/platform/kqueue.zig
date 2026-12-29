@@ -35,6 +35,7 @@ const decode_udata = types.decode_udata;
 const generation_matches = types.generation_matches;
 const merge_event = types.merge_event;
 const translate_slot = types.translate_slot;
+const is_interest_filter = types.is_interest_filter;
 
 pub const Config = types.BackendConfig;
 
@@ -335,7 +336,7 @@ pub const KqueueBackend = struct {
         var first_error: ?errors.Error = null;
         for (self.raw_events[0..raw_count]) |raw| {
             if (raw.filter == c.EVFILT.USER) continue;
-            if (raw.filter != c.EVFILT.READ and raw.filter != c.EVFILT.WRITE) continue;
+            if (!is_interest_filter(raw.filter)) continue;
             const decoded = decode_udata(@intCast(raw.udata)) orelse continue;
             const index: usize = @intCast(decoded.index);
             if (index >= self.slots.len) continue;
@@ -435,7 +436,7 @@ pub const KqueueBackend = struct {
             var first_error: ?errors.Error = null;
             for (self.raw_events[0..raw_count]) |raw| {
                 if (raw.filter == c.EVFILT.USER) continue;
-                if (raw.filter != c.EVFILT.READ and raw.filter != c.EVFILT.WRITE) continue;
+                if (!is_interest_filter(raw.filter)) continue;
                 const decoded = decode_udata(@intCast(raw.udata)) orelse continue;
                 const index: usize = @intCast(decoded.index);
                 if (index >= self.slots.len) continue;

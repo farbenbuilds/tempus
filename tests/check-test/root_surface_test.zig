@@ -416,7 +416,6 @@ test "Root surface: re-exports M7 UDP types with explicit aliases" {
     try std.testing.expectEqual(@as(usize, 0), @offsetOf(tempus.UdpSendRequest, "request"));
     try std.testing.expectEqual(@as(usize, 0), @offsetOf(tempus.UdpReceiveRequest, "request"));
 }
-
 test "Root surface: ReadyFlags layout and ReadyEvent flag helpers round-trip" {
     try std.testing.expectEqual(@as(usize, 1), @sizeOf(tempus.ReadyFlags));
     try std.testing.expectEqual(@as(u8, 0), @backingInt(tempus.ReadyFlags{}));
@@ -440,7 +439,6 @@ test "Root surface: ReadyFlags layout and ReadyEvent flag helpers round-trip" {
     try std.testing.expectEqual(@as(usize, 8), @alignOf(tempus.ReadyEvent));
     try std.testing.expectEqual(@as(usize, 9), @offsetOf(tempus.ReadyEvent, "flags"));
 }
-
 test "Root surface: error taxonomy includes distinct planned outcomes" {
     const required = [_][]const u8{
         "Canceled",
@@ -461,7 +459,6 @@ test "Root surface: error taxonomy includes distinct planned outcomes" {
     try std.testing.expect(@as(anyerror, error.Canceled) != @as(anyerror, error.EndOfStream));
     try std.testing.expect(@as(anyerror, error.Timeout) != @as(anyerror, error.EndOfStream));
 }
-
 test "Root surface: re-exports M8 pipe and TTY modules and explicit aliases" {
     try std.testing.expect(@hasDecl(tempus, "pipe"));
     try std.testing.expect(@hasDecl(tempus, "tty"));
@@ -478,7 +475,6 @@ test "Root surface: re-exports M8 pipe and TTY modules and explicit aliases" {
     try std.testing.expect(tempus.TtyStreamType == tempus.tty.StreamType);
     try std.testing.expect(@hasDecl(tempus.platform, "tty"));
 }
-
 test "Root surface: re-exports filesystem baseline types and loop aliases" {
     try std.testing.expect(@hasDecl(tempus, "fs"));
     try std.testing.expect(@hasDecl(tempus, "FsType"));
@@ -507,6 +503,19 @@ test "Root surface: re-exports filesystem baseline types and loop aliases" {
     try std.testing.expect(tempus.FsPoll == tempus.fs.FsPoll);
     try std.testing.expect(tempus.FsPollCallback == tempus.fs.FsPollCallback);
     try std.testing.expect(tempus.FsPollEvent == tempus.fs.FsPollEvent);
+    try std.testing.expect(@hasDecl(tempus, "fs_event"));
+    try std.testing.expect(@hasDecl(tempus, "FsEvent"));
+    try std.testing.expect(@hasDecl(tempus, "FsEventCallback"));
+    try std.testing.expect(@hasDecl(tempus, "FsEventFlags"));
+    try std.testing.expect(@hasDecl(tempus, "FsEventEvent"));
+    try std.testing.expect(@hasDecl(tempus, "FsEventOptions"));
+    try std.testing.expect(@hasDecl(tempus, "FsEventCapabilities"));
+    try std.testing.expect(tempus.FsEvent == tempus.fs.FsEvent);
+    try std.testing.expect(tempus.FsEventCallback == tempus.fs.FsEventCallback);
+    try std.testing.expect(tempus.FsEventFlags == tempus.fs.FsEventFlags);
+    try std.testing.expect(tempus.FsEventEvent == tempus.fs.FsEventEvent);
+    try std.testing.expect(tempus.FsEventOptions == tempus.fs.FsEventOptions);
+    try std.testing.expect(tempus.FsEventCapabilities == tempus.fs.FsEventCapabilities);
     try std.testing.expect(tempus.FsPoll == tempus.observers.FsPoll);
     try std.testing.expectEqual(@as(usize, 0), @offsetOf(tempus.FsPoll, "handle"));
     try std.testing.expect(tempus.LinuxFs == tempus.platform.LinuxFs);
@@ -514,7 +523,6 @@ test "Root surface: re-exports filesystem baseline types and loop aliases" {
     try std.testing.expect(tempus.WindowsFs == tempus.platform.WindowsFs);
     try std.testing.expectEqual(@as(usize, 0), @offsetOf(tempus.FsRequest, "work"));
 }
-
 test "Manifest: build.zig.zon declares no third-party dependencies" {
     const io = std.testing.io;
     const manifest = try std.Io.Dir.cwd().readFileAllocOptions(
@@ -528,7 +536,6 @@ test "Manifest: build.zig.zon declares no third-party dependencies" {
     defer std.testing.allocator.free(manifest);
     try validate_manifest(manifest);
 }
-
 test "Manifest: validation ignores comments and spacing and rejects path dependencies" {
     try validate_manifest(
         \\.{
@@ -567,7 +574,6 @@ test "Manifest: validation ignores comments and spacing and rejects path depende
         \\}
     ));
 }
-
 test "Manifest: validation requires minimum_zig_version 0.17.1" {
     try std.testing.expectError(error.WrongMinimumZigVersion, validate_manifest(
         \\.{
@@ -580,16 +586,13 @@ test "Manifest: validation requires minimum_zig_version 0.17.1" {
         \\}
     ));
 }
-
 test "Library sources: contain no test blocks" {
     const io = std.testing.io;
     var src_dir = try std.Io.Dir.cwd().openDir(io, "src", .{ .iterate = true });
     defer src_dir.close(io);
-
     var offender: ?[]u8 = null;
     defer if (offender) |path| std.testing.allocator.free(path);
     try scan_source_tree(io, src_dir, "src", 0, &offender);
-
     if (offender) |path| {
         std.debug.print("library source contains a test block: {s}\n", .{path});
         return error.LibraryTestBlock;

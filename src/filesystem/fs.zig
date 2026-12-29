@@ -14,11 +14,18 @@ const executor_mod = @import("../executor/executor.zig");
 const platform_fs = @import("../platform/fs.zig");
 const observers = @import("../loop/observers.zig");
 const admission_mod = @import("admission.zig");
+pub const fs_event = @import("fs_event.zig");
 
 pub const admission = admission_mod;
 pub const FsPoll = observers.FsPoll;
 pub const FsPollCallback = observers.FsPollCallback;
 pub const FsPollEvent = observers.FsPollEvent;
+pub const FsEvent = fs_event.FsEvent;
+pub const FsEventCallback = fs_event.FsEvent.Callback;
+pub const FsEventFlags = fs_event.EventFlags;
+pub const FsEventEvent = fs_event.Event;
+pub const FsEventOptions = fs_event.Options;
+pub const FsEventCapabilities = fs_event.Capabilities;
 pub const File = platform_fs.File;
 pub const Stat = platform_fs.Stat;
 pub const FileKind = platform_fs.FileKind;
@@ -489,7 +496,6 @@ pub fn FsType(comptime Loop: type) type {
             request.buffer = buffer;
             return self.submit_selected(request);
         }
-
         pub fn realpath(self: *Self, request: *Request, path: []const u8, buffer: []u8) errors.Error!void {
             try self.begin(request, .realpath);
             try platform_fs.validate_path(path);
@@ -498,7 +504,6 @@ pub fn FsType(comptime Loop: type) type {
             request.buffer = buffer;
             return self.submit_selected(request);
         }
-
         pub fn walk(
             self: *Self,
             request: *Request,
@@ -520,7 +525,6 @@ pub fn FsType(comptime Loop: type) type {
             request.walk_options = options;
             return self.submit_selected(request);
         }
-
         /// Copies a regular source; overwrite rejects aliases before truncating.
         pub fn copyfile(
             self: *Self,
@@ -542,7 +546,6 @@ pub fn FsType(comptime Loop: type) type {
             request.copy_options = options;
             return self.submit_selected(request);
         }
-
         /// Positional transfer between explicit offsets; preserves both cursors.
         pub fn sendfile(
             self: *Self,
@@ -568,7 +571,6 @@ pub fn FsType(comptime Loop: type) type {
             request.scratch = scratch;
             return self.submit_selected(request);
         }
-
         /// Cancels queued worker work; active work reports Busy and drains on shutdown.
         pub fn cancel(self: *Self, request: *Request) request_mod.CancelOutcome {
             if (request.selected_plan == .direct) {
@@ -581,7 +583,6 @@ pub fn FsType(comptime Loop: type) type {
             }
             return self.executor.cancel_work(&request.work);
         }
-
         /// Explicit active cancellation for direct ring reads and writes.
         pub fn cancel_operation(
             self: *Self,
@@ -593,7 +594,6 @@ pub fn FsType(comptime Loop: type) type {
         }
     };
 }
-
 comptime {
     std.debug.assert(@offsetOf(Request, "work") == 0);
     std.debug.assert(@offsetOf(work_mod.Work, "request") == 0);

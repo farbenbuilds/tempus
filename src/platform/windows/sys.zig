@@ -1,7 +1,5 @@
 //! Native Windows declarations, wrappers, error mapping, and clock.
-//!
-//! Only kernel32 and ws2_32 system interfaces are declared here; no C header or
-//! third-party library is used. HANDLE and SOCKET wrappers stay distinct types.
+//! Uses only kernel32 and ws2_32; HANDLE and SOCKET wrappers remain distinct types.
 
 const std = @import("std");
 const errors = @import("../../core/error.zig");
@@ -250,14 +248,9 @@ pub fn create_completion_port() Err!windows.HANDLE {
     return port;
 }
 
-/// Caller-owned completion-port association record for one wrapper lifetime.
-///
-/// Every bind asks the OS again so a reused raw handle is freshly associated;
-/// ERROR_INVALID_PARAMETER succeeds only when this record already proved the
-/// exact raw handle, port, and key tuple. A wrapper is valid only until its
-/// wrapped handle or socket is closed; never reuse a wrapper across handle
-/// lifetimes, even when Windows recycles the same raw value. Construct a fresh
-/// BoundHandle or BoundSocket for each lifetime.
+/// Caller-owned completion-port association for one wrapper lifetime.
+/// Each bind asks the OS again; never reuse a wrapper after its handle or
+/// socket closes, even when Windows recycles the raw value.
 pub const Binding = struct {
     raw_handle: usize = 0,
     port: windows.HANDLE = windows.INVALID_HANDLE_VALUE,
@@ -269,12 +262,20 @@ pub const Binding = struct {
     }
 
     pub fn bind(self: *Binding, raw_handle: windows.HANDLE, port: windows.HANDLE, key: usize) Err!void {
-        if (raw_handle == windows.INVALID_HANDLE_VALUE or @intFromPtr(raw_handle) == 0) {
-            return error.InvalidArgument;
-        }
-        if (port == windows.INVALID_HANDLE_VALUE or @intFromPtr(port) == 0) {
-            return error.InvalidArgument;
-        }
+        var ignored: ?errors.Failure = null;
+        return self.bind_failure(raw_handle, port, key, &ignored);
+    }
+
+    pub fn bind_failure(
+        self: *Binding,
+        raw_handle: windows.HANDLE,
+        port: windows.HANDLE,
+        key: usize,
+        failure: *?errors.Failure,
+    ) Err!void {
+        failure.* = null;
+        if (raw_handle == windows.INVALID_HANDLE_VALUE or @intFromPtr(raw_handle) == 0) return error.InvalidArgument;
+        if (port == windows.INVALID_HANDLE_VALUE or @intFromPtr(port) == 0) return error.InvalidArgument;
         const raw_value = @intFromPtr(raw_handle);
         if (CreateIoCompletionPort(raw_handle, port, key, 0) != null) {
             self.* = .{ .raw_handle = raw_value, .port = port, .key = key, .bound = true };
@@ -282,18 +283,17 @@ pub const Binding = struct {
         }
         const code = get_last_error();
         if (code == error_invalid_parameter) {
-            if (self.bound and self.raw_handle == raw_value and self.port == port and self.key == key) {
-                return;
-            }
+            if (self.bound and self.raw_handle == raw_value and self.port == port and self.key == key) return;
+            failure.* = .{ .kind = error.Busy, .os = .{ .domain = .windows, .value = code } };
             return error.Busy;
         }
-        return map_error(code);
+        const value = failure_from_code(code);
+        failure.* = value;
+        return value.kind;
     }
 };
 
-/// Caller-owned HANDLE wrapper with an explicit completion-port association.
-/// Its lifetime ends when the wrapped handle closes; use one fresh wrapper per
-/// handle lifetime.
+/// Caller-owned HANDLE wrapper tied to one completion-port association.
 pub const BoundHandle = struct {
     handle: Handle,
     binding: Binding = .{},
@@ -328,9 +328,7 @@ pub const BoundHandle = struct {
     }
 };
 
-/// Caller-owned SOCKET wrapper with an explicit completion-port association.
-/// Its lifetime ends when the wrapped socket closes; use one fresh wrapper per
-/// socket lifetime.
+/// Caller-owned SOCKET wrapper tied to one completion-port association.
 pub const BoundSocket = struct {
     socket: Socket,
     binding: Binding = .{},
