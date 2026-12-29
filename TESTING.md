@@ -174,17 +174,21 @@ deterministic `FsPoll` registry behavior, and IOCP `fs_poll_start` returning
 `NotSupported`. POSIX pipe, PTY, epoll, io_uring, and kqueue runtime behavior is
 not claimed from this run, and no CI result is asserted.
 
-Local Linux `fs_event` verification with Zig 0.17.1:
+Local Linux `fs_event` verification with Zig 0.17.1 at commit `6cfb1b6`:
 
-- `zig build test --summary all` succeeded in 5/5 steps with 1208/1210 tests
+- `zig build test --summary all` succeeded in 5/5 steps with 1216/1218 tests
   passed (2 skipped); `tempus-test-debug` and `tempus-test-safe` each reported
-  604 passed, 1 skipped, 0 failed (605 total). Coverage includes deterministic
+  608 passed, 1 skipped, 0 failed (609 total). Coverage includes deterministic
   `FakeFsEventBackend` delivery/rearm/overflow/failure/stale-token/cancel/close
-  cases, async executor path-preparation offload and backpressure, pending-start
-  stop/close drain races, hard rearm and next-event failure raw codes, cancel
-  completion races, Linux prepare errno preservation, and live Linux epoll and
+  cases, cancel-retry readiness cleanup, async executor path-preparation offload
+  and backpressure, pending-start stop/close drain races, hard rearm and
+  next-event failure raw codes, cancel completion races, Linux prepare and
+  registration failure raw errno preservation, and live Linux epoll and
   io_uring temporary-directory delivery, rearm, stop, cancellation, and close
-  drain. `zig fmt --check .`, `zig build`, `zig build check`, and
+  drain. The kqueue vnode fault-config/retry-cleanup and raw errno
+  registration-failure tests and Windows IOCP slot-restore and raw bind-failure
+  regression tests are target-gated and not claimed from this Linux run.
+  `zig fmt --check .`, `zig build`, `zig build check`, and
   `pre-commit run --all-files` passed.
 - Local cross-target `zig build check -Dtarget=<target>` passed in this pass for
   `x86_64-linux-gnu`, `x86_64-linux-musl`, `aarch64-linux-gnu`,
