@@ -26,7 +26,9 @@ pub const normalize_nt_path_in_place = nt_path.normalize_in_place;
 const Native = if (builtin.os.tag == .windows) @import("fs/windows.zig") else @import("fs/posix.zig");
 
 pub const File = Native.File;
+pub const FileInfo = Native.FileInfo;
 pub const open = Native.open;
+pub const file_info = Native.file_info;
 pub const close = Native.close;
 pub const read = Native.read;
 pub const write = Native.write;

@@ -105,7 +105,18 @@ fn expect_failure(probe: *const Probe, kind: tempus.Error) !tempus.Failure {
     };
 }
 
-fn find_entry(entries: []const WalkEntry, suffix: []const u8) ?WalkEntry {
+fn find_entry(entries: []const WalkEntry, parts: []const []const u8) ?WalkEntry {
+    var suffix_buf: [256]u8 = undefined;
+    var suffix_len: usize = 0;
+    for (parts, 0..) |part, part_index| {
+        if (part_index > 0) {
+            suffix_buf[suffix_len] = std.fs.path.sep;
+            suffix_len += 1;
+        }
+        @memcpy(suffix_buf[suffix_len .. suffix_len + part.len], part);
+        suffix_len += part.len;
+    }
+    const suffix = suffix_buf[0..suffix_len];
     var index: usize = 0;
     while (index < entries.len) : (index += 1) {
         const entry = entries[index];
@@ -255,16 +266,16 @@ test "Filesystem tree: recursive walk entries paths scratch and partial capacity
         for (used) |entry| total_path_bytes += entry.path.len;
         try std.testing.expectEqual(total_path_bytes, probe.path_bytes);
 
-        const root_entry = find_entry(used, "tree") orelse return error.MissingEntry;
+        const root_entry = find_entry(used, &.{"tree"}) orelse return error.MissingEntry;
         try std.testing.expectEqual(tempus.FsFileKind.directory, root_entry.kind);
         try std.testing.expectEqual(@as(u16, 0), root_entry.depth);
-        const file_entry = find_entry(used, "tree/a.txt") orelse return error.MissingEntry;
+        const file_entry = find_entry(used, &.{ "tree", "a.txt" }) orelse return error.MissingEntry;
         try std.testing.expectEqual(tempus.FsFileKind.file, file_entry.kind);
         try std.testing.expectEqual(@as(u16, 1), file_entry.depth);
         try std.testing.expectEqualStrings("a.txt", file_entry.name);
-        const sub_entry = find_entry(used, "tree/sub") orelse return error.MissingEntry;
+        const sub_entry = find_entry(used, &.{ "tree", "sub" }) orelse return error.MissingEntry;
         try std.testing.expectEqual(tempus.FsFileKind.directory, sub_entry.kind);
-        const deep_file = find_entry(used, "tree/sub/deep/c.txt") orelse return error.MissingEntry;
+        const deep_file = find_entry(used, &.{ "tree", "sub", "deep", "c.txt" }) orelse return error.MissingEntry;
         try std.testing.expectEqual(tempus.FsFileKind.file, deep_file.kind);
         try std.testing.expectEqual(@as(u16, 3), deep_file.depth);
         try std.testing.expectEqualStrings("c.txt", deep_file.name);
@@ -283,8 +294,8 @@ test "Filesystem tree: recursive walk entries paths scratch and partial capacity
         var partial_bytes: usize = 0;
         for (partial_entries[0..probe.entries]) |entry| partial_bytes += entry.path.len;
         try std.testing.expectEqual(partial_bytes, probe.path_bytes);
-        try std.testing.expect(find_entry(partial_entries[0..probe.entries], "tree/a.txt") != null or
-            find_entry(partial_entries[0..probe.entries], "tree/sub") != null);
+        try std.testing.expect(find_entry(partial_entries[0..probe.entries], &.{ "tree", "a.txt" }) != null or
+            find_entry(partial_entries[0..probe.entries], &.{ "tree", "sub" }) != null);
 
         var tiny_storage: [2048]u8 = @splat(0);
         const tiny_paths = tiny_storage[0 .. root.len + 2];
@@ -307,8 +318,8 @@ test "Filesystem tree: recursive walk entries paths scratch and partial capacity
         try std.testing.expectEqual(@as(usize, 2), shallow.len);
         try std.testing.expectEqual(@as(u16, 1), shallow[0].depth);
         try std.testing.expectEqual(@as(u16, 1), shallow[1].depth);
-        _ = find_entry(shallow, "tree/a.txt") orelse return error.MissingEntry;
-        _ = find_entry(shallow, "tree/sub") orelse return error.MissingEntry;
+        _ = find_entry(shallow, &.{ "tree", "a.txt" }) orelse return error.MissingEntry;
+        _ = find_entry(shallow, &.{ "tree", "sub" }) orelse return error.MissingEntry;
 
         begin(&probe, &req);
         try std.testing.expectError(error.InvalidArgument, fs.walk(&req, "", &path_buffer, &entries, &scratch, .{}));

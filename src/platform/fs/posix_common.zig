@@ -81,6 +81,19 @@ pub fn offset_ok(offset: u64) bool {
     return offset <= @as(u64, @intCast(std.math.maxInt(i64)));
 }
 
+/// Widens an OS stat field to u64 without trapping on signed values. Signed
+/// dev_t (macOS, OpenBSD) and off_t values preserve their bit patterns.
+fn unsigned_stat_bits(value: anytype) u64 {
+    const info = switch (@typeInfo(@TypeOf(value))) {
+        .int => |int_info| int_info,
+        else => @compileError("expected integer stat field"),
+    };
+    return switch (info.signedness) {
+        .signed => @as(u64, @intCast(@as(@Int(.unsigned, info.bits), @bitCast(value)))),
+        .unsigned => @as(u64, @intCast(value)),
+    };
+}
+
 pub const FileInfo = struct {
     kind: types.FileKind = .unknown,
     size: u64 = 0,
@@ -117,9 +130,9 @@ pub fn file_info(file: File, info: *FileInfo) errors.Result {
         const mode: u32 = @intCast(c_info.mode);
         info.* = .{
             .kind = types.file_kind_from_mode(mode),
-            .size = @intCast(c_info.size),
-            .dev = @intCast(c_info.dev),
-            .ino = @intCast(c_info.ino),
+            .size = unsigned_stat_bits(c_info.size),
+            .dev = unsigned_stat_bits(c_info.dev),
+            .ino = unsigned_stat_bits(c_info.ino),
         };
         return ok(0);
     }
@@ -267,12 +280,12 @@ pub fn stat(path: []const u8, stat_out: *types.Stat) errors.Result {
         const mtime = info.mtime();
         const ctime = info.ctime();
         stat_out.* = .{
-            .size = @intCast(info.size),
+            .size = unsigned_stat_bits(info.size),
             .mode = mode,
             .uid = @intCast(info.uid),
             .gid = @intCast(info.gid),
-            .nlink = @intCast(info.nlink),
-            .ino = @intCast(info.ino),
+            .nlink = std.math.cast(u32, info.nlink) orelse std.math.maxInt(u32),
+            .ino = unsigned_stat_bits(info.ino),
             .kind = types.file_kind_from_mode(mode),
             .atime_ns = types.timestamp_ns(@intCast(atime.sec), @intCast(atime.nsec)),
             .mtime_ns = types.timestamp_ns(@intCast(mtime.sec), @intCast(mtime.nsec)),

@@ -114,6 +114,20 @@ fn find_suffix(entries: []const WalkEntry, suffix: []const u8) ?WalkEntry {
     return null;
 }
 
+fn find_parts(entries: []const WalkEntry, parts: []const []const u8) ?WalkEntry {
+    var suffix_buf: [256]u8 = undefined;
+    var suffix_len: usize = 0;
+    for (parts, 0..) |part, part_index| {
+        if (part_index > 0) {
+            suffix_buf[suffix_len] = std.fs.path.sep;
+            suffix_len += 1;
+        }
+        @memcpy(suffix_buf[suffix_len .. suffix_len + part.len], part);
+        suffix_len += part.len;
+    }
+    return find_suffix(entries, suffix_buf[0..suffix_len]);
+}
+
 test "Filesystem tree: realpath and readlink raw errors and capacity prefixes" {
     if (comptime platform.is_posix or platform.is_windows) {
         var loop: Loop = undefined;
@@ -228,9 +242,9 @@ test "Filesystem tree: walk reports directory links without descent and trailing
         try wait_request(&loop, &probe);
         const tree_entries = entries[0..probe.entries];
         if (link_supported) {
-            const link_entry = find_suffix(tree_entries, "tree/link_dir") orelse return error.MissingEntry;
+            const link_entry = find_parts(tree_entries, &.{ "tree", "link_dir" }) orelse return error.MissingEntry;
             try std.testing.expectEqual(tempus.FsFileKind.symlink, link_entry.kind);
-            try std.testing.expect(find_suffix(tree_entries, "link_dir/inside.txt") == null);
+            try std.testing.expect(find_parts(tree_entries, &.{ "link_dir", "inside.txt" }) == null);
         }
 
         begin(&probe, &req);

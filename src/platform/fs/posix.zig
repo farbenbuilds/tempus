@@ -7,7 +7,9 @@ const tree_ops = @import("posix_tree.zig");
 const transfer_ops = @import("posix_transfer.zig");
 
 pub const File = base.File;
+pub const FileInfo = base.FileInfo;
 pub const open = base.open;
+pub const file_info = base.file_info;
 pub const close = base.close;
 pub const read = base.read;
 pub const write = base.write;

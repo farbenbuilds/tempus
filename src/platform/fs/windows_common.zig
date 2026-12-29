@@ -43,6 +43,7 @@ const open_always: u32 = 4;
 const truncate_existing: u32 = 5;
 
 const movefile_replace_existing: u32 = 0x1;
+const file_type_unknown: u32 = 0;
 const file_type_disk: u32 = 1;
 const file_type_char: u32 = 2;
 const file_type_pipe: u32 = 3;
@@ -132,6 +133,7 @@ extern "kernel32" fn GetFileInformationByHandle(
 ) callconv(.winapi) Bool;
 
 extern "kernel32" fn GetFileType(file: Handle) callconv(.winapi) Dword;
+extern "kernel32" fn SetLastError(code: Dword) callconv(.winapi) void;
 
 extern "kernel32" fn SetFileInformationByHandle(
     file: Handle,
@@ -362,20 +364,35 @@ pub const FileInfo = struct {
 pub fn file_info(file: File, info: *FileInfo) errors.Result {
     if (!file.is_valid()) return fail_error(error.InvalidArgument);
     const handle = file.raw_value.?;
+    // GetFileType returns FILE_TYPE_UNKNOWN for both failure and unknown types;
+    // clear the last error first so only a fresh error is treated as failure.
+    SetLastError(0);
+    const file_type = GetFileType(handle);
+    if (file_type == file_type_unknown) {
+        const code = win_sys.get_last_error();
+        if (code != 0) return fail_code(code);
+    }
+    if (file_type != file_type_disk) {
+        const kind: types.FileKind = if (file_type == file_type_char)
+            .character_device
+        else if (file_type == file_type_pipe)
+            .fifo
+        else
+            .unknown;
+        info.* = .{ .kind = kind };
+        return ok(0);
+    }
     var raw: ByHandleFileInformation = undefined;
     if (GetFileInformationByHandle(handle, &raw) == 0) {
         return fail_code(win_sys.get_last_error());
     }
-    const file_type = GetFileType(handle);
     const attributes = raw.file_attributes;
-    const kind: types.FileKind = if (file_type == file_type_disk) blk: {
-        if ((attributes & file_attribute_reparse_point) != 0) break :blk .symlink;
-        if ((attributes & file_attribute_directory) != 0) break :blk .directory;
-        break :blk .file;
-    } else if (file_type == file_type_char) .character_device else if (file_type == file_type_pipe)
-        .fifo
+    const kind: types.FileKind = if ((attributes & file_attribute_reparse_point) != 0)
+        .symlink
+    else if ((attributes & file_attribute_directory) != 0)
+        .directory
     else
-        .unknown;
+        .file;
     info.* = .{
         .kind = kind,
         .size = (@as(u64, raw.file_size_high) << 32) | raw.file_size_low,

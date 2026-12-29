@@ -29,6 +29,7 @@ const win_pointer = if (builtin.os.tag == .windows) struct {
         new_position: ?*i64,
         method: u32,
     ) callconv(.winapi) c_int;
+    extern "kernel32" fn SetLastError(code: u32) callconv(.winapi) void;
 } else struct {};
 
 const Probe = struct {
@@ -138,10 +139,19 @@ fn close_native(file: FsFile) !void {
 
 fn current_offset(file: FsFile) !u64 {
     if (comptime builtin.os.tag == .linux) {
-        const raw = std.os.linux.lseek(file.raw(), 0, std.os.linux.SEEK.CUR);
-        const errno = std.os.linux.errno(raw);
-        if (errno != .SUCCESS) return error.OffsetFailed;
-        return raw;
+        if (comptime @sizeOf(usize) == 8) {
+            const raw = std.os.linux.lseek(file.raw(), 0, std.os.linux.SEEK.CUR);
+            const errno = std.os.linux.errno(raw);
+            if (errno != .SUCCESS) return error.OffsetFailed;
+            return raw;
+        } else {
+            var position: std.os.linux.off_t = 0;
+            const raw = std.os.linux.llseek(file.raw(), 0, &position, std.os.linux.SEEK.CUR);
+            const errno = std.os.linux.errno(raw);
+            if (errno != .SUCCESS) return error.OffsetFailed;
+            if (position < 0) return error.OffsetFailed;
+            return @intCast(position);
+        }
     } else if (comptime builtin.os.tag == .windows) {
         const handle = file.raw() orelse return error.OffsetFailed;
         var position: i64 = 0;
@@ -411,6 +421,27 @@ test "Filesystem copy: raw OS codes surface for open read and write failures" {
         try wait_request(&loop, &probe);
         _ = try expect_raw_failure(&probe, access_failure_kind);
     }
+}
+
+fn file_info_rejects_closed_handle() !void {
+    var file: FsFile = FsFile.invalid;
+    try native_ok(platform.fs.open("NUL", .{ .read = true }, &file));
+    try native_ok(platform.fs.close(file));
+    // A stale last error must not mask or replace GetFileType's fresh failure code.
+    win_pointer.SetLastError(1234);
+    var info: platform.fs.FileInfo = .{};
+    switch (platform.fs.file_info(file, &info)) {
+        .failure => |failure| {
+            try std.testing.expectEqual(error.InvalidArgument, failure.kind);
+            try std.testing.expectEqual(tempus.OsDomain.windows, failure.os.domain);
+            try std.testing.expectEqual(@as(u32, 6), failure.os.value);
+        },
+        .progress => return error.ExpectedFailure,
+    }
+}
+
+test "Filesystem copy: file info distinguishes GetFileType failure from unknown" {
+    if (comptime platform.is_windows) try file_info_rejects_closed_handle();
 }
 
 const TransferState = struct {
