@@ -1,11 +1,11 @@
 //! Windows readlink and realpath helpers for reparse points and final paths.
 
 const std = @import("std");
-const errors = @import("../../core/error.zig");
-const types = @import("types.zig");
-const common = @import("windows_common.zig");
+const errors = @import("../../../core/error.zig");
+const types = @import("../types.zig");
+const common = @import("common.zig");
 const nt_path = @import("nt_path.zig");
-const win_sys = @import("../windows/sys.zig");
+const win_sys = @import("../../windows/sys.zig");
 
 const Handle = *anyopaque;
 const Dword = u32;

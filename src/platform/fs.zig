@@ -2,7 +2,7 @@
 
 const builtin = @import("builtin");
 const types = @import("fs/types.zig");
-const nt_path = @import("fs/nt_path.zig");
+const nt_path = @import("fs/windows/nt_path.zig");
 pub const transfer = @import("fs/transfer.zig");
 
 pub const FileKind = types.FileKind;

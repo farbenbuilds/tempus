@@ -1,20 +1,12 @@
-//! Windows bounded copyfile and sendfile helpers built on overlapped file I/O.
+//! POSIX bounded copyfile and sendfile helpers.
 
 const std = @import("std");
-const errors = @import("../../core/error.zig");
-const types = @import("types.zig");
-const common = @import("windows_common.zig");
-const transfer = @import("transfer.zig");
+const errors = @import("../../../core/error.zig");
+const types = @import("../types.zig");
+const common = @import("common.zig");
+const transfer = @import("../transfer.zig");
 
-const max_transfer_len: usize = std.math.maxInt(u32);
-
-fn fail_error(kind: errors.Error) errors.Result {
-    return .{ .failure = .{ .kind = kind } };
-}
-
-fn offset_ok(offset: u64) bool {
-    return offset <= @as(u64, @intCast(std.math.maxInt(i64)));
-}
+const max_transfer_len: usize = std.math.maxInt(i32);
 
 fn prefer_failure(primary: errors.Result, cleanup: errors.Result) errors.Result {
     return switch (primary) {
@@ -27,7 +19,7 @@ fn prefer_failure(primary: errors.Result, cleanup: errors.Result) errors.Result 
 }
 
 fn same_file(first: common.FileInfo, second: common.FileInfo) bool {
-    return first.volume == second.volume and first.index == second.index;
+    return first.dev == second.dev and first.ino == second.ino;
 }
 
 fn prepare_destination(
@@ -42,8 +34,8 @@ fn prepare_destination(
         .failure => return info_result,
         .progress => {},
     }
-    if (same_file(src_info, dst_info)) return fail_error(error.InvalidArgument);
-    return common.truncate_zero(dst);
+    if (same_file(src_info, dst_info)) return common.fail_error(error.InvalidArgument);
+    return common.ftruncate(dst, 0);
 }
 
 pub fn copyfile(
@@ -53,9 +45,9 @@ pub fn copyfile(
     options: types.CopyOptions,
     transferred: *u64,
 ) errors.Result {
-    options.validate() catch |err| return fail_error(err);
+    options.validate() catch |err| return common.fail_error(err);
     transferred.* = 0;
-    if (scratch.len == 0) return fail_error(error.BufferTooSmall);
+    if (scratch.len == 0) return common.fail_error(error.BufferTooSmall);
     var src_file: common.File = .invalid;
     const open_src = common.open(src_path, .{ .read = true }, &src_file);
     switch (open_src) {
@@ -73,7 +65,7 @@ pub fn copyfile(
     }
     if (src_info.kind != .file) {
         _ = common.close(src_file);
-        return fail_error(error.NotSupported);
+        return common.fail_error(error.NotSupported);
     }
 
     var dst_file: common.File = .invalid;
@@ -129,12 +121,16 @@ pub fn sendfile(
     transferred: *u64,
 ) errors.Result {
     transferred.* = 0;
-    if (!input.is_valid() or !output.is_valid()) return fail_error(error.InvalidArgument);
-    if (scratch.len == 0) return fail_error(error.BufferTooSmall);
-    if (!offset_ok(input_offset) or !offset_ok(output_offset) or !offset_ok(count)) {
-        return fail_error(error.InvalidArgument);
+    if (!input.is_valid() or !output.is_valid()) return common.fail_error(error.InvalidArgument);
+    if (scratch.len == 0) return common.fail_error(error.BufferTooSmall);
+    if (!common.offset_ok(input_offset) or !common.offset_ok(output_offset)) {
+        return common.fail_error(error.InvalidArgument);
     }
+    if (!common.offset_ok(count)) return common.fail_error(error.InvalidArgument);
     if (count == 0) return common.ok(0);
+    // Linux sendfile(2) writes through the output descriptor's shared file
+    // position, which mutates caller state and races concurrent callers.
+    // Positional pread/pwrite keeps explicit offsets isolated on every POSIX.
     return transfer.run(
         common,
         input,

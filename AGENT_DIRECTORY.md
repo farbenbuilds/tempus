@@ -39,7 +39,9 @@ the M9 filesystem baseline `src/filesystem/fs.zig` and `admission.zig`, native
 `fs_event` in `src/filesystem/fs_event.zig` with `src/platform/fs_event.zig` and
 `src/platform/fs_event/{types,linux,kqueue,windows}.zig`, shared
 `FsPoll` readiness in `src/loop/observers.zig` and `src/filesystem/fs.zig`, plus
-`src/platform/fs.zig` and `src/platform/fs/{types,posix,windows}.zig`,
+`src/platform/fs.zig`, `src/platform/fs/{types,transfer,posix,windows}.zig`,
+`src/platform/fs/posix/{common,path,tree,transfer}.zig`, and
+`src/platform/fs/windows/{common,path,tree,transfer,nt_path}.zig`,
 the M4 executor `src/executor/work.zig`,
 `src/executor/executor.zig`, and `src/executor/state.zig` with platform executor
 aliases, the M6 generic stream core `src/stream/stream.zig` with request types in

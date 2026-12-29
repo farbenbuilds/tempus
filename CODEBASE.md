@@ -555,7 +555,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/tty.zig` | Terminal/console capabilities and controls | uv unix/tty.c, win/tty.c; xev stream.zig |
 | `src/filesystem/{fs,admission}.zig` | FS requests, plan, admission, FsPoll, tree/copy | uv fs.c, fs-poll.c; zio |
 | `src/filesystem/fs_event.zig` | Native filesystem event handles | uv unix/fs.c, win/fs-event.c; zio fs.zig |
-| `src/platform/fs.zig`, `src/platform/fs/*.zig` | FS facade, path/tree/transfer helpers | uv unix/fs.c; zio fs.zig |
+| `src/platform/fs.zig`, `src/platform/fs/*` | FS facade, path/tree/transfer helpers | uv unix/fs.c; zio fs.zig |
 | `src/platform/fs_event.zig` | fs_event dispatch and validation | uv unix/fs.c, unix/kqueue.c, win/fs-event.c |
 | `src/platform/fs_event/*.zig` | inotify/kqueue/IOCP prep and register | uv unix/fs.c, unix/kqueue.c, win/fs-event.c |
 | `src/platform/windows/pipe.zig` | Named-pipe validation, console wrappers | uv win/pipe.c; xev windows.zig |

@@ -5,9 +5,9 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const errors = @import("../../core/error.zig");
-const posix = @import("../posix.zig");
-const types = @import("types.zig");
+const errors = @import("../../../core/error.zig");
+const posix = @import("../../posix.zig");
+const types = @import("../types.zig");
 
 const is_linux = builtin.os.tag == .linux;
 

@@ -5,10 +5,10 @@
 //! used.
 
 const std = @import("std");
-const errors = @import("../../core/error.zig");
-const posix = @import("../posix.zig");
-const types = @import("types.zig");
-const win_sys = @import("../windows/sys.zig");
+const errors = @import("../../../core/error.zig");
+const posix = @import("../../posix.zig");
+const types = @import("../types.zig");
+const win_sys = @import("../../windows/sys.zig");
 
 pub const Handle = *anyopaque;
 pub const Dword = u32;
