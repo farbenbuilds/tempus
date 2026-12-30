@@ -41,16 +41,21 @@ M10 tree/transfer slice plus native `fs_event` implemented. The M11 DNS and OS
 entropy slice is implemented over the bounded caller executor with caller
 storage, deterministic seams, resolver flags, exact cancel/shutdown drain, and
 Linux termios under libc linkage; M11 verification status is tracked in
-TESTING.md. M9 correctness work is complete, with M13/M17 parity and benchmark
+TESTING.md. M9, M10, and M11 correctness work is complete, with M13/M17 parity and benchmark
 gates deferred; process, signal, later layers, and the policy-gated C facade
 remain planned.
 Local Linux Debug and ReleaseSafe checks cover the stream core, TCP, UDP,
 filesystem baseline, `FsPoll` readiness/close drain, and `fs_event` delivery,
 async path preparation, backpressure/races, raw failures, and close drain;
-Windows tests run on native Windows CI runners. Windows main 4df5f61 passed
-828/894 tests with 66 skipped (33 per suite), and M8/M9 Windows/macOS/BSD
-cross-target compile checks pass locally. Kqueue stream, UDP, pipe/TTY, and
-fs_event suites remain gated to native targets and CI results are not asserted.
+Windows tests run on native Windows CI runners. Combined main `9681053` verification is recorded in TESTING.md: local
+WSL Linux `zig fmt --check .`, `zig build`, and `zig build check` passed with Debug and ReleaseSafe each 663 passed, 1
+skipped (664 total), 1326/1328 passed and 2 skipped; hosted run 52817360535 passed 26/27 completed jobs with Linux
+x86_64/arm64 at 663 pass and 1 skip per mode, Windows x86_64 625 pass and 39 skip per mode, macOS Intel and FreeBSD
+amd64 654 pass and 10 skip per mode, Locked Nix Checks and all 20 cross-check targets passed, and Run Zig Tests
+(macos-15) Apple Silicon completed as cancelled and not claimed passed (the overall workflow failed only because of
+that cancelled job). Historical Windows main 4df5f61 passed 828/894 (66 skipped, 33 per
+suite), and older records remain in TESTING.md. M8/M9 Windows/macOS/BSD cross-target compile checks pass locally.
+Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets.
 Keep unimplemented work clearly labeled and never claim unimplemented behavior
 or unverified CI results. Documentation and agent updates do not require version
 bumps.

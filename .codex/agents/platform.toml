@@ -27,13 +27,26 @@ cross-platform pipe/terminal descriptor and handle helpers, nonblocking POSIX
 descriptor readiness with per-thread or per-descriptor SIGPIPE-safe writes
 without global changes, Windows overlapped named-pipe validation and IOCP read/write hooks, and console
 capability/mode/window wrappers with explicit NotSupported for unsupported async
-consoles. Local Linux Debug and ReleaseSafe checks cover the stream core, TCP, UDP,
-Linux pipe/TTY lifecycle, filesystem baseline platform helpers, and `FsPoll`
-descriptor readiness; Windows tests run on native Windows CI runners. Windows
-main 4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8/M9 Windows/macOS/BSD
-cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY
-suites remain gated to native targets and CI results are not asserted. M9
-correctness work is complete with M13/M17 parity and benchmark gates deferred.
+consoles. Local WSL Linux Debug and ReleaseSafe checks on combined main `9681053` passed
+`zig fmt --check .`, `zig build`, and `zig build check`; each mode reported 663
+passed, 1 skipped (664 total), 1326/1328 passed and 2 skipped across both modes.
+Hosted GitHub Actions run 52817360535 passed 26/27 completed jobs: Ubuntu x86_64 and
+arm64 each 663 pass and 1 skip per mode, Windows x86_64 625 pass and 39 skip per
+mode (1250/1328 passed, 78 skipped), macOS Intel and FreeBSD amd64 each 654 pass
+and 10 skip per mode (1308/1328 passed, 20 skipped), Locked Nix Checks passed,
+and all 20 cross-check targets passed; Run Zig Tests (macos-15) Apple Silicon
+completed as cancelled and is not claimed passed (the overall workflow failed only because of that cancelled job).
+Historical Windows main 4df5f61 passed
+828/894 (66 skipped, 33 per suite) and older records remain in TESTING.md.
+Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets.
+M9 correctness work is complete with M13/M17 parity and benchmark gates deferred.
+M10 platform hardening preserves truncated native path prefixes on Windows and
+POSIX, validates Windows reparse record lengths/units and long UTF-16/surrogate
+boundaries, validates Linux dirent alignment/records, maps Linux inotify flags so
+transient/terminal combinations emit clean revoked events, and validates Windows
+`max_transfer_len` with overflow-safe aligned `FILE_NOTIFY_INFORMATION` parsing;
+junction fixtures and deterministic path/tree seams live in
+`tests/support/{fs_tree_fixture,fs_tree_seams}.zig`.
 
 ## Scope
 

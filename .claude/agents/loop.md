@@ -21,17 +21,23 @@ and `src/stream/{pipe,tty}.zig`, driven by loop-owned
 reuses driver slots, tokens, budgets, shared one-shot waiters, cancel/close drain,
 and distinct sendmsg/recvmsg kinds; pipes and TTY share the same waiter and token
 driver for one-shot POSIX descriptor readiness and Windows IOCP named pipe slots.
-Local Linux Debug and ReleaseSafe checks cover the stream core, loopback TCP and
-UDP, Linux pipe/TTY lifecycle, filesystem baseline requests, and `FsPoll`
-readiness/close drain; Windows tests run on native Windows CI runners. Windows
-main 4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8/M9 Windows/macOS/BSD
-cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY
-suites remain gated to native targets and CI results are not asserted.
+Local WSL Linux Debug and ReleaseSafe checks on combined main `9681053` passed
+`zig fmt --check .`, `zig build`, and `zig build check`; each mode reported 663
+passed, 1 skipped (664 total), 1326/1328 passed and 2 skipped across both modes.
+Hosted GitHub Actions run 52817360535 passed 26/27 completed jobs: Ubuntu x86_64 and
+arm64 each 663 pass and 1 skip per mode, Windows x86_64 625 pass and 39 skip per
+mode (1250/1328 passed, 78 skipped), macOS Intel and FreeBSD amd64 each 654 pass
+and 10 skip per mode (1308/1328 passed, 20 skipped), Locked Nix Checks passed,
+and all 20 cross-check targets passed; Run Zig Tests (macos-15) Apple Silicon
+completed as cancelled and is not claimed passed (the overall workflow failed only because of that cancelled job).
+Historical Windows main 4df5f61 passed
+828/894 (66 skipped, 33 per suite) and older records remain in TESTING.md.
+Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets.
 `src/root.zig` re-exports Work, Executor, M5 observer/async, stream core, TCP,
-UDP, pipe, TTY, filesystem baseline, and `FsPoll` types. The M9 filesystem
-baseline and descriptor `FsPoll` readiness share the M5 poll registry/driver via
-comptime specialization; M9 correctness work is complete with M13/M17 parity
-deferred, and later work stays planned.
+UDP, pipe, TTY, filesystem baseline, `FsPoll`, and fs_event types. The M9
+filesystem baseline and descriptor `FsPoll` readiness share the M5 poll
+registry/driver via comptime specialization; M9, M10, and M11 correctness work is
+complete with M13/M17 parity deferred, and later work stays planned.
 
 ## Scope
 
@@ -40,6 +46,7 @@ deferred, and later work stays planned.
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`,
 `src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
 `src/loop/stream_driver/pipe.zig`, `src/loop/stream_driver/attach.zig`,
+`src/loop/fs_event_driver/token.zig`,
 `src/core/handle.zig`, `src/core/request.zig`, `src/core/error.zig`, `src/core/completion.zig`,
 `src/loop/timer.zig`, `src/loop/observers.zig`, and `src/loop/async.zig`.
 Tests belong to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit
@@ -58,7 +65,10 @@ from submit, cancel, or close. Use caller-owned stable handles and requests and 
 buffers; keep pure transitions plus explicit effects, intrusive links, invariant assertions,
 typed errors with preserved raw OS codes, and bounded queues and waits. Keep observer, core
 operation, and stream tokens in disjoint namespaces with isolated generations and a separate
-stream wait flag; reject stale and forged tokens. The stream driver selects direct or readiness
+stream wait flag; reject stale and forged tokens. Generation-tagged fs_event token helpers live in
+`src/loop/fs_event_driver/token.zig`, with Linux terminal revocation cleanup latched through `finish_terminal` and
+platform hardening covered in `tests/fs-test/fs_event_live_cases.zig` and platform fs_event case modules. The stream
+driver selects direct or readiness
 mode before acceptance and never replays a request or stages an SQE for an unsupported kind.
 No per-request Tempus allocations, no runtime vtables, and no utility wrappers already in Zig
 std. Follow CODEBASE.md, CODING_CONVENTION.md, and PERFORMANCE.md.

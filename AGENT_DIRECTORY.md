@@ -7,21 +7,29 @@ M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree and
 transfer slice plus native `fs_event` are implemented. The M11 DNS and OS entropy
 slice (`getaddrinfo`, `getnameinfo`, and `random.fill`) is implemented over the
 bounded caller executor with caller storage and deterministic seams; verification
-status is tracked in TESTING.md. M9 correctness work is
-complete; M13/M17 parity and benchmark gates remain deferred. Local Linux Debug
-and ReleaseSafe checks cover the stream core,
-deterministic capability/fallback/token and teardown cases, loopback TCP and
-UDP, pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline
-requests, `fs_poll` readiness, update, stop, and close drain, and `fs_event`
-delivery, rearm, cancellation, close drain, capability rejection, async
-path-preparation, backpressure, and race handling on Linux epoll and io_uring.
-Native Windows
-x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests per suite
-with 39 skipped per suite in Debug and ReleaseSafe, including IOCP
-stream/TCP/UDP and M8/M9 Windows paths; see TESTING.md for central evidence and
-guard notes. M8/M9 Windows/macOS/BSD cross-target compile checks pass locally,
-and CI results are not asserted here. Kqueue stream, UDP, and pipe/TTY tests
-remain gated to native targets. Existing paths include `build.zig`,
+status is tracked in TESTING.md. M9, M10, and M11 correctness work is complete
+and verified on combined main `9681053`: local WSL Linux Zig 0.17.1
+`zig fmt --check .`, `zig build`, and `zig build check` passed, and Debug and
+ReleaseSafe each reported 663 passed, 1 skipped (664 total), 1326/1328 passed
+and 2 skipped across both modes. Hosted GitHub Actions run 52817360535 on
+`9681053` passed 26/27 completed jobs: Ubuntu x86_64 and arm64 each 663 pass and 1 skip
+per mode, Windows x86_64 625 pass and 39 skip per mode (1250/1328 passed, 78
+skipped), macOS Intel and FreeBSD amd64 each 654 pass and 10 skip per mode
+(1308/1328 passed, 20 skipped), Locked Nix Checks passed, and all 20 cross-check
+targets passed; Run Zig Tests (macos-15) Apple Silicon completed as cancelled and is not claimed passed (the overall
+workflow failed only because of that cancelled job). Historical baselines remain in TESTING.md: native Windows x86_64
+Zig 0.17.1 on `d7e2e76` passed 528/567 per suite with 39 skipped, Windows M10
+on `a4b1fbd` reported 568/609 and 570/611 per suite (41 skipped), and standalone
+M11 on `e9dab433` reported 583/624 on Windows and 623/624 on Linux Nix.
+M8/M9 Windows/macOS/BSD cross-target compile checks pass locally. Kqueue
+stream, UDP, pipe/TTY, and fs_event tests remain gated to native targets.
+M13/M17 parity and benchmark gates remain deferred. M10 now includes sequenced
+positional direct io_uring sendfile with exact written-prefix progress and no
+replay, cooperative worker `CancelCheck` cancellation with portable tagged
+32-bit-slot 64-bit progress, path/tree prefix and record hardening with Windows
+junction fixtures and deterministic seams, Linux mapped-flag `fs_event`
+revocation with generation-tagged token helpers, and Windows `fs_event`
+transfer-length and record-parsing bounds. Existing paths include `build.zig`,
 `build.zig.zon`, `src/root.zig`, `src/core/error.zig`, the M1 loop modules
 `src/loop/loop.zig`, `src/loop/config.zig`, `src/loop/handles.zig`,
 `src/loop/close.zig`, `src/loop/ops.zig`, `src/core/handle.zig`,
@@ -38,9 +46,11 @@ M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and loop drivers
 and IOCP backends `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`,
 `src/platform/windows/net.zig`, and `src/platform/windows/winsock_startup.zig`,
-the M9 filesystem baseline `src/filesystem/fs.zig` and `admission.zig`, native
+the M9 filesystem baseline `src/filesystem/fs.zig`, `admission.zig`, and M10
+`src/filesystem/sendfile.zig` and `src/filesystem/worker.zig`, native
 `fs_event` in `src/filesystem/fs_event.zig` with `src/platform/fs_event.zig` and
-`src/platform/fs_event/{types,linux,kqueue,windows}.zig`, shared
+`src/platform/fs_event/{types,linux,kqueue,windows}.zig`, loop token helpers in
+`src/loop/fs_event_driver/token.zig`, shared
 `FsPoll` readiness in `src/loop/observers.zig` and `src/filesystem/fs.zig`, plus
 `src/platform/fs.zig`, `src/platform/fs/{types,transfer,posix,windows}.zig`,
 `src/platform/fs/posix/{common,path,tree,transfer}.zig`, and
@@ -64,8 +74,11 @@ platform socket/IOCP stream/pipe tests,
 and support helpers under `tests/support/` (including `deferred_io.zig`,
 `gated_io.zig`, `observer_backend.zig`, `blocking_wake_backend.zig`,
 `stream_transport.zig`, `stream_fixture.zig`, `fake_stream_backend.zig`,
-`stream_stubs.zig`, `socket_pair.zig`, and `fs_event_backend.zig`), and
-lint/test workflows in `.github/workflows/`. The M9 filesystem baseline request
+`stream_stubs.zig`, `socket_pair.zig`, `fs_event_backend.zig`,
+`fs_tree_fixture.zig`, and `fs_tree_seams.zig`), split M10 cases in
+`tests/fs-test/{fs_event_live_cases,copy_fixture,direct_cases,live_cases}.zig`
+and `tests/platform-test/fs_event_{kqueue,windows,windows_protocol}_cases.zig`,
+and lint/test workflows in `.github/workflows/`. The M9 filesystem baseline request
 layer, `fs_poll` descriptor readiness, and native `fs_event` are implemented;
 M11 DNS and OS entropy modules are implemented; see TESTING.md for current
 verification status. Process and signal layers, M13/M17 deferred parity work, and
@@ -162,6 +175,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
   `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
   `src/loop/async_driver.zig`, `src/loop/fs_event_driver.zig`,
+  `src/loop/fs_event_driver/token.zig`,
   `src/loop/stream_driver.zig`, and `src/loop/stream_driver/types.zig`. It
   enforces the single loop thread,
   eight-phase order, pure transitions plus explicit effects, bounded fair
@@ -221,8 +235,25 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   descriptors return `NotSupported`.
 - `filesystem` owns filesystem requests, `FsPoll` descriptor readiness, native
   `fs_event`, and M11 DNS/OS entropy in
-  `src/filesystem/{fs,fs_event}.zig`, `src/network/dns.zig`, and
-  `src/random/random.zig` (platform wrappers live under `src/platform/`). DNS
+  `src/filesystem/{fs,fs_event,admission,sendfile,worker}.zig`,
+  `src/network/dns.zig`, and `src/random/random.zig` (platform wrappers live
+  under `src/platform/`). M10 sendfile preselects sequenced positional direct
+  io_uring read/write chunks when ring read/write is available (exact
+  written-prefix progress, reservation rollback, late partial-cancel and
+  late-error no-replay settlement) and otherwise uses the bounded worker plan
+  with no replay; `readlink`, `realpath`, `walk`, and `copyfile` always use the
+  bounded worker plan. Worker `copyfile` and `sendfile` support cooperative
+  `CancelCheck` cancellation and portable coherent 64-bit progress through
+  tagged 32-bit slots (`worker.zig`, safe on `x86-linux-musl`). Path/tree
+  hardening preserves truncated native path prefixes, validates Windows reparse
+  records and long UTF-16/surrogate boundaries, validates Linux dirent
+  alignment/records, and tests with Windows junction fixtures
+  (`tests/support/fs_tree_fixture.zig`) and deterministic seams
+  (`tests/support/fs_tree_seams.zig`) without symlink privileges. `fs_event`
+  masks Linux mapped inotify flags for clean terminal `revoked` delivery with
+  `finish_terminal` cleanup, uses generation-tagged token helpers in
+  `src/loop/fs_event_driver/token.zig`, and validates Windows `max_transfer_len`
+  plus overflow-safe aligned `FILE_NOTIFY_INFORMATION` parsing. DNS
   and entropy run only on the caller-supplied bounded executor with caller
   storage, deterministic seams, typed capacity and raw OS failures, queued
   cancel as `Canceled` with no OS code, active cancel `Busy`, and executor
@@ -283,7 +314,13 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   bounded waits, loopback and self-owned process fixtures, the
   `tests/check-test/layout_test.zig` grouped source and test/helper layout check
   including `tests/tcp-test/accept_queue_test.zig`, the syntactic
-  `tests/fs-test/fs_event_hardening_test.zig` and platform fs_event cases, the
+  `tests/fs-test/fs_event_hardening_test.zig` and platform fs_event cases,
+  Windows junction fixtures and deterministic seams in
+  `tests/support/{fs_tree_fixture,fs_tree_seams}.zig`, split fs_event cases in
+  `tests/fs-test/fs_event_live_cases.zig` and
+  `tests/platform-test/fs_event_{kqueue,windows,windows_protocol}_cases.zig`,
+  split transfer fixtures/cases in
+  `tests/fs-test/{copy_fixture,direct_cases,live_cases}.zig`, the
   `tests/check-test/style_test.zig` scan with helpers
   `style_{core,naming,rules,tree}.zig` over `build.zig`, `src/`, and `tests/`
   for naming, size, `<Area>: <behavior>` test strings, anonymous aggregation,
@@ -338,24 +375,25 @@ planned until the corresponding approval and files land.
 
 ## Required Checks
 
-The M0-M8 build graph and implementation paths exist, including the generic
-stream core, TCP, UDP, and pipes/TTY, plus the completed M9 filesystem baseline
-and `fs_poll` descriptor readiness. Local Linux Debug and ReleaseSafe checks
-cover the stream core, deterministic capability/fallback/token and teardown
-cases, loopback TCP and UDP, pipe/TTY lifecycle on io_uring and forced epoll,
-filesystem baseline planning/admission/cancellation, `fs_poll` fake plus live
-epoll/io_uring readiness and close drain, and `fs_event` fake plus live
-epoll/io_uring delivery, async path preparation, backpressure/race drain, raw
-failure codes, rearm, cancellation, and close drain. Native Windows x86_64 Zig 0.17.1
-verification on commit d7e2e76 passed 528/567 tests per suite with 39 skipped
-per suite in Debug and ReleaseSafe, including M8/M9 Windows paths; see
-TESTING.md for central evidence and guard notes. M8/M9 Windows/macOS/BSD
-cross-target compile checks pass locally, and CI results are not asserted here.
-Kqueue stream, UDP, pipe/TTY, and fs_event tests remain gated to native targets.
-M9 correctness work and the native `fs_event` slice with async path preparation
-are complete; M11 DNS/OS entropy is implemented (see TESTING.md for verification
-status); M13/M17 parity and benchmark gates remain deferred, and
-process, signal, and later slices are planned. Code changes use the
+The M0-M11 build graph and implementation paths exist, including the generic
+stream core, TCP, UDP, pipes/TTY, M9 filesystem baseline and `fs_poll`
+descriptor readiness, M10 tree/transfer and native `fs_event`, and M11 DNS/OS
+entropy. Combined main `9681053` verification is recorded in TESTING.md: local
+WSL Linux Zig 0.17.1 `zig fmt --check .`, `zig build`, and `zig build check`
+passed with Debug and ReleaseSafe each 663 passed, 1 skipped (664 total),
+1326/1328 passed and 2 skipped across both modes; hosted GitHub Actions run
+52817360535 passed 26/27 completed jobs with Linux x86_64/arm64 at 663 pass and 1 skip
+per mode, Windows x86_64 625 pass and 39 skip per mode (1250/1328 passed, 78
+skipped), macOS Intel and FreeBSD amd64 654 pass and 10 skip per mode
+(1308/1328 passed, 20 skipped), Locked Nix Checks passed, and all 20 cross-check
+targets passed; Run Zig Tests (macos-15) Apple Silicon completed as cancelled and is not claimed passed (the overall
+workflow failed only because of that cancelled job). Historical Windows x86_64 on `d7e2e76` (528/567 per suite, 39
+skipped), Windows M10 on `a4b1fbd`, and standalone M11 on `e9dab433` records
+remain in TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event tests remain
+gated to native targets. M9, M10, and M11 correctness work and the native
+`fs_event` slice with async path preparation are complete; M13/M17 parity and
+benchmark gates remain deferred, and process, signal, and later slices are
+planned. Code changes use the
 verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not

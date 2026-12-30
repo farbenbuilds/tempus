@@ -13,19 +13,31 @@ pipe/Unix-socket/TTY lifecycle, hermetic PTY controls, named-pipe
 adoption/synchronous rejection, filesystem baseline requests, `FsPoll`
 readiness/update/stop/close drain, `fs_event` executor path preparation,
 loop-completion registration, raw failure codes, platform flag differences, and
-stated TCP/UDP/pipe limits. The M11 DNS and OS entropy modules are implemented
+stated TCP/UDP/pipe limits, sequenced positional direct io_uring sendfile,
+cooperative worker transfer cancellation with tagged coherent 64-bit progress,
+path/tree prefix and record hardening, Windows junction fixtures and
+deterministic seams, Linux mapped-flag fs_event revocation, token helpers in
+`src/loop/fs_event_driver/token.zig`, and Windows fs_event bounds. The M11 DNS
+and OS entropy modules are implemented
 in `src/network/dns.zig`, `src/random/random.zig`, and platform DNS/random
 helpers over the bounded caller executor, with caller storage, deterministic
 seams, resolver flags, queued/active cancel and shutdown drain, libc and
 `ws2_32`/`bcrypt` linkage, and Linux native kernel termios controls under libc
-linkage; M11 verification status is tracked in TESTING.md. Local Linux Debug
-and ReleaseSafe checks cover the
-stream core, TCP, UDP, filesystem baseline, `FsPoll` readiness/close drain, and
-`fs_event` async preparation/races/close drain; Windows tests run on native
-Windows CI runners. Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per
-suite; M8/M9 Windows/macOS/BSD cross-target compile checks pass locally. kqueue
-stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets and CI
-results are not asserted. M9 correctness work is complete; M13/M17 parity and
+linkage. Local WSL Linux Debug and ReleaseSafe checks on combined main `9681053` passed
+`zig fmt --check .`, `zig build`, and `zig build check`; each mode reported 663
+passed, 1 skipped (664 total), 1326/1328 passed and 2 skipped across both modes.
+Hosted GitHub Actions run 52817360535 on `9681053` passed 26/27 completed jobs: Ubuntu
+x86_64 and arm64 each 663 pass and 1 skip per mode, Windows x86_64 625 pass and
+39 skip per mode (1250/1328 passed, 78 skipped), macOS Intel and FreeBSD amd64
+each 654 pass and 10 skip per mode (1308/1328 passed, 20 skipped), Locked Nix
+Checks passed, and all 20 cross-check targets passed; Run Zig Tests (macos-15)
+Apple Silicon completed as cancelled and is not claimed passed (the overall workflow failed only because of that
+cancelled job). Historical Windows main
+4df5f61 passed 828/894 (66 skipped, 33 per suite), Windows d7e2e76 passed
+528/567 per suite (39 skipped), and Windows M10 a4b1fbd and standalone M11
+e9dab433 records remain in TESTING.md.
+Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native
+targets. M9, M10, and M11 correctness work is complete; M13/M17 parity and
 benchmark gates remain deferred, and process, signal, and other policy-gated
 future work remain planned.
 
