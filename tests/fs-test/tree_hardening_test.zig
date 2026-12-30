@@ -2,6 +2,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const tempus = @import("tempus");
 const support = @import("support");
+const fixture = @import("../support/fs_tree_fixture.zig");
+const seams = @import("../support/fs_tree_seams.zig");
 
 const platform = tempus.platform;
 const gpa = std.testing.allocator;
@@ -63,7 +65,13 @@ fn init_loop(loop: *Loop) !void {
 }
 
 fn temp_path(tmp: *std.testing.TmpDir, name: []const u8) ![]u8 {
-    return std.fs.path.join(gpa, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
+    const joined = try std.fs.path.join(gpa, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
+    if (comptime builtin.os.tag == .windows) {
+        for (joined) |*byte| {
+            if (byte.* == '/') byte.* = '\\';
+        }
+    }
+    return joined;
 }
 
 fn begin(probe: *Probe, req: *FsRequest) void {
@@ -311,6 +319,97 @@ test "Filesystem tree: walk reports directory links without descent and trailing
         try std.testing.expectEqual(tempus.FsFileKind.directory, root_entry.kind);
         try std.testing.expectEqualStrings("tree", root_entry.name);
     }
+}
+
+test "Filesystem tree: windows junction walk skips target and copyfile rejects alias" {
+    if (comptime platform.is_windows) {
+        var loop: Loop = undefined;
+        try init_loop(&loop);
+        defer loop.deinit(gpa);
+        var exec: Executor = undefined;
+        try exec.init_in_place(gpa, &loop, io, .{ .concurrent_limit_max = 2 });
+        defer {
+            exec.shutdown();
+            exec.deinit(gpa);
+        }
+        var fs: Fs = undefined;
+        try fs.init_in_place(&loop, &exec);
+
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDir(io, "tree", .default_dir);
+        try tmp.dir.createDir(io, "tree/real_dir", .default_dir);
+        try tmp.dir.createDir(io, "tree/junction_dir", .default_dir);
+        try tmp.dir.writeFile(io, .{ .sub_path = "tree/real_dir/original.txt", .data = "original" });
+        try tmp.dir.writeFile(io, .{ .sub_path = "tree/real_dir/inside.txt", .data = "inside" });
+        const junction_rel = try temp_path(&tmp, "tree/junction_dir");
+        defer gpa.free(junction_rel);
+        const target_rel = try temp_path(&tmp, "tree/real_dir");
+        defer gpa.free(target_rel);
+        const cwd = try std.process.currentPathAlloc(io, gpa);
+        defer gpa.free(cwd);
+        const target_abs = try std.fs.path.join(gpa, &.{ cwd, target_rel });
+        defer gpa.free(target_abs);
+        try fixture.create_junction(junction_rel, target_abs);
+        errdefer fixture.remove_junction(junction_rel) catch {}; // Best-effort: preserve the original test error.
+
+        const root = try temp_path(&tmp, "tree");
+        defer gpa.free(root);
+        var probe: Probe = .{};
+        var req: FsRequest = undefined;
+        var entries: [16]WalkEntry = @splat(.{});
+        var path_buffer: [2048]u8 = @splat(0);
+        var scratch: [4096]u8 = @splat(0);
+        begin(&probe, &req);
+        try fs.walk(&req, root, &path_buffer, &entries, &scratch, .{ .max_depth = 8 });
+        try wait_request(&loop, &probe);
+        try std.testing.expectEqual(@as(usize, 4), probe.entries);
+        const tree_entries = entries[0..probe.entries];
+        const link_entry = find_parts(tree_entries, &.{ "tree", "junction_dir" }) orelse return error.MissingEntry;
+        try std.testing.expectEqual(tempus.FsFileKind.symlink, link_entry.kind);
+        try std.testing.expect(find_parts(tree_entries, &.{ "junction_dir", "inside.txt" }) == null);
+        try std.testing.expect(find_parts(tree_entries, &.{ "junction_dir", "original.txt" }) == null);
+        _ = find_parts(tree_entries, &.{ "real_dir", "original.txt" }) orelse return error.MissingEntry;
+
+        const source_path = try temp_path(&tmp, "tree/real_dir/original.txt");
+        defer gpa.free(source_path);
+        const alias_path = try temp_path(&tmp, "tree/junction_dir/original.txt");
+        defer gpa.free(alias_path);
+        var copy_scratch: [64]u8 = @splat(0);
+        begin(&probe, &req);
+        try fs.copyfile(&req, source_path, alias_path, &copy_scratch, .{ .overwrite = true });
+        try wait_request(&loop, &probe);
+        _ = try expect_failure(&probe, error.InvalidArgument);
+        try std.testing.expectEqual(@as(u64, 0), probe.transferred);
+        begin(&probe, &req);
+        try fs.copyfile(&req, alias_path, source_path, &copy_scratch, .{ .overwrite = true });
+        try wait_request(&loop, &probe);
+        _ = try expect_failure(&probe, error.InvalidArgument);
+        var contents: [32]u8 = undefined;
+        const kept = try tmp.dir.readFile(io, "tree/real_dir/original.txt", &contents);
+        try std.testing.expectEqualStrings("original", kept);
+        try fixture.remove_junction(junction_rel);
+    }
+}
+
+test "Filesystem path: native finish preserves prefixes and rejects truncation" {
+    if (comptime platform.is_posix or platform.is_windows) try seams.native_finish_boundaries();
+}
+
+test "Filesystem path: posix native readlink boundary is not silent success" {
+    if (comptime platform.is_posix) try seams.posix_readlink_boundary();
+}
+
+test "Filesystem path: windows reparse target validates lengths units and prefixes" {
+    if (comptime platform.is_windows) try seams.windows_reparse_validation();
+}
+
+test "Filesystem path: windows wide conversion truncates long paths and surrogates" {
+    if (comptime platform.is_windows) try seams.windows_wide_conversion();
+}
+
+test "Filesystem tree: native record names and dirent lengths validate" {
+    if (comptime platform.is_windows or platform.is_linux) try seams.native_record_validation();
 }
 
 test "Filesystem path: nt namespace prefixes normalize to drive and unc forms" {

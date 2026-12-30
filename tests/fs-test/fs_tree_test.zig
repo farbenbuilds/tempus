@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const tempus = @import("tempus");
 const support = @import("support");
+const fixture = @import("../support/fs_tree_fixture.zig");
 
 const platform = tempus.platform;
 const gpa = std.testing.allocator;
@@ -73,7 +74,13 @@ fn init_fs(loop: *Loop, exec: *Executor, fs: *Fs) !void {
 }
 
 fn temp_path(tmp: *std.testing.TmpDir, name: []const u8) ![]u8 {
-    return std.fs.path.join(gpa, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
+    const joined = try std.fs.path.join(gpa, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
+    if (comptime builtin.os.tag == .windows) {
+        for (joined) |*byte| {
+            if (byte.* == '/') byte.* = '\\';
+        }
+    }
+    return joined;
 }
 
 fn begin(probe: *Probe, req: *FsRequest) void {
@@ -275,6 +282,79 @@ test "Filesystem tree: symlink readlink and realpath capacities and failures" {
         _ = try expect_failure(&probe, error.BufferTooSmall);
         try std.testing.expectEqual(@as(u64, short_real.len), probe.transferred);
         try std.testing.expectEqualSlices(u8, resolved_slice[0..short_real.len], short_real[0..]);
+    }
+}
+
+test "Filesystem tree: windows junction readlink realpath exact target and prefix capacity" {
+    if (comptime platform.is_windows) {
+        var loop: Loop = undefined;
+        try init_loop(&loop);
+        defer loop.deinit(gpa);
+        var exec: Executor = undefined;
+        var fs: Fs = undefined;
+        try init_fs(&loop, &exec, &fs);
+        defer {
+            exec.shutdown();
+            exec.deinit(gpa);
+        }
+
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDir(io, "tree", .default_dir);
+        try tmp.dir.createDir(io, "tree/target_dir", .default_dir);
+        try tmp.dir.createDir(io, "tree/junction_dir", .default_dir);
+        const junction_rel = try temp_path(&tmp, "tree/junction_dir");
+        defer gpa.free(junction_rel);
+        const target_rel = try temp_path(&tmp, "tree/target_dir");
+        defer gpa.free(target_rel);
+        const cwd = try std.process.currentPathAlloc(io, gpa);
+        defer gpa.free(cwd);
+        const target_abs = try std.fs.path.join(gpa, &.{ cwd, target_rel });
+        defer gpa.free(target_abs);
+        try fixture.create_junction(junction_rel, target_abs);
+        errdefer fixture.remove_junction(junction_rel) catch {}; // Best-effort: preserve the original test error.
+
+        var probe: Probe = .{};
+        var req: FsRequest = undefined;
+        var link_buffer: [4096]u8 = @splat(0);
+        begin(&probe, &req);
+        try fs.readlink(&req, junction_rel, &link_buffer);
+        try wait_request(&loop, &probe);
+        try expect_progress(&probe, target_abs.len);
+        try std.testing.expectEqual(tempus.FsOp.readlink, probe.op.?);
+        try std.testing.expectEqual(tempus.FsPlan.worker, probe.plan.?);
+        try std.testing.expectEqual(@as(u64, target_abs.len), probe.transferred);
+        try std.testing.expectEqualStrings(target_abs, link_buffer[0..target_abs.len]);
+
+        var resolved: [4096]u8 = @splat(0);
+        begin(&probe, &req);
+        try fs.realpath(&req, junction_rel, &resolved);
+        try wait_request(&loop, &probe);
+        const resolved_len: usize = @intCast(try expect_progress_amount(&probe));
+        try std.testing.expectEqual(tempus.FsOp.realpath, probe.op.?);
+        try std.testing.expectEqual(tempus.FsPlan.worker, probe.plan.?);
+        try std.testing.expectEqual(@as(u64, resolved_len), probe.transferred);
+        try std.testing.expectEqualStrings(target_abs, resolved[0..resolved_len]);
+
+        const capacities = [_]usize{ 1, 2, 3 };
+        for (capacities) |capacity| {
+            var short_link: [4]u8 = @splat(0xaa);
+            begin(&probe, &req);
+            try fs.readlink(&req, junction_rel, short_link[0..capacity]);
+            try wait_request(&loop, &probe);
+            _ = try expect_failure(&probe, error.BufferTooSmall);
+            try std.testing.expectEqual(@as(u64, capacity), probe.transferred);
+            try std.testing.expectEqualSlices(u8, target_abs[0..capacity], short_link[0..capacity]);
+
+            var short_real: [4]u8 = @splat(0xaa);
+            begin(&probe, &req);
+            try fs.realpath(&req, junction_rel, short_real[0..capacity]);
+            try wait_request(&loop, &probe);
+            _ = try expect_failure(&probe, error.BufferTooSmall);
+            try std.testing.expectEqual(@as(u64, capacity), probe.transferred);
+            try std.testing.expectEqualSlices(u8, resolved[0..capacity], short_real[0..capacity]);
+        }
+        try fixture.remove_junction(junction_rel);
     }
 }
 

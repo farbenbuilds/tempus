@@ -23,6 +23,15 @@ pub const validate_timestamps = types.validate_timestamps;
 pub const classify_dirent_kind = types.classify_dirent_kind;
 pub const normalize_nt_path_in_place = nt_path.normalize_in_place;
 
+pub const native_path = if (builtin.os.tag == .windows)
+    @import("fs/windows/path.zig")
+else
+    @import("fs/posix/path.zig");
+pub const native_tree = if (builtin.os.tag == .windows)
+    @import("fs/windows/tree.zig")
+else
+    @import("fs/posix/tree.zig");
+
 const Native = if (builtin.os.tag == .windows) @import("fs/windows.zig") else @import("fs/posix.zig");
 
 pub const File = Native.File;
