@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const tempus = @import("tempus");
 const support = @import("support");
+const audit_cases = @import("fs_event_live_cases.zig");
 
 const platform = tempus.platform;
 const gpa = std.testing.allocator;
@@ -566,4 +567,16 @@ fn run_linux_prepare_failure() !void {
 
 test "Filesystem event hardening: linux prepare failure delivers raw errno" {
     if (comptime platform.is_linux) try run_linux_prepare_failure();
+}
+
+test "Filesystem event hardening: linux inotify records split revoked once" {
+    if (comptime platform.is_linux) try audit_cases.run_linux_inotify_records();
+}
+
+test "Filesystem event live: linux epoll file rename stays live" {
+    if (comptime platform.is_linux) try audit_cases.run_linux_file_rename(.force_epoll);
+}
+
+test "Filesystem event live: linux io_uring file rename stays live" {
+    if (comptime platform.is_linux) try audit_cases.run_linux_file_rename(.force_io_uring);
 }

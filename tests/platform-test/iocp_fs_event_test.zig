@@ -1,6 +1,8 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const tempus = @import("tempus");
+const audit_cases = @import("fs_event_windows_cases.zig");
+const protocol_cases = @import("fs_event_windows_protocol_cases.zig");
 
 const platform = tempus.platform;
 const gpa = std.testing.allocator;
@@ -94,4 +96,36 @@ test "Platform IOCP fs event: rearm reopens completed slot after submit failure"
 
 test "Platform IOCP fs event: bind failure preserves raw Windows code" {
     if (comptime is_windows_target) try raw_bind_failure();
+}
+
+test "Platform IOCP fs event: buffer bounds file rejection and invalid buffers" {
+    if (comptime is_windows_target) try protocol_cases.run_platform_validation();
+}
+
+test "Platform IOCP fs event: completion parsing maps records and rejects malformed buffers" {
+    if (comptime is_windows_target) try protocol_cases.run_completion_parsing();
+}
+
+test "Filesystem event live: windows recursive watcher delivers nested changes" {
+    if (comptime is_windows_target) try audit_cases.run_live_recursive();
+}
+
+test "Filesystem event live: windows second delivery rearms" {
+    if (comptime is_windows_target) try audit_cases.run_live_rearm();
+}
+
+test "Filesystem event live: windows stop restart rejects stale tokens" {
+    if (comptime is_windows_target) try audit_cases.run_live_stop_restart();
+}
+
+test "Filesystem event live: windows active cancel and close drain silently" {
+    if (comptime is_windows_target) try audit_cases.run_live_cancel_close();
+}
+
+test "Filesystem event live: windows file rejection prepares off loop" {
+    if (comptime is_windows_target) try audit_cases.run_live_file_rejected();
+}
+
+test "Filesystem event live: windows invalid buffers reject before submit" {
+    if (comptime is_windows_target) try audit_cases.run_live_invalid_buffers();
 }

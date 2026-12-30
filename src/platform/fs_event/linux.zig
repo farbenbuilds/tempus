@@ -31,6 +31,8 @@ pub const State = struct {
     read_loaded: bool = false,
     read_len: usize = 0,
     read_offset: usize = 0,
+    pending_revoked: bool = false,
+    revoked_delivered: bool = false,
 };
 
 const record_name_max: usize = 256;
@@ -168,7 +170,7 @@ pub fn stop(
         cleanup_state(state);
         return .stopped;
     }
-    if (!state.watching or completed) {
+    if (state.revoked_delivered or !state.watching or completed) {
         cleanup_state(state);
         return .stopped;
     }
@@ -202,12 +204,17 @@ pub fn rearm(
 ) errors.Result {
     _ = buffer;
     if (!state.fd.is_valid()) return .{ .failure = .{ .kind = error.InvalidArgument } };
+    if (state.revoked_delivered) return .{ .progress = .{ .amount = 0 } };
     if (state.persistent) return .{ .progress = .{ .amount = 0 } };
     backend.watch_fd(state.fd, .{ .readable = true }, token) catch |err| {
         return .{ .failure = .{ .kind = err } };
     };
     state.watching = true;
     return .{ .progress = .{ .amount = 0 } };
+}
+
+pub fn is_terminal(state: *const State) bool {
+    return state.revoked_delivered;
 }
 
 pub fn begin_delivery(
@@ -226,6 +233,11 @@ pub fn begin_delivery(
     state.read_offset = 0;
 }
 
+const mapped_mask: u32 = @intCast(linux.IN.ATTRIB | linux.IN.CREATE | linux.IN.DELETE |
+    linux.IN.DELETE_SELF | linux.IN.MODIFY | linux.IN.CLOSE_WRITE |
+    linux.IN.MOVED_FROM | linux.IN.MOVED_TO | linux.IN.MOVE_SELF |
+    linux.IN.Q_OVERFLOW);
+
 fn map_mask(mask: u32) EventFlags {
     var flags: EventFlags = .{};
     if ((mask & linux.IN.CREATE) != 0) flags.create = true;
@@ -234,8 +246,19 @@ fn map_mask(mask: u32) EventFlags {
     if ((mask & (linux.IN.MOVED_FROM | linux.IN.MOVED_TO | linux.IN.MOVE_SELF)) != 0) flags.rename = true;
     if ((mask & linux.IN.ATTRIB) != 0) flags.attrib = true;
     if ((mask & linux.IN.Q_OVERFLOW) != 0) flags.overflow = true;
-    if ((mask & (linux.IN.UNMOUNT | linux.IN.IGNORED)) != 0) flags.revoked = true;
     return flags;
+}
+
+const terminal_mask: u32 = @intCast(linux.IN.IGNORED | linux.IN.UNMOUNT);
+
+fn emit_revoked(state: *State, event_out: *types.Event) types.NextOutcome {
+    state.pending_revoked = false;
+    state.revoked_delivered = true;
+    event_out.* = .{
+        .flags = .{ .revoked = true },
+        .path = state.path,
+    };
+    return .event;
 }
 
 pub fn next_event(
@@ -254,6 +277,8 @@ pub fn next_event(
     _ = pending_flags;
     _ = name_buffer;
     if (!state.fd.is_valid()) return .none;
+    if (state.pending_revoked) return emit_revoked(state, event_out);
+    if (state.revoked_delivered) return .none;
     if (!state.read_loaded) {
         state.read_loaded = true;
         const raw = linux.read(state.fd.raw(), buffer.ptr, buffer.len);
@@ -279,11 +304,15 @@ pub fn next_event(
         const name_len_trimmed = std.mem.indexOfScalar(u8, name_field, 0) orelse name_field.len;
         const name = name_field[0..name_len_trimmed];
         state.read_offset += record_len;
-        const ignored_only = (mask & linux.IN.IGNORED) != 0 and
-            (mask & ~@as(u32, @intCast(linux.IN.IGNORED))) == 0;
-        if (ignored_only) continue;
-        var flags = map_mask(mask);
-        if ((mask & linux.IN.Q_OVERFLOW) != 0 or wd < 0) flags.overflow = true;
+        const terminal = (mask & terminal_mask) != 0;
+        if (terminal) state.pending_revoked = true;
+        const mapped_bits = mask & mapped_mask;
+        if (mapped_bits == 0) {
+            if (terminal) return emit_revoked(state, event_out);
+            continue;
+        }
+        var flags = map_mask(mapped_bits);
+        if ((mapped_bits & linux.IN.Q_OVERFLOW) != 0 or wd < 0) flags.overflow = true;
         event_out.* = .{
             .flags = flags,
             .path = if (name.len > 0) name else state.path,

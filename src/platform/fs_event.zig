@@ -144,6 +144,14 @@ pub fn discard(comptime Backend: type, state: *State) void {
     }
 }
 
+/// Reports a terminal native event such as Linux inotify auto-removal.
+pub fn is_terminal(comptime Backend: type, state: *const State) bool {
+    if (comptime is_linux and native_supported(Backend)) {
+        return linux_native.is_terminal(state);
+    }
+    return false;
+}
+
 pub fn stop(
     comptime Backend: type,
     backend: *Backend,
