@@ -21,37 +21,38 @@ M0 through M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8
 pipes/TTY, the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the
 M10 tree/transfer slice plus native `fs_event` are implemented. The M11 DNS and
 OS entropy slice (`getaddrinfo`, `getnameinfo`, and `random.fill`) is implemented
-over the bounded caller executor with caller storage and deterministic seams;
-M11 verification status lives in TESTING.md. M9 correctness
-work is complete; M13/M17 parity and benchmark gates remain deferred. The
+over the bounded caller executor with caller storage and deterministic seams.
+M9-M11 correctness work is verified on Linux, Windows, macOS Intel, and FreeBSD
+amd64, with M13/M17 parity and benchmark gates remaining deferred. Combined-tree
+verification at commit `9681053` passed the local WSL Linux Nix gate and 26/27
+hosted GitHub Actions jobs; the `macos-15` ARM test job remained queued without
+a runner and is not claimed. See
+[TESTING.md](TESTING.md#local-verification-evidence) for per-run counts,
+coverage, and guard notes; earlier local runs there are historical. The
 repository contains the build graph, public error surface,
 M1 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work, M5
 observer/async modules, the transport-agnostic stream core, TCP
 streams/listeners, UDP datagrams, pipe/Unix-socket streams, TTY/console streams,
-filesystem baseline requests and `FsPoll` readiness, M11 DNS and OS entropy
-modules, loop socket driver, loop phase drivers, poll rearm helpers, tests, and
-fixtures listed in the tables below.
-Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
+filesystem baseline requests and `FsPoll` readiness, M10 tree/transfer and
+watcher modules, M11 DNS and OS entropy modules, loop socket driver, loop phase
+drivers, poll rearm helpers, tests, and fixtures listed in the tables below.
+Linux Debug and ReleaseSafe runs cover the stream core, deterministic
 capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
 lifecycle on io_uring and forced epoll, filesystem baseline operations and
-plans, `fs_poll` readiness, update, stop, and close drain on forced epoll and
-io_uring, and native `fs_event` deterministic plus live epoll/io_uring delivery,
-rearm, stop, cancellation, raw failure codes, async path preparation,
-backpressure and race handling, close drain, and rejection cases.
-Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
-528/567 tests per suite with 39 skipped per suite in Debug and ReleaseSafe,
-including IOCP stream/TCP/UDP and M8/M9 Windows paths (see
-[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
-guard notes); M8 Windows/macOS/BSD cross-target compile checks pass locally.
-Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
-results are not asserted here. Later runtime layers and extensions (process,
-signal), M13 SIMD/benchmarks, M17 downstream migration, and examples
-remain planned or deferred; signal and process watchers are not implemented.
-CI workflows are configured for hosted
-Linux (x86_64 and arm64), macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM,
-locked Nix checks, and compile-only cross build/check targets; NetBSD and OpenBSD
-remain compile-only and DragonFly is not compile-checked because its libc is
-unavailable.
+plans, tree/transfer plans and hardening, `fs_poll` readiness, update, stop, and
+close drain on forced epoll and io_uring, and native `fs_event` deterministic
+plus live epoll/io_uring delivery, rearm, stop, cancellation, revocation, raw
+failure codes, async path preparation, backpressure and race handling, close
+drain, and rejection cases. Hosted Windows, Linux x86_64/arm64, macOS Intel,
+and FreeBSD amd64 runs at `9681053` cover the same slices on their native
+targets; kqueue stream, UDP, pipe/TTY, and watcher runtime suites run only on
+native kqueue targets. Later runtime layers and extensions (process, signal),
+M13 SIMD/benchmarks, M17 downstream migration, and examples remain planned or
+deferred; signal and process watchers are not implemented. CI workflows are
+configured for hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
+Windows, a FreeBSD x86_64 VM, locked Nix checks, and compile-only cross
+build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly is not
+compile-checked because its libc is unavailable.
 
 ## Reference Model
 
@@ -321,12 +322,14 @@ TCP and UDP limits are IPv4 endpoints only, no IPv6/hostnames, fixed capacity
 bounds returning `QueueFull`, no live backend switch or request replay, no
 Windows readiness stream fallback (`NotSupported`), no 32-bit kqueue generation
 user data (`NotSupported`), and opt-in multishot/registered buffers disabled by
-default. Kqueue runtime suites remain gated to their native targets; local
-evidence covers Linux for M0-M9 correctness plus native Windows x86_64
-Debug/ReleaseSafe coverage of the full 528/567 suite (39 skips per suite),
-including IOCP stream/TCP/UDP and Windows M8/M9 paths as detailed in
-[TESTING.md](TESTING.md#local-verification-evidence); CI results are not
-asserted here.
+default. Kqueue runtime suites run only on native kqueue targets. Combined-tree
+verification at commit `9681053` in
+[TESTING.md](TESTING.md#local-verification-evidence) covers Windows, Linux
+x86_64/arm64, macOS Intel, and FreeBSD amd64 runtime suites, locked Nix checks,
+and all 20 compile-only cross-target checks; the `macos-15` ARM test job
+remained queued without a runner and is not claimed. Earlier local runs, such as
+the Windows x86_64 528/567 suite at `d7e2e76`, are retained there as explicitly
+historical evidence.
 
 ### Pipes and TTY
 
@@ -660,8 +663,11 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/stream/tty.zig` | Terminal/console streams and controls | uv unix/tty.c, win/tty.c; xev stream.zig |
 | `src/platform/pipe.zig` | Descriptor/handle wrapper, SIGPIPE-safe I/O | uv unix/pipe.c, win/pipe.c; xev posix.zig |
 | `src/platform/tty.zig` | Terminal/console capabilities and controls | uv unix/tty.c, win/tty.c; xev stream.zig |
-| `src/filesystem/{fs,admission}.zig` | FS requests, plan, admission, FsPoll, tree/copy | uv fs.c, fs-poll.c; zio |
+| `src/filesystem/{fs,admission}.zig` | FS plan, admission, FsPoll, tree/copy | uv fs.c; zio |
+| `src/filesystem/sendfile.zig` | Direct ring sendfile chunk state | uv fs.c; zio fs.zig |
+| `src/filesystem/worker.zig` | Worker transfers, cancel, 64-bit progress | uv fs.c; zio |
 | `src/filesystem/fs_event.zig` | Native filesystem event handles | uv unix/fs.c, win/fs-event.c; zio fs.zig |
+| `src/loop/fs_event_driver/token.zig` | fs_event observer token encoding | uv unix/fs.c; zio |
 | `src/platform/fs.zig`, `src/platform/fs/*` | FS facade, path/tree/transfer helpers | uv unix/fs.c; zio fs.zig |
 | `src/platform/fs_event.zig` | fs_event dispatch and validation | uv unix/fs.c, unix/kqueue.c, win/fs-event.c |
 | `src/platform/fs_event/*.zig` | inotify/kqueue/IOCP prep and register | uv unix/fs.c, unix/kqueue.c, win/fs-event.c |
@@ -677,6 +683,10 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/support/fake_stream_backend.zig` | Deterministic direct/readiness stream backend | tempus stream driver tests |
 | `tests/support/socket_pair.zig` | Connected nonblocking loopback socket pair | tempus readiness stream tests |
 | `tests/support/fs_event_backend.zig` | Deterministic filesystem event/cancel backend | tempus fs_event tests |
+| `tests/support/{fs_tree_fixture,fs_tree_seams}.zig` | Junction fixtures and reparse/tree seams | tempus tree tests |
+| `tests/fs-test/{copy_fixture,direct_cases,live_cases,fs_event_live_cases}.zig` | Case helpers | tempus fs |
+| `tests/platform-test/{fs_event_kqueue_cases,fs_event_windows_cases}.zig` | Watcher cases | tempus |
+| `tests/platform-test/fs_event_windows_protocol_cases.zig` | Notify protocol cases | tempus |
 | `tests/loop-test/{ops_admission,ops_write,standalone_ops}_test.zig` | Loop op admission/file tests | tempus tests |
 | `tests/support/ops_write_backend.zig` | Deterministic read/write/rollback/cancel op fixture | tempus op driver tests |
 | `tests/fs-test/{fs,fs_admission,fs_plan,fs_poll,fs_poll_update}_test.zig` | FS baseline and poll | tests |
@@ -701,7 +711,14 @@ pipe/TTY test files are `tests/pipe-test/pipe_test.zig`,
 `tests/tty-test/tty_test.zig`, and `tests/platform-test/iocp_pipe_test.zig`,
 with Windows binding coverage in `tests/platform-test/iocp_binding_test.zig`.
 Winsock startup state coverage lives in
-`tests/platform-test/winsock_startup_test.zig`. M11 DNS and entropy test files
+`tests/platform-test/winsock_startup_test.zig`. M10 tree, transfer, and watcher
+coverage spans `tests/fs-test/{fs_tree,tree_hardening,copy,copy_hardening}_test.zig`,
+`tests/fs-test/{fs_event,fs_event_hardening}_test.zig`, case helpers
+`tests/fs-test/{copy_fixture,direct_cases,live_cases,fs_event_live_cases}.zig`,
+support fixtures `tests/support/{fs_tree_fixture,fs_tree_seams}.zig`, and
+platform cases `tests/platform-test/{fs_event_kqueue_cases,fs_event_windows_cases}.zig`
+and `tests/platform-test/fs_event_windows_protocol_cases.zig`. M11 DNS and
+entropy test files
 are `tests/dns-test/dns_test.zig`, `tests/dns-test/dns_platform_test.zig`,
 `tests/dns-test/dns_lifecycle_test.zig`, `tests/random-test/random_test.zig`,
 and `tests/check-test/m11_surface_test.zig`, covering deterministic resolver
@@ -770,19 +787,32 @@ preparation runs on the caller-supplied bounded executor touching only caller
 state; backend registration runs on the loop in the completion phase, pending
 starts drain on stop/close, and failures preserve raw OS codes. Flags expose
 create, delete, modify, rename, attrib, revoked, and overflow with platform
-differences: Linux maps inotify masks and suppresses `IN_IGNORED`-only records,
-kqueue maps vnode notes, and Windows maps create/delete/modify/rename and
-reports overflow for notify-enum-dir. Windows supports recursive watches and
-rejects file watches. Platform-specific TTY extensions and process signals
-remain planned extended coverage. The tree and transfer slice
-(readlink, realpath, walk, copyfile, sendfile) is implemented on the bounded
-worker plan: io_uring read/write SQEs are individual operations rather than an
-atomic copyfile or sendfile capability, so transfer requests are classified
-before submission with no replay. copyfile requires a regular source, bounds by
-the initial source size and optional `max_bytes`, opens overwrite destinations
-without truncation to compare file identity before truncating, and sendfile
-uses positional offsets without changing descriptor cursors; walk reports
-symlinks without descending and resolves unknown dirent types with stat.
+differences: Linux maps only known inotify flags so terminal records carrying
+unmapped bits such as `IN_ISDIR` do not emit spurious empty-flag events, kqueue
+maps vnode notes, and Windows maps create/delete/modify/rename and reports
+overflow for notify-enum-dir. Watcher rearm uses generation-tagged observer
+tokens in `src/loop/fs_event_driver/token.zig`, terminal revocation runs through
+`finish_terminal` cleanup, and Windows validates `max_transfer_len` and parses
+`FILE_NOTIFY_INFORMATION` records with overflow-safe bounds. Windows supports
+recursive watches and rejects file watches. Platform-specific TTY extensions and
+process signals remain planned extended coverage. The tree and transfer slice
+(`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`) is implemented:
+`readlink`, `realpath`, `walk`, and `copyfile` always select the bounded worker
+plan before submission, while `sendfile` selects sequenced positional direct
+`io_uring` alternating read/write chunks when ring read/write is supported and
+otherwise selects the bounded worker plan; one plan is preselected with no
+replay or post-submit backend switch. Worker `copyfile`/`sendfile` supports
+cooperative cancellation and coherent, monotonic 64-bit `Progress` published
+through tagged 32-bit slots safe on 32-bit targets such as `x86-linux-musl`.
+copyfile requires a regular source, bounds by the initial source size and
+optional `max_bytes`, opens overwrite destinations without truncation to compare
+file identity before truncating, and sendfile uses positional offsets without
+changing descriptor cursors; walk reports symlinks without descending and
+resolves unknown dirent types with stat. Windows path hardening preserves final
+path prefixes, converts long paths and split UTF-16 surrogate boundaries, and
+validates reparse record length and unit fields; Linux dirent records reject
+misaligned, short, or oversized records; junction readlink/realpath, walk
+non-descent, copyfile alias rejection, and cleanup are covered on Windows.
 
 ## Platform Backends
 
@@ -854,10 +884,13 @@ features return `NotSupported` or use the documented fallback.
 When epoll is selected, it supplies readiness for descriptors, with eventfd as
 the wake source. Nonblocking syscalls execute ready operations directly, and
 filesystem requests use bounded concurrency on the supplied `std.Io` executor.
-Linux io_uring filesystem reads and writes select the direct loop read/write
-ops with borrowed buffers and terminal CQEs; every other filesystem request
-selects one bounded executor work plan before submission with no replay or
-post-submit fallback. `FsPoll` descriptor readiness shares the M5 poll registry
+Linux io_uring filesystem reads, writes, and sequential positioned `sendfile`
+chunks select direct loop read/write ops with borrowed buffers and terminal
+CQEs when ring read/write is selected; `readlink`, `realpath`, `walk`,
+`copyfile`, and every other filesystem request select one bounded executor work
+plan before submission with no replay or post-submit fallback. Worker
+`copyfile`/`sendfile` supports cooperative cancellation and coherent, monotonic
+64-bit `Progress` through tagged 32-bit slot publication. `FsPoll` descriptor readiness shares the M5 poll registry
 and driver with the `.fs_poll` handle kind, supports update/stop/close drain,
 and does not poll paths or own the descriptor.
 Timers use the portable heap and poll timeout. DNS uses POSIX libc
@@ -938,10 +971,16 @@ CreateFileW with FILE_READ_DATA, FILE_WRITE_DATA, and FILE_EXECUTE; no flags
 checks existence via GetFileAttributesW. Windows chmod maps owner write to
 FILE_ATTRIBUTE_READONLY and chown returns `NotSupported` before admission. Mode
 inputs validate POSIX permission bits through 0o7777 on every platform before
-submission. DNS uses wide Winsock `GetAddrInfoW`/`GetNameInfoW` with balanced
-WSAStartup/WSACleanup per lookup and UTF-8/UTF-16 conversion, while entropy uses
-`BCryptGenRandom` with the system-preferred RNG (`ws2_32` and `bcrypt` linked).
-Process and signal support is planned for M12 and is not implemented.
+submission. Windows M10 path and tree hardening preserves final path prefixes
+(`\\?\`, `\\?\UNC\`, `\??\`), handles long paths and split UTF-16 surrogate
+boundaries, validates reparse record length and unit fields, and covers junction
+readlink/realpath, walk non-descent, copyfile alias rejection, and cleanup. The
+Windows `fs_event` backend validates `max_transfer_len` and parses
+`FILE_NOTIFY_INFORMATION` records with overflow-safe bounds. DNS uses wide
+Winsock `GetAddrInfoW`/`GetNameInfoW` with balanced WSAStartup/WSACleanup per
+lookup and UTF-8/UTF-16 conversion, while entropy uses `BCryptGenRandom` with the
+system-preferred RNG (`ws2_32` and `bcrypt` linked). Process and signal support
+is planned for M12 and is not implemented.
 
 ## Target Matrix and Architecture Goals
 
@@ -960,15 +999,16 @@ CI workflows in `.github/workflows/` are configured for formatting, native
 build/check/test on `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`,
 `macos-15`, and `windows-latest`, locked Nix checks, a FreeBSD x86_64 VM, and
 compile-only cross build/check on 20 targets including macOS, FreeBSD, NetBSD,
-OpenBSD, Windows, and riscv64 Linux/BSD. Runtime test suites exist for Linux, Windows IOCP, and
-kqueue; NetBSD and OpenBSD remain compile-only, and DragonFly is not
-compile-checked because its libc is unavailable in the verified toolchain. CI
-results are not asserted here; local evidence is Linux Debug and ReleaseSafe and
-native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe on commit d7e2e76
-(528/567 passed per suite, 39 skipped per suite; see
-[TESTING.md](TESTING.md#local-verification-evidence) for coverage and guard
-limits). M11 is not covered by those older summaries; see TESTING.md for its
-verification status.
+OpenBSD, Windows, and riscv64 Linux/BSD. Runtime test suites exist for Linux,
+Windows IOCP, and kqueue; NetBSD and OpenBSD remain compile-only, and DragonFly
+is not compile-checked because its libc is unavailable in the verified
+toolchain. Combined-tree evidence at commit `9681053` covers the local WSL Linux
+Nix gate and hosted GitHub Actions run `52817360535` (26/27 jobs passed; the
+`macos-15` ARM test job remained queued without a runner and is not claimed):
+Windows, Linux x86_64/arm64, macOS Intel, and FreeBSD amd64 runtime suites,
+locked Nix checks, and all 20 compile-only cross-target checks. See
+[TESTING.md](TESTING.md#local-verification-evidence) for counts, coverage, and
+guard limits; earlier local runs are retained there as historical evidence.
 Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
@@ -1018,6 +1058,13 @@ layers:
   external DNS or locale dependence, covering loop-thread completions, borrowed
   storage, capacity, raw failures, queued/active cancel, backpressure, admission
   rollback, and shutdown drain.
+  Filesystem tree/transfer tests in `tests/fs-test/` use
+  `tests/support/{fs_tree_fixture,fs_tree_seams}.zig` and case helpers
+  `copy_fixture.zig`, `direct_cases.zig`, `live_cases.zig`, and
+  `fs_event_live_cases.zig`, plus native platform watcher cases, covering
+  worker/direct plan selection, cooperative transfer cancellation, coherent
+  64-bit progress, prefix/reparse/dirent validation, junction handling, and
+  watcher terminal revocation.
   `tests/support/fake_stream_backend.zig` and `socket_pair.zig` provide the
   deterministic stream backend and loopback pair. `tests/pipe-test/pipe_test.zig`,
   `tests/pipe-test/readiness_test.zig`, and `tests/pipe-test/sigpipe_test.zig`
@@ -1065,20 +1112,25 @@ for each planned slice in [TODO.md](TODO.md).
    independent Linux SENDMSG/RECVMSG probes with direct SQEs or readiness fallback
    without replay, Windows overlapped WSARecvFrom/WSASendTo with WSAEMSGSIZE, and
    cancellation/close drain. Local Linux Debug and ReleaseSafe runs verify Linux
-   and deterministic paths; native Windows x86_64 Zig 0.17.1 verification on
-   commit d7e2e76 passes 528/567 per suite with 39 skipped per suite in both
-   modes, covering IOCP stream/TCP/UDP and Windows M8/M9 paths (see
+   and deterministic paths; historical native Windows x86_64 Zig 0.17.1
+   verification on commit d7e2e76 passed 528/567 per suite with 39 skipped per
+   suite in both modes, covering IOCP stream/TCP/UDP and Windows M8/M9 paths (see
    [TESTING.md](TESTING.md#local-verification-evidence) for guard limits).
-   Kqueue stream and UDP suites remain gated to native targets.
+   Kqueue stream and UDP suites run only on native kqueue targets; combined-tree
+   evidence at `9681053` is recorded there.
    M8 adds pipe/Unix-socket streams and TTY/console capability controls over
    POSIX descriptor readiness and Windows named pipe IOCP slots. M9 filesystem
-   baseline requests and `FsPoll` descriptor readiness are implemented; M9
-   correctness work is complete with M13/M17 parity and benchmark gates
-   deferred; native `fs_event` is implemented with Linux inotify epoll/io_uring
-   coverage, async executor path preparation, raw failure preservation, and
-   cross-target compile checks. M11 adds DNS and OS entropy requests over the
-   bounded caller executor with caller storage, deterministic seams, cancellation
-   and shutdown drain, POSIX libc/Windows wide Winsock lookup, Linux
+   baseline requests and `FsPoll` descriptor readiness are implemented. M10
+   adds `readlink`, `realpath`, `walk`, and `copyfile` on the bounded worker
+   plan, direct ring `sendfile` chunks when ring read/write is supported
+   (otherwise worker), cooperative worker transfer cancellation, coherent 64-bit
+   progress, native `fs_event` with Linux inotify epoll/io_uring coverage and
+   async executor path preparation, and path/tree/watcher hardening. M9-M11
+   correctness is verified on Linux, Windows, macOS Intel, and FreeBSD amd64
+   by the combined-tree evidence at `9681053`; M13/M17 parity and benchmark
+   gates remain deferred. M11 adds DNS and OS entropy requests over the bounded
+   caller executor with caller storage, deterministic seams, cancellation and
+   shutdown drain, POSIX libc/Windows wide Winsock lookup, Linux
    `getrandom`/BSD `getentropy`/Windows `BCryptGenRandom`, libc and
    `ws2_32`/`bcrypt` linkage, and Linux native kernel termios controls, while
    process, signal, and platform-specific extended operations remain planned.

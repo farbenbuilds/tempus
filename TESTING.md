@@ -88,8 +88,9 @@ tooling stays separate from the library.
   `tests/platform-test/iocp_binding_test.zig`; Windows TTY coverage uses an
   isolated named pipe and a console substitute without a physical console, and
   POSIX pipe/TTY scenarios are not Windows coverage. macOS/BSD M8 runtime suites
-  remain gated to native targets, local cross-target compile checks pass, and
-  CI results are not asserted. M9 adds `tests/fs-test/fs_poll_test.zig`
+  run only on native kqueue targets, local cross-target compile checks pass, and
+  combined-tree hosted results at `9681053` are recorded below. M9 adds
+  `tests/fs-test/fs_poll_test.zig`
   covering `FsPoll` root/fs exports and `.fs_poll` kind, deterministic fake
   readiness/update/stop/stale token/bounded capacity/one-shot cancel close
   drain, live Linux epoll and io_uring pipe readiness plus borrowed-fd close
@@ -100,31 +101,50 @@ tooling stays separate from the library.
   deterministic `FsPoll` registry cases, and the IOCP `NotSupported` path; it
   does not claim Linux epoll/io_uring or kqueue `FsPoll` runtime behavior.
   M10 adds `tests/fs-test/fs_event_test.zig` and
-  `tests/fs-test/fs_event_hardening_test.zig` covering root/fs exports and
-  `.fs_event` kind, deterministic fake event delivery in the completions phase,
-  rearm retry and hard-failure delivery, overflow/failure flags with raw codes,
-  stop/restart stale-token rejection, executor path-preparation offload and
+  `tests/fs-test/fs_event_hardening_test.zig` with case helper
+  `tests/fs-test/fs_event_live_cases.zig` and platform cases
+  `tests/platform-test/fs_event_kqueue_cases.zig`,
+  `tests/platform-test/fs_event_windows_cases.zig`, and
+  `tests/platform-test/fs_event_windows_protocol_cases.zig` covering root/fs
+  exports and `.fs_event` kind, deterministic fake event delivery in the
+  completions phase, rearm retry and hard-failure delivery, overflow/failure
+  flags with raw codes, stop/restart stale-token rejection, terminal revocation
+  and `finish_terminal` cleanup, executor path-preparation offload and
   backpressure, pending-start stop/close drain races, cancel completion races,
   asynchronous cancel retry and close drain ordering, unsupported start and
-  validation, plus native-gated temporary-directory live coverage for Linux
+  validation, plus native temporary-directory live coverage for Linux
   epoll/io_uring delivery/rearm/stop/close drain and prepare failure raw errno,
-  kqueue vnode delivery, and Windows directory changes. Local Linux Debug and
-  ReleaseSafe runs verify the deterministic and Linux live cases; kqueue and
-  Windows native cases remain gated to native targets, and cross-target compile
-  checks pass locally. Platform cases also cover kqueue vnode fault config and
-  retry cleanup plus Windows IOCP rearm slot reopen/restore.
+  kqueue vnode delivery, and Windows directory changes. Platform cases also
+  cover kqueue vnode fault config and retry cleanup, Windows IOCP rearm slot
+  reopen/restore, strictly mapped inotify flags (no spurious empty-flag events
+  when terminal records carry unmapped bits such as `IN_ISDIR`), observer
+  tokens in `src/loop/fs_event_driver/token.zig`, Windows `max_transfer_len`
+  validation, and overflow-safe `FILE_NOTIFY_INFORMATION` parsing. Local Linux
+  Debug and ReleaseSafe runs verify the deterministic and
+  Linux live cases; kqueue and Windows native cases run on their native hosted
+  targets in the combined-tree run below.
   The M10 tree suites `tests/fs-test/fs_tree_test.zig` and
-  `tests/fs-test/tree_hardening_test.zig` cover readlink and realpath capacity
-  prefixes, raw missing-path errors, walk, and symlink safety. Regular-file
-  realpath capacity/prefix, raw missing-path readlink/realpath/walk errors, and
-  non-link walk assertions always run on supported POSIX and Windows hosts; the
-  isolated symlink readlink/realpath fixtures skip when symlink creation is
-  denied, and directory-link walk assertions run only when link creation
-  succeeds. Native Windows verification of the non-symlink tree cases, live
-  directory delivery/close, IOCP fs_event rearm/bind-failure checks,
-  copy/transfer tests, and the two symlink privilege skips is recorded below.
-  Kqueue stream, UDP, pipe/TTY, and fs_event tests remain gated to native
-  targets.
+  `tests/fs-test/tree_hardening_test.zig` with support fixtures
+  `tests/support/fs_tree_fixture.zig` and `tests/support/fs_tree_seams.zig`
+  cover readlink and realpath capacity prefixes, raw missing-path errors, walk,
+  symlink safety, Windows final path prefixes, long paths and split UTF-16
+  surrogate boundaries, strict reparse record length/unit validation, Linux
+  dirent validation, and Windows junction readlink/realpath, walk non-descent,
+  copyfile alias rejection, and cleanup. Regular-file realpath capacity/prefix,
+  raw missing-path readlink/realpath/walk errors, and non-link walk assertions
+  always run on supported POSIX and Windows hosts; the isolated symlink
+  readlink/realpath fixtures skip when symlink creation is denied, and
+  directory-link walk assertions run only when link creation succeeds. M10
+  copy/transfer suites use `tests/fs-test/copy_fixture.zig`,
+  `tests/fs-test/direct_cases.zig`, and `tests/fs-test/live_cases.zig` to cover
+  preselected direct ring `sendfile` chunks and worker plans, cooperative
+  worker cancellation, coherent 64-bit `Progress` safe on 32-bit targets such as
+  `x86-linux-musl`, copyfile/sendfile bounds and aliases, and raw failures.
+  Native Windows verification of the non-symlink tree cases, live directory
+  delivery/close, IOCP fs_event rearm/bind-failure checks, copy/transfer tests,
+  junction coverage, and the two symlink privilege skips is recorded below.
+  Kqueue stream, UDP, pipe/TTY, and fs_event tests run only on native kqueue
+  targets; the combined-tree hosted run covers macOS Intel and FreeBSD amd64.
   M11 adds `tests/dns-test/dns_test.zig`, `tests/dns-test/dns_platform_test.zig`,
   `tests/dns-test/dns_lifecycle_test.zig`, `tests/random-test/random_test.zig`,
   and `tests/check-test/m11_surface_test.zig`, covering deterministic resolver
@@ -133,9 +153,9 @@ tooling stays separate from the library.
   capacity and entry copying, borrowed buffer lifetime, queued/active cancel,
   backpressure retry, admission rollback, shutdown drain, zero/boundary entropy
   lengths, chunked partial progress, and root/platform exports with
-  `EntropyUnavailable`. Local standalone M11 evidence is recorded below; hosted
-  and combined-tree validation remain pending and are not claimed by the older
-  verification evidence above.
+  `EntropyUnavailable`. Local standalone M11 evidence is retained below as
+  historical; the combined-tree run at `9681053` records hosted and combined
+  validation below.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
   scans `build.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
@@ -170,9 +190,37 @@ tooling stays separate from the library.
   Windows, and a FreeBSD x86_64 VM, locked Nix checks, and compile-only cross
   build/check on 20 targets including riscv64 Linux and BSD triples; NetBSD and
   OpenBSD remain compile-only, and DragonFly is not compile-checked because its
-  libc is unavailable in the verified toolchain. CI results are not asserted.
+  libc is unavailable in the verified toolchain. Combined-tree hosted results
+  at `9681053` are recorded under [Local verification evidence](#local-verification-evidence);
+  the `macos-15` ARM test job remained queued without a runner and is not
+  claimed.
 
 ## Local verification evidence
+
+Combined-tree verification with Zig 0.17.1 at commit `9681053` (the entries
+below it are retained as historical evidence from earlier commits):
+
+- Local WSL Linux Nix gate passed: `git diff --check`, `zig fmt --check .`,
+  `zig build`, `zig build check`, `pre-commit run --all-files`,
+  `nix flake check --no-build --no-update-lock-file`, and
+  `zig build test --summary all`. The test summary reported 1326/1328 passed
+  (2 skipped): `tempus-test-debug` 663 passed, 1 skipped, 0 failed (664 total)
+  and `tempus-test-safe` 663 passed, 1 skipped, 0 failed (664 total).
+- Hosted GitHub Actions run `52817360535` on `9681053` passed 26/27 jobs; the
+  `Run Zig Tests (macos-15)` ARM job remained queued without a runner and is
+  not claimed.
+  - `windows-latest`: Debug reported 625 passed, 39 skipped, 0 failed (664
+    total); ReleaseSafe reported 625 passed, 39 skipped, 0 failed (664 total).
+    Only the 39 target-gated non-Windows tests skipped; all M10
+    tree/symlink/junction/watcher/transfer and M11 DNS/random Windows tests ran
+    and passed.
+  - `ubuntu-latest` (x86_64) and `ubuntu-24.04-arm`: Debug and ReleaseSafe each
+    reported 663 passed, 1 skipped, 0 failed (664 total).
+  - `macos-15-intel` and `FreeBSD VM Tests (amd64)`: Debug and ReleaseSafe each
+    reported 654 passed, 10 skipped, 0 failed (664 total).
+  - `Locked Nix Checks` and all 20 compile-only cross-target checks passed,
+    including `aarch64-macos`, `x86-linux-musl`, `aarch64-windows`, and
+    FreeBSD/NetBSD/OpenBSD/Linux x86_64/arm64/riscv64 targets.
 
 Native Windows x86_64 verification with Zig 0.17.1 at commit `d7e2e76`:
 
@@ -257,8 +305,8 @@ M11 standalone verification with Zig 0.17.1 on tree `e9dab433` (based on `a4b1fb
 - The standalone tree includes the M11 deterministic seam, native DNS mapping
   and conversion, lifecycle/cancel/drain, entropy, surface, and Linux native
   termios coverage described above. Hosted runner and combined-tree evidence
-  remain pending; kqueue runtime and cross-target compile results are not claimed
-  from these standalone runs.
+  were pending for that standalone tree; kqueue runtime and cross-target compile
+  results were not claimed from those standalone runs.
 
 ## Red-green loop
 
@@ -421,8 +469,23 @@ and rerun. Steps:
   fs_event tests prove executor path preparation offload, loop-completion
   registration, bounded executor backpressure, stop/close drain of pending starts,
   start/rearm/next-event failure delivery with raw OS codes, retry exhaustion,
-  cancel completion races, Linux prepare errno preservation, kqueue vnode fault
-  configuration and retry cleanup, and Windows IOCP rearm slot reopen/restore.
+  cancel completion races, terminal revocation and `finish_terminal` cleanup,
+  strictly mapped inotify flags (no spurious empty-flag events when terminal
+  records carry unmapped bits such as `IN_ISDIR`), Linux prepare errno
+  preservation, kqueue vnode fault configuration and retry cleanup, Windows IOCP
+  rearm slot reopen/restore, `max_transfer_len` validation, and overflow-safe
+  `FILE_NOTIFY_INFORMATION` parsing. M10 copy/transfer cases in
+  `copy_test.zig`, `copy_hardening_test.zig`, `direct_cases.zig`, and
+  `live_cases.zig` with `copy_fixture.zig` prove preselected direct ring
+  `sendfile` alternating read/write chunks when ring read/write is supported,
+  worker-plan fallback selected before submission with no replay, cooperative
+  worker cancellation, coherent monotonic 64-bit `Progress` safe on 32-bit
+  targets such as `x86-linux-musl`, copyfile/sendfile bounds and aliases, and
+  raw failure codes. Tree cases with `fs_tree_fixture.zig` and
+  `fs_tree_seams.zig` prove Windows final path prefix preservation, long paths
+  and split UTF-16 surrogate boundary conversion, strict reparse record
+  length/unit validation, Linux dirent validation, and junction
+  readlink/realpath, walk non-descent, copyfile alias rejection, and cleanup.
 
 ## Work, executor, and concurrency scenarios
 
@@ -604,9 +667,10 @@ and rerun. Steps:
 
 ## DNS and OS entropy scenarios
 
-M11 implementation tests exist and are wired into `tests/main.zig`. Local
-standalone Windows and Linux Nix results are recorded under local verification
-evidence above; hosted and combined-tree validation remain pending.
+M11 implementation tests exist and are wired into `tests/main.zig`. Combined-tree
+local and hosted results at `9681053` are recorded under local verification
+evidence above; the earlier standalone Windows and Linux Nix results are kept
+there as historical evidence.
 
 - `tests/dns-test/dns_platform_test.zig` proves native numeric IPv4/IPv6
   `getaddrinfo`/`getnameinfo` round trips on POSIX and Windows, synchronous

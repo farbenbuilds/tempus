@@ -51,24 +51,39 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   `NotSupported` for unsupported async consoles and non-terminal descriptors.
   Limits are IPv4 only, fixed queue/slot bounds, no Windows readiness stream
   fallback, 32-bit kqueue `NotSupported`, no pathname Unix listen/accept surface,
-  and opt-in multishot/registered buffers disabled. Local Linux Debug and
-  ReleaseSafe checks verify the stream core, TCP, UDP,
-pipe/TTY lifecycle, filesystem baseline, and `FsPoll` descriptor readiness;
-Windows tests run on native Windows CI runners. Windows main 4df5f61: 828/894
-passed, 66 skipped, 33 per suite; M8/M9 Windows/macOS/BSD cross-target compile
-checks pass locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to
-native targets and CI results are not asserted. M9 filesystem baseline,
-`FsPoll` descriptor readiness, M10 tree/transfer operations, and native
-`fs_event` with executor path preparation, loop-completion registration, raw
-failure preservation, and pending-start stop/close drain are implemented. The M11
-DNS and OS entropy slice (`src/network/dns.zig`, `src/random/random.zig`,
-`src/platform/dns*`, `src/platform/random.zig`) is implemented over the bounded
-caller executor with caller storage, deterministic seams, resolver flags, queued
-cancel/active `Busy`, shutdown drain, libc and `ws2_32`/`bcrypt` linkage, and
-Linux native kernel termios controls under libc linkage; M11 verification status
-is tracked in TESTING.md. M9 correctness work is complete with
-M13/M17 parity and benchmark gates deferred; process, signal, and remaining
-runtime layers remain planned.
+  and opt-in multishot/registered buffers disabled. M9 filesystem baseline,
+  `FsPoll` descriptor readiness, M10 tree/transfer operations, and native
+  `fs_event` with executor path preparation, loop-completion registration, raw
+  failure preservation, and pending-start stop/close drain are implemented.
+  `readlink`, `realpath`, `walk`, and `copyfile` always select the bounded worker
+  plan before submission. `sendfile` selects sequenced positional direct
+  `io_uring` alternating read/write chunks when ring read/write is supported and
+  otherwise selects the bounded worker plan before submission; one plan is
+  preselected with no replay or post-submit backend switch. Worker
+  `copyfile`/`sendfile` supports cooperative cancellation and coherent, monotonic
+  64-bit `Progress` published through tagged 32-bit slots safe on 32-bit targets
+  such as `x86-linux-musl`. M10 modules live in
+  `src/filesystem/{fs,admission,sendfile,worker}.zig`,
+  `src/filesystem/fs_event.zig`, `src/loop/fs_event_driver.zig`,
+  `src/loop/fs_event_driver/token.zig`, and `src/platform/fs_event*`; hardening
+  covers Windows final path prefixes, long paths and split UTF-16 surrogate
+  boundaries, strict reparse record length and unit fields, Linux dirent
+  validation, junction cleanup/handling, terminal revocation and
+  `finish_terminal` cleanup, strictly mapped inotify flags (no spurious
+  empty-flag events from unmapped bits such as `IN_ISDIR`), and Windows
+  `max_transfer_len` validation with overflow-safe `FILE_NOTIFY_INFORMATION`
+  parsing. The M11 DNS and OS entropy slice (`src/network/dns.zig`,
+  `src/random/random.zig`, `src/platform/dns*`, `src/platform/random.zig`) is
+  implemented over the bounded caller executor with caller storage,
+  deterministic seams, resolver flags, queued cancel/active `Busy`, shutdown
+  drain, libc and `ws2_32`/`bcrypt` linkage, and Linux native kernel termios
+  controls under libc linkage. Combined-tree verification at commit `9681053`
+  passed the local WSL Linux Nix gate and 26/27 hosted GitHub Actions jobs; the
+  `macos-15` ARM test job remained queued without a runner and is not claimed.
+  M9-M11 correctness is verified on Linux, Windows, macOS Intel, and FreeBSD
+  amd64; see TESTING.md for counts and guard notes. Kqueue runtime suites run
+  only on native kqueue targets. M13/M17 parity and benchmark gates remain
+  deferred; process, signal, and remaining runtime layers remain planned.
 Descriptor poll supports Linux epoll/kqueue persistent registration and Linux
 io_uring one-shot rearm; Windows IOCP returns `error.NotSupported`.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;
