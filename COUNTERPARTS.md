@@ -110,24 +110,35 @@ poll rearm, and tests (`src/loop/observers.zig`, `src/loop/async.zig`,
 and `tests/platform-test/{socket,iocp_stream}_test.zig`, plus
 `tests/udp-test/{udp,udp_deterministic,udp_ring_capability}_test.zig`, plus
 `tests/pipe-test/pipe_test.zig`, `tests/tty-test/tty_test.zig`, and
-`tests/platform-test/iocp_pipe_test.zig`. Local Linux Debug and ReleaseSafe runs
-verify the stream core, deterministic capability/fallback/token and teardown
-paths, loopback TCP and UDP, pipe/TTY lifecycle, filesystem baseline requests,
-and `fs_poll` descriptor readiness plus close drain, and native `fs_event`
-delivery, async path preparation, backpressure/race drain, rearm, raw failure
-codes, cancellation, close drain, and capability rejection. Native
-Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests per suite with 39
-skipped per suite in Debug and ReleaseSafe, covering IOCP stream/TCP/UDP and
-M8/M9 Windows paths (see
-[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
-guard notes). M8 Windows/macOS/BSD cross-target compile checks pass locally.
-Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets and CI
-results are not asserted. The M9 filesystem baseline and descriptor `fs_poll`
-are implemented; M9 correctness work is complete with M13/M17 parity and
-benchmark gates deferred; native `fs_event` is implemented. The M11 DNS and OS
-entropy slice is implemented; see TESTING.md for verification status.
-Process and signal paths remain planned. Policy-gated M15 C facade paths are
-documented below without changing the current no-C-ABI policy.
+`tests/platform-test/iocp_pipe_test.zig`. The M9 filesystem baseline and
+descriptor `fs_poll`, M10 tree/transfer modules
+(`src/filesystem/{fs,admission,sendfile,worker}.zig`,
+`src/loop/fs_event_driver/token.zig`), and native `fs_event` are implemented.
+`readlink`, `realpath`, `walk`, and `copyfile` always select the bounded worker
+plan before submission; `sendfile` selects sequenced positional direct
+`io_uring` alternating read/write chunks when ring read/write is supported and
+otherwise the bounded worker plan, preselected with no replay or post-submit
+backend switch. Worker `copyfile`/`sendfile` supports cooperative cancellation
+and coherent monotonic 64-bit `Progress` via tagged 32-bit slots safe on 32-bit
+targets such as `x86-linux-musl`. M10 hardening covers Windows path prefix
+preservation, long paths and split UTF-16 surrogate boundaries, strict reparse
+record length/unit and Linux dirent validation, junction cleanup/handling,
+watcher terminal revocation and `finish_terminal` cleanup, strictly mapped
+inotify flags (no spurious empty-flag events from unmapped bits such as
+`IN_ISDIR`), and Windows `max_transfer_len` validation with overflow-safe
+`FILE_NOTIFY_INFORMATION` parsing. M10 tests add
+`tests/support/{fs_tree_fixture,fs_tree_seams}.zig`,
+`tests/fs-test/{copy_fixture,direct_cases,live_cases,fs_event_live_cases}.zig`,
+and `tests/platform-test/{fs_event_kqueue_cases,fs_event_windows_cases,fs_event_windows_protocol_cases}.zig`.
+The M11 DNS and OS entropy slice is implemented. M9-M11 correctness is verified
+on Linux, Windows, macOS Intel, and FreeBSD amd64 by combined-tree evidence at
+commit `9681053` (local WSL Linux Nix gate plus 26/27 hosted GitHub Actions jobs;
+the `macos-15` ARM test job remained queued without a runner and is not claimed).
+See [TESTING.md](TESTING.md#local-verification-evidence) for counts, coverage,
+and guard notes; earlier local runs are historical. Kqueue runtime suites run
+only on native kqueue targets. M13/M17 parity and benchmark gates remain
+deferred. Process and signal paths remain planned. Policy-gated M15 C facade
+paths are documented below without changing the current no-C-ABI policy.
 
 ### Build, public surface, and errors
 
@@ -307,7 +318,8 @@ documented below without changing the current no-C-ABI policy.
   or replay, no Windows readiness stream fallback (`NotSupported`), 32-bit kqueue
   `NotSupported`, and opt-in multishot/registered buffers disabled by default;
   Windows IOCP stream tests run on native Windows x86_64 and kqueue stream tests
-  remain gated to native targets.
+  run only on native kqueue targets; combined-tree evidence at `9681053` is
+  recorded in TESTING.md.
 - `src/network/udp/udp.zig`
   libuv: `src/unix/udp.c`, `src/win/udp.c`, `docs/src/udp.rst`; libxev:
   `src/watcher/udp.zig` and backend sendto/recvfrom/sendmsg/recvmsg operations;
@@ -372,18 +384,34 @@ documented below without changing the current no-C-ABI policy.
   Tempus: Linux ring read/write and supported operations with borrowed caller
   buffers and capacity checks; unsupported operations are classified before
   submit and routed to bounded caller-supplied concurrency with no replay; async
-  open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink, descriptor
-  `FsPoll` readiness over the shared M5 poll driver with update/stop/stale-token
-  filtering/transactional failure handling/duplicate-descriptor rejection/close
-  drain and no path polling or descriptor ownership, native `fs_event` in
-  `src/filesystem/fs_event.zig` with Linux inotify records over epoll/io_uring
-  readiness, kqueue vnode events on BSD/macOS, Windows overlapped
-  ReadDirectoryChangesW cancel/drain, bounded caller path/buffer/name storage,
-  executor path preparation with loop-completion registration and pending-start
-  stop/close drain, raw OS failure preservation, platform flag differences and
-  overflow, completion-phase callbacks, stale-token rejection, stop/close drain,
-  and `NotSupported` for unsupported watchers, plus OS internal storage released
-  before callback.
+  open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink,
+  `readlink`, `realpath`, `walk`, and `copyfile` always on the bounded worker
+  plan, and `sendfile` on sequenced positional direct `io_uring` alternating
+  read/write chunks when ring read/write is supported (otherwise the worker plan)
+  with one preselected plan, no replay, and no post-submit backend switch;
+  worker `src/filesystem/worker.zig` supports cooperative transfer cancellation
+  and coherent monotonic 64-bit `Progress` via tagged 32-bit slots safe on 32-bit
+  targets such as `x86-linux-musl`, with direct sendfile state in
+  `src/filesystem/sendfile.zig`; descriptor `FsPoll` readiness over the shared M5
+  poll driver with update/stop/stale-token filtering/transactional failure
+  handling/duplicate-descriptor rejection/close drain and no path polling or
+  descriptor ownership, native `fs_event` in `src/filesystem/fs_event.zig` with
+  Linux inotify records over epoll/io_uring readiness, kqueue vnode events on
+  BSD/macOS, Windows overlapped ReadDirectoryChangesW cancel/drain, bounded
+  caller path/buffer/name storage, executor path preparation with
+  loop-completion registration and pending-start stop/close drain, raw OS
+  failure preservation, platform flag differences and overflow, strictly mapped
+  inotify flags (no spurious empty-flag events from unmapped bits such as
+  `IN_ISDIR`), terminal revocation and `finish_terminal` cleanup, observer
+  tokens in `src/loop/fs_event_driver/token.zig`, Windows `max_transfer_len`
+  validation and overflow-safe `FILE_NOTIFY_INFORMATION` parsing, completion-phase
+  callbacks, stale-token rejection, stop/close drain, and `NotSupported` for
+  unsupported watchers, plus OS internal storage released before callback.
+  Windows path/tree hardening preserves final path prefixes, converts long paths
+  and split UTF-16 surrogate boundaries, validates reparse record length and
+  unit fields, and handles junction readlink/realpath, walk non-descent, copyfile
+  alias rejection, and cleanup; Linux dirent validation rejects malformed
+  records.
   libuv path-based `fs_poll` (`src/fs-poll.c`, `fs_poll.rst`) is a semantic
   reference only; Tempus never polls paths or owns descriptors.
 - `src/network/dns.zig`
@@ -645,13 +673,19 @@ documented below without changing the current no-C-ABI policy.
   coverage extended in `tests/platform-test/iocp_binding_test.zig`; local Linux
   runs cover pipe/Unix-socket and PTY behavior, while native Windows coverage uses
   IOCP named pipes and hermetic TTY tests without a physical console, and
-  macOS/BSD M8 runtime suites remain gated. Kqueue stream,
-  UDP, and pipe/TTY tests remain gated to native targets. CI workflows are
+  macOS/BSD M8 runtime suites run only on native kqueue targets. Kqueue stream,
+  UDP, and pipe/TTY tests also run only on native kqueue targets. CI workflows are
   configured for native Linux, macOS, Windows, and FreeBSD x86_64 VM tests,
   locked Nix checks, and compile-only cross build/check targets; NetBSD and
   OpenBSD remain compile-only and DragonFly is not compile-checked because its
   libc is unavailable in the verified toolchain. The M9 filesystem baseline
-  and descriptor `fs_poll` are implemented; M11 adds
+  and descriptor `fs_poll` are implemented; M10 adds the tree/transfer cases
+  listed above plus
+  `tests/fs-test/{copy_test,copy_hardening_test,fs_tree_test,tree_hardening_test}.zig`
+  and `tests/fs-test/{fs_event_test,fs_event_hardening_test}.zig`;
+  combined-tree verification at commit `9681053` covers the local WSL Linux Nix
+  gate and 26/27 hosted GitHub Actions jobs, with per-run counts and guard notes
+  in [TESTING.md](TESTING.md#local-verification-evidence). M11 adds
   `tests/dns-test/{dns_test,dns_platform_test,dns_lifecycle_test}.zig`,
   `tests/random-test/random_test.zig`, and `tests/check-test/m11_surface_test.zig`;
   M13/M17 parity remains deferred.
@@ -773,9 +807,15 @@ documented below without changing the current no-C-ABI policy.
   without process-global signal changes.
 - Filesystem: libuv uses threadpool plus optional io_uring fs helpers; libxev has
   a File watcher with backend/pool fallback; zio has direct Linux/Windows paths
-  with thread fallback. Tempus plans ring operations where supported, classifies
-  unsupported ops before submit onto bounded caller concurrency with no replay,
-  validates borrowed paths and capacities, and returns `NotSupported` where needed.
+  with thread fallback. Tempus selects one pre-submit plan: direct ring
+  reads/writes and sequenced positional `sendfile` chunks when ring read/write is
+  supported, otherwise bounded caller concurrency for reads/writes and
+  `readlink`/`realpath`/`walk`/`copyfile` (which always use the worker plan),
+  with no replay or post-submit backend switch; worker `copyfile`/`sendfile`
+  supports cooperative cancellation and coherent monotonic 64-bit `Progress` on
+  32-bit targets such as `x86-linux-musl`; validates borrowed paths and
+  capacities, preserves raw errors and path prefixes, validates reparse/dirent
+  records, covers junction handling, and returns `NotSupported` where needed.
 - DNS and entropy: libuv uses threadpool; libxev expects `std.Io` or external
   work; zio has a native resolver with thread fallback and executor CSPRNG;
   c-ares/c-ares is the DNS reference just like libuv, libxev, and zio, never

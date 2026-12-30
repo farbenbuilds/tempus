@@ -3,33 +3,19 @@
 M0-M5 are complete. The M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, the
 M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree,
 transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`), and
-native `fs_event` are implemented with local Linux Debug and ReleaseSafe
-verification of stream core,
-deterministic capability/fallback/token/teardown cases, loopback TCP and UDP,
-pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline operations
-and planning, tree/transfer hardening, `fs_poll` readiness, update, stop, and
-close drain, and native `fs_event` deterministic plus live epoll/io_uring
-delivery, async path preparation, backpressure and race drain, rearm, raw failure
-codes, cancellation, close drain, and rejection cases.
-Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
-528/567 tests per suite with 39 skipped per suite in Debug and ReleaseSafe, including IOCP
-stream/TCP/UDP and M8/M9 Windows paths; see [TESTING.md](TESTING.md) for central
-evidence and guard notes. Native Windows M10 verification with Zig 0.17.1
-reported 568/609 tests per suite (41 skipped) on baseline a4b1fbd and 570/611
-per suite (41 skipped) after splitting the tree tests, in Debug and
-ReleaseSafe; observed Windows cases include non-symlink tree
-readlink/realpath/walk, live directory delivery/close, IOCP fs_event rearm and
-bind-failure checks, and copy/transfer tests, while two isolated symlink tests
-skipped and guarded branches are not claimed; see [TESTING.md](TESTING.md). M8/M9
-Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
-and pipe/TTY suites remain gated to native targets. CI results are not asserted
-here. See
-[CODEBASE.md](CODEBASE.md) for implemented paths. M9 correctness work is
-complete; the M11 DNS and OS entropy slice is implemented with local standalone
-Windows and Linux Nix verification recorded in TESTING.md, while hosted and
-combined-tree evidence remain pending. M13/M17 parity and benchmark gates remain
-deferred, and process, signal, examples, and the uWebZockets migration remain
-planned. No released API exists.
+native `fs_event` are implemented. The M11 DNS and OS entropy slice is
+implemented over the bounded caller executor with caller storage and
+deterministic seams. M9-M11 correctness is verified on Linux, Windows, macOS
+Intel, and FreeBSD amd64 by combined-tree verification at commit `9681053`:
+local WSL Linux Nix checks passed (Debug and ReleaseSafe each 663 passed, 1
+skipped, 0 failed of 664), and hosted GitHub Actions run `52817360535` passed
+26/27 jobs (the `macos-15` ARM test job remained queued without a runner and is
+not claimed). See [TESTING.md](TESTING.md) for the combined-tree counts and
+guard notes; earlier local evidence on commits d7e2e76, a4b1fbd, and e9dab433 is
+retained there as historical. Kqueue runtime suites run only on native kqueue
+targets. M13/M17 parity and benchmark gates remain deferred, and process,
+signal, examples, and the uWebZockets migration remain planned. No released API
+exists. See [CODEBASE.md](CODEBASE.md) for implemented paths.
 
 ## Milestone guide
 
@@ -57,8 +43,8 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux/Windows verified) |
 | [M9][m9-status] | File I/O | Complete (Linux/Windows verified, M13/M17 parity deferred) |
-| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Implemented (Linux/Windows partial) |
-| [M11](#m11-dns-and-os-random) | DNS and entropy | Local verified; hosted/combined pending; M13/M17 deferred |
+| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Verified; M13/M17 deferred |
+| [M11](#m11-dns-and-os-random) | DNS and entropy | Verified; M13/M17 deferred |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
 | [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates) | Performance | Planned |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Planned |
@@ -67,6 +53,10 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M17](#m17-replace-libxev-in-farbenbuildsuwebzockets) | Downstream migration | Planned in uWebZockets |
 
 [m9-status]: #m9-filesystem-baseline-fs_poll-and-bounded-blocking-work
+
+M10 and M11 are verified on Linux, Windows, macOS Intel, and FreeBSD amd64 by combined-tree
+evidence at commit `9681053`; M13/M17 parity and benchmark gates remain deferred, and the
+`macos-15` ARM runner queued in hosted run `52817360535` is not claimed.
 
 ### How to use a milestone
 
@@ -362,7 +352,8 @@ QueueFull, coalesces wake, defers loop-thread completion callbacks, and close dr
 producers before the once-only close callback; producers keep handle/loop alive until sends return.
 
 **Gate:** bounded phases, no busy wait, stale/lost wake safety; local Debug/ReleaseSafe suites and
-check passed; parity via M13; CI status not asserted here.
+check passed; parity via M13; combined-tree hosted results at `9681053` are recorded in TESTING.md;
+the `macos-15` ARM test job remained queued and is not claimed.
 
 ### File tasks for M5
 
@@ -459,8 +450,8 @@ Linux Debug/ReleaseSafe tests verify Linux and deterministic paths; native
 Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 per
 suite with 39 skipped per suite in both modes, including IOCP stream and
 loopback TCP tests (see [TESTING.md](TESTING.md) for central evidence and guard
-notes). Kqueue stream tests remain gated to native targets and CI results are
-not claimed.
+notes). Kqueue stream tests run only on native kqueue targets; combined-tree
+evidence at `9681053` is recorded in [TESTING.md](TESTING.md).
 
 **Gate:** bounded queues and batches, no per-request allocation, direct SQE network operations on
 supported sockets with one-shot fallback and no replay, callback on loop thread once; TCP parity via M13.
@@ -547,7 +538,8 @@ Local Linux Debug and ReleaseSafe runs pass; native Windows x86_64 Zig 0.17.1
 verification on commit d7e2e76 passed 528/567 per suite with 39 skipped per
 suite in both modes, including IOCP UDP and loopback UDP tests (see
 [TESTING.md](TESTING.md) for central evidence and guard notes). Kqueue UDP
-suites remain gated to native targets and CI results are not asserted.
+suites run only on native kqueue targets; combined-tree evidence at `9681053`
+is recorded in [TESTING.md](TESTING.md).
 
 ## M8: Pipes and TTY
 
@@ -555,9 +547,9 @@ Reuse stream ownership rules for pipes and make terminal capability limits expli
 
 **Status:** Implemented (Linux and Windows x86_64 Debug and ReleaseSafe verified
 locally; Windows coverage is IOCP named pipes and hermetic TTY tests without a
-physical console, not POSIX pipe/PTY; Windows/macOS/BSD cross-target checks
-pass; kqueue pipe/TTY remains native-target gated; CI results are not asserted
-here).
+physical console, not POSIX pipe/PTY; Windows/macOS/BSD cross-target checks pass;
+kqueue pipe/TTY runs only on native kqueue targets; combined-tree hosted results
+at `9681053` are recorded in TESTING.md).
 
 **Depends on:** M6 generic stream; M2/M3 descriptor backends.
 
@@ -667,53 +659,76 @@ because extended filesystem operations and event watchers are absent.
 **Failure evidence:** realpath/copy buffers are insufficient, copy progress is hidden, or unsupported
 fs_event silently emulates different semantics.
 
-**Acceptance:** readlink, realpath, copyfile, and sendfile via ring where supported, otherwise planned
-before submit onto bounded std.Io concurrency with no replay; native fs_event where supported; walk and
+**Status:** Implemented and verified on Linux, Windows, macOS Intel, and FreeBSD amd64 by
+combined-tree evidence at commit `9681053` (M13/M17 parity deferred; the `macos-15` ARM test job
+remained queued without a runner in hosted run `52817360535` and is not claimed).
+
+**Acceptance:** readlink, realpath, walk, and copyfile always select the bounded worker plan before
+submission; sendfile selects sequenced positional direct io_uring alternating read/write chunks when
+ring read/write is supported and otherwise selects the bounded worker plan before submission, with one
+plan preselected and no replay or post-submit backend switch; native fs_event where supported; walk and
 sendfile progress explicit; bounded buffers and capacities; unsupported targets return NotSupported;
 fs_event callbacks delivered on the loop thread in completion phase, never from a worker; close drain
 cancels watchers; no external data or host-specific locale assumptions in tests.
 
-**Implementation notes:** readlink, realpath, walk, copyfile, and sendfile run on the worker plan
-selected before submit onto bounded std.Io concurrency with no replay; io_uring read/write SQEs are not
-an atomic copyfile or sendfile capability, and no semantics-equivalent direct ring operation exists, so
-worker routing is documented rather than emulated. Native `fs_event` uses Linux inotify over epoll or
-io_uring readiness, kqueue vnode events on BSD/macOS, and Windows overlapped ReadDirectoryChangesW with
-cancel/drain. Path preparation runs on the caller-supplied bounded executor and touches only caller
-state; backend registration runs on the loop in the completion phase, pending starts drain on stop and
-close, and failures preserve raw OS codes. Caller paths, buffers, and per-watcher scratch stay borrowed;
-callbacks run in the completions phase only. Flags expose create, delete, modify, rename, attrib, revoked,
-and overflow with platform differences: Linux maps inotify masks and suppresses `IN_IGNORED`-only records,
-kqueue maps vnode notes, and Windows maps create/delete/modify/rename and reports overflow for
-notify-enum-dir. Windows supports recursive watches and rejects file watches. Unsupported options and
-watchers return `NotSupported`. copyfile bounds regular sources by initial size and rejects destination
-aliases before truncating; sendfile preserves positional offsets.
-Windows native verification reported 568/609 tests per suite (41 skipped) on
-baseline a4b1fbd and 570/611 per suite (41 skipped) after splitting the tree
-tests, in Debug and ReleaseSafe. Observed Windows coverage includes
-regular-file realpath capacity/prefix, raw missing-path readlink/realpath/walk,
-non-link walk cases, live directory delivery and close drain, IOCP fs_event
-rearm slot reopen and raw bind-failure checks, and copy/transfer tests; two
-isolated symlink tests skipped on denied symlink creation and guarded
-non-Windows or symlink branches are not claimed. See [TESTING.md](TESTING.md).
+**Implementation notes:** readlink, realpath, walk, and copyfile run on the worker plan selected before
+submit onto bounded std.Io concurrency with no replay. sendfile preselects sequenced positional direct
+`io_uring` alternating read/write chunks when ring read/write is supported and otherwise the bounded
+worker plan; no request replays or switches backend after submission. Worker copyfile/sendfile supports
+cooperative cancellation and coherent, monotonic 64-bit `Progress` published through tagged 32-bit
+slots safe on 32-bit targets such as `x86-linux-musl`. M10 implementation modules include
+`src/filesystem/sendfile.zig`, `src/filesystem/worker.zig`, and
+`src/loop/fs_event_driver/token.zig` alongside the existing filesystem and watcher modules. Native
+`fs_event` uses Linux inotify over epoll or io_uring readiness, kqueue vnode events on BSD/macOS, and
+Windows overlapped ReadDirectoryChangesW with cancel/drain. Path preparation runs on the caller-supplied
+bounded executor and touches only caller state; backend registration runs on the loop in the completion
+phase, pending starts drain on stop and close, and failures preserve raw OS codes. Caller paths,
+buffers, and per-watcher scratch stay borrowed; callbacks run in the completions phase only. Flags
+expose create, delete, modify, rename, attrib, revoked, and overflow with platform differences: Linux
+maps only known inotify flags so terminal records carrying unmapped bits such as `IN_ISDIR` do not emit
+spurious empty-flag events, kqueue maps vnode notes, and Windows maps create/delete/modify/rename and
+reports overflow for notify-enum-dir. Watcher hardening adds terminal revocation and `finish_terminal`
+cleanup, generation-tagged observer tokens in `src/loop/fs_event_driver/token.zig`, Windows
+`max_transfer_len` validation, and overflow-safe `FILE_NOTIFY_INFORMATION` parsing. Path/tree hardening
+covers Windows final path prefix preservation, long paths and split UTF-16 surrogate boundary
+conversion, strict reparse record length/unit validation, Linux dirent validation, and junction
+readlink/realpath, walk non-descent, copyfile alias rejection, and cleanup. Windows supports recursive
+watches and rejects file watches. Unsupported options and watchers return `NotSupported`. copyfile bounds
+regular sources by initial size and rejects destination aliases before truncating; sendfile preserves
+positional offsets. Historical Windows native verification on baseline a4b1fbd reported 568/609 tests
+per suite (41 skipped) and 570/611 per suite (41 skipped) after splitting tree tests; see
+[TESTING.md](TESTING.md) for that historical evidence and combined-tree counts.
 
 **Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls,
 one backend plan per request before submit, no replay; FS extended parity via M13/M17.
 
 ### File tasks for M10
 
-- [x] src/filesystem/fs.zig - readlink, realpath, walk, copyfile, sendfile on the worker plan.
-- [x] src/filesystem/fs_event.zig, src/loop/fs_event_driver.zig, src/platform/fs_event.zig, and
-  src/platform/fs_event/*.zig - native Linux inotify (epoll/io_uring), kqueue vnode, and Windows
-  overlapped ReadDirectoryChangesW watchers with caller storage, executor path preparation,
-  loop-completion registration, pending-start stop/close drain, completions-phase callbacks,
-  raw failure codes, rearm, stale-event rejection, cancellation, and close drain.
-- [x] tests/fs-test/fs_tree_test.zig and fs-test/tree_hardening_test.zig - prove readlink, realpath,
-  walk, capacities, raw codes, and symlink safety; non-symlink realpath and missing-path coverage
-  runs without symlink privileges while symlink fixtures isolate permission skips.
-- [x] tests/fs-test/copy_test.zig and fs-test/copy_hardening_test.zig - prove copy progress, bounds,
-  aliases, sendfile offsets, and cancel.
-- [x] tests/fs-test/fs_event_test.zig and fs_event_hardening_test.zig - prove delivery, rearm, cancel,
-  drain, async path preparation, backpressure, races, raw failures, and NotSupported path.
+- [x] src/filesystem/fs.zig - readlink, realpath, walk, copyfile on the worker plan; sendfile selects
+  direct ring chunks when ring read/write is supported and otherwise the worker plan.
+- [x] src/filesystem/sendfile.zig - sequenced positional direct io_uring alternating read/write chunks.
+- [x] src/filesystem/worker.zig - worker transfer execution, cooperative cancellation, and coherent
+  monotonic 64-bit `Progress` via tagged 32-bit slots safe on 32-bit targets such as `x86-linux-musl`.
+- [x] src/filesystem/fs_event.zig, src/loop/fs_event_driver.zig, src/loop/fs_event_driver/token.zig,
+  src/platform/fs_event.zig, and src/platform/fs_event/*.zig - native Linux inotify (epoll/io_uring),
+  kqueue vnode, and Windows overlapped ReadDirectoryChangesW watchers with caller storage, executor path
+  preparation, loop-completion registration, pending-start stop/close drain, completions-phase
+  callbacks, raw failure codes, rearm, stale-event rejection, terminal revocation and `finish_terminal`
+  cleanup, strictly mapped inotify flags, observer tokens, Windows `max_transfer_len` validation and
+  overflow-safe `FILE_NOTIFY_INFORMATION` parsing, cancellation, and close drain.
+- [x] tests/fs-test/fs_tree_test.zig and fs-test/tree_hardening_test.zig with
+  tests/support/{fs_tree_fixture,fs_tree_seams}.zig - prove readlink, realpath, walk, capacities, raw
+  codes, symlink safety, Windows path prefix preservation, long paths and split UTF-16 surrogate
+  boundaries, strict reparse record length/unit validation, Linux dirent validation, and junction
+  readlink/realpath, walk non-descent, copyfile alias rejection, and cleanup; non-symlink coverage runs
+  without symlink privileges while symlink fixtures isolate permission skips.
+- [x] tests/fs-test/copy_test.zig and fs-test/copy_hardening_test.zig with copy_fixture.zig,
+  direct_cases.zig, and live_cases.zig - prove preselected direct ring sendfile chunks and worker plan,
+  copy progress, coherent 64-bit progress, cooperative cancel, bounds, aliases, offsets, and raw failures.
+- [x] tests/fs-test/fs_event_test.zig and fs_event_hardening_test.zig with fs_event_live_cases.zig and
+  tests/platform-test/{fs_event_kqueue_cases,fs_event_windows_cases}.zig and
+  fs_event_windows_protocol_cases.zig - prove delivery, rearm, cancel, drain, terminal revocation, async
+  path preparation, backpressure, races, raw failures, protocol bounds, and NotSupported path.
 
 ## M11: DNS and OS Random
 
@@ -768,16 +783,20 @@ allocation retained at callback; DNS/random parity via M13/M17 where applicable.
 - [x] Local standalone validation recorded in TESTING.md for tree e9dab433 (based on a4b1fbd):
   `zig build test --summary all` passed Debug and ReleaseSafe with zero failures, 583 passed and
   41 skipped per suite on Windows, and 623 passed and 1 skipped per suite of 624 on Linux Nix.
-- [ ] Hosted and combined-tree validation remains pending: record CI/hosted runner results and
-  combined-branch verification in TESTING.md when available; kqueue runtime and cross-target
-  compile results are not claimed from the standalone local runs. M13/M17 parity and benchmarks
-  remain deferred.
+- [x] Hosted and combined-tree validation recorded in TESTING.md for commit `9681053`: local WSL
+  Linux Nix gate passed with 1326/1328 tests (2 skipped; Debug and ReleaseSafe each 663 passed, 1
+  skipped, 0 failed of 664); hosted GitHub Actions run `52817360535` passed 26/27 jobs (Windows
+  `windows-latest` 625 passed, 39 skipped per suite; `ubuntu-latest` and `ubuntu-24.04-arm` 663
+  passed, 1 skipped per suite; `macos-15-intel` and FreeBSD amd64 654 passed, 10 skipped per suite;
+  locked Nix checks and all 20 compile-only cross-target checks passed; `macos-15` ARM remained
+  queued without a runner and is not claimed). M13/M17 parity and benchmarks remain deferred.
 
-**Implemented status:** The M11 modules and deterministic/native-gated tests exist in this tree and
-cover the bounded executor lifecycle, caller storage, cancellation and shutdown drain, resolver
-flags, native mapping/conversion, Linux/BSD/macOS/Windows native sources, and target linkage. Local
-standalone Windows and Linux Nix evidence is recorded in TESTING.md; hosted and combined evidence
-remain pending, and older verification summaries predate this slice.
+**Implemented status:** M11 is implemented and verified on Linux, Windows, macOS Intel, and FreeBSD
+amd64 by the combined-tree evidence at commit `9681053`; the M11 modules and deterministic/native-gated
+tests cover the bounded executor lifecycle, caller storage, cancellation and shutdown drain, resolver
+flags, native mapping/conversion, Linux/BSD/macOS/Windows native sources, and target linkage.
+Earlier local standalone Windows and Linux Nix evidence on e9dab433 is retained in TESTING.md as
+historical, and the `macos-15` ARM test job queued in `52817360535` is not claimed.
 
 ## M12: Process and Signal Watchers
 
