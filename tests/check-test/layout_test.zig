@@ -53,6 +53,11 @@ const implemented_paths = [_][]const u8{
     "src/platform/fs/windows/tree.zig",
     "src/platform/fs/windows/transfer.zig",
     "src/platform/fs/windows/nt_path.zig",
+    "src/platform/dns.zig",
+    "src/platform/dns/types.zig",
+    "src/platform/dns/posix.zig",
+    "src/platform/dns/windows.zig",
+    "src/platform/random.zig",
     "src/platform/socket.zig",
     "src/platform/datagram.zig",
     "src/platform/pipe.zig",
@@ -85,6 +90,8 @@ const implemented_paths = [_][]const u8{
     "src/network/tcp/transport.zig",
     "src/network/udp/udp.zig",
     "src/network/udp/requests.zig",
+    "src/network/dns.zig",
+    "src/random/random.zig",
 };
 
 const implemented_test_paths = [_][]const u8{
@@ -117,6 +124,11 @@ const implemented_test_paths = [_][]const u8{
     "tests/udp-test/udp_deterministic_test.zig",
     "tests/udp-test/udp_deterministic_lifecycle_test.zig",
     "tests/udp-test/udp_ring_capability_test.zig",
+    "tests/dns-test/dns_test.zig",
+    "tests/dns-test/dns_lifecycle_test.zig",
+    "tests/dns-test/dns_platform_test.zig",
+    "tests/random-test/random_test.zig",
+    "tests/check-test/m11_surface_test.zig",
     "tests/pipe-test/pipe_test.zig",
     "tests/pipe-test/readiness_test.zig",
     "tests/pipe-test/sigpipe_test.zig",

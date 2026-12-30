@@ -60,9 +60,15 @@ checks pass locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to
 native targets and CI results are not asserted. M9 filesystem baseline,
 `FsPoll` descriptor readiness, M10 tree/transfer operations, and native
 `fs_event` with executor path preparation, loop-completion registration, raw
-failure preservation, and pending-start stop/close drain are implemented. M9
-correctness work is complete with M13/M17 parity and benchmark gates deferred;
-DNS, random, process, signal, and remaining runtime layers remain planned.
+failure preservation, and pending-start stop/close drain are implemented. The M11
+DNS and OS entropy slice (`src/network/dns.zig`, `src/random/random.zig`,
+`src/platform/dns*`, `src/platform/random.zig`) is implemented over the bounded
+caller executor with caller storage, deterministic seams, resolver flags, queued
+cancel/active `Busy`, shutdown drain, libc and `ws2_32`/`bcrypt` linkage, and
+Linux native kernel termios controls under libc linkage; M11 verification status
+is tracked in TESTING.md. M9 correctness work is complete with
+M13/M17 parity and benchmark gates deferred; process, signal, and remaining
+runtime layers remain planned.
 Descriptor poll supports Linux epoll/kqueue persistent registration and Linux
 io_uring one-shot rearm; Windows IOCP returns `error.NotSupported`.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;

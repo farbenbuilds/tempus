@@ -7,6 +7,7 @@
 
 pub const async = @import("loop/async.zig");
 pub const completion = @import("core/completion.zig");
+pub const dns = @import("network/dns.zig");
 pub const errors = @import("core/error.zig");
 pub const executor = @import("executor/executor.zig");
 pub const fs = @import("filesystem/fs.zig");
@@ -16,6 +17,7 @@ pub const loop = @import("loop/loop.zig");
 pub const observers = @import("loop/observers.zig");
 pub const pipe = @import("stream/pipe.zig");
 pub const platform = @import("platform/platform.zig");
+pub const random = @import("random/random.zig");
 pub const request = @import("core/request.zig");
 pub const stream = @import("stream/stream.zig");
 pub const tcp = @import("network/tcp/tcp.zig");
@@ -50,6 +52,12 @@ pub const WindowsExecutor = platform.WindowsExecutor;
 pub const LinuxFs = platform.LinuxFs;
 pub const KqueueFs = platform.KqueueFs;
 pub const WindowsFs = platform.WindowsFs;
+pub const LinuxDns = platform.LinuxDns;
+pub const KqueueDns = platform.KqueueDns;
+pub const WindowsDns = platform.WindowsDns;
+pub const LinuxRandom = platform.LinuxRandom;
+pub const KqueueRandom = platform.KqueueRandom;
+pub const WindowsRandom = platform.WindowsRandom;
 
 pub const FsType = fs.FsType;
 pub const FsRequest = fs.Request;
@@ -159,6 +167,24 @@ pub const UdpState = udp.State;
 pub const UdpSocketType = udp.SocketType;
 pub const UdpSendRequest = udp.SendRequest;
 pub const UdpReceiveRequest = udp.ReceiveRequest;
+
+pub const DnsType = dns.DnsType;
+pub const DnsTypeWith = dns.DnsTypeWith;
+pub const DnsRequest = dns.Request;
+pub const DnsCallback = dns.Callback;
+pub const DnsOp = dns.Op;
+pub const DnsAddress = dns.Address;
+pub const DnsFamily = dns.Family;
+pub const DnsSocketType = dns.SocketType;
+pub const DnsProtocol = dns.Protocol;
+pub const DnsAddrinfoOptions = dns.AddrinfoOptions;
+pub const DnsNameinfoOptions = dns.NameinfoOptions;
+
+pub const RandomType = random.RandomType;
+pub const RandomTypeWith = random.RandomTypeWith;
+pub const RandomRequest = random.Request;
+pub const RandomCallback = random.Callback;
+pub const RandomOp = random.Op;
 
 pub const Timer = timer.Timer;
 pub const TimerCallback = timer.Callback;

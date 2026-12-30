@@ -1,6 +1,6 @@
 ---
 name: filesystem
-description: "Filesystem baseline, fs_poll, and native fs_event, with planned DNS and OS entropy requests."
+description: "Filesystem baseline, fs_poll, fs_event, DNS, and OS entropy."
 mainAgent: true
 subagent: true
 model: inherit
@@ -22,8 +22,13 @@ Own the filesystem, DNS, and OS entropy operations. The M9 filesystem baseline
 (open, close, read, write, stat, access, chmod, chown, utime, link, mkdir,
 rename, unlink), descriptor `FsPoll` readiness, M10 tree/transfer operations,
 and native `fs_event` are implemented with admission, shared poll
-registration/driver, platform helpers, and executor path preparation; DNS and OS
-entropy remain planned.
+registration/driver, platform helpers, and executor path preparation. The M11
+DNS and OS entropy modules are implemented in `src/network/dns.zig` and
+`src/random/random.zig` over the bounded caller executor with caller storage,
+deterministic seams, resolver flags, queued cancel/active `Busy`, executor
+shutdown drain, platform wrappers in `src/platform/dns*`/`random.zig`, libc and
+`ws2_32`/`bcrypt` linkage, and Linux native kernel termios controls under libc
+linkage; M11 verification status is tracked in TESTING.md.
 
 ## Scope
 
@@ -47,10 +52,16 @@ state, registers on the loop in the completion phase, drains pending starts on
 stop/close, preserves raw OS failure codes, and reports platform flag
 differences or `NotSupported`. Release OS internal storage before callbacks,
 return typed capacity errors, and preserve raw OS errors. Run
-getaddrinfo/getnameinfo over bounded caller concurrency with caller
-capacity and OS entropy requests into caller buffers. Use deterministic resolver and clock
-seams, no external DNS or locale dependence, no blocking calls on the loop thread, and no Tempus
-per-request allocation.
+getaddrinfo/getnameinfo only on the bounded caller executor with caller
+capacity/buffers, resolver flags, typed capacity/raw errors, and early OS storage
+release; fill caller entropy buffers from Linux `getrandom`, BSD/macOS
+`getentropy`, or Windows `BCryptGenRandom` with chunked progress and
+`EntropyUnavailable` raw failures. Queued cancel completes as `Canceled` without
+running the worker, active cancel is `Busy`, and executor shutdown drains to a
+loop-thread `Canceled` callback. Use deterministic seams, no external DNS or
+locale dependence, no blocking calls on the loop thread, and no Tempus
+per-request allocation; Linux termios controls use the native kernel layout
+under libc linkage.
 
 ## Workflow
 

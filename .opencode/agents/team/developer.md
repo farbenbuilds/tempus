@@ -17,9 +17,13 @@ Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bo
 exact paths and ownership boundaries, and wait for prerequisites. The tree has
 M0-M5 complete and the M6 generic stream core, TCP, M7 UDP, M8
 pipes/TTY, the M9 filesystem baseline plus descriptor `FsPoll` readiness, and the
-M10 tree/transfer slice plus native `fs_event` implemented. M9 correctness work
-is complete, with M13/M17 parity and benchmark gates deferred; DNS, random,
-process, signal, later layers, and the policy-gated C facade remain planned.
+M10 tree/transfer slice plus native `fs_event` implemented. The M11 DNS and OS
+entropy slice is implemented over the bounded caller executor with caller
+storage, deterministic seams, resolver flags, exact cancel/shutdown drain, and
+Linux termios under libc linkage; M11 verification status is tracked in
+TESTING.md. M9 correctness work is complete, with M13/M17 parity and benchmark
+gates deferred; process, signal, later layers, and the policy-gated C facade
+remain planned.
 Local Linux Debug and ReleaseSafe checks cover the stream core, TCP, UDP,
 filesystem baseline, `FsPoll` readiness/close drain, and `fs_event` delivery,
 async path preparation, backpressure/races, raw failures, and close drain;

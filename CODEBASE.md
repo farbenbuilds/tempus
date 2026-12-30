@@ -19,14 +19,18 @@ architecture baseline for that work.
 
 M0 through M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8
 pipes/TTY, the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the
-M10 tree/transfer slice plus native `fs_event` are implemented. M9 correctness
+M10 tree/transfer slice plus native `fs_event` are implemented. The M11 DNS and
+OS entropy slice (`getaddrinfo`, `getnameinfo`, and `random.fill`) is implemented
+over the bounded caller executor with caller storage and deterministic seams;
+M11 verification status lives in TESTING.md. M9 correctness
 work is complete; M13/M17 parity and benchmark gates remain deferred. The
 repository contains the build graph, public error surface,
 M1 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work, M5
 observer/async modules, the transport-agnostic stream core, TCP
 streams/listeners, UDP datagrams, pipe/Unix-socket streams, TTY/console streams,
-filesystem baseline requests and `FsPoll` readiness, loop socket driver, loop
-phase drivers, poll rearm helpers, tests, and fixtures listed in the tables below.
+filesystem baseline requests and `FsPoll` readiness, M11 DNS and OS entropy
+modules, loop socket driver, loop phase drivers, poll rearm helpers, tests, and
+fixtures listed in the tables below.
 Local Linux Debug and ReleaseSafe checks cover the stream core, deterministic
 capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
 lifecycle on io_uring and forced epoll, filesystem baseline operations and
@@ -40,9 +44,10 @@ including IOCP stream/TCP/UDP and M8/M9 Windows paths (see
 [TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
 guard notes); M8 Windows/macOS/BSD cross-target compile checks pass locally.
 Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
-results are not asserted here. Later runtime layers and extensions (DNS, random,
-process, signal), M13 SIMD/benchmarks, M17 downstream migration, and examples
-remain planned or deferred; signal and process watchers are not implemented. CI workflows are configured for hosted
+results are not asserted here. Later runtime layers and extensions (process,
+signal), M13 SIMD/benchmarks, M17 downstream migration, and examples
+remain planned or deferred; signal and process watchers are not implemented.
+CI workflows are configured for hosted
 Linux (x86_64 and arm64), macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM,
 locked Nix checks, and compile-only cross build/check targets; NetBSD and OpenBSD
 remain compile-only and DragonFly is not compile-checked because its libc is
@@ -201,8 +206,8 @@ On Linux with the ring backend, supported socket
 accept/connect/send/recv/sendmsg/recvmsg and file read/write operations use
 io_uring SQEs directly. Other descriptors use
 poll readiness, unsupported file operations route to bounded `std.Io`
-concurrency before submission, and DNS lookup and generic user work use the
-executor on every target.
+concurrency before submission, and DNS lookup, OS entropy, and generic user work
+use the executor on every target.
 
 ### Timers and notifications
 
@@ -353,7 +358,11 @@ anonymous pipe overlapped path, and no half-close emulation.
 and adds TTY controls through `src/platform/tty.zig`: capability queries with
 separate window query/resize flags, termios mode control for
 echo/canonical/signal/output processing, window-size controls where supported,
-and non-terminal `ENOTTY` controls returning `NotSupported`.
+and non-terminal `ENOTTY` controls returning `NotSupported`. On Linux, mode
+query/set uses the native kernel ioctl layout (`std.os.linux.tcgetattr` and
+`tcsetattr`) with bounded `EINTR` retries instead of libc userspace termios,
+whose layout can differ when libc is linked for DNS and entropy; `ENOTTY`
+returns `NotSupported` and other failures return `Os`.
 `platform.tty.open_pty()` creates a real pseudo terminal on Linux and the POSIX
 kqueue targets used for hermetic tests. Windows console handles assert native
 ABI layouts, widen signed window bounds before validation, expose capability
@@ -361,6 +370,105 @@ queries plus mode and screen-buffer window query controls, and return explicit
 `NotSupported` for resize and async console stream reads and writes because
 console handles are not overlapped. Non-terminal descriptors are rejected with
 `NotSupported` instead of being treated as terminals.
+
+### DNS and OS entropy
+
+DNS lives in `src/network/dns.zig` with platform wrappers and types in
+`src/platform/dns.zig`, `src/platform/dns/{types,posix,windows}.zig`; OS entropy
+lives in `src/random/random.zig` and `src/platform/random.zig`. The public root
+re-exports the modules and aliases: `DnsType`, `DnsTypeWith`, `DnsRequest`,
+`DnsCallback`, `DnsOp`, `DnsAddress`, `DnsFamily`, `DnsSocketType`,
+`DnsProtocol`, `DnsAddrinfoOptions`, `DnsNameinfoOptions`, `LinuxDns`,
+`KqueueDns`, `WindowsDns`, `RandomType`, `RandomTypeWith`, `RandomRequest`,
+`RandomCallback`, `RandomOp`, `LinuxRandom`, `KqueueRandom`, `WindowsRandom`,
+`platform.dns`, `platform.random`, and the `EntropyUnavailable` error.
+
+`DnsType(Loop)` and `RandomType(Loop)` bind caller-owned loop and executor
+storage with `init_in_place`; a mismatched executor loop returns
+`InvalidArgument`, and Tempus allocates nothing per request. Deterministic
+seams `DnsTypeWith(Loop, Backend)` and `RandomTypeWith(Loop, Backend)` replace
+only the worker-side `getaddrinfo`/`getnameinfo` or `fill` calls; all other
+lifecycle behavior is shared. Requests are caller-owned and embed a handle-less
+`Work` at offset 0, admit one active submission at a time, and become reusable
+only after their callback. DNS host/service names, address capacity, nameinfo
+output buffers, and entropy buffers stay borrowed until the completion callback.
+Callbacks run once on the loop thread in the completions phase, never inline.
+
+`getaddrinfo(request, host, service, options, addresses)` and
+`getnameinfo(request, address, host_buffer, service_buffer, options)` validate
+before acceptance: host is nonempty and at most 255 bytes, service at most 64
+bytes, neither may contain an interior NUL or invalid UTF-8, address capacity
+and nameinfo output buffers must be nonempty, nameinfo buffers may not exceed
+`maxInt(u32)`, and nameinfo rejects unspecified/unsupported address families.
+Options map family (`unspecified`/`ipv4`/`ipv6`), socket type
+(`unspecified`/`stream`/`dgram`), protocol (`unspecified`/`tcp`/`udp`),
+addrinfo `numeric_host`, `numeric_service`, and `passive`, and nameinfo
+`numeric_host`, `numeric_service`, `no_fqdn`, `name_required`, and `dgram`.
+`Address` holds family, socket type, protocol, host-order port, flowinfo, scope
+id, and a 16-byte address with IPv4/IPv6 constructors and byte accessors.
+Success carries `progress.amount == 0` and exposes `address_count()`,
+`host_len()`, or `service_len()`; nameinfo lengths exclude a trailing NUL.
+POSIX getnameinfo uses bounded worker scratch (`NI_MAXHOST`/`NI_MAXSERV`) and
+Windows converts wide scratch output to UTF-8; both enforce caller capacity
+after the successful OS lookup and copy the text plus its trailing NUL, so
+caller buffers must hold `length + 1` bytes.
+
+Native addrinfo lists are copied into caller capacity and freed on the worker
+before the completion callback, so no OS storage is retained at callback.
+Insufficient address capacity or output space is `BufferTooSmall`; a local copy
+overflow (including nameinfo caller capacity after a successful lookup) carries
+no OS code, while OS overflow preserves the raw EAI/WSA code (`EAI_MEMORY`
+remains `OutOfMemory`). POSIX uses libc `getaddrinfo`/`getnameinfo` with
+`AI_*`/`NI_*` flag mapping;
+`EAI_NONAME`/`EAI_NODATA` map to `NotFound`, `EAI_AGAIN` to `WouldBlock`,
+`EAI_MEMORY` to `OutOfMemory`, `EAI_OVERFLOW` to `BufferTooSmall`,
+`EAI_SERVICE`/`EAI_FAMILY`/`EAI_ADDRFAMILY`/`EAI_SOCKTYPE`/`EAI_PROTOCOL` to
+`NotSupported`, and `EAI_BADFLAGS`/`EAI_BADHINTS` to `InvalidArgument`.
+`EAI_SYSTEM` maps through the errno captured immediately after the failing call
+(or `Os` with the raw errno, including 0, when no captured errno is usable);
+other codes map to `Os`, preserving the signed EAI bit pattern as raw POSIX bits.
+Windows uses wide `GetAddrInfoW`/`GetNameInfoW` with balanced
+WSAStartup/WSACleanup per lookup, UTF-8 host/service input converted to UTF-16
+(invalid conversion `InvalidArgument`), and UTF-16 outputs converted into caller
+UTF-8 buffers; host-not-found/no-recovery/no-data map to `NotFound`, try-again
+to `WouldBlock`, timed-out to `Timeout`, WSAEFAULT to `BufferTooSmall`,
+WSAEINVAL to `InvalidArgument`, unsupported family/type/protocol to
+`NotSupported`, `ERROR_NOT_ENOUGH_MEMORY` (8) and `WSAENOBUFS` (10055) to
+`OutOfMemory`, and other codes to `Os`, preserving the raw unsigned WSA code in
+the Windows domain. Native conversion handles IPv4/IPv6 entries only and skips
+other families; zero converted entries report `NotFound`.
+
+Entropy exposes `RandomRequest.fill(request, buffer)` and `cancel`; success
+reports `progress.amount == buffer.len`, zero-length fills complete as progress
+0, and `bytes_filled()` returns 0 on failure. `platform.random.fill` runs Linux
+`getrandom` with bounded `EINTR` retries and partial-read accumulation,
+BSD/macOS libc `getentropy` in 256-byte chunks, and Windows `BCryptGenRandom`
+with the system-preferred RNG and u32-sized chunks; `fill_chunked` accumulates
+partial progress, rejects zero progress or overshoot as `EntropyUnavailable`
+without an OS code, and preserves native failure codes as
+`EntropyUnavailable` with the POSIX errno or Windows NTSTATUS in its domain.
+Unsupported targets return `NotSupported`. A mid-buffer failure returns failure,
+not partial success; there is no userspace DRBG, buffering, or other RNG
+surface.
+
+All DNS and entropy work runs on the caller-supplied bounded executor. When its
+slots are saturated, submission returns `ConcurrencyUnavailable` before
+acceptance: the request stays idle, no callback runs, and loop pending
+accounting is unchanged; retrying after a slot completes is valid. Explicit
+`cancel` accepts queued cancellation as `Canceled` with `OsDomain.none` value 0
+without running the worker, and reports `Busy` for active blocking work, which
+completes normally. Bounded executor `shutdown` cancels undelivered accepted
+work and drains worker slots; pending DNS/random requests then settle once as
+`Canceled` without a raw OS code on a later loop turn, so callers run the loop
+to drain those callbacks before `loop.deinit` and `executor.deinit`.
+`is_canceled()` reports accepted queued cancel or a terminal `Canceled` result.
+Limitations: DNS uses only the native OS resolver; it has no application DNS
+protocol, canonname exposure, resolver configuration, DNS record API,
+IDNA/punycode conversion, or active-lookup cancellation, supports IPv4/IPv6
+only, and tests use numeric/loopback lookups plus deterministic seams with no
+external DNS traffic or locale dependence. On POSIX targets `build.zig` links
+libc; on Windows it links `ws2_32` and `bcrypt`. M11 verification status lives
+in TESTING.md; older verification summaries do not cover it.
 
 ## Ownership and Lifetime
 
@@ -478,19 +586,18 @@ read per stream unless a documented API states otherwise.
 ## Source Layout
 
 `build.zig`, `build.zig.zon`, and the implemented paths in the tables below
-exist through M5 plus the M6 stream core and TCP, M7 UDP, and M8 pipes/TTY,
-organized into subsystem directories (`core/`, `loop/`, `executor/`,
-`platform/`, `stream/`, `network/`) while `src/root.zig` stays the stable public
+exist through M11, organized into subsystem directories
+(`core/`, `loop/`, `executor/`, `platform/`, `stream/`, `network/`, `random/`)
+while `src/root.zig` stays the stable public
 entry. The planned paths define ownership and dependency direction for the
-remaining M9+ work under `src/network/` for DNS, `src/filesystem/`,
-`src/process/`, `src/random/`, and `src/c_api/`, with M16 adapters under
+remaining work under `src/process/` and `src/c_api/`, with M16 adapters under
 `src/loop/`; these planned paths have no empty stub files. Policy-gated M15 C
 facade paths are future only. The last column cites primary upstream files as
 read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
 paths, behavioral contrasts, and deliberate differences for every row. Short
 aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-### Implemented (M0-M9 plus M10 tree/transfer and fs_event)
+### Implemented (M0-M11)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
@@ -558,6 +665,10 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/fs.zig`, `src/platform/fs/*` | FS facade, path/tree/transfer helpers | uv unix/fs.c; zio fs.zig |
 | `src/platform/fs_event.zig` | fs_event dispatch and validation | uv unix/fs.c, unix/kqueue.c, win/fs-event.c |
 | `src/platform/fs_event/*.zig` | inotify/kqueue/IOCP prep and register | uv unix/fs.c, unix/kqueue.c, win/fs-event.c |
+| `src/network/dns.zig` | Async DNS over bounded executor | uv unix/getaddrinfo.c; zio dns/; c-ares |
+| `src/platform/dns*` | DNS facade, types, POSIX/Windows lookup | uv unix/getaddrinfo.c; win/getaddrinfo.c |
+| `src/random/random.zig` | Async OS entropy fill over bounded executor | uv random.c; zio random.zig |
+| `src/platform/random.zig` | Native entropy sources, chunk seam, raw errors | uv unix/random-*.c, win/util.c |
 | `src/platform/windows/pipe.zig` | Named-pipe validation, console wrappers | uv win/pipe.c; xev windows.zig |
 | `src/platform/windows/stream.zig` | Stream/pipe IOCP submission helpers | uv win/stream.c, win/pipe.c; xev iocp.zig |
 | `src/loop/stream_driver/pipe.zig` | Pipe submission over loop token driver | uv unix/stream.c; xev backend ops |
@@ -571,7 +682,10 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/fs-test/{fs,fs_admission,fs_plan,fs_poll,fs_poll_update}_test.zig` | FS baseline and poll | tests |
 | `tests/fs-test/{fs_event,fs_event_hardening}_test.zig` | fs_event delivery, async prep, races | tests |
 | `tests/platform-test/{iocp_fs_event,kqueue_fs_event}_test.zig` | Backend fs_event cleanup/rearm | tests |
+| `tests/dns-test/*` | DNS seam, platform, cancel, drain | tempus tests |
+| `tests/random-test/random_test.zig` | Entropy native/seam, chunks, cancel, drain | tempus tests |
 | `tests/check-test/{layout,root_surface,style,support}_test.zig` | Layout, root, style, support | tempus layout |
+| `tests/check-test/m11_surface_test.zig` | M11 root/platform surface | tempus layout |
 | `tests/check-test/style_{core,naming,rules,tree}.zig` | Syntactic style scan helpers | tempus layout |
 | `tests/async-test/`, `tests/observers-test/`, `tests/stream-test/` | Test suites | uv tests; xev/zio tests |
 | `tests/{tcp,udp,pipe,tty,platform}-test/` | Transport and platform tests | uv tests; xev/zio tests |
@@ -587,7 +701,15 @@ pipe/TTY test files are `tests/pipe-test/pipe_test.zig`,
 `tests/tty-test/tty_test.zig`, and `tests/platform-test/iocp_pipe_test.zig`,
 with Windows binding coverage in `tests/platform-test/iocp_binding_test.zig`.
 Winsock startup state coverage lives in
-`tests/platform-test/winsock_startup_test.zig`. The syntactic style scanner in
+`tests/platform-test/winsock_startup_test.zig`. M11 DNS and entropy test files
+are `tests/dns-test/dns_test.zig`, `tests/dns-test/dns_platform_test.zig`,
+`tests/dns-test/dns_lifecycle_test.zig`, `tests/random-test/random_test.zig`,
+and `tests/check-test/m11_surface_test.zig`, covering deterministic resolver
+and entropy seams, gated loop-thread completions, native numeric/loopback DNS
+round trips, EAI/WSA typed mapping with raw codes, native conversion capacity
+and entry copying, borrowed storage, queued/active cancel, backpressure,
+admission rollback, shutdown drain, entropy zero/boundary fills, raw failures,
+chunked progress, and root/platform exports. The syntactic style scanner in
 `tests/check-test/style_test.zig` with helpers `style_core.zig`,
 `style_naming.zig`, `style_rules.zig`, and `style_tree.zig` scans `build.zig`,
 `src/**/*.zig`, and `tests/**/*.zig` for snake_case file names, 120-column
@@ -601,15 +723,13 @@ literal `while (true)` without checking the stated bound or other loop forms.
 flat paths, and listed test/helper paths including
 `tests/tcp-test/accept_queue_test.zig`.
 
-### Planned (M6+; M15 C facade is policy-gated only)
+### Planned (remaining slices; M15 C facade is policy-gated only)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
 | `src/loop/staging.zig`, `src/loop/task.zig` | M16 loop retry and continuation adapters | xev queue, zio completion |
 | `examples/shards.zig` | M16 caller-managed loops and Async | uv async, zio LoopGroup |
 | `include/tempus.h`, `src/c_api/c_api.zig` | M15 gated C facade; no C ABI now | uv include/uv.h; xev src/c_api.zig |
-| `src/network/dns.zig` | getaddrinfo/getnameinfo | uv unix/getaddrinfo.c; xev none; zio dns/; c-ares |
-| `src/random/random.zig` | OS entropy to caller buffer | uv random.c; xev none; zio random.zig |
 | `src/process/process.zig` | Spawn, exit, kill, adopt | uv unix/process.c; xev watcher/process.zig; zio process.zig |
 | `src/process/signal.zig` | Signal watchers, drain | uv unix/signal.c; xev none; zio signal.zig |
 
@@ -626,7 +746,7 @@ mapping a documented platform difference.
 | Streams | TCP/UDP, pipes/Unix sockets, Windows named pipes, TTY/console streams and controls |
 | Filesystem I/O | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink, fs_poll |
 | Filesystem tree and links | readlink, realpath, walk, copyfile, sendfile; native fs_event |
-| Name resolution and entropy | getaddrinfo, getnameinfo, OS random |
+| Name resolution and entropy | getaddrinfo, getnameinfo, OS random (M11) |
 | Process and signals | spawn, exit notification, kill; signal watchers on POSIX and Windows console equivalents |
 | Work requests | generic blocking work request over supplied `std.Io`; bounded, cancellable, completed |
 | Lifecycle | request cancel, handle close callback, per-operation result with raw OS code |
@@ -653,7 +773,7 @@ create, delete, modify, rename, attrib, revoked, and overflow with platform
 differences: Linux maps inotify masks and suppresses `IN_IGNORED`-only records,
 kqueue maps vnode notes, and Windows maps create/delete/modify/rename and
 reports overflow for notify-enum-dir. Windows supports recursive watches and
-rejects file watches. TTY details and process signals
+rejects file watches. Platform-specific TTY extensions and process signals
 remain planned extended coverage. The tree and transfer slice
 (readlink, realpath, walk, copyfile, sendfile) is implemented on the bounded
 worker plan: io_uring read/write SQEs are individual operations rather than an
@@ -740,7 +860,12 @@ selects one bounded executor work plan before submission with no replay or
 post-submit fallback. `FsPoll` descriptor readiness shares the M5 poll registry
 and driver with the `.fs_poll` handle kind, supports update/stop/close drain,
 and does not poll paths or own the descriptor.
-Timers use the portable heap and poll timeout.
+Timers use the portable heap and poll timeout. DNS uses POSIX libc
+`getaddrinfo`/`getnameinfo` through the bounded executor, entropy uses the Linux
+`getrandom` syscall with bounded `EINTR` retries, and Linux TTY termios controls
+issue the native kernel ioctl layout with bounded `EINTR` retries instead of libc
+userspace termios so libc linkage does not corrupt the struct. Unsupported
+entropy targets return `NotSupported`.
 Signals and child exit notification are planned for M12; when implemented they
 will use signalfd and pidfd where available, with a documented fallback where the
 kernel API is absent. Unsupported kernel features return `NotSupported` or use
@@ -755,7 +880,9 @@ and TTY descriptors reuse the same one-shot waiter through `watch_fd` with
 nonblocking reads/writes and EAGAIN rearm. EVFILT_USER provides a
 persistent wake path without an extra pipe. Signal and process event filters are
 planned for M12 and are not implemented. kqueue is reached through the system
-libc bindings available in Zig's standard library. Platform differences such as
+libc bindings available in Zig's standard library; DNS uses the same POSIX libc
+lookup wrappers on the bounded executor and OS entropy uses libc `getentropy` in
+256-byte chunks on macOS/BSD. Platform differences such as
 descriptor limits, socket option behavior, and process notification semantics
 are isolated in this backend. Filter updates are transactional: oneshot-to-level
 changes replace filters, partial multi-filter failures roll back added filters
@@ -811,7 +938,10 @@ CreateFileW with FILE_READ_DATA, FILE_WRITE_DATA, and FILE_EXECUTE; no flags
 checks existence via GetFileAttributesW. Windows chmod maps owner write to
 FILE_ATTRIBUTE_READONLY and chown returns `NotSupported` before admission. Mode
 inputs validate POSIX permission bits through 0o7777 on every platform before
-submission. Process and signal support is planned for M12 and is not implemented.
+submission. DNS uses wide Winsock `GetAddrInfoW`/`GetNameInfoW` with balanced
+WSAStartup/WSACleanup per lookup and UTF-8/UTF-16 conversion, while entropy uses
+`BCryptGenRandom` with the system-preferred RNG (`ws2_32` and `bcrypt` linked).
+Process and signal support is planned for M12 and is not implemented.
 
 ## Target Matrix and Architecture Goals
 
@@ -837,7 +967,8 @@ results are not asserted here; local evidence is Linux Debug and ReleaseSafe and
 native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe on commit d7e2e76
 (528/567 passed per suite, 39 skipped per suite; see
 [TESTING.md](TESTING.md#local-verification-evidence) for coverage and guard
-limits).
+limits). M11 is not covered by those older summaries; see TESTING.md for its
+verification status.
 Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
@@ -855,6 +986,8 @@ types avoid assumptions about word size or endianness.
 | Unbounded write queues on streams | Caller-configured bounded queue; `QueueFull` without data loss |
 | Handles and descriptors managed by callbacks | Caller-owned handles and buffers; explicit adoption and close |
 | Platform features vary directly by OS | Same contract; unavailable platform features return `NotSupported` |
+| Threadpool DNS/random work | Bounded caller executor, caller storage, seams, cancel, shutdown drain |
+| Contract DNS resolver | Native OS resolver flags only; no records, canonname, config, or IDNA |
 
 ## Verification Plan
 
@@ -880,6 +1013,11 @@ layers:
   close drain, and reentrant callbacks; platform tests cover accepted-socket
   SIGPIPE safety/raw errno, UDP configure/local-endpoint raw failure capture and
   validation clearing, and Windows pre-bind validation/cancel/close drain.
+  DNS and entropy tests in `tests/dns-test/` and `tests/random-test/` use
+  numeric/loopback lookups and deterministic resolver/entropy seams with no
+  external DNS or locale dependence, covering loop-thread completions, borrowed
+  storage, capacity, raw failures, queued/active cancel, backpressure, admission
+  rollback, and shutdown drain.
   `tests/support/fake_stream_backend.zig` and `socket_pair.zig` provide the
   deterministic stream backend and loopback pair. `tests/pipe-test/pipe_test.zig`,
   `tests/pipe-test/readiness_test.zig`, and `tests/pipe-test/sigpipe_test.zig`
@@ -938,8 +1076,12 @@ for each planned slice in [TODO.md](TODO.md).
    correctness work is complete with M13/M17 parity and benchmark gates
    deferred; native `fs_event` is implemented with Linux inotify epoll/io_uring
    coverage, async executor path preparation, raw failure preservation, and
-   cross-target compile checks, while DNS, process, signal, and platform-specific
-   extended operations remain planned.
+   cross-target compile checks. M11 adds DNS and OS entropy requests over the
+   bounded caller executor with caller storage, deterministic seams, cancellation
+   and shutdown drain, POSIX libc/Windows wide Winsock lookup, Linux
+   `getrandom`/BSD `getentropy`/Windows `BCryptGenRandom`, libc and
+   `ws2_32`/`bcrypt` linkage, and Linux native kernel termios controls, while
+   process, signal, and platform-specific extended operations remain planned.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
    close ordering, and documentation updates tied to verified behavior.
 6. M15 remains policy-gated. M16 evaluates changes in existing completion, executor and lifecycle modules

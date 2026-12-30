@@ -4,7 +4,10 @@ Ownership map and review workflow for coding agents. `AGENTS.md` is the
 canonical rule set; this document assigns scopes and describes handoffs. M0-M5
 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, and the
 M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree and
-transfer slice plus native `fs_event` are implemented. M9 correctness work is
+transfer slice plus native `fs_event` are implemented. The M11 DNS and OS entropy
+slice (`getaddrinfo`, `getnameinfo`, and `random.fill`) is implemented over the
+bounded caller executor with caller storage and deterministic seams; verification
+status is tracked in TESTING.md. M9 correctness work is
 complete; M13/M17 parity and benchmark gates remain deferred. Local Linux Debug
 and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and
@@ -50,9 +53,13 @@ driver in `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, a
 TCP in `src/network/tcp/{tcp,listener,transport,requests}.zig`, the M8 pipe/TTY
 sources `src/stream/{pipe,tty}.zig`, `src/platform/{pipe,tty}.zig`,
 `src/platform/windows/{pipe,stream}.zig`, and
-`src/loop/stream_driver/{pipe,attach}.zig`, tests including
+`src/loop/stream_driver/{pipe,attach}.zig`, the M11 DNS/OS entropy modules
+`src/network/dns.zig`, `src/platform/dns.zig`,
+`src/platform/dns/{types,posix,windows}.zig`, `src/random/random.zig`, and
+`src/platform/random.zig`, tests including
 `tests/tcp-test/accept_queue_test.zig`, `tests/tcp-test/`, `tests/udp-test/`,
-`tests/pipe-test/`, `tests/tty-test/`, `tests/fs-test/`,
+`tests/pipe-test/`, `tests/tty-test/`, `tests/fs-test/`, `tests/dns-test/`,
+`tests/random-test/`, `tests/check-test/m11_surface_test.zig`,
 platform socket/IOCP stream/pipe tests,
 and support helpers under `tests/support/` (including `deferred_io.zig`,
 `gated_io.zig`, `observer_backend.zig`, `blocking_wake_backend.zig`,
@@ -60,11 +67,11 @@ and support helpers under `tests/support/` (including `deferred_io.zig`,
 `stream_stubs.zig`, `socket_pair.zig`, and `fs_event_backend.zig`), and
 lint/test workflows in `.github/workflows/`. The M9 filesystem baseline request
 layer, `fs_poll` descriptor readiness, and native `fs_event` are implemented;
-DNS, random, process, and signal layers, M13/M17 deferred parity work, and
+M11 DNS and OS entropy modules are implemented; see TESTING.md for current
+verification status. Process and signal layers, M13/M17 deferred parity work, and
 examples remain planned. Signal and process watchers are not implemented.
-Remaining planned paths and extensions are grouped under `src/network/` for DNS,
-`src/filesystem/`, `src/process/`, `src/random/`, and `src/c_api/`, with M16 loop
-adapters under `src/loop/`; no stub files exist yet.
+Remaining planned paths and extensions are grouped under `src/process/` and
+`src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist yet.
 CI workflows are configured for hosted Linux (x86_64 and arm64), macOS (Intel
 and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, and 20 compile-only
 cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
@@ -212,10 +219,18 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   with raw Windows codes; TTY/console controls are capability-gated with split
   window query/resize flags and unsupported async consoles or non-terminal
   descriptors return `NotSupported`.
-- `filesystem` owns filesystem requests, `FsPoll` descriptor readiness, and
-  native `fs_event`, plus planned DNS and random entropy in
+- `filesystem` owns filesystem requests, `FsPoll` descriptor readiness, native
+  `fs_event`, and M11 DNS/OS entropy in
   `src/filesystem/{fs,fs_event}.zig`, `src/network/dns.zig`, and
-  `src/random/random.zig`. Unsupported file operations are classified before
+  `src/random/random.zig` (platform wrappers live under `src/platform/`). DNS
+  and entropy run only on the caller-supplied bounded executor with caller
+  storage, deterministic seams, typed capacity and raw OS failures, queued
+  cancel as `Canceled` with no OS code, active cancel `Busy`, and executor
+  shutdown drain to a once-per-request loop-thread callback; DNS uses native
+  POSIX/Windows lookup flags and entropy uses Linux `getrandom`, BSD/macOS
+  `getentropy`, or Windows `BCryptGenRandom` with unsupported targets returning
+  `NotSupported`; Linux TTY termios controls use the native kernel layout under
+  libc linkage. Unsupported file operations are classified before
   submit onto bounded caller concurrency with no replay; OS internal storage is
   released before callbacks; paths, buffers, results, and capacities are
   caller-owned; `FsPoll` borrows caller descriptors through the shared M5 poll
@@ -338,8 +353,9 @@ TESTING.md for central evidence and guard notes. M8/M9 Windows/macOS/BSD
 cross-target compile checks pass locally, and CI results are not asserted here.
 Kqueue stream, UDP, pipe/TTY, and fs_event tests remain gated to native targets.
 M9 correctness work and the native `fs_event` slice with async path preparation
-are complete; M13/M17 parity and benchmark gates remain deferred, and DNS,
-random, process, signal, and later slices are planned. Code changes use the
+are complete; M11 DNS/OS entropy is implemented (see TESTING.md for verification
+status); M13/M17 parity and benchmark gates remain deferred, and
+process, signal, and later slices are planned. Code changes use the
 verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not
