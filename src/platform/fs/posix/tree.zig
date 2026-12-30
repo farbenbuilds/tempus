@@ -8,8 +8,9 @@ const common = @import("common.zig");
 
 const is_linux = builtin.os.tag == .linux;
 const walk_batch_bytes: usize = 1024;
+const linux_dirent_record_align: usize = 8;
 
-const LinuxEntry = struct {
+pub const LinuxEntry = struct {
     name: []const u8,
     kind: types.FileKind,
 };
@@ -91,14 +92,15 @@ fn append_child_path(scratch: []u8, parent_len: usize, name: []const u8) errors.
     return child_len;
 }
 
-fn next_linux_entry(batch: []const u8, pos: *usize) errors.Error!?LinuxEntry {
+pub fn next_linux_entry(batch: []const u8, pos: *usize) errors.Error!?LinuxEntry {
     const name_offset = @offsetOf(std.os.linux.dirent64, "name");
     while (pos.* < batch.len) {
         if (batch.len - pos.* < name_offset) return error.InvalidArgument;
         const dirent: *align(1) const std.os.linux.dirent64 = @ptrCast(batch.ptr + pos.*);
         const record_len: usize = dirent.reclen;
         if (record_len < name_offset + 1) return error.InvalidArgument;
-        if (pos.* + record_len > batch.len) return error.InvalidArgument;
+        if (record_len % linux_dirent_record_align != 0) return error.InvalidArgument;
+        if (record_len > batch.len - pos.*) return error.InvalidArgument;
         const name_region = batch[pos.* + name_offset .. pos.* + record_len];
         const name_len = std.mem.indexOfScalar(u8, name_region, 0) orelse return error.InvalidArgument;
         if (name_len == 0) return error.InvalidArgument;

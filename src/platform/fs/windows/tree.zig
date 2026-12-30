@@ -31,6 +31,12 @@ const FindDataW = extern struct {
     alternate_name: [14]u16,
 };
 
+comptime {
+    std.debug.assert(@offsetOf(FindDataW, "file_name") == 44);
+    std.debug.assert(@offsetOf(FindDataW, "alternate_name") == 564);
+    std.debug.assert(@sizeOf(FindDataW) == 592);
+}
+
 extern "kernel32" fn FindFirstFileW(pattern: [*:0]const Wchar, data: *FindDataW) callconv(.winapi) Handle;
 extern "kernel32" fn FindNextFileW(handle: Handle, data: *FindDataW) callconv(.winapi) Bool;
 extern "kernel32" fn FindClose(handle: Handle) callconv(.winapi) Bool;
@@ -148,10 +154,14 @@ fn build_pattern(
     return @ptrCast(&pattern[0]);
 }
 
-fn find_name_units(data: *const FindDataW) []const u16 {
-    var len: usize = 0;
-    while (len < data.file_name.len and data.file_name[len] != 0) : (len += 1) {}
-    return data.file_name[0..len];
+pub fn bounded_name_units(units: []const u16) errors.Error![]const u16 {
+    const end = std.mem.indexOfScalar(u16, units, 0) orelse return error.InvalidArgument;
+    if (end == 0) return error.InvalidArgument;
+    return units[0..end];
+}
+
+fn find_name_units(data: *const FindDataW) errors.Error![]const u16 {
+    return bounded_name_units(data.file_name[0..]);
 }
 
 fn is_dot_entry(name: []const u16) bool {
@@ -253,8 +263,9 @@ pub fn walk(
             frames[depth_index].pending = true;
         }
         frames[depth_index].pending = false;
-        const name_units = find_name_units(&frames[depth_index].find_data);
-        if (name_units.len == 0) continue;
+        const name_units = find_name_units(&frames[depth_index].find_data) catch |err| {
+            return fail_error(err);
+        };
         if (is_dot_entry(name_units)) continue;
 
         const parent_len = frames[depth_index].path_len;
