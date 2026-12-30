@@ -14,9 +14,16 @@ codes, cancellation, close drain, and rejection cases.
 Native Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed
 528/567 tests per suite with 39 skipped per suite in Debug and ReleaseSafe, including IOCP
 stream/TCP/UDP and M8/M9 Windows paths; see [TESTING.md](TESTING.md) for central
-evidence and guard notes. M8/M9 Windows/macOS/BSD cross-target compile checks
-pass locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to native
-targets. CI results are not asserted here. See
+evidence and guard notes. Native Windows M10 verification with Zig 0.17.1
+reported 568/609 tests per suite (41 skipped) on baseline a4b1fbd and 570/611
+per suite (41 skipped) after splitting the tree tests, in Debug and
+ReleaseSafe; observed Windows cases include non-symlink tree
+readlink/realpath/walk, live directory delivery/close, IOCP fs_event rearm and
+bind-failure checks, and copy/transfer tests, while two isolated symlink tests
+skipped and guarded branches are not claimed; see [TESTING.md](TESTING.md). M8/M9
+Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
+and pipe/TTY suites remain gated to native targets. CI results are not asserted
+here. See
 [CODEBASE.md](CODEBASE.md) for implemented paths. M9 correctness work is
 complete; M13/M17 parity and benchmark gates remain deferred, and DNS, random,
 process, signal, examples, and the uWebZockets migration remain planned.
@@ -48,7 +55,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux/Windows verified) |
 | [M9][m9-status] | File I/O | Complete (Linux/Windows verified, M13/M17 parity deferred) |
-| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Implemented (Linux; parity later) |
+| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Implemented (Linux/Windows partial) |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Planned |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
 | [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates) | Performance | Planned |
@@ -678,6 +685,14 @@ kqueue maps vnode notes, and Windows maps create/delete/modify/rename and report
 notify-enum-dir. Windows supports recursive watches and rejects file watches. Unsupported options and
 watchers return `NotSupported`. copyfile bounds regular sources by initial size and rejects destination
 aliases before truncating; sendfile preserves positional offsets.
+Windows native verification reported 568/609 tests per suite (41 skipped) on
+baseline a4b1fbd and 570/611 per suite (41 skipped) after splitting the tree
+tests, in Debug and ReleaseSafe. Observed Windows coverage includes
+regular-file realpath capacity/prefix, raw missing-path readlink/realpath/walk,
+non-link walk cases, live directory delivery and close drain, IOCP fs_event
+rearm slot reopen and raw bind-failure checks, and copy/transfer tests; two
+isolated symlink tests skipped on denied symlink creation and guarded
+non-Windows or symlink branches are not claimed. See [TESTING.md](TESTING.md).
 
 **Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls,
 one backend plan per request before submit, no replay; FS extended parity via M13/M17.
@@ -691,7 +706,8 @@ one backend plan per request before submit, no replay; FS extended parity via M1
   loop-completion registration, pending-start stop/close drain, completions-phase callbacks,
   raw failure codes, rearm, stale-event rejection, cancellation, and close drain.
 - [x] tests/fs-test/fs_tree_test.zig and fs-test/tree_hardening_test.zig - prove readlink, realpath,
-  walk, capacities, raw codes, and symlink safety.
+  walk, capacities, raw codes, and symlink safety; non-symlink realpath and missing-path coverage
+  runs without symlink privileges while symlink fixtures isolate permission skips.
 - [x] tests/fs-test/copy_test.zig and fs-test/copy_hardening_test.zig - prove copy progress, bounds,
   aliases, sendfile offsets, and cancel.
 - [x] tests/fs-test/fs_event_test.zig and fs_event_hardening_test.zig - prove delivery, rearm, cancel,
