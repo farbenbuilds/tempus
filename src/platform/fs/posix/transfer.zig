@@ -38,6 +38,11 @@ fn prepare_destination(
     return common.ftruncate(dst, 0);
 }
 
+fn canceled(cancel: ?types.CancelCheck) bool {
+    const probe = cancel orelse return false;
+    return probe.requested();
+}
+
 pub fn copyfile(
     src_path: []const u8,
     dst_path: []const u8,
@@ -45,9 +50,21 @@ pub fn copyfile(
     options: types.CopyOptions,
     transferred: *u64,
 ) errors.Result {
+    return copyfile_cancellable(src_path, dst_path, scratch, options, transferred, null);
+}
+
+pub fn copyfile_cancellable(
+    src_path: []const u8,
+    dst_path: []const u8,
+    scratch: []u8,
+    options: types.CopyOptions,
+    transferred: *u64,
+    cancel: ?types.CancelCheck,
+) errors.Result {
     options.validate() catch |err| return common.fail_error(err);
     transferred.* = 0;
     if (scratch.len == 0) return common.fail_error(error.BufferTooSmall);
+    if (canceled(cancel)) return common.fail_error(error.Canceled);
     var src_file: common.File = .invalid;
     const open_src = common.open(src_path, .{ .read = true }, &src_file);
     switch (open_src) {
@@ -67,6 +84,10 @@ pub fn copyfile(
         _ = common.close(src_file);
         return common.fail_error(error.NotSupported);
     }
+    if (canceled(cancel)) {
+        _ = common.close(src_file);
+        return common.fail_error(error.Canceled);
+    }
 
     var dst_file: common.File = .invalid;
     const open_dst = common.open(dst_path, .{
@@ -84,6 +105,14 @@ pub fn copyfile(
         },
         .progress => {},
     }
+    if (canceled(cancel)) {
+        const closed_src = common.close(src_file);
+        const closed_dst = common.close(dst_file);
+        return prefer_failure(
+            common.fail_error(error.Canceled),
+            prefer_failure(closed_src, closed_dst),
+        );
+    }
 
     var result = prepare_destination(dst_file, src_info, options);
     switch (result) {
@@ -93,7 +122,7 @@ pub fn copyfile(
                 @min(max_bytes, src_info.size)
             else
                 src_info.size;
-            result = transfer.run(
+            result = transfer.run_with_cancel(
                 common,
                 src_file,
                 dst_file,
@@ -103,6 +132,7 @@ pub fn copyfile(
                 scratch,
                 max_transfer_len,
                 transferred,
+                cancel,
             );
         },
     }
@@ -120,6 +150,28 @@ pub fn sendfile(
     scratch: []u8,
     transferred: *u64,
 ) errors.Result {
+    return sendfile_cancellable(
+        input,
+        output,
+        input_offset,
+        output_offset,
+        count,
+        scratch,
+        transferred,
+        null,
+    );
+}
+
+pub fn sendfile_cancellable(
+    input: common.File,
+    output: common.File,
+    input_offset: u64,
+    output_offset: u64,
+    count: u64,
+    scratch: []u8,
+    transferred: *u64,
+    cancel: ?types.CancelCheck,
+) errors.Result {
     transferred.* = 0;
     if (!input.is_valid() or !output.is_valid()) return common.fail_error(error.InvalidArgument);
     if (scratch.len == 0) return common.fail_error(error.BufferTooSmall);
@@ -131,7 +183,7 @@ pub fn sendfile(
     // Linux sendfile(2) writes through the output descriptor's shared file
     // position, which mutates caller state and races concurrent callers.
     // Positional pread/pwrite keeps explicit offsets isolated on every POSIX.
-    return transfer.run(
+    return transfer.run_with_cancel(
         common,
         input,
         output,
@@ -141,5 +193,6 @@ pub fn sendfile(
         scratch,
         max_transfer_len,
         transferred,
+        cancel,
     );
 }

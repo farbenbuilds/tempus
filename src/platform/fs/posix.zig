@@ -27,6 +27,8 @@ pub const realpath = path_ops.realpath;
 pub const walk = tree_ops.walk;
 pub const copyfile = transfer_ops.copyfile;
 pub const sendfile = transfer_ops.sendfile;
+pub const copyfile_cancellable = transfer_ops.copyfile_cancellable;
+pub const sendfile_cancellable = transfer_ops.sendfile_cancellable;
 
 pub fn supports_operation(_: types.Op) bool {
     return true;

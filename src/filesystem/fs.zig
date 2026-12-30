@@ -1,10 +1,10 @@
 //! Asynchronous filesystem requests over the loop and caller-supplied executor.
 //!
 //! Direct ring reads and writes use the merged loop read/write ops when the
-//! selected Linux backend supports them. Every other operation, and direct
-//! read/write on epoll, kqueue, or Windows, runs on the caller-owned bounded
-//! executor as one selected plan with no post-submit fallback or replay.
-//! Tree and transfer ops stay on the worker plan; ring read/write SQEs are not an atomic copy/sendfile capability.
+//! selected Linux backend supports them. Direct sendfile composes sequential
+//! positioned read/write chunks on the ring; copyfile and path tree operations
+//! stay on the caller-owned bounded executor as one preselected plan with no
+//! post-submit fallback or replay.
 
 const std = @import("std");
 const errors = @import("../core/error.zig");
@@ -14,6 +14,8 @@ const executor_mod = @import("../executor/executor.zig");
 const platform_fs = @import("../platform/fs.zig");
 const observers = @import("../loop/observers.zig");
 const admission_mod = @import("admission.zig");
+const worker_mod = @import("worker.zig");
+const sendfile_mod = @import("sendfile.zig");
 pub const fs_event = @import("fs_event.zig");
 
 pub const admission = admission_mod;
@@ -40,6 +42,8 @@ pub const max_walk_depth = platform_fs.max_walk_depth;
 pub const Op = platform_fs.Op;
 pub const Plan = enum { direct, worker };
 pub const Callback = *const fn (*Request) void;
+
+pub const Progress = worker_mod.Progress;
 
 const max_transfer_len: usize = std.math.maxInt(i32);
 const max_offset: u64 = std.math.maxInt(i64);
@@ -80,7 +84,11 @@ pub const Request = struct {
     walk_scratch: []u8 = &.{},
     walk_options: WalkOptions = .{},
     copy_options: CopyOptions = .{},
-    transferred_bytes: u64 = 0,
+    transferred_bytes: worker_mod.Progress = .{},
+    transfer_state: std.atomic.Value(u8) = std.atomic.Value(u8).init(@backingInt(worker_mod.TransferState.idle)),
+    executor_lifecycle: ?*const std.atomic.Value(u8) = null,
+    transfer_seam: ?platform_fs.TransferSeam = null,
+    sendfile: sendfile_mod.State = .{},
     walk_entry_count: usize = 0,
     walk_path_bytes: usize = 0,
 
@@ -111,7 +119,7 @@ pub const Request = struct {
     }
 
     pub fn transferred(self: *const Request) u64 {
-        return self.transferred_bytes;
+        return self.transferred_bytes.load();
     }
 
     pub fn entry_count(self: *const Request) usize {
@@ -123,6 +131,7 @@ pub const Request = struct {
     }
 
     pub fn is_canceled(self: *const Request) bool {
+        if (self.transfer_state.load(.acquire) == @backingInt(worker_mod.TransferState.canceled)) return true;
         const ctrl = self.work.request.load_control_atomic();
         if (ctrl.cancel_outcome == .accepted) return true;
         return switch (ctrl.state) {
@@ -142,7 +151,7 @@ fn request_from_work(work: *work_mod.Work) *Request {
 
 fn execute_worker(work: *work_mod.Work) errors.Result {
     const req: *Request = request_from_work(work);
-    return execute_blocking(req);
+    return worker_mod.execute(Request, req);
 }
 
 fn complete_work(work: *work_mod.Work) void {
@@ -154,75 +163,23 @@ fn complete_work(work: *work_mod.Work) void {
     callback(req);
 }
 
-fn fail_kind(kind: errors.Error) errors.Result {
-    return .{ .failure = .{ .kind = kind } };
-}
-
-fn execute_blocking(req: *Request) errors.Result {
-    return switch (req.operation) {
-        .open => if (req.file_out) |out|
-            platform_fs.open(req.path, req.open_options, out)
-        else
-            fail_kind(error.InvalidArgument),
-        .close => platform_fs.close(req.file),
-        .read => platform_fs.read(req.file, req.read_buffer, req.offset),
-        .write => platform_fs.write(req.file, req.write_buffer, req.offset),
-        .stat => if (req.stat_out) |out|
-            platform_fs.stat(req.path, out)
-        else
-            fail_kind(error.InvalidArgument),
-        .access => platform_fs.access(req.path, req.access_options),
-        .chmod => platform_fs.chmod(req.path, req.mode),
-        .chown => platform_fs.chown(req.path, req.uid, req.gid),
-        .utime => platform_fs.utime(req.path, req.timestamps),
-        .link => platform_fs.link(req.path, req.new_path),
-        .mkdir => platform_fs.mkdir(req.path, req.mode),
-        .rename => platform_fs.rename(req.path, req.new_path),
-        .unlink => platform_fs.unlink(req.path),
-        .readlink => platform_fs.readlink(req.path, req.buffer, &req.transferred_bytes),
-        .realpath => platform_fs.realpath(req.path, req.buffer, &req.transferred_bytes),
-        .walk => platform_fs.walk(
-            req.path,
-            req.walk_path_buffer,
-            req.walk_entries,
-            req.walk_scratch,
-            req.walk_options,
-            &req.walk_entry_count,
-            &req.walk_path_bytes,
-        ),
-        .copyfile => platform_fs.copyfile(
-            req.path,
-            req.new_path,
-            req.scratch,
-            req.copy_options,
-            &req.transferred_bytes,
-        ),
-        .sendfile => platform_fs.sendfile(
-            req.file,
-            req.output_file,
-            req.offset,
-            req.output_offset,
-            req.count,
-            req.scratch,
-            &req.transferred_bytes,
-        ),
-    };
-}
-
 /// Comptime-specialized filesystem driver over one loop and caller executor.
 pub fn FsType(comptime Loop: type) type {
     return struct {
         const Self = @This();
 
         pub const Executor = executor_mod.ExecutorType(Loop);
+        const Sendfile = sendfile_mod.Driver(Loop, Self, Request);
 
         loop: *Loop,
         executor: *Executor,
+        /// Test-only deterministic worker transfer boundary seam; null in production.
+        transfer_seam: ?platform_fs.TransferSeam = null,
 
         /// Binds caller-owned loop and executor storage; no allocation occurs.
         pub fn init_in_place(self: *Self, loop: *Loop, executor: *Executor) errors.Error!void {
             if (executor.loop != loop) return error.InvalidArgument;
-            self.* = .{ .loop = loop, .executor = executor };
+            self.* = .{ .loop = loop, .executor = executor, .transfer_seam = null };
         }
 
         fn reset_request(request: *Request) void {
@@ -252,15 +209,21 @@ pub fn FsType(comptime Loop: type) type {
             request.walk_scratch = &.{};
             request.walk_options = .{};
             request.copy_options = .{};
-            request.transferred_bytes = 0;
+            request.transferred_bytes.store(0);
+            request.transfer_state.store(@backingInt(worker_mod.TransferState.idle), .release);
+            request.executor_lifecycle = null;
+            request.transfer_seam = null;
+            request.sendfile = .{};
             request.walk_entry_count = 0;
             request.walk_path_bytes = 0;
         }
 
         fn select_plan(self: *Self, request: *const Request) Plan {
-            // Only single-op read/write have matching ring SQEs; copyfile and
-            // sendfile have no direct atomic capability and stay on workers.
-            if (request.operation != .read and request.operation != .write) return .worker;
+            if (request.operation != .read and request.operation != .write and
+                request.operation != .sendfile)
+            {
+                return .worker;
+            }
             if (comptime @hasDecl(@TypeOf(self.loop.backend), "as_io_uring")) {
                 const ring = self.loop.backend.as_io_uring() orelse return .worker;
                 if (ring.capabilities().read_write) return .direct;
@@ -303,7 +266,25 @@ pub fn FsType(comptime Loop: type) type {
         fn submit_selected(self: *Self, request: *Request) errors.Error!void {
             if (!platform_fs.supports_operation(request.operation)) return error.NotSupported;
             request.selected_plan = self.select_plan(request);
-            if (request.selected_plan == .direct) return self.submit_direct(request);
+            if (request.selected_plan == .direct) {
+                if (comptime @hasDecl(@TypeOf(self.loop.backend), "as_io_uring")) {
+                    if (request.operation == .sendfile) return Sendfile.start(self, request);
+                    return self.submit_direct(request);
+                }
+                return error.NotSupported;
+            }
+            if (request.operation == .copyfile or request.operation == .sendfile) {
+                request.transfer_state.store(@backingInt(worker_mod.TransferState.active), .release);
+                request.executor_lifecycle = &self.executor.lifecycle_state;
+                request.transfer_seam = self.transfer_seam;
+                self.executor.submit(&request.work) catch |err| {
+                    request.transfer_state.store(@backingInt(worker_mod.TransferState.idle), .release);
+                    request.executor_lifecycle = null;
+                    request.transfer_seam = null;
+                    return err;
+                };
+                return;
+            }
             return self.executor.submit(&request.work);
         }
 
@@ -571,7 +552,8 @@ pub fn FsType(comptime Loop: type) type {
             request.scratch = scratch;
             return self.submit_selected(request);
         }
-        /// Cancels queued worker work; active work reports Busy and drains on shutdown.
+        /// Cancels queued worker work; copyfile and sendfile accept cooperative
+        /// active cancellation and report the written prefix when the worker stops.
         pub fn cancel(self: *Self, request: *Request) request_mod.CancelOutcome {
             if (request.selected_plan == .direct) {
                 const ctrl = request.work.request.load_control_atomic();
@@ -581,15 +563,23 @@ pub fn FsType(comptime Loop: type) type {
                     .completing, .callback => .already_completed,
                 };
             }
+            if (request.operation == .copyfile or request.operation == .sendfile) {
+                return worker_mod.cancel_worker(Request, self.executor, request);
+            }
             return self.executor.cancel_work(&request.work);
         }
-        /// Explicit active cancellation for direct ring reads and writes.
+        /// Explicit active cancellation for direct ring reads, writes, and sendfile chunks.
         pub fn cancel_operation(
             self: *Self,
             request: *Request,
             cancel_request: *request_mod.Request,
         ) errors.Error!request_mod.CancelOutcome {
             if (request.selected_plan != .direct) return error.NotSupported;
+            if (request.operation == .sendfile) {
+                if (comptime @hasDecl(@TypeOf(self.loop.backend), "as_io_uring")) {
+                    return Sendfile.cancel_operation(self, request, cancel_request);
+                }
+            }
             return self.loop.cancel_operation(self.executor.io, &request.work.request, cancel_request);
         }
     };
