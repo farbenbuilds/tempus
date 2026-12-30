@@ -112,8 +112,19 @@ tooling stays separate from the library.
   ReleaseSafe runs verify the deterministic and Linux live cases; kqueue and
   Windows native cases remain gated to native targets, and cross-target compile
   checks pass locally. Platform cases also cover kqueue vnode fault config and
-  retry cleanup plus Windows IOCP rearm slot reopen/restore. Kqueue stream, UDP,
-  pipe/TTY, and fs_event tests remain gated to native targets.
+  retry cleanup plus Windows IOCP rearm slot reopen/restore.
+  The M10 tree suites `tests/fs-test/fs_tree_test.zig` and
+  `tests/fs-test/tree_hardening_test.zig` cover readlink and realpath capacity
+  prefixes, raw missing-path errors, walk, and symlink safety. Regular-file
+  realpath capacity/prefix, raw missing-path readlink/realpath/walk errors, and
+  non-link walk assertions always run on supported POSIX and Windows hosts; the
+  isolated symlink readlink/realpath fixtures skip when symlink creation is
+  denied, and directory-link walk assertions run only when link creation
+  succeeds. Native Windows verification of the non-symlink tree cases, live
+  directory delivery/close, IOCP fs_event rearm/bind-failure checks,
+  copy/transfer tests, and the two symlink privilege skips is recorded below.
+  Kqueue stream, UDP, pipe/TTY, and fs_event tests remain gated to native
+  targets.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
   scans `build.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
@@ -196,6 +207,35 @@ Local Linux `fs_event` verification with Zig 0.17.1 at commit `6cfb1b6`:
   `aarch64-freebsd`, `x86_64-netbsd`, `x86_64-openbsd`, `x86_64-windows`, and
   `aarch64-windows`. Kqueue and Windows native runtime suites remain gated to
   native targets; 32-bit `x86-linux-musl` was not rerun in this pass.
+
+Local Windows M10 coverage verification with Zig 0.17.1 on baseline `a4b1fbd`
+(Windows 11 x86_64, host without symlink creation privilege):
+
+- Baseline evidence for `a4b1fbd` was 568 passed, 41 skipped, 0 failed (609
+  total) per suite in Debug and ReleaseSafe; a direct unmodified Debug rerun
+  ended in `568 passed; 41 skipped; 0 failed.`
+- After splitting non-symlink assertions from the symlink fixtures,
+  `zig build test --summary all` succeeded in 5/5 steps with 1140/1222 tests
+  passed (82 skipped), 570/611 per suite; `tempus-test-debug` and
+  `tempus-test-safe` each reported 570 passed, 41 skipped, 0 failed (611 total),
+  and direct reruns matched.
+- The always-running regular-file realpath capacity/prefix and raw missing-path
+  readlink/realpath cases in `tests/fs-test/fs_tree_test.zig`, plus the
+  regular-file realpath capacity-prefix, raw missing-path readlink/realpath/walk,
+  and trailing-separator walk cases in `tests/fs-test/tree_hardening_test.zig`,
+  passed on this Windows host.
+- Observed Windows runtime coverage also includes live directory delivery and
+  close drain in `fs_event_test.zig`, IOCP fs_event rearm slot reopen and raw
+  bind-failure checks in `iocp_fs_event_test.zig`, and copyfile/sendfile
+  success, bounds, cancellation/shutdown drain, raw OS errors, Windows
+  file-info failure, and transfer decoding in the copy tests.
+- The 41 skips per suite are 39 target-gated cases (25 TCP, 13 UDP, one POSIX
+  TTY ioctl-bit) plus the two isolated symlink tests that skip because symlink
+  creation returned access denied. Symlink readlink/realpath resolution and
+  directory-link walk assertions were not exercised on this host and are not
+  claimed here; POSIX behavior, guarded non-Windows or symlink branches, and
+  Linux-only forced-ring copy cases are not claimed from this Windows run, and
+  no CI result is asserted.
 
 ## Red-green loop
 

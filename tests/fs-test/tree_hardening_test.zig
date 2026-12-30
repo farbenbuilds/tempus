@@ -128,7 +128,7 @@ fn find_parts(entries: []const WalkEntry, parts: []const []const u8) ?WalkEntry 
     return find_suffix(entries, suffix_buf[0..suffix_len]);
 }
 
-test "Filesystem tree: realpath and readlink raw errors and capacity prefixes" {
+test "Filesystem tree: realpath capacity prefixes and raw missing path errors" {
     if (comptime platform.is_posix or platform.is_windows) {
         var loop: Loop = undefined;
         try init_loop(&loop);
@@ -146,12 +146,8 @@ test "Filesystem tree: realpath and readlink raw errors and capacity prefixes" {
         defer tmp.cleanup();
         try tmp.dir.createDir(io, "tree", .default_dir);
         try tmp.dir.writeFile(io, .{ .sub_path = "tree/target.txt", .data = "target" });
-        tmp.dir.symLink(io, "target.txt", "tree/link.txt", .{}) catch |err| switch (err) {
-            error.AccessDenied, error.PermissionDenied => return error.SkipZigTest,
-            else => return err,
-        };
-        const link_path = try temp_path(&tmp, "tree/link.txt");
-        defer gpa.free(link_path);
+        const target_path = try temp_path(&tmp, "tree/target.txt");
+        defer gpa.free(target_path);
         const missing_path = try temp_path(&tmp, "tree/missing");
         defer gpa.free(missing_path);
 
@@ -159,16 +155,20 @@ test "Filesystem tree: realpath and readlink raw errors and capacity prefixes" {
         var req: FsRequest = undefined;
         var resolved: [4096]u8 = @splat(0);
         begin(&probe, &req);
-        try fs.realpath(&req, link_path, &resolved);
+        try fs.realpath(&req, target_path, &resolved);
         try wait_request(&loop, &probe);
         const resolved_len: usize = @intCast(try expect_progress_amount(&probe));
+        try std.testing.expectEqual(tempus.FsOp.realpath, probe.op.?);
+        try std.testing.expectEqual(tempus.FsPlan.worker, probe.plan.?);
+        try std.testing.expect(std.fs.path.isAbsolute(resolved[0..resolved_len]));
         const full = resolved[0..resolved_len];
+        try std.testing.expect(std.mem.endsWith(u8, full, "target.txt"));
 
         const capacities = [_]usize{ 1, 2, 3 };
         for (capacities) |capacity| {
             var short_buffer: [8]u8 = @splat(0xaa);
             begin(&probe, &req);
-            try fs.realpath(&req, link_path, short_buffer[0..capacity]);
+            try fs.realpath(&req, target_path, short_buffer[0..capacity]);
             try wait_request(&loop, &probe);
             _ = try expect_failure(&probe, error.BufferTooSmall);
             try std.testing.expectEqual(@as(u64, capacity), probe.transferred);
@@ -194,6 +194,58 @@ test "Filesystem tree: realpath and readlink raw errors and capacity prefixes" {
         try wait_request(&loop, &probe);
         _ = try expect_raw_failure(&probe, error.NotFound);
         try std.testing.expectEqual(@as(usize, 0), probe.entries);
+    }
+}
+
+test "Filesystem tree: symlink realpath capacity prefixes" {
+    if (comptime platform.is_posix or platform.is_windows) {
+        var loop: Loop = undefined;
+        try init_loop(&loop);
+        defer loop.deinit(gpa);
+        var exec: Executor = undefined;
+        try exec.init_in_place(gpa, &loop, io, .{ .concurrent_limit_max = 2 });
+        defer {
+            exec.shutdown();
+            exec.deinit(gpa);
+        }
+        var fs: Fs = undefined;
+        try fs.init_in_place(&loop, &exec);
+
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDir(io, "tree", .default_dir);
+        try tmp.dir.writeFile(io, .{ .sub_path = "tree/target.txt", .data = "target" });
+        tmp.dir.symLink(io, "target.txt", "tree/link.txt", .{}) catch |err| switch (err) {
+            error.AccessDenied, error.PermissionDenied => return error.SkipZigTest,
+            else => return err,
+        };
+        const link_path = try temp_path(&tmp, "tree/link.txt");
+        defer gpa.free(link_path);
+
+        var probe: Probe = .{};
+        var req: FsRequest = undefined;
+        var resolved: [4096]u8 = @splat(0);
+        begin(&probe, &req);
+        try fs.realpath(&req, link_path, &resolved);
+        try wait_request(&loop, &probe);
+        const resolved_len: usize = @intCast(try expect_progress_amount(&probe));
+        try std.testing.expectEqual(tempus.FsOp.realpath, probe.op.?);
+        try std.testing.expectEqual(tempus.FsPlan.worker, probe.plan.?);
+        try std.testing.expectEqual(@as(u64, resolved_len), probe.transferred);
+        try std.testing.expect(std.fs.path.isAbsolute(resolved[0..resolved_len]));
+        const full = resolved[0..resolved_len];
+        try std.testing.expect(std.mem.endsWith(u8, full, "target.txt"));
+
+        const capacities = [_]usize{ 1, 2, 3 };
+        for (capacities) |capacity| {
+            var short_buffer: [8]u8 = @splat(0xaa);
+            begin(&probe, &req);
+            try fs.realpath(&req, link_path, short_buffer[0..capacity]);
+            try wait_request(&loop, &probe);
+            _ = try expect_failure(&probe, error.BufferTooSmall);
+            try std.testing.expectEqual(@as(u64, capacity), probe.transferred);
+            try std.testing.expectEqualSlices(u8, full[0..capacity], short_buffer[0..capacity]);
+        }
     }
 }
 
