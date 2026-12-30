@@ -125,6 +125,17 @@ tooling stays separate from the library.
   copy/transfer tests, and the two symlink privilege skips is recorded below.
   Kqueue stream, UDP, pipe/TTY, and fs_event tests remain gated to native
   targets.
+  M11 adds `tests/dns-test/dns_test.zig`, `tests/dns-test/dns_platform_test.zig`,
+  `tests/dns-test/dns_lifecycle_test.zig`, `tests/random-test/random_test.zig`,
+  and `tests/check-test/m11_surface_test.zig`, covering deterministic resolver
+  and entropy seams, gated worker loop-thread completions, native numeric/loopback
+  DNS round trips, EAI/WSA typed mapping with raw codes, native conversion
+  capacity and entry copying, borrowed buffer lifetime, queued/active cancel,
+  backpressure retry, admission rollback, shutdown drain, zero/boundary entropy
+  lengths, chunked partial progress, and root/platform exports with
+  `EntropyUnavailable`. Local standalone M11 evidence is recorded below; hosted
+  and combined-tree validation remain pending and are not claimed by the older
+  verification evidence above.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
   scans `build.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
@@ -141,9 +152,9 @@ tooling stays separate from the library.
   comment without validating the stated bound or other loop forms.
   `tests/check-test/layout_test.zig` keeps the grouped source layout
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
-  `src/network/`), removed flattened paths, and the listed stream/TCP/UDP/pipe/
-  TTY/platform test and support helper paths, including
-  `tests/tcp-test/accept_queue_test.zig`, verified. It and
+  `src/network/`, `src/random/`), removed flattened paths, and the listed
+  stream/TCP/UDP/pipe/TTY/platform and M11 DNS/random test, source, and support
+  helper paths, including `tests/tcp-test/accept_queue_test.zig`, verified. It and
   `tests/check-test/root_surface_test.zig` read repository paths from the
   process working directory; `build.zig` pins test runs to the repository root
   with `setCwd`, so direct runs must match.
@@ -236,6 +247,18 @@ Local Windows M10 coverage verification with Zig 0.17.1 on baseline `a4b1fbd`
   claimed here; POSIX behavior, guarded non-Windows or symlink branches, and
   Linux-only forced-ring copy cases are not claimed from this Windows run, and
   no CI result is asserted.
+
+M11 standalone verification with Zig 0.17.1 on tree `e9dab433` (based on `a4b1fbd`):
+
+- `zig build test --summary all` passed with zero failures. Debug and ReleaseSafe
+  on Windows each reported 583 passed, 41 skipped, 0 failed (624 total). Debug
+  and ReleaseSafe on Linux Nix each reported 623 passed, 1 skipped, 0 failed
+  (624 total).
+- The standalone tree includes the M11 deterministic seam, native DNS mapping
+  and conversion, lifecycle/cancel/drain, entropy, surface, and Linux native
+  termios coverage described above. Hosted runner and combined-tree evidence
+  remain pending; kqueue runtime and cross-target compile results are not claimed
+  from these standalone runs.
 
 ## Red-green loop
 
@@ -564,7 +587,9 @@ and rerun. Steps:
   `tests/platform-test/iocp_pipe_test.zig` and `iocp_binding_test.zig`.
 - `tests/tty-test/tty_test.zig` uses hermetic POSIX pseudo-terminals where
   supported for real terminal read/write, raw and cooked termios mode round
-  trips, split query/resize capability assertions, window-size controls where
+  trips, native Linux kernel termios controls under libc linkage (bounded `EINTR`
+  retries; the libc userspace struct layout is not used), split query/resize
+  capability assertions, window-size controls where
   supported, active read cancellation, close drain, and explicit shutdown
   `NotSupported`; non-terminal descriptors report no capabilities and return
   `NotSupported` for mode and window controls and adoption. High-bit POSIX ioctl
@@ -576,6 +601,42 @@ and rerun. Steps:
   struct ABI assertions live in `src/platform/windows/pipe.zig`.
 - Pipe and TTY tests print no host-dependent output, bound every wait, and keep
   callback storage caller-owned through cancellation and close drain.
+
+## DNS and OS entropy scenarios
+
+M11 implementation tests exist and are wired into `tests/main.zig`. Local
+standalone Windows and Linux Nix results are recorded under local verification
+evidence above; hosted and combined-tree validation remain pending.
+
+- `tests/dns-test/dns_platform_test.zig` proves native numeric IPv4/IPv6
+  `getaddrinfo`/`getnameinfo` round trips on POSIX and Windows, synchronous
+  validation rejections (`InvalidArgument`, `BufferTooSmall`) with no callback,
+  raw POSIX/WSA typed and raw-code mapping for invalid numeric hosts and
+  EAI/WSA error families including `EAI_SYSTEM` captured errno, signed EAI raw
+  bits, and Windows 8/10055 `OutOfMemory`, small-buffer `BufferTooSmall`, and
+  native conversion seam capacity failure plus IPv4/IPv6 entry copying on POSIX
+  and Windows.
+- `tests/dns-test/dns_test.zig` proves deterministic resolver seam hostname
+  resolution and capacity reporting with OS storage released before callback,
+  and a gated worker that leaves caller address storage untouched and defers
+  results plus callback to the loop thread completions phase.
+- `tests/dns-test/dns_lifecycle_test.zig` proves queued cancel accepted as
+  `Canceled` with `OsDomain.none` without running the worker, active cancel
+  returning `Busy` and completing normally, `ConcurrencyUnavailable` backpressure
+  retry with the rejected request idle and pending accounting unchanged,
+  admission rollback, and executor shutdown drain to a once-only `Canceled`
+  callback on the loop thread.
+- `tests/random-test/random_test.zig` proves native zero/boundary/oversized
+  fills (0, 1, 16, 256, 257, 1024 bytes) through the bounded executor with
+  loop-thread completions, deterministic seam fills and raw
+  `EntropyUnavailable` failure preservation, `fill_chunked` partial progress,
+  zero-progress rejection, mid-buffer failure, and empty buffer behavior,
+  gated worker buffer retention, queued/active cancel, backpressure retry,
+  admission rollback, and shutdown drain.
+- `tests/check-test/m11_surface_test.zig` proves root/platform M11 exports,
+  `DnsType`/`RandomType` and deterministic seam aliases, request `Work` field
+  offset 0, `platform.dns`/`platform.random` exports, and the
+  `EntropyUnavailable` error surface.
 
 ## Planned M16 scenarios
 

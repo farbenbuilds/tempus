@@ -4,12 +4,16 @@ const builtin = @import("builtin");
 const loop = @import("../loop/loop.zig");
 const executor = @import("../executor/executor.zig");
 const filesystem = @import("../filesystem/fs.zig");
+const network_dns = @import("../network/dns.zig");
+const random_driver = @import("../random/random.zig");
 
 pub const contract = @import("contract.zig");
 pub const io_uring_state = @import("io_uring/state.zig");
 pub const posix = @import("posix.zig");
 pub const winsock_startup = @import("windows/winsock_startup.zig");
 
+pub const dns = @import("dns.zig");
+pub const random = @import("random.zig");
 pub const fs = @import("fs.zig");
 pub const fs_event = @import("fs_event.zig");
 pub const pipe = @import("pipe.zig");
@@ -38,3 +42,9 @@ pub const WindowsExecutor = if (is_windows) executor.ExecutorType(WindowsLoop) e
 pub const LinuxFs = if (is_linux) filesystem.FsType(LinuxLoop) else void;
 pub const KqueueFs = if (is_kqueue) filesystem.FsType(KqueueLoop) else void;
 pub const WindowsFs = if (is_windows) filesystem.FsType(WindowsLoop) else void;
+pub const LinuxDns = if (is_linux) network_dns.DnsType(LinuxLoop) else void;
+pub const KqueueDns = if (is_kqueue) network_dns.DnsType(KqueueLoop) else void;
+pub const WindowsDns = if (is_windows) network_dns.DnsType(WindowsLoop) else void;
+pub const LinuxRandom = if (is_linux) random_driver.RandomType(LinuxLoop) else void;
+pub const KqueueRandom = if (is_kqueue) random_driver.RandomType(KqueueLoop) else void;
+pub const WindowsRandom = if (is_windows) random_driver.RandomType(WindowsLoop) else void;

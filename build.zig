@@ -1,8 +1,21 @@
 const std = @import("std");
 
 fn link_platform(module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
-    if (target.result.os.tag == .windows) {
-        module.linkSystemLibrary("ws2_32", .{ .use_pkg_config = .no });
+    switch (target.result.os.tag) {
+        .windows => {
+            module.linkSystemLibrary("ws2_32", .{ .use_pkg_config = .no });
+            module.linkSystemLibrary("bcrypt", .{ .use_pkg_config = .no });
+        },
+        .linux,
+        .macos,
+        .freebsd,
+        .netbsd,
+        .openbsd,
+        .dragonfly,
+        .illumos,
+        .haiku,
+        => module.link_libc = true,
+        else => {},
     }
 }
 

@@ -57,8 +57,9 @@ stream/TCP/UDP and M8/M9 Windows paths (see
 guard limits); M8/M9 Windows/macOS/BSD cross-target compile checks pass locally,
 while macOS/BSD runtime suites remain gated and CI results are not asserted
 here. M9 correctness work is complete; M13/M17 parity and benchmark
-gates remain deferred. DNS, random, process, and signal runtime layers, examples,
-packaging, and release do not exist yet. This policy applies to the
+gates remain deferred. M11 DNS and OS entropy modules are implemented (see
+TESTING.md for verification status); process and signal runtime layers,
+examples, packaging, and release do not exist yet. This policy applies to the
 library and tooling as they are added.
 
 ## Scope
@@ -72,8 +73,9 @@ Security-relevant areas include:
   completion, callbacks after handle memory release, and descriptor or socket
   double close.
 - Cancellation: queued removal races, in-flight cancellation on POSIX and
-  Windows, waiting for backend records before callbacks, and buffer lifetime
-  through cancellation. For io_uring, cancellation CQEs,
+  Windows, waiting for backend records before callbacks, buffer lifetime
+  through cancellation, and DNS/entropy queued cancel versus active `Busy` and
+  executor shutdown drain. For io_uring, cancellation CQEs,
   `IORING_CQE_F_MORE` continuations (more completions may follow), and user
   callbacks must stay distinct, and storage must remain stable until the
   terminal target CQE.
@@ -104,14 +106,24 @@ Security-relevant areas include:
   endpoint validation, independent Linux SENDMSG/RECVMSG probes with
   pre-acceptance readiness fallback and no replay, and ephemeral loopback tests.
 - Filesystem baseline requests, descriptor `fs_poll` readiness, native
-  `fs_event`, and work requests (implemented), with DNS and random requests
-  planned: path handling, mode and result-capacity validation, borrowed
+  `fs_event`, work requests, and M11 DNS/OS entropy (implemented): path handling,
+  mode and result-capacity validation, borrowed
   descriptor/path/buffer validation, bounded caller watcher scratch, executor
   path preparation that touches no loop state, loop-completion registration and
   pending-start stop/close drain, raw OS failure preservation, platform flag and
   overflow reporting, completion-phase callback delivery, stale-token rejection,
   asynchronous cancel/close drain, temporary OS allocation release, entropy
   source correctness, and bounded work admission and cancellation.
+- DNS and entropy: bounded executor admission and `ConcurrencyUnavailable`
+  backpressure before acceptance, caller-owned request/buffer lifetime through
+  queued cancel and shutdown drain, typed capacity validation and no retained OS
+  addrinfo storage at callback, host/service NUL and UTF-8 validation, IPv4/IPv6
+  address conversion and bounds, POSIX EAI and Windows WSA/NTSTATUS raw code
+  preservation, balanced WSAStartup/WSACleanup, UTF-8/UTF-16 conversion and
+  nameinfo output capacity, unsupported-target `NotSupported`, Linux `getrandom`
+  bounded `EINTR` retries, BSD/macOS `getentropy` 256-byte chunk bounds, Windows
+  `BCryptGenRandom` u32 chunk bounds, zero-progress/overshoot rejection, and
+  Linux native termios layout/`EINTR` retry safety under libc linkage.
 - Concurrency policy: callbacks executing off the loop thread or while internal
   locks are held; misuse of `std.Io.async` to offload blocking loop work;
   unbounded `std.Io.concurrent` submissions or missing

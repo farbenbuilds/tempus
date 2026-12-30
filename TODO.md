@@ -25,9 +25,11 @@ Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
 and pipe/TTY suites remain gated to native targets. CI results are not asserted
 here. See
 [CODEBASE.md](CODEBASE.md) for implemented paths. M9 correctness work is
-complete; M13/M17 parity and benchmark gates remain deferred, and DNS, random,
-process, signal, examples, and the uWebZockets migration remain planned.
-No released API exists.
+complete; the M11 DNS and OS entropy slice is implemented with local standalone
+Windows and Linux Nix verification recorded in TESTING.md, while hosted and
+combined-tree evidence remain pending. M13/M17 parity and benchmark gates remain
+deferred, and process, signal, examples, and the uWebZockets migration remain
+planned. No released API exists.
 
 ## Milestone guide
 
@@ -56,7 +58,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux/Windows verified) |
 | [M9][m9-status] | File I/O | Complete (Linux/Windows verified, M13/M17 parity deferred) |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Implemented (Linux/Windows partial) |
-| [M11](#m11-dns-and-os-random) | DNS and entropy | Planned |
+| [M11](#m11-dns-and-os-random) | DNS and entropy | Local verified; hosted/combined pending; M13/M17 deferred |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
 | [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates) | Performance | Planned |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Planned |
@@ -740,10 +742,42 @@ allocation retained at callback; DNS/random parity via M13/M17 where applicable.
 
 ### File tasks for M11
 
-- [ ] src/network/dns.zig - getaddrinfo/getnameinfo, bounded slots, capacity checks, early storage release.
-- [ ] src/random/random.zig - native entropy requests, caller buffers, cancel policy, raw OS errors.
-- [ ] tests/dns-test/dns_test.zig - numeric/loopback seams, capacity, cancel, close, no loop block.
-- [ ] tests/random-test/random_test.zig - entropy fill, boundary/zero lengths, errors, buffer life.
+- [x] src/network/dns.zig - getaddrinfo/getnameinfo over the bounded caller executor, caller result
+  capacity and nameinfo buffers, deterministic `DnsTypeWith` seam, early OS storage release, and
+  typed capacity/validation failures.
+- [x] src/platform/dns.zig and src/platform/dns/{types,posix,windows}.zig - portable family/socket
+  type/protocol/address/options types, POSIX libc and Windows wide Winsock wrappers, resolver flag
+  mapping, WSAStartup/WSACleanup balance, UTF-8/UTF-16 conversion, and typed raw error mapping.
+- [x] src/random/random.zig - asynchronous OS entropy requests over the bounded caller executor,
+  caller buffer, deterministic `RandomTypeWith` seam, queued/active cancel policy, and loop-thread
+  completion.
+- [x] src/platform/random.zig - Linux `getrandom`, BSD/macOS `getentropy` in 256-byte chunks,
+  Windows `BCryptGenRandom`, unsupported-target `NotSupported`, chunked partial-progress fill, and
+  raw OS failure preservation.
+- [x] src/platform/tty.zig - Linux native kernel termios query/set with bounded EINTR retries so
+  libc linkage does not use the mismatched userspace termios layout; non-terminal `NotSupported`.
+- [x] tests/dns-test/{dns_test,dns_platform_test,dns_lifecycle_test}.zig - deterministic resolver
+  seam, capacity, borrowed storage, gated worker completions, native numeric/loopback round trips,
+  EAI/WSA typed mapping and raw codes, native conversion capacity/copying, queued/active cancel,
+  backpressure, admission rollback, shutdown drain, and completions-phase loop-thread callbacks.
+- [x] tests/random-test/random_test.zig - native zero/boundary lengths, deterministic seam, raw
+  failures, chunked partial progress, buffer lifetime, gated worker, cancel, backpressure, and
+  shutdown drain.
+- [x] tests/check-test/m11_surface_test.zig - root/platform M11 exports, aliases, request layout,
+  and `EntropyUnavailable` error surface.
+- [x] Local standalone validation recorded in TESTING.md for tree e9dab433 (based on a4b1fbd):
+  `zig build test --summary all` passed Debug and ReleaseSafe with zero failures, 583 passed and
+  41 skipped per suite on Windows, and 623 passed and 1 skipped per suite of 624 on Linux Nix.
+- [ ] Hosted and combined-tree validation remains pending: record CI/hosted runner results and
+  combined-branch verification in TESTING.md when available; kqueue runtime and cross-target
+  compile results are not claimed from the standalone local runs. M13/M17 parity and benchmarks
+  remain deferred.
+
+**Implemented status:** The M11 modules and deterministic/native-gated tests exist in this tree and
+cover the bounded executor lifecycle, caller storage, cancellation and shutdown drain, resolver
+flags, native mapping/conversion, Linux/BSD/macOS/Windows native sources, and target linkage. Local
+standalone Windows and Linux Nix evidence is recorded in TESTING.md; hosted and combined evidence
+remain pending, and older verification summaries predate this slice.
 
 ## M12: Process and Signal Watchers
 

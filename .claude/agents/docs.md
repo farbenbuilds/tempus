@@ -21,15 +21,21 @@ pipe/Unix-socket/TTY lifecycle, hermetic PTY controls, named-pipe
 adoption/synchronous rejection, filesystem baseline requests, `FsPoll`
 readiness/update/stop/close drain, `fs_event` executor path preparation,
 loop-completion registration, raw failure codes, platform flag differences, and
-stated TCP/UDP/pipe limits. Local Linux Debug and ReleaseSafe checks cover the
+stated TCP/UDP/pipe limits. The M11 DNS and OS entropy modules are implemented
+in `src/network/dns.zig`, `src/random/random.zig`, and platform DNS/random
+helpers over the bounded caller executor, with caller storage, deterministic
+seams, resolver flags, queued/active cancel and shutdown drain, libc and
+`ws2_32`/`bcrypt` linkage, and Linux native kernel termios controls under libc
+linkage; M11 verification status is tracked in TESTING.md. Local Linux Debug
+and ReleaseSafe checks cover the
 stream core, TCP, UDP, filesystem baseline, `FsPoll` readiness/close drain, and
 `fs_event` async preparation/races/close drain; Windows tests run on native
 Windows CI runners. Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per
 suite; M8/M9 Windows/macOS/BSD cross-target compile checks pass locally. kqueue
 stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets and CI
 results are not asserted. M9 correctness work is complete; M13/M17 parity and
-benchmark gates remain deferred, and DNS, random, process, signal, and other
-policy-gated future work remain planned.
+benchmark gates remain deferred, and process, signal, and other policy-gated
+future work remain planned.
 
 ## Scope
 

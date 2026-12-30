@@ -87,6 +87,40 @@ const NativePty = if (native_pty_supported) struct {
     extern "c" fn ptsname(fd: c_int) ?[*:0]const u8;
 } else struct {};
 
+const max_termios_attempts: usize = 64;
+
+/// Linux libc termios uses a larger userspace layout than the kernel ioctl ABI.
+/// Keep libc linkage from making glibc/musl write past the kernel struct by
+/// issuing the native ioctl directly with the kernel layout.
+fn linux_tcgetattr(fd: posix.Fd) errors.Error!std.os.linux.termios {
+    if (comptime builtin.target.os.tag != .linux) unreachable;
+    var term: std.os.linux.termios = undefined;
+    var attempts: usize = 0;
+    while (attempts < max_termios_attempts) : (attempts += 1) {
+        const rc = std.os.linux.tcgetattr(fd.value, &term);
+        const errno = std.os.linux.errno(rc);
+        if (errno == .SUCCESS) return term;
+        if (errno == .INTR) continue;
+        if (errno == .NOTTY) return error.NotSupported;
+        return error.Os;
+    }
+    return error.Os;
+}
+
+fn linux_tcsetattr(fd: posix.Fd, term: std.os.linux.termios) errors.Error!void {
+    if (comptime builtin.target.os.tag != .linux) unreachable;
+    var attempts: usize = 0;
+    while (attempts < max_termios_attempts) : (attempts += 1) {
+        const rc = std.os.linux.tcsetattr(fd.value, .NOW, &term);
+        const errno = std.os.linux.errno(rc);
+        if (errno == .SUCCESS) return;
+        if (errno == .INTR) continue;
+        if (errno == .NOTTY) return error.NotSupported;
+        return error.Os;
+    }
+    return error.Os;
+}
+
 fn is_terminal_fd(fd: posix.Fd) errors.Error!bool {
     if (!fd.is_valid()) return error.InvalidArgument;
     if (comptime builtin.target.os.tag == .linux) {
@@ -224,16 +258,26 @@ pub fn query_mode_with(comptime console: type, handle: pipe_mod.Handle) errors.E
     } else {
         const fd = handle.posix_fd();
         if (!fd.is_valid()) return error.InvalidArgument;
-        const term = std.posix.tcgetattr(fd.value) catch |err| switch (err) {
-            error.NotATerminal => return error.NotSupported,
-            error.Unexpected => return error.Os,
-        };
-        return .{
-            .echo = term.lflag.ECHO,
-            .canonical = term.lflag.ICANON,
-            .signal_chars = term.lflag.ISIG,
-            .output_processing = term.oflag.OPOST,
-        };
+        if (comptime builtin.target.os.tag == .linux) {
+            const term = try linux_tcgetattr(fd);
+            return .{
+                .echo = term.lflag.ECHO,
+                .canonical = term.lflag.ICANON,
+                .signal_chars = term.lflag.ISIG,
+                .output_processing = term.oflag.OPOST,
+            };
+        } else {
+            const term = std.posix.tcgetattr(fd.value) catch |err| switch (err) {
+                error.NotATerminal => return error.NotSupported,
+                error.Unexpected => return error.Os,
+            };
+            return .{
+                .echo = term.lflag.ECHO,
+                .canonical = term.lflag.ICANON,
+                .signal_chars = term.lflag.ISIG,
+                .output_processing = term.oflag.OPOST,
+            };
+        }
     }
 }
 
@@ -256,19 +300,28 @@ pub fn set_mode_with(comptime console: type, handle: pipe_mod.Handle, mode: Mode
     } else {
         const fd = handle.posix_fd();
         if (!fd.is_valid()) return error.InvalidArgument;
-        var term = std.posix.tcgetattr(fd.value) catch |err| switch (err) {
-            error.NotATerminal => return error.NotSupported,
-            error.Unexpected => return error.Os,
-        };
-        term.lflag.ECHO = mode.echo;
-        term.lflag.ICANON = mode.canonical;
-        term.lflag.ISIG = mode.signal_chars;
-        term.oflag.OPOST = mode.output_processing;
-        std.posix.tcsetattr(fd.value, .NOW, term) catch |err| switch (err) {
-            error.NotATerminal => return error.NotSupported,
-            error.Unexpected => return error.Os,
-            error.ProcessOrphaned => return error.Os,
-        };
+        if (comptime builtin.target.os.tag == .linux) {
+            var term = try linux_tcgetattr(fd);
+            term.lflag.ECHO = mode.echo;
+            term.lflag.ICANON = mode.canonical;
+            term.lflag.ISIG = mode.signal_chars;
+            term.oflag.OPOST = mode.output_processing;
+            try linux_tcsetattr(fd, term);
+        } else {
+            var term = std.posix.tcgetattr(fd.value) catch |err| switch (err) {
+                error.NotATerminal => return error.NotSupported,
+                error.Unexpected => return error.Os,
+            };
+            term.lflag.ECHO = mode.echo;
+            term.lflag.ICANON = mode.canonical;
+            term.lflag.ISIG = mode.signal_chars;
+            term.oflag.OPOST = mode.output_processing;
+            std.posix.tcsetattr(fd.value, .NOW, term) catch |err| switch (err) {
+                error.NotATerminal => return error.NotSupported,
+                error.Unexpected => return error.Os,
+                error.ProcessOrphaned => return error.Os,
+            };
+        }
     }
 }
 

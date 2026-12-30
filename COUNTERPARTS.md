@@ -124,9 +124,10 @@ guard notes). M8 Windows/macOS/BSD cross-target compile checks pass locally.
 Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets and CI
 results are not asserted. The M9 filesystem baseline and descriptor `fs_poll`
 are implemented; M9 correctness work is complete with M13/M17 parity and
-benchmark gates deferred; native `fs_event` is implemented and later paths remain
-planned. Policy-gated M15 C facade paths are documented below without changing
-the current no-C-ABI policy.
+benchmark gates deferred; native `fs_event` is implemented. The M11 DNS and OS
+entropy slice is implemented; see TESTING.md for verification status.
+Process and signal paths remain planned. Policy-gated M15 C facade paths are
+documented below without changing the current no-C-ABI policy.
 
 ### Build, public surface, and errors
 
@@ -134,7 +135,9 @@ the current no-C-ABI policy.
   libuv: `CMakeLists.txt`, `Makefile.am`, `configure.ac`; libxev: `build.zig`,
   `build.zig.zon`; zio: `build.zig`, `build.zig.zon`, `check.sh`.
   Tempus: Zig 0.17.1 module/library with check, test, and target override steps,
-  zero dependencies, and no C library, C header, pkg-config, or man-page surface.
+  zero third-party dependencies, and no C header, pkg-config, or man-page
+  surface; M11 links the platform C library on POSIX targets for DNS/entropy and
+  `ws2_32`/`bcrypt` on Windows, without a Tempus C ABI.
 - `include/tempus.h`, `src/c_api/c_api.zig`
   Future M15 only and policy-gated: no C ABI, header, or shim exists now or is
   authorized until an explicit policy change amends the no-C-ABI rule. Counterparts:
@@ -145,9 +148,11 @@ the current no-C-ABI policy.
   libuv: `include/uv.h`, `src/uv-common.c`, `docs/src/api.rst`; libxev:
   `src/main.zig`, `src/api.zig`, `src/dynamic.zig`, `src/c_api.zig`; zio:
   `src/zio.zig`, `src/io.zig`, `src/ev/root.zig`.
-  Tempus: static Zig API with explicit types, including M5 observer/async
-  re-exports; no `uv_*` C ABI, no `xev` C API, and no runtime backend-vtable
-  facade.
+  Tempus: static Zig API with explicit types, including M5 observer/async and
+  M11 DNS/OS entropy re-exports (`DnsType`, `DnsTypeWith`, `DnsRequest`,
+  `DnsAddress`, resolver option types, `RandomType`, `RandomTypeWith`,
+  `RandomRequest`, `platform.dns`/`platform.random`, and platform aliases); no
+  `uv_*` C ABI, no `xev` C API, and no runtime backend-vtable facade.
 - `src/core/error.zig`
   libuv: `include/uv.h` (`UV_ERRNO_MAP`), `include/uv/errno.h`, `src/win/error.c`,
   `docs/src/errors.rst`; libxev: per-backend `*Error` sets in `src/backend/*.zig`,
@@ -155,7 +160,8 @@ the current no-C-ABI policy.
   `src/os/windows/win32error.zig`, `src/common.zig`.
   Tempus: typed Zig error set plus a separately preserved raw OS code; no
   allocated messages or `uv_strerror` equivalent; end of stream, cancel,
-  timeout, and transport failure remain distinct.
+  timeout, `EntropyUnavailable`, DNS `BufferTooSmall`, and transport failure
+  remain distinct with raw POSIX/WSA/NTSTATUS codes preserved.
 
 ### Loop, lifecycle, timers, and observers
 
@@ -346,9 +352,12 @@ the current no-C-ABI policy.
   Tempus: implemented in `src/stream/tty.zig` with platform controls in
   `src/platform/tty.zig`. POSIX terminal descriptors provide termios mode and
   window-size controls with real pseudo-terminal support on Linux for hermetic
-  tests; Windows consoles expose capability, mode, and screen-buffer window-size
-  controls while async console streams return explicit `NotSupported`. Non-terminal
-  descriptors are rejected instead of silently emulated.
+  tests; Linux mode query/set uses the native kernel ioctl layout with bounded
+  `EINTR` retries rather than libc userspace termios, whose layout may differ
+  under the M11 libc linkage. Windows consoles expose capability, mode, and
+  screen-buffer window-size controls while async console streams return explicit
+  `NotSupported`. Non-terminal descriptors are rejected instead of silently
+  emulated.
 
 ### Filesystem, DNS, and entropy
 
@@ -391,16 +400,53 @@ the current no-C-ABI policy.
   `src/lib/ares_sortaddrinfo.c`, `src/lib/event/`, and `src/lib/record/`.
   c-ares/c-ares is a DNS reference just like libuv, libxev, and zio; never
   copied, vendored, or linked.
-  Tempus: getaddrinfo/getnameinfo over bounded caller-supplied concurrency with
-  caller result capacity, typed capacity error, temporary OS storage released
-  before callback, and deterministic resolver seams with no external DNS tests.
+  Tempus: implemented in `src/network/dns.zig` with platform wrappers in
+  `src/platform/dns/{types,posix,windows}.zig` behind `platform/dns.zig`.
+  `DnsType`/`DnsTypeWith` bind caller-owned loop and matching executor storage
+  with `init_in_place` and no per-request Tempus allocation; `DnsRequest`
+  embeds a handle-less `Work` at offset 0 and admits one active submission.
+  `getaddrinfo`/`getnameinfo` run only on the caller-supplied bounded executor,
+  with `ConcurrencyUnavailable` before acceptance, borrowed names/address
+  capacity/nameinfo buffers until the once-only loop-thread completions-phase
+  callback, and deterministic resolver seams. Native POSIX EAI mapping sends
+  service/family/socket type/protocol to `NotSupported`, bad flags/hints to
+  `InvalidArgument`, and `EAI_SYSTEM` through captured errno while preserving
+  signed EAI raw bits; Windows maps Winsock codes including 8 and 10055 to
+  `OutOfMemory` with unsigned raw codes. Resolver options cover family
+  (IPv4/IPv6/unspecified), socket type, protocol, numeric host/service,
+  passive, no-FQDN, name-required, and dgram; `Address` carries host-order port,
+  flowinfo, scope id, socket type, and protocol. Validation runs before
+  acceptance (host <=255 bytes, service <=64 bytes, no interior NUL or invalid
+  UTF-8, nonempty result/output capacity <= `maxInt(u32)` for nameinfo); native
+  addrinfo storage is copied to caller capacity and freed on the worker before
+  callback; insufficient capacity is `BufferTooSmall`; POSIX maps `EAI_*` and
+  Windows maps WSA errors with raw codes. POSIX uses libc
+  `getaddrinfo`/`getnameinfo`; Windows uses wide `GetAddrInfoW`/`GetNameInfoW`
+  with UTF-8/UTF-16 conversion and balanced WSAStartup/WSACleanup. Supports
+  IPv4/IPv6 entries only; no canonname, resolver config, DNS records, or
+  IDNA/punycode; cannot cancel active blocking lookups (returns `Busy`), while
+  queued cancel completes as `Canceled` with `OsDomain.none` and executor
+  shutdown drains accepted work as `Canceled`. Tests use numeric/loopback
+  lookups and deterministic seams with no external DNS traffic.
 - `src/random/random.zig`
   libuv: `src/random.c`, `src/unix/random-*.c`, `src/win/util.c`,
   `docs/src/misc.rst` (`uv_random`); libxev: no dedicated random watcher
   (`std.Io`/OS provides entropy); zio: `src/random.zig`, `src/os/` entropy helpers.
-  Tempus: asynchronous OS entropy request with caller buffer, cancel policy,
-  typed `EntropyUnavailable` semantics, raw OS error preservation, and
-  zero-length/boundary coverage.
+  Tempus: implemented in `src/random/random.zig` and `src/platform/random.zig`.
+  `RandomType`/`RandomTypeWith` bind caller-owned loop and matching executor
+  storage; `RandomRequest.fill` borrows the caller buffer until the once-only
+  loop-thread completions-phase callback, reports `progress.amount == buffer.len`
+  on success, and completes zero-length requests as progress 0. Work runs on the
+  bounded executor with `ConcurrencyUnavailable` backpressure; queued cancel is
+  `Canceled` with `OsDomain.none`, active cancel returns `Busy`, and executor
+  shutdown drains accepted requests as `Canceled`. Linux uses the `getrandom`
+  syscall with bounded `EINTR` retries, BSD/macOS use libc `getentropy` in
+  256-byte chunks, and Windows uses `BCryptGenRandom` (system-preferred RNG,
+  u32 chunks); unsupported targets return `NotSupported`. `fill_chunked`
+  accumulates partial progress, rejects zero progress/overshoot, and native
+  failures map to typed `EntropyUnavailable` with raw POSIX/Windows codes
+  preserved; a mid-buffer failure returns failure, not partial success. There is
+  no userspace DRBG or other RNG surface.
 
 ### Processes and signals
 
@@ -600,7 +646,10 @@ the current no-C-ABI policy.
   locked Nix checks, and compile-only cross build/check targets; NetBSD and
   OpenBSD remain compile-only and DragonFly is not compile-checked because its
   libc is unavailable in the verified toolchain. The M9 filesystem baseline
-  and descriptor `fs_poll` are implemented; M13/M17 parity remains deferred.
+  and descriptor `fs_poll` are implemented; M11 adds
+  `tests/dns-test/{dns_test,dns_platform_test,dns_lifecycle_test}.zig`,
+  `tests/random-test/random_test.zig`, and `tests/check-test/m11_surface_test.zig`;
+  M13/M17 parity remains deferred.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,
@@ -608,8 +657,8 @@ the current no-C-ABI policy.
   Tempus: area-named test directories under `tests/<area>-test/`, including
   `tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`,
   `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,
-  `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`, and
-  `tests/tty-test/`; deterministic fake backend and clock,
+  `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`,
+  `tests/dns-test/`, and `tests/random-test/`; deterministic fake backend and clock,
   loopbacks/pipes/self-owned processes only, boundary/error/cancel/close
   coverage, and no wall-clock or external network dependence.
 
@@ -725,9 +774,14 @@ the current no-C-ABI policy.
 - DNS and entropy: libuv uses threadpool; libxev expects `std.Io` or external
   work; zio has a native resolver with thread fallback and executor CSPRNG;
   c-ares/c-ares is the DNS reference just like libuv, libxev, and zio, never
-  copied, vendored, or linked. Tempus plans caller-concurrency
-  getaddrinfo/getnameinfo with caller capacity, OS entropy requests with caller
-  buffers, and deterministic test seams.
+  copied, vendored, or linked. Tempus implements bounded caller-concurrency
+  getaddrinfo/getnameinfo with caller capacity, POSIX libc/Windows wide Winsock
+  flags, raw error mapping, early OS storage release, and deterministic seams,
+  plus direct OS entropy fills (Linux `getrandom`, BSD/macOS `getentropy`,
+  Windows `BCryptGenRandom`) with caller buffers, chunked partial progress,
+  `EntropyUnavailable` raw failures, and deterministic seams. DNS covers
+  IPv4/IPv6 only and omits canonname, resolver config, DNS records, and
+  IDNA/punycode; active lookups cannot be cancelled.
 - Process and signals: libuv has native watchers; libxev only waits on an existing
   process/job and has no signal watcher; zio layers waits on its runtime. Tempus
   plans spawn/exit/kill plus platform watchers or bounded concurrency fallback
@@ -754,8 +808,12 @@ the current no-C-ABI policy.
   retaining the accepted prefix; synthetic stream cancellations without a
   backend completion leave the raw OS code unset (`OsDomain.none`, value 0),
   while explicit `loop.cancel_operation` and backend cancellation completions
-  preserve raw codes such as `ECANCELED` or 995; errors are typed with raw OS
-  codes preserved separately; capacities are validated before acceptance.
+  preserve raw codes such as `ECANCELED` or 995; M11 DNS/entropy queued cancel
+  settles as `Canceled` with `OsDomain.none` without running the worker, active
+  blocking work returns `Busy` and completes normally, and executor shutdown
+  drains accepted requests to a once-only `Canceled` callback; errors are typed
+  with raw OS codes preserved separately; capacities are validated before
+  acceptance.
 
 ### Data layout, allocation, and performance
 

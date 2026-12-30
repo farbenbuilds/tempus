@@ -8,6 +8,7 @@ test {
     _ = @import("async-test/async_race_test.zig");
     _ = @import("async-test/async_test.zig");
     _ = @import("check-test/layout_test.zig");
+    _ = @import("check-test/m11_surface_test.zig");
     _ = @import("check-test/root_surface_test.zig");
     _ = @import("check-test/style_test.zig");
     _ = @import("check-test/support_test.zig");
@@ -24,6 +25,9 @@ test {
     _ = @import("contract-test/completion_reservation_test.zig");
     _ = @import("contract-test/event_retention_test.zig");
     _ = @import("contract-test/platform_hardening_live_test.zig");
+    _ = @import("dns-test/dns_lifecycle_test.zig");
+    _ = @import("dns-test/dns_platform_test.zig");
+    _ = @import("dns-test/dns_test.zig");
     _ = @import("error-test/error_test.zig");
     _ = @import("fs-test/copy_hardening_test.zig");
     _ = @import("fs-test/copy_test.zig");
@@ -71,6 +75,7 @@ test {
     _ = @import("platform-test/posix_test.zig");
     _ = @import("platform-test/socket_test.zig");
     _ = @import("platform-test/winsock_startup_test.zig");
+    _ = @import("random-test/random_test.zig");
     _ = @import("request-test/lifecycle_test.zig");
     _ = @import("stream-test/cancel_race_test.zig");
     _ = @import("stream-test/stream_test.zig");

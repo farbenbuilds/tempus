@@ -27,6 +27,7 @@ pub const Error = error{
     BrokenPipe,
     Interrupted,
     OutOfMemory,
+    EntropyUnavailable,
     Os,
 };
 

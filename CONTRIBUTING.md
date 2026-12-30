@@ -69,7 +69,7 @@ Tests live under `tests/`
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
 `tests/loop-test/`, `tests/observers-test/`, `tests/async-test/`,
 `tests/stream-test/`, `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`,
-`tests/tty-test/`, `tests/work-test/`,
+`tests/tty-test/`, `tests/dns-test/`, `tests/random-test/`, `tests/work-test/`,
 `tests/executor-test/`,
 `tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`)
 with `tests/main.zig`, `tests/support.zig`, and
@@ -89,15 +89,22 @@ resumption, shutdown ordering, active-write close drain, Linux pending-SIGPIPE
 preservation/mask restoration, pipe-only hook rejection, Unix half-close and raw
 SIGPIPE-safe errors, hermetic POSIX PTY controls, split window capabilities,
 Windows named-pipe broken writes/active cancellation/close drain, and
-synchronous-handle rejection with host-console-free checks. The M9 filesystem
+synchronous-handle rejection with host-console-free checks. M11 DNS/entropy tests
+cover native numeric/loopback lookups, deterministic seams, capacity and raw
+failures, borrowed storage, gated loop-thread completions, queued/active cancel,
+backpressure, admission rollback, shutdown drain, chunked fill, and Linux termios
+controls under libc linkage. The M9 filesystem
 baseline request layer, `fs_poll` descriptor readiness, and native `fs_event`
 with executor path preparation, loop-completion registration, raw failure
-preservation, and pending-start stop/close drain are implemented; DNS, random,
-process, and signal layers, M13/M17 deferred
-parity and benchmarks, and examples remain planned. Remaining source paths and extensions
-are grouped under `src/network/` for DNS, `src/filesystem/`, `src/process/`,
-`src/random/`, and `src/c_api/`, with M16 loop adapters under `src/loop/` and no
-stub files yet.
+preservation, and pending-start stop/close drain are implemented. The M11 DNS
+and OS entropy modules (`src/network/dns.zig`, `src/random/random.zig`, and
+`src/platform/dns*`/`random.zig`) are implemented over the bounded caller
+executor with caller storage, deterministic seams, cancel/shutdown drain, libc
+and `ws2_32`/`bcrypt` linkage, and Linux native termios controls; M11 verification
+status is tracked in TESTING.md. Process and signal layers, M13/M17 deferred
+parity and benchmarks, and examples remain planned. Remaining source paths and
+extensions are grouped under `src/process/` and `src/c_api/`, with M16 loop
+adapters under `src/loop/` and no stub files yet.
 Signal and process watchers are not implemented. CI workflows are configured for
 native build/check/test on hosted Linux (x86_64 and arm64), macOS (Intel and
 arm64), Windows, and a FreeBSD x86_64 VM, locked Nix checks, and compile-only

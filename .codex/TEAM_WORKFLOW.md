@@ -43,10 +43,15 @@ cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY
 suites remain gated to native targets. M9 filesystem baseline, `FsPoll`
 descriptor readiness, M10 tree/transfer operations, and native `fs_event` with
 executor path preparation, loop-completion registration, raw failure
-preservation, and pending-start stop/close drain are implemented; M9 correctness
-work is complete with M13/M17 parity and benchmark gates deferred, and DNS,
-random, signal and process watchers, and other remaining runtime layers stay
-planned. CI workflows are configured for native Linux,
+preservation, and pending-start stop/close drain are implemented. The M11 DNS
+and OS entropy slice (`src/network/dns.zig`, `src/random/random.zig`,
+`src/platform/dns*`, `src/platform/random.zig`) is implemented over the bounded
+caller executor with caller storage, deterministic seams, resolver flags, queued
+cancel/active `Busy`, shutdown drain, libc and `ws2_32`/`bcrypt` linkage, and
+Linux native kernel termios controls under libc linkage; M11 verification status
+is tracked in TESTING.md. M9 correctness work is complete with
+M13/M17 parity and benchmark gates deferred, and signal and process watchers and
+other remaining runtime layers stay planned. CI workflows are configured for native Linux,
 macOS, Windows, and FreeBSD x86_64 VM tests, locked Nix checks, and compile-only
 cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
 is not compile-checked because its libc is unavailable in the verified toolchain.

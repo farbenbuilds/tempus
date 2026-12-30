@@ -511,6 +511,32 @@ test "TTY: Windows console substitute reports capabilities and rejects async str
     if (comptime platform.is_windows) try windows_console_scenario();
 }
 
+test "TTY: Linux native termios controls survive libc linkage" {
+    if (comptime platform.is_linux) {
+        var pty = try tempus.tty.open_pty();
+        defer pty.close();
+        const caps = try platform_tty.capabilities(pty.slave);
+        try std.testing.expect(caps.terminal);
+        try std.testing.expect(caps.mode_control);
+        try platform_tty.set_mode(pty.slave, Mode.raw);
+        const raw_mode = try platform_tty.query_mode(pty.slave);
+        try std.testing.expect(!raw_mode.echo);
+        try std.testing.expect(!raw_mode.canonical);
+        try std.testing.expect(!raw_mode.signal_chars);
+        try std.testing.expect(!raw_mode.output_processing);
+        try platform_tty.set_mode(pty.slave, .{
+            .echo = true,
+            .canonical = true,
+            .signal_chars = true,
+            .output_processing = true,
+        });
+        const cooked = try platform_tty.query_mode(pty.slave);
+        try std.testing.expect(cooked.echo);
+        try std.testing.expect(cooked.canonical);
+        try std.testing.expect(cooked.signal_chars);
+        try std.testing.expect(cooked.output_processing);
+    }
+}
 test "TTY: high-bit POSIX ioctl request bits are preserved" {
     if (comptime !platform.is_posix) return error.SkipZigTest;
     const set_request: usize = 0x8008_7467;
