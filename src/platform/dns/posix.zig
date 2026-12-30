@@ -173,6 +173,9 @@ fn resolve(
     return types.progress_zero();
 }
 
+const ni_max_host_len: usize = 1025;
+const ni_max_service_len: usize = 32;
+
 fn nameinfo_call(
     addr: *const std.c.sockaddr,
     addrlen: std.c.socklen_t,
@@ -188,26 +191,31 @@ fn nameinfo_call(
     flags.NOFQDN = options.no_fqdn;
     flags.NAMEREQD = options.name_required;
     flags.DGRAM = options.dgram;
-    const host_len: std.c.socklen_t = @intCast(host_buffer.len);
-    const service_len: std.c.socklen_t = @intCast(service_buffer.len);
+    var host_scratch: [ni_max_host_len]u8 = @splat(0);
+    var service_scratch: [ni_max_service_len]u8 = @splat(0);
     const rc = std.c.getnameinfo(
         addr,
         addrlen,
-        host_buffer.ptr,
-        host_len,
-        service_buffer.ptr,
-        service_len,
+        host_scratch[0..].ptr,
+        @intCast(host_scratch.len),
+        service_scratch[0..].ptr,
+        @intCast(service_scratch.len),
         flags,
     );
     if (@backingInt(rc) != 0) {
         const system_errno: c_int = if (is_eai(rc, "SYSTEM")) std.c._errno().* else 0;
         return .{ .failure = failure_from_eai(rc, system_errno) };
     }
-    const host_end = std.mem.indexOfScalar(u8, host_buffer, 0) orelse return types.failure(error.Os);
-    const service_end = std.mem.indexOfScalar(u8, service_buffer, 0) orelse return types.failure(error.Os);
-    host_len_out.* = host_end;
-    service_len_out.* = service_end;
-    return types.progress_zero();
+    const host_end = std.mem.indexOfScalar(u8, host_scratch[0..], 0) orelse return types.failure(error.Os);
+    const service_end = std.mem.indexOfScalar(u8, service_scratch[0..], 0) orelse return types.failure(error.Os);
+    return types.copy_nameinfo_text(
+        host_scratch[0..host_end],
+        service_scratch[0..service_end],
+        host_buffer,
+        service_buffer,
+        host_len_out,
+        service_len_out,
+    );
 }
 
 pub const Native = struct {

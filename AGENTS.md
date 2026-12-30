@@ -223,7 +223,11 @@ OS overflow), POSIX maps EAI families to typed errors (including
 signed EAI bit pattern, and Windows maps WSA codes (including 8 and 10055 to
 `OutOfMemory`) with WSAStartup/WSACleanup per lookup. POSIX libc provides
 `getaddrinfo`/`getnameinfo`; Windows uses wide `GetAddrInfoW`/`GetNameInfoW`
-with UTF-8/UTF-16 conversion. Supported families are IPv4/IPv6 only; there is
+with UTF-8/UTF-16 conversion. Both nameinfo paths resolve into bounded worker
+scratch (`NI_MAXHOST`/`NI_MAXSERV` or wide equivalents), then enforce caller
+capacity including the trailing NUL after the successful OS lookup, so a short
+caller buffer is a raw-code-free `BufferTooSmall` and genuine `EAI_MEMORY` stays
+`OutOfMemory`. Supported families are IPv4/IPv6 only; there is
 no canonname, resolver configuration, DNS record API, IDNA/punycode handling,
 or active-lookup cancellation. Entropy uses Linux `getrandom`, BSD/macOS
 `getentropy` in 256-byte chunks, and Windows `BCryptGenRandom`; failures map to

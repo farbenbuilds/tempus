@@ -292,6 +292,113 @@ test "Dns: deterministic seam resolves hostnames and reports capacity" {
     _ = try expect_failure(&probe, error.BufferTooSmall);
 }
 
+test "Dns: nameinfo copy seam enforces NUL capacity at exact boundaries" {
+    var host_buffer: [16]u8 = @splat(0xCC);
+    var service_buffer: [8]u8 = @splat(0xCC);
+    var host_len: usize = 99;
+    var service_len: usize = 99;
+    switch (platform.dns.copy_nameinfo_text(
+        "127.0.0.1",
+        "80",
+        &host_buffer,
+        &service_buffer,
+        &host_len,
+        &service_len,
+    )) {
+        .progress => |progress| try std.testing.expectEqual(@as(u64, 0), progress.amount),
+        .failure => return error.ExpectedProgress,
+    }
+    try std.testing.expectEqual(@as(usize, 9), host_len);
+    try std.testing.expectEqual(@as(usize, 2), service_len);
+    try std.testing.expectEqualStrings("127.0.0.1", host_buffer[0..host_len]);
+    try std.testing.expectEqualStrings("80", service_buffer[0..service_len]);
+    try std.testing.expectEqual(@as(u8, 0), host_buffer[host_len]);
+    try std.testing.expectEqual(@as(u8, 0), service_buffer[service_len]);
+
+    var exact_host: [10]u8 = @splat(0xCC);
+    var exact_service: [3]u8 = @splat(0xCC);
+    host_len = 99;
+    service_len = 99;
+    switch (platform.dns.copy_nameinfo_text(
+        "127.0.0.1",
+        "80",
+        &exact_host,
+        &exact_service,
+        &host_len,
+        &service_len,
+    )) {
+        .progress => |progress| try std.testing.expectEqual(@as(u64, 0), progress.amount),
+        .failure => return error.ExpectedProgress,
+    }
+    try std.testing.expectEqualStrings("127.0.0.1", exact_host[0..9]);
+    try std.testing.expectEqualStrings("80", exact_service[0..2]);
+    try std.testing.expectEqual(@as(u8, 0), exact_host[9]);
+    try std.testing.expectEqual(@as(u8, 0), exact_service[2]);
+
+    var one_short_host: [9]u8 = @splat(0xCC);
+    var sentinel_service: [3]u8 = @splat(0xCC);
+    host_len = 99;
+    service_len = 99;
+    const host_failure = platform.dns.copy_nameinfo_text(
+        "127.0.0.1",
+        "80",
+        &one_short_host,
+        &sentinel_service,
+        &host_len,
+        &service_len,
+    );
+    switch (host_failure) {
+        .failure => |failure| {
+            try std.testing.expectEqual(error.BufferTooSmall, failure.kind);
+            try std.testing.expectEqual(tempus.OsDomain.none, failure.os.domain);
+            try std.testing.expectEqual(@as(u32, 0), failure.os.value);
+        },
+        .progress => return error.ExpectedFailure,
+    }
+    try std.testing.expectEqual(@as(usize, 0), host_len);
+    try std.testing.expectEqual(@as(usize, 0), service_len);
+    for (one_short_host) |byte| try std.testing.expectEqual(@as(u8, 0xCC), byte);
+    for (sentinel_service) |byte| try std.testing.expectEqual(@as(u8, 0xCC), byte);
+
+    var short_service: [2]u8 = @splat(0xCC);
+    var large_host: [8]u8 = @splat(0xCC);
+    host_len = 99;
+    service_len = 99;
+    const service_failure = platform.dns.copy_nameinfo_text(
+        "::1",
+        "443",
+        &large_host,
+        &short_service,
+        &host_len,
+        &service_len,
+    );
+    switch (service_failure) {
+        .failure => |failure| try std.testing.expectEqual(error.BufferTooSmall, failure.kind),
+        .progress => return error.ExpectedFailure,
+    }
+    for (large_host) |byte| try std.testing.expectEqual(@as(u8, 0xCC), byte);
+
+    var short_host: [4]u8 = @splat(0xCC);
+    var short_service_exact: [4]u8 = @splat(0xCC);
+    host_len = 99;
+    service_len = 99;
+    switch (platform.dns.copy_nameinfo_text(
+        "::1",
+        "443",
+        &short_host,
+        &short_service_exact,
+        &host_len,
+        &service_len,
+    )) {
+        .progress => |progress| try std.testing.expectEqual(@as(u64, 0), progress.amount),
+        .failure => return error.ExpectedProgress,
+    }
+    try std.testing.expectEqualStrings("::1", short_host[0..host_len]);
+    try std.testing.expectEqualStrings("443", short_service_exact[0..service_len]);
+    try std.testing.expectEqual(@as(u8, 0), short_host[3]);
+    try std.testing.expectEqual(@as(u8, 0), short_service_exact[3]);
+}
+
 test "Dns: gated worker defers results and callback to loop thread" {
     var threaded = std.Io.Threaded.init(gpa, .{ .concurrent_limit = .limited(1) });
     defer threaded.deinit();

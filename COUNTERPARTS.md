@@ -420,9 +420,14 @@ documented below without changing the current no-C-ABI policy.
   UTF-8, nonempty result/output capacity <= `maxInt(u32)` for nameinfo); native
   addrinfo storage is copied to caller capacity and freed on the worker before
   callback; insufficient capacity is `BufferTooSmall`; POSIX maps `EAI_*` and
-  Windows maps WSA errors with raw codes. POSIX uses libc
-  `getaddrinfo`/`getnameinfo`; Windows uses wide `GetAddrInfoW`/`GetNameInfoW`
-  with UTF-8/UTF-16 conversion and balanced WSAStartup/WSACleanup. Supports
+  Windows maps WSA errors with raw codes. Both getnameinfo paths resolve into
+  bounded worker scratch (`NI_MAXHOST`/`NI_MAXSERV` or wide equivalents), then
+  enforce caller capacity including the trailing NUL after the successful OS
+  lookup, so both output buffers need `length + 1` bytes, short buffers return
+  raw-code-free `BufferTooSmall`, and genuine `EAI_MEMORY` remains
+  `OutOfMemory`. POSIX uses libc `getaddrinfo`/`getnameinfo`; Windows uses wide
+  `GetAddrInfoW`/`GetNameInfoW` with UTF-8/UTF-16 conversion and balanced
+  WSAStartup/WSACleanup. Supports
   IPv4/IPv6 entries only; no canonname, resolver config, DNS records, or
   IDNA/punycode; cannot cancel active blocking lookups (returns `Busy`), while
   queued cancel completes as `Canceled` with `OsDomain.none` and executor

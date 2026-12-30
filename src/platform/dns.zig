@@ -15,6 +15,7 @@ pub const max_name_len = types.max_name_len;
 pub const max_service_len = types.max_service_len;
 pub const validate_name = types.validate_name;
 pub const validate_nameinfo_buffer = types.validate_nameinfo_buffer;
+pub const copy_nameinfo_text = types.copy_nameinfo_text;
 
 const is_windows = builtin.target.os.tag == .windows;
 const is_dns_posix = switch (builtin.target.os.tag) {

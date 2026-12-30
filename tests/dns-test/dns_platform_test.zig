@@ -194,20 +194,57 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
     try std.testing.expectEqual(tempus.DnsOp.getnameinfo, probe.op.?);
     try std.testing.expectEqualStrings("127.0.0.1", host_buffer[0..probe.host_len]);
     try std.testing.expectEqualStrings("80", service_buffer[0..probe.service_len]);
+    try std.testing.expectEqual(@as(u8, 0), host_buffer[probe.host_len]);
+    try std.testing.expectEqual(@as(u8, 0), service_buffer[probe.service_len]);
 
-    const loopback6 = DnsAddress.ipv6(.{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, 443, 0, 0);
+    var exact_host: [10]u8 = @splat(0xCC);
+    var exact_service: [3]u8 = @splat(0xCC);
     begin(&probe, &req);
     try dns.getnameinfo(
         &req,
-        loopback6,
-        &host_buffer,
-        &service_buffer,
+        addresses[0],
+        &exact_host,
+        &exact_service,
         .{ .numeric_host = true, .numeric_service = true },
     );
     try wait_request(&loop, &probe);
     try expect_progress(&probe, 0);
-    try std.testing.expectEqualStrings("::1", host_buffer[0..probe.host_len]);
-    try std.testing.expectEqualStrings("443", service_buffer[0..probe.service_len]);
+    try std.testing.expectEqualStrings("127.0.0.1", exact_host[0..probe.host_len]);
+    try std.testing.expectEqualStrings("80", exact_service[0..probe.service_len]);
+    try std.testing.expectEqual(@as(u8, 0), exact_host[9]);
+    try std.testing.expectEqual(@as(u8, 0), exact_service[2]);
+
+    var one_short_host: [9]u8 = @splat(0xCC);
+    begin(&probe, &req);
+    try dns.getnameinfo(
+        &req,
+        addresses[0],
+        &one_short_host,
+        &exact_service,
+        .{ .numeric_host = true, .numeric_service = true },
+    );
+    try wait_request(&loop, &probe);
+    const short_host_failure = try expect_failure(&probe, error.BufferTooSmall);
+    try std.testing.expectEqual(tempus.OsDomain.none, short_host_failure.os.domain);
+    try std.testing.expectEqual(@as(u32, 0), short_host_failure.os.value);
+
+    const loopback6 = DnsAddress.ipv6(.{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, 443, 0, 0);
+    var host6: [4]u8 = @splat(0xCC);
+    var service6: [4]u8 = @splat(0xCC);
+    begin(&probe, &req);
+    try dns.getnameinfo(
+        &req,
+        loopback6,
+        &host6,
+        &service6,
+        .{ .numeric_host = true, .numeric_service = true },
+    );
+    try wait_request(&loop, &probe);
+    try expect_progress(&probe, 0);
+    try std.testing.expectEqualStrings("::1", host6[0..probe.host_len]);
+    try std.testing.expectEqualStrings("443", service6[0..probe.service_len]);
+    try std.testing.expectEqual(@as(u8, 0), host6[3]);
+    try std.testing.expectEqual(@as(u8, 0), service6[3]);
 
     begin(&probe, &req);
     try dns.getaddrinfo(

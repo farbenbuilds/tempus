@@ -580,11 +580,14 @@ freshly through a new wrapper.
   `maxInt(u32)`. Native addrinfo storage is copied into caller capacity and
   freed on the worker before the completion callback; no OS storage reaches the
   callback. Success reports `progress.amount == 0` with `address_count()` or
-  `host_len()`/`service_len()`; nameinfo lengths exclude a trailing NUL (POSIX
-  writes the terminator within the supplied buffer; Windows converts UTF-16 to
-  UTF-8 and reports exact bytes). Insufficient capacity returns
-  `BufferTooSmall` (local copy overflow carries no OS code; EAI/WSA overflow
-  preserves the raw code). POSIX maps `EAI_NONAME`/`EAI_NODATA` to `NotFound`,
+  `host_len()`/`service_len()`; nameinfo lengths exclude a trailing NUL. Both
+  POSIX and Windows resolve nameinfo into bounded worker scratch
+  (`NI_MAXHOST`/`NI_MAXSERV` or wide equivalents), then enforce caller capacity
+  after the successful OS lookup and copy the text plus its trailing NUL, so
+  both output buffers must include space for the NUL (`length + 1` bytes).
+  Insufficient capacity returns `BufferTooSmall` (local copy overflow, including
+  short nameinfo caller buffers, carries no OS code; OS overflow preserves the
+  raw EAI/WSA code, and genuine `EAI_MEMORY` remains `OutOfMemory`). POSIX maps `EAI_NONAME`/`EAI_NODATA` to `NotFound`,
   `EAI_AGAIN` to `WouldBlock`, `EAI_MEMORY` to `OutOfMemory`, `EAI_OVERFLOW`
   to `BufferTooSmall`, `EAI_SERVICE`/`EAI_FAMILY`/`EAI_ADDRFAMILY`/
   `EAI_SOCKTYPE`/`EAI_PROTOCOL` to `NotSupported`, and
@@ -597,8 +600,9 @@ freshly through a new wrapper.
   `InvalidArgument`, unsupported family/type/protocol to `NotSupported`,
   `ERROR_NOT_ENOUGH_MEMORY` (8) and `WSAENOBUFS` (10055) to `OutOfMemory`, and
   other codes to `Os`, preserving the raw unsigned WSA code. POSIX uses libc
-  `getaddrinfo`/`getnameinfo`; Windows uses wide `GetAddrInfoW`/`GetNameInfoW`
-  with UTF-8/UTF-16 conversion and per-lookup WSAStartup/WSACleanup balance.
+  `getaddrinfo`/`getnameinfo` with bounded native scratch; Windows uses wide
+  `GetAddrInfoW`/`GetNameInfoW` with UTF-8/UTF-16 conversion and per-lookup
+  WSAStartup/WSACleanup balance.
   Native conversion supports IPv4/IPv6 entries only and skips other families.
 - DNS and entropy work runs only on the caller-supplied bounded executor
   (typically `std.Io.Threaded`); the loop thread never blocks. Executor

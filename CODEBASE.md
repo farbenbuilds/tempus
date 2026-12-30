@@ -407,15 +407,19 @@ addrinfo `numeric_host`, `numeric_service`, and `passive`, and nameinfo
 `Address` holds family, socket type, protocol, host-order port, flowinfo, scope
 id, and a 16-byte address with IPv4/IPv6 constructors and byte accessors.
 Success carries `progress.amount == 0` and exposes `address_count()`,
-`host_len()`, or `service_len()`; nameinfo lengths exclude a trailing NUL
-(POSIX libc writes the terminator inside the supplied buffer; Windows converts
-UTF-16 to UTF-8 and reports exact bytes).
+`host_len()`, or `service_len()`; nameinfo lengths exclude a trailing NUL.
+POSIX getnameinfo uses bounded worker scratch (`NI_MAXHOST`/`NI_MAXSERV`) and
+Windows converts wide scratch output to UTF-8; both enforce caller capacity
+after the successful OS lookup and copy the text plus its trailing NUL, so
+caller buffers must hold `length + 1` bytes.
 
 Native addrinfo lists are copied into caller capacity and freed on the worker
 before the completion callback, so no OS storage is retained at callback.
 Insufficient address capacity or output space is `BufferTooSmall`; a local copy
-overflow carries no OS code, while OS overflow preserves the raw EAI/WSA code.
-POSIX uses libc `getaddrinfo`/`getnameinfo` with `AI_*`/`NI_*` flag mapping;
+overflow (including nameinfo caller capacity after a successful lookup) carries
+no OS code, while OS overflow preserves the raw EAI/WSA code (`EAI_MEMORY`
+remains `OutOfMemory`). POSIX uses libc `getaddrinfo`/`getnameinfo` with
+`AI_*`/`NI_*` flag mapping;
 `EAI_NONAME`/`EAI_NODATA` map to `NotFound`, `EAI_AGAIN` to `WouldBlock`,
 `EAI_MEMORY` to `OutOfMemory`, `EAI_OVERFLOW` to `BufferTooSmall`,
 `EAI_SERVICE`/`EAI_FAMILY`/`EAI_ADDRFAMILY`/`EAI_SOCKTYPE`/`EAI_PROTOCOL` to

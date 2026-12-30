@@ -116,6 +116,32 @@ pub fn failure(kind: errors.Error) errors.Result {
     return .{ .failure = .{ .kind = kind } };
 }
 
+/// Copies NUL-terminated nameinfo text into caller buffers after the OS lookup.
+/// Caller capacity includes the trailing NUL for each output buffer.
+pub fn copy_nameinfo_text(
+    host: []const u8,
+    service: []const u8,
+    host_buffer: []u8,
+    service_buffer: []u8,
+    host_len_out: *usize,
+    service_len_out: *usize,
+) errors.Result {
+    host_len_out.* = 0;
+    service_len_out.* = 0;
+    const host_required = std.math.add(usize, host.len, 1) catch return failure(error.InvalidArgument);
+    const service_required = std.math.add(usize, service.len, 1) catch return failure(error.InvalidArgument);
+    if (host_required > host_buffer.len or service_required > service_buffer.len) {
+        return failure(error.BufferTooSmall);
+    }
+    @memcpy(host_buffer[0..host.len], host);
+    host_buffer[host.len] = 0;
+    @memcpy(service_buffer[0..service.len], service);
+    service_buffer[service.len] = 0;
+    host_len_out.* = host.len;
+    service_len_out.* = service.len;
+    return progress_zero();
+}
+
 comptime {
     std.debug.assert(@sizeOf(Family) == 1);
     std.debug.assert(@sizeOf(Address) >= 32);

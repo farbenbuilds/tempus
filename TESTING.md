@@ -615,11 +615,16 @@ evidence above; hosted and combined-tree validation remain pending.
   EAI/WSA error families including `EAI_SYSTEM` captured errno, signed EAI raw
   bits, and Windows 8/10055 `OutOfMemory`, small-buffer `BufferTooSmall`, and
   native conversion seam capacity failure plus IPv4/IPv6 entry copying on POSIX
-  and Windows.
+  and Windows. Native numeric getnameinfo round trips cover short IPv4/IPv6
+  host and service text, exact `length + 1` caller capacity with trailing NUL,
+  one-byte-short capacity failure after the bounded worker scratch lookup, and
+  rejected-request retry without reinit.
 - `tests/dns-test/dns_test.zig` proves deterministic resolver seam hostname
   resolution and capacity reporting with OS storage released before callback,
-  and a gated worker that leaves caller address storage untouched and defers
-  results plus callback to the loop thread completions phase.
+  deterministic nameinfo copy seam exact-boundary NUL/capacity behavior for
+  short host/service results, a gated worker that leaves caller address storage
+  untouched, and deferred results plus callback in the loop thread completions
+  phase.
 - `tests/dns-test/dns_lifecycle_test.zig` proves queued cancel accepted as
   `Canceled` with `OsDomain.none` without running the worker, active cancel
   returning `Busy` and completing normally, `ConcurrencyUnavailable` backpressure

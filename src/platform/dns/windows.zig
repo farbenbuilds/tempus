@@ -440,20 +440,27 @@ fn convert_nameinfo(
 ) errors.Result {
     const host_required = utf16_utf8_len(host_units) catch return failure(error.InvalidArgument);
     const service_required = utf16_utf8_len(service_units) catch return failure(error.InvalidArgument);
-    if (host_required > host_buffer.len or service_required > service_buffer.len) {
-        return failure(error.BufferTooSmall);
+    var host_scratch: [ni_max_host_chars * 3]u8 = undefined;
+    var service_scratch: [ni_max_service_chars * 3]u8 = undefined;
+    if (host_required > host_scratch.len or service_required > service_scratch.len) {
+        return failure(error.InvalidArgument);
     }
     const host_written = std.unicode.utf16LeToUtf8(
-        host_buffer[0..host_required],
+        host_scratch[0..host_required],
         host_units,
     ) catch return failure(error.InvalidArgument);
     const service_written = std.unicode.utf16LeToUtf8(
-        service_buffer[0..service_required],
+        service_scratch[0..service_required],
         service_units,
     ) catch return failure(error.InvalidArgument);
     std.debug.assert(host_written == host_required);
     std.debug.assert(service_written == service_required);
-    host_len_out.* = host_written;
-    service_len_out.* = service_written;
-    return types.progress_zero();
+    return types.copy_nameinfo_text(
+        host_scratch[0..host_written],
+        service_scratch[0..service_written],
+        host_buffer,
+        service_buffer,
+        host_len_out,
+        service_len_out,
+    );
 }
