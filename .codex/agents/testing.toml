@@ -33,22 +33,38 @@ retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. M8 add
 `tests/platform-test/iocp_pipe_test.zig` with named-pipe adoption/synchronous
 rejection coverage in `iocp_binding_test.zig`, proving EOF, QueueFull, cancel,
 close drain, Unix half-close, SIGPIPE-safe raw errors, descriptor adoption,
-hermetic PTY controls, and explicit NotSupported paths. Local Linux Debug and
-ReleaseSafe runs verify Linux and deterministic suites
-including filesystem baseline, admission, plan, and `FsPoll` coverage (fake
-readiness/update/stop/stale-token/close drain plus live epoll/io_uring readiness
-and borrowed-fd close drain); Windows tests run on native Windows CI runners.
-Windows main 4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8
-Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
-and pipe/TTY tests remain gated to native targets and CI results are not
-asserted. M9 correctness work is complete with M13/M17 parity and benchmark
-gates deferred; `tests/fs-test/fs_poll_test.zig` also covers native-gated
-kqueue readiness/close drain and Windows IOCP `NotSupported` rejection.
+hermetic PTY controls, and explicit NotSupported paths. Local WSL Linux Debug and ReleaseSafe runs on combined main
+`9681053` passed
+`zig fmt --check .`, `zig build`, and `zig build check`; each mode reported 663
+passed, 1 skipped (664 total), 1326/1328 passed and 2 skipped across both modes.
+Hosted GitHub Actions run 52817360535 on `9681053` passed 26/27 completed jobs: Ubuntu
+x86_64 and arm64 each 663 pass and 1 skip per mode, Windows x86_64 625 pass and
+39 skip per mode (1250/1328 passed, 78 skipped), macOS Intel and FreeBSD amd64
+each 654 pass and 10 skip per mode (1308/1328 passed, 20 skipped), Locked Nix
+Checks passed, and all 20 cross-check targets passed; Run Zig Tests (macos-15)
+Apple Silicon completed as cancelled and is not claimed passed (the overall workflow failed only because of that
+cancelled job). Historical Windows main
+4df5f61 passed 828/894 (66 skipped, 33 per suite), Windows d7e2e76 passed
+528/567 per suite (39 skipped), and Windows M10 a4b1fbd and standalone M11
+e9dab433 records remain in TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event
+tests remain gated to native targets. M9, M10, and M11 correctness work is
+complete with M13/M17 parity and benchmark gates deferred;
+`tests/fs-test/fs_poll_test.zig` also covers native-gated kqueue readiness/close
+drain and Windows IOCP `NotSupported` rejection. M10 adds
+`tests/fs-test/fs_event_live_cases.zig`,
+`tests/platform-test/fs_event_{kqueue,windows,windows_protocol}_cases.zig`,
+`tests/fs-test/{copy_fixture,direct_cases,live_cases}.zig`, and
+`tests/support/{fs_tree_fixture,fs_tree_seams}.zig`, covering direct io_uring
+sendfile chunks, worker cooperative cancel and tagged progress, path/tree prefix
+and record hardening, Windows junction fixtures and deterministic seams, Linux
+mapped-flag revoked delivery, token helper behavior, and Windows fs_event bounds
+and aligned record parsing.
 
 ## Scope
 
 `tests/main.zig`, `tests/support.zig`, `tests/support/*.zig`, and
-`tests/<area>-test/*.zig`. Never modify production
+`tests/<area>-test/*.zig` (including split fs_event and copy/transfer case
+modules). Never modify production
 sources; hand fixes to the owning agent once the failing test exists. Never edit build, CI, or
 root documentation without routing it to the owning agent.
 

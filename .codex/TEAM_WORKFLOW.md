@@ -34,30 +34,41 @@ pipes/TTY reuse the stream core and token driver for connected/adopted Unix
 sockets, anonymous pipes, Windows overlapped named pipes, and POSIX terminal
 streams with one-shot readiness and no replay, explicit half-close `NotSupported`,
 per-thread or per-descriptor SIGPIPE protection without global changes, and capability-gated TTY/console
-controls with explicit async console `NotSupported`. Local Linux Debug and
-ReleaseSafe checks verify the stream core, loopback TCP
-and UDP, Linux pipe/TTY lifecycle, filesystem baseline, and `FsPoll` readiness
-and close drain; Windows tests run on native Windows CI runners. Windows main
-4df5f61: 828/894 passed, 66 skipped, 33 per suite; M8/M9 Windows/macOS/BSD
-cross-target compile checks pass locally. Kqueue stream, UDP, and pipe/TTY
-suites remain gated to native targets. M9 filesystem baseline, `FsPoll`
-descriptor readiness, M10 tree/transfer operations, and native `fs_event` with
-executor path preparation, loop-completion registration, raw failure
-preservation, and pending-start stop/close drain are implemented. The M11 DNS
-and OS entropy slice (`src/network/dns.zig`, `src/random/random.zig`,
-`src/platform/dns*`, `src/platform/random.zig`) is implemented over the bounded
-caller executor with caller storage, deterministic seams, resolver flags, queued
-cancel/active `Busy`, shutdown drain, libc and `ws2_32`/`bcrypt` linkage, and
-Linux native kernel termios controls under libc linkage; M11 verification status
-is tracked in TESTING.md. M9 correctness work is complete with
-M13/M17 parity and benchmark gates deferred, and signal and process watchers and
-other remaining runtime layers stay planned. CI workflows are configured for native Linux,
-macOS, Windows, and FreeBSD x86_64 VM tests, locked Nix checks, and compile-only
-cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
-is not compile-checked because its libc is unavailable in the verified toolchain.
-Treat role scopes as ownership from `CODEBASE.md`, mark
-unimplemented or policy-gated work as planned, and never claim unverified CI
-results or unimplemented behavior.
+controls with explicit async console `NotSupported`. Local WSL Linux Debug and ReleaseSafe checks on combined main
+`9681053` passed
+`zig fmt --check .`, `zig build`, and `zig build check`; each mode reported 663
+passed, 1 skipped (664 total), 1326/1328 passed and 2 skipped across both modes.
+Hosted GitHub Actions run 52817360535 passed 26/27 completed jobs: Ubuntu x86_64 and
+arm64 each 663 pass and 1 skip per mode, Windows x86_64 625 pass and 39 skip per
+mode (1250/1328 passed, 78 skipped), macOS Intel and FreeBSD amd64 each 654 pass
+and 10 skip per mode (1308/1328 passed, 20 skipped), Locked Nix Checks passed,
+and all 20 cross-check targets passed; Run Zig Tests (macos-15) Apple Silicon
+completed as cancelled and is not claimed passed (the overall workflow failed only because of that cancelled job).
+Historical Windows main 4df5f61 passed
+828/894 (66 skipped, 33 per suite) and older records remain in TESTING.md.
+M9 filesystem baseline, `FsPoll` descriptor readiness, M10 tree/transfer
+operations (`src/filesystem/{fs,admission,sendfile,worker}.zig`) with direct
+sequenced positional io_uring sendfile, worker cooperative cancellation and
+tagged coherent 64-bit progress, path/tree prefix and record hardening, Windows
+junction fixtures (`tests/support/fs_tree_fixture.zig`) and deterministic seams
+(`tests/support/fs_tree_seams.zig`), and native `fs_event` with executor path
+preparation, loop-completion registration, raw failure preservation,
+pending-start stop/close drain, token helpers in
+`src/loop/fs_event_driver/token.zig`, Linux mapped-flag revoked delivery, and
+Windows bounds/record parsing are implemented. The M11 DNS and OS entropy slice
+(`src/network/dns.zig`, `src/random/random.zig`, `src/platform/dns*`,
+`src/platform/random.zig`) is implemented over the bounded caller executor with
+caller storage, deterministic seams, resolver flags, queued cancel/active
+`Busy`, shutdown drain, libc and `ws2_32`/`bcrypt` linkage, and Linux native
+kernel termios controls under libc linkage. M9, M10, and M11 correctness work is
+complete with M13/M17 parity and benchmark gates deferred, and signal and
+process watchers and other remaining runtime layers stay planned. CI workflows
+are configured for native Linux, macOS, Windows, and FreeBSD x86_64 VM tests,
+locked Nix checks, and compile-only cross build/check targets; NetBSD and OpenBSD
+remain compile-only and DragonFly is not compile-checked because its libc is
+unavailable in the verified toolchain. Treat role scopes as ownership from
+`CODEBASE.md`, mark unimplemented or policy-gated work as planned, and never
+claim unverified CI results or unimplemented behavior.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
 caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.

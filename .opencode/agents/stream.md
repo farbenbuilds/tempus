@@ -37,10 +37,15 @@ rejects synchronous handles; TTY/console controls are capability-gated with
 explicit `NotSupported` for unsupported async consoles and non-terminal
 descriptors. Local Linux Debug and ReleaseSafe checks
 cover the stream core, loopback TCP and UDP, and Linux pipe/TTY lifecycle; Windows
-tests run on native Windows CI runners. Windows main 4df5f61: 828/894 passed, 66
-skipped, 33 per suite; M8/M9 Windows/macOS/BSD cross-target compile checks pass
-locally. Kqueue stream, UDP, and pipe/TTY suites remain gated to native targets and
-CI results are not asserted.
+tests run on native Windows CI runners. Combined main `9681053` verification is recorded in TESTING.md: local WSL
+Linux `zig fmt --check .`, `zig build`, and `zig build check` passed with Debug and ReleaseSafe each 663 passed, 1
+skipped (664 total), 1326/1328 passed and 2 skipped; hosted run 52817360535 passed 26/27 completed jobs with Linux
+x86_64/arm64 at 663 pass and 1 skip per mode, Windows x86_64 625 pass and 39 skip per mode, macOS Intel and FreeBSD
+amd64 654 pass and 10 skip per mode, Locked Nix Checks and all 20 cross-check targets passed, and Run Zig Tests
+(macos-15) Apple Silicon completed as cancelled and not claimed passed (the overall workflow failed only because of
+that cancelled job). Historical Windows main 4df5f61 passed 828/894 (66 skipped, 33 per
+suite), and older records remain in TESTING.md. M8/M9 Windows/macOS/BSD cross-target compile checks pass locally.
+Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets.
 
 ## Scope
 
