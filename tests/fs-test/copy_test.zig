@@ -3,10 +3,29 @@ const builtin = @import("builtin");
 const tempus = @import("tempus");
 const support = @import("support");
 
+const fixture = @import("copy_fixture.zig");
+const direct_cases = @import("direct_cases.zig");
+const live_cases = @import("live_cases.zig");
+
 const platform = tempus.platform;
 const gpa = std.testing.allocator;
 const io = std.testing.io;
-const timeout_ns = support.io_wait_timeout_ns;
+const timeout_ns = fixture.timeout_ns;
+
+const init_loop = fixture.init_loop;
+const init_fs = fixture.init_fs;
+const temp_path = fixture.temp_path;
+const begin = fixture.begin;
+const wait_request = fixture.wait_request;
+const expect_progress = fixture.expect_progress;
+const expect_failure = fixture.expect_failure;
+const native_ok = fixture.native_ok;
+const open_native = fixture.open_native;
+const close_native = fixture.close_native;
+const expect_missing = fixture.expect_missing;
+const expect_failure_from_result = fixture.expect_failure_from_result;
+const expect_progress_from_result = fixture.expect_progress_from_result;
+const Probe = fixture.Probe;
 
 const is_kqueue_target = builtin.os.tag == .macos or builtin.os.tag == .freebsd or
     builtin.os.tag == .netbsd or builtin.os.tag == .openbsd;
@@ -20,111 +39,6 @@ const Executor = tempus.ExecutorType(Loop);
 const Fs = tempus.FsType(Loop);
 const FsRequest = tempus.FsRequest;
 const FsFile = tempus.FsFile;
-
-const Probe = struct {
-    calls: usize = 0,
-    result: ?tempus.Result = null,
-    op: ?tempus.FsOp = null,
-    plan: ?tempus.FsPlan = null,
-    canceled: bool = false,
-    transferred: u64 = 0,
-    entries: usize = 0,
-    thread_id: std.Thread.Id = 0,
-
-    fn callback(req: *FsRequest) void {
-        const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
-        self.calls += 1;
-        self.result = req.result();
-        self.op = req.op();
-        self.plan = req.plan();
-        self.canceled = req.is_canceled();
-        self.transferred = req.transferred();
-        self.entries = req.entry_count();
-        self.thread_id = std.Thread.getCurrentId();
-    }
-
-    fn done(self: *const Probe) bool {
-        return self.calls == 1;
-    }
-};
-
-fn init_loop(loop: *Loop) !void {
-    if (comptime builtin.os.tag == .linux) {
-        try loop.init_in_place_with_backend_config(
-            gpa,
-            platform.posix.MonotonicClock{},
-            .{ .preference = .auto },
-            .{},
-        );
-    } else if (comptime builtin.os.tag == .windows) {
-        const clock = try platform.windows.MonotonicClock.init();
-        try loop.init_in_place(gpa, clock, .{});
-    } else {
-        try loop.init_in_place(gpa, platform.posix.MonotonicClock{}, .{});
-    }
-}
-
-fn init_fs(loop: *Loop, exec: *Executor, fs: *Fs, exec_io: std.Io) !void {
-    try exec.init_in_place(gpa, loop, exec_io, .{ .concurrent_limit_max = 4 });
-    try fs.init_in_place(loop, exec);
-}
-
-fn temp_path(tmp: *std.testing.TmpDir, name: []const u8) ![]u8 {
-    return std.fs.path.join(gpa, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
-}
-
-fn begin(probe: *Probe, req: *FsRequest) void {
-    probe.* = .{};
-    req.init_in_place(Probe.callback, probe);
-}
-
-fn wait_request(loop: *Loop, probe: *Probe) !void {
-    try support.wait_for(Loop, loop, io, probe, Probe.done, timeout_ns);
-    try std.testing.expectEqual(@as(usize, 1), probe.calls);
-}
-
-fn expect_progress(probe: *const Probe, expected: u64) !void {
-    const result = probe.result orelse return error.MissingResult;
-    switch (result) {
-        .progress => |progress| try std.testing.expectEqual(expected, progress.amount),
-        .failure => return error.ExpectedProgress,
-    }
-}
-
-fn expect_failure(probe: *const Probe, kind: tempus.Error) !tempus.Failure {
-    const result = probe.result orelse return error.MissingResult;
-    return switch (result) {
-        .failure => |failure| blk: {
-            try std.testing.expectEqual(kind, failure.kind);
-            break :blk failure;
-        },
-        .progress => error.ExpectedFailure,
-    };
-}
-
-fn native_ok(result: tempus.Result) !void {
-    switch (result) {
-        .progress => {},
-        .failure => return error.NativeCallFailed,
-    }
-}
-
-fn open_native(path: []const u8, options: tempus.FsOpenOptions, file: *FsFile) !void {
-    try native_ok(platform.fs.open(path, options, file));
-}
-
-fn close_native(file: FsFile) !void {
-    try native_ok(platform.fs.close(file));
-}
-
-fn expect_missing(path: []const u8) !void {
-    var stat_out: tempus.FsStat = .{};
-    switch (platform.fs.stat(path, &stat_out)) {
-        .failure => |failure| try std.testing.expectEqual(error.NotFound, failure.kind),
-        .progress => return error.ExpectedMissing,
-    }
-}
-
 test "Filesystem copy: copyfile success partial capacity errors and overwrite" {
     if (comptime platform.is_posix or platform.is_windows) {
         var loop: Loop = undefined;
@@ -260,7 +174,11 @@ test "Filesystem copy: sendfile offset EOF partial count and validation" {
         try wait_request(&loop, &probe);
         try expect_progress(&probe, 5);
         try std.testing.expectEqual(tempus.FsOp.sendfile, probe.op.?);
-        try std.testing.expectEqual(tempus.FsPlan.worker, probe.plan.?);
+        var expected_plan: tempus.FsPlan = .worker;
+        if (comptime builtin.os.tag == .linux) {
+            if (loop.backend.active_kind() == .io_uring) expected_plan = .direct;
+        }
+        try std.testing.expectEqual(expected_plan, probe.plan.?);
         try std.testing.expectEqual(@as(u64, 5), probe.transferred);
         var check: [32]u8 = @splat(0xff);
         const written = try tmp.dir.readFile(io, "copy/send_dst.bin", &check);
@@ -501,4 +419,43 @@ test "Filesystem copy: gated worker shutdown drains active copy as canceled" {
         exec.deinit(gpa);
         exec_cleaned = true;
     }
+}
+
+test "Filesystem copy: direct sendfile cancel late partial and drain across chunks" {
+    if (comptime builtin.os.tag == .linux) try direct_cases.cancel_late_partial_case();
+}
+
+test "Filesystem copy: direct sendfile late error keeps prefix without replay" {
+    if (comptime builtin.os.tag == .linux) try direct_cases.late_error_case();
+}
+
+test "Filesystem copy: direct sendfile reservation failure rejects without replay" {
+    if (comptime builtin.os.tag == .linux) try direct_cases.reservation_failure_case();
+}
+test "Filesystem copy: forced ring plans sendfile direct and paths on worker" {
+    if (comptime builtin.os.tag == .linux) {
+        try live_cases.forced_paths_case(.force_io_uring);
+    }
+}
+
+test "Filesystem copy: forced epoll plans sendfile and paths on worker" {
+    if (comptime builtin.os.tag == .linux) {
+        try live_cases.forced_paths_case(.force_epoll);
+    }
+}
+
+test "Filesystem copy: direct sendfile same file overlap stays asynchronous" {
+    if (comptime builtin.os.tag == .linux) try live_cases.overlap_case();
+}
+
+test "Filesystem copy: overwrite truncates longer destination and keeps no-overwrite" {
+    try live_cases.truncation_case();
+}
+
+test "Filesystem copy: active worker copyfile cancellation keeps written prefix" {
+    try live_cases.worker_cancel_case();
+}
+
+test "Filesystem copy: shutdown cooperatively stops active copyfile with prefix" {
+    try live_cases.worker_shutdown_case();
 }

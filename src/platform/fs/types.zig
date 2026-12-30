@@ -100,6 +100,28 @@ pub const CopyOptions = struct {
     }
 };
 
+/// Cooperative cancellation probe polled by bounded worker transfers between
+/// syscalls; a true result stops before touching more borrowed scratch.
+pub const CancelCheck = struct {
+    context: ?*anyopaque = null,
+    is_canceled: *const fn (?*anyopaque) bool,
+
+    pub fn requested(self: CancelCheck) bool {
+        return self.is_canceled(self.context);
+    }
+};
+
+/// Test-only deterministic synchronization seam invoked at worker transfer
+/// boundaries after publishing progress and before checking cancellation.
+pub const TransferSeam = struct {
+    context: ?*anyopaque = null,
+    on_boundary: *const fn (?*anyopaque) void,
+
+    pub fn notify(self: TransferSeam) void {
+        self.on_boundary(self.context);
+    }
+};
+
 pub const Op = enum {
     open,
     close,

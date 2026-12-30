@@ -1,4 +1,4 @@
-//! Windows bounded copyfile and sendfile helpers built on overlapped file I/O.
+//! Windows bounded copyfile and sendfile helpers with cooperative cancel checks.
 
 const std = @import("std");
 const errors = @import("../../../core/error.zig");
@@ -30,6 +30,11 @@ fn same_file(first: common.FileInfo, second: common.FileInfo) bool {
     return first.volume == second.volume and first.index == second.index;
 }
 
+fn canceled(cancel: ?types.CancelCheck) bool {
+    const probe = cancel orelse return false;
+    return probe.requested();
+}
+
 fn prepare_destination(
     dst: common.File,
     src_info: common.FileInfo,
@@ -53,9 +58,21 @@ pub fn copyfile(
     options: types.CopyOptions,
     transferred: *u64,
 ) errors.Result {
+    return copyfile_cancellable(src_path, dst_path, scratch, options, transferred, null);
+}
+
+pub fn copyfile_cancellable(
+    src_path: []const u8,
+    dst_path: []const u8,
+    scratch: []u8,
+    options: types.CopyOptions,
+    transferred: *u64,
+    cancel: ?types.CancelCheck,
+) errors.Result {
     options.validate() catch |err| return fail_error(err);
     transferred.* = 0;
     if (scratch.len == 0) return fail_error(error.BufferTooSmall);
+    if (canceled(cancel)) return fail_error(error.Canceled);
     var src_file: common.File = .invalid;
     const open_src = common.open(src_path, .{ .read = true }, &src_file);
     switch (open_src) {
@@ -75,6 +92,10 @@ pub fn copyfile(
         _ = common.close(src_file);
         return fail_error(error.NotSupported);
     }
+    if (canceled(cancel)) {
+        _ = common.close(src_file);
+        return fail_error(error.Canceled);
+    }
 
     var dst_file: common.File = .invalid;
     const open_dst = common.open(dst_path, .{
@@ -92,6 +113,14 @@ pub fn copyfile(
         },
         .progress => {},
     }
+    if (canceled(cancel)) {
+        const closed_src = common.close(src_file);
+        const closed_dst = common.close(dst_file);
+        return prefer_failure(
+            fail_error(error.Canceled),
+            prefer_failure(closed_src, closed_dst),
+        );
+    }
 
     var result = prepare_destination(dst_file, src_info, options);
     switch (result) {
@@ -101,7 +130,7 @@ pub fn copyfile(
                 @min(max_bytes, src_info.size)
             else
                 src_info.size;
-            result = transfer.run(
+            result = transfer.run_with_cancel(
                 common,
                 src_file,
                 dst_file,
@@ -111,6 +140,7 @@ pub fn copyfile(
                 scratch,
                 max_transfer_len,
                 transferred,
+                cancel,
             );
         },
     }
@@ -128,6 +158,28 @@ pub fn sendfile(
     scratch: []u8,
     transferred: *u64,
 ) errors.Result {
+    return sendfile_cancellable(
+        input,
+        output,
+        input_offset,
+        output_offset,
+        count,
+        scratch,
+        transferred,
+        null,
+    );
+}
+
+pub fn sendfile_cancellable(
+    input: common.File,
+    output: common.File,
+    input_offset: u64,
+    output_offset: u64,
+    count: u64,
+    scratch: []u8,
+    transferred: *u64,
+    cancel: ?types.CancelCheck,
+) errors.Result {
     transferred.* = 0;
     if (!input.is_valid() or !output.is_valid()) return fail_error(error.InvalidArgument);
     if (scratch.len == 0) return fail_error(error.BufferTooSmall);
@@ -135,7 +187,7 @@ pub fn sendfile(
         return fail_error(error.InvalidArgument);
     }
     if (count == 0) return common.ok(0);
-    return transfer.run(
+    return transfer.run_with_cancel(
         common,
         input,
         output,
@@ -145,5 +197,6 @@ pub fn sendfile(
         scratch,
         max_transfer_len,
         transferred,
+        cancel,
     );
 }

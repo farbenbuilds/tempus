@@ -3,10 +3,30 @@ const builtin = @import("builtin");
 const tempus = @import("tempus");
 const support = @import("support");
 
+const fixture = @import("copy_fixture.zig");
+const direct_cases = @import("direct_cases.zig");
+const live_cases = @import("live_cases.zig");
+
 const platform = tempus.platform;
 const gpa = std.testing.allocator;
 const io = std.testing.io;
-const timeout_ns = support.io_wait_timeout_ns;
+const timeout_ns = fixture.timeout_ns;
+
+const init_loop = fixture.init_loop;
+const temp_path = fixture.temp_path;
+const begin = fixture.begin;
+const wait_request = fixture.wait_request;
+const expect_progress = fixture.expect_progress;
+const expect_failure = fixture.expect_failure;
+const expect_raw_failure = fixture.expect_raw_failure;
+const native_ok = fixture.native_ok;
+const open_native = fixture.open_native;
+const close_native = fixture.close_native;
+const current_offset = fixture.current_offset;
+const Probe = fixture.Probe;
+const Both = fixture.Both;
+const TransferState = fixture.TransferState;
+const TransferFake = fixture.TransferFake;
 
 const is_kqueue_target = builtin.os.tag == .macos or builtin.os.tag == .freebsd or
     builtin.os.tag == .netbsd or builtin.os.tag == .openbsd;
@@ -22,151 +42,8 @@ const FsRequest = tempus.FsRequest;
 const FsFile = tempus.FsFile;
 
 const win_pointer = if (builtin.os.tag == .windows) struct {
-    const Handle = *anyopaque;
-    extern "kernel32" fn SetFilePointerEx(
-        file: Handle,
-        distance: i64,
-        new_position: ?*i64,
-        method: u32,
-    ) callconv(.winapi) c_int;
     extern "kernel32" fn SetLastError(code: u32) callconv(.winapi) void;
 } else struct {};
-
-const Probe = struct {
-    calls: usize = 0,
-    result: ?tempus.Result = null,
-    op: ?tempus.FsOp = null,
-    plan: ?tempus.FsPlan = null,
-    transferred: u64 = 0,
-
-    fn callback(req: *FsRequest) void {
-        const self: *Probe = @ptrCast(@alignCast(req.userdata.?));
-        self.calls += 1;
-        self.result = req.result();
-        self.op = req.op();
-        self.plan = req.plan();
-        self.transferred = req.transferred();
-    }
-
-    fn done(self: *const Probe) bool {
-        return self.calls == 1;
-    }
-};
-
-const Both = struct {
-    first: *const Probe,
-    second: *const Probe,
-
-    fn done(self: *const Both) bool {
-        return self.first.done() and self.second.done();
-    }
-};
-
-fn init_loop(loop: *Loop) !void {
-    if (comptime builtin.os.tag == .linux) {
-        try loop.init_in_place_with_backend_config(
-            gpa,
-            platform.posix.MonotonicClock{},
-            .{ .preference = .auto },
-            .{},
-        );
-    } else if (comptime builtin.os.tag == .windows) {
-        const clock = try platform.windows.MonotonicClock.init();
-        try loop.init_in_place(gpa, clock, .{});
-    } else {
-        try loop.init_in_place(gpa, platform.posix.MonotonicClock{}, .{});
-    }
-}
-
-fn temp_path(tmp: *std.testing.TmpDir, name: []const u8) ![]u8 {
-    return std.fs.path.join(gpa, &.{ ".zig-cache", "tmp", &tmp.sub_path, name });
-}
-
-fn begin(probe: *Probe, req: *FsRequest) void {
-    probe.* = .{};
-    req.init_in_place(Probe.callback, probe);
-}
-
-fn wait_request(loop: *Loop, probe: *Probe) !void {
-    try support.wait_for(Loop, loop, io, probe, Probe.done, timeout_ns);
-    try std.testing.expectEqual(@as(usize, 1), probe.calls);
-}
-
-fn expect_progress(probe: *const Probe, expected: u64) !void {
-    const result = probe.result orelse return error.MissingResult;
-    switch (result) {
-        .progress => |progress| try std.testing.expectEqual(expected, progress.amount),
-        .failure => return error.ExpectedProgress,
-    }
-}
-
-fn expect_failure(probe: *const Probe, kind: tempus.Error) !tempus.Failure {
-    const result = probe.result orelse return error.MissingResult;
-    return switch (result) {
-        .failure => |failure| blk: {
-            try std.testing.expectEqual(kind, failure.kind);
-            break :blk failure;
-        },
-        .progress => error.ExpectedFailure,
-    };
-}
-
-fn expect_raw_failure(probe: *const Probe, kind: tempus.Error) !tempus.Failure {
-    const failure = try expect_failure(probe, kind);
-    if (comptime builtin.os.tag == .windows) {
-        try std.testing.expectEqual(tempus.OsDomain.windows, failure.os.domain);
-    } else {
-        try std.testing.expectEqual(tempus.OsDomain.posix, failure.os.domain);
-    }
-    try std.testing.expect(failure.os.value != 0);
-    return failure;
-}
-
-fn native_ok(result: tempus.Result) !void {
-    switch (result) {
-        .progress => {},
-        .failure => return error.NativeCallFailed,
-    }
-}
-
-fn open_native(path: []const u8, options: tempus.FsOpenOptions, file: *FsFile) !void {
-    try native_ok(platform.fs.open(path, options, file));
-}
-
-fn close_native(file: FsFile) !void {
-    try native_ok(platform.fs.close(file));
-}
-
-fn current_offset(file: FsFile) !u64 {
-    if (comptime builtin.os.tag == .linux) {
-        if (comptime @sizeOf(usize) == 8) {
-            const raw = std.os.linux.lseek(file.raw(), 0, std.os.linux.SEEK.CUR);
-            const errno = std.os.linux.errno(raw);
-            if (errno != .SUCCESS) return error.OffsetFailed;
-            return raw;
-        } else {
-            var position: std.os.linux.off_t = 0;
-            const raw = std.os.linux.llseek(file.raw(), 0, &position, std.os.linux.SEEK.CUR);
-            const errno = std.os.linux.errno(raw);
-            if (errno != .SUCCESS) return error.OffsetFailed;
-            if (position < 0) return error.OffsetFailed;
-            return @intCast(position);
-        }
-    } else if (comptime builtin.os.tag == .windows) {
-        const handle = file.raw() orelse return error.OffsetFailed;
-        var position: i64 = 0;
-        if (win_pointer.SetFilePointerEx(handle, 0, &position, 1) == 0) return error.OffsetFailed;
-        if (position < 0) return error.OffsetFailed;
-        return @intCast(position);
-    } else {
-        const Posix = struct {
-            extern "c" fn lseek(fd: c_int, offset: i64, whence: c_int) i64;
-        };
-        const value = Posix.lseek(file.raw(), 0, 1);
-        if (value < 0) return error.OffsetFailed;
-        return @intCast(value);
-    }
-}
 
 fn expect_alias_rejected(
     loop: *Loop,
@@ -444,42 +321,9 @@ test "Filesystem copy: file info distinguishes GetFileType failure from unknown"
     if (comptime platform.is_windows) try file_info_rejects_closed_handle();
 }
 
-const TransferState = struct {
-    reads: []const tempus.Result = &.{},
-    read_index: usize = 0,
-    written: [16]u8 = @splat(0),
-    written_len: usize = 0,
-};
-
-const TransferFake = struct {
-    pub const File = *TransferState;
-
-    pub fn ok(amount: u64) tempus.Result {
-        return .{ .progress = .{ .amount = amount } };
-    }
-
-    pub fn fail_error(kind: tempus.Error) tempus.Result {
-        return .{ .failure = .{ .kind = kind } };
-    }
-
-    pub fn read(file: File, buffer: []u8, offset: u64) tempus.Result {
-        _ = buffer;
-        _ = offset;
-        std.debug.assert(file.read_index < file.reads.len);
-        const result = file.reads[file.read_index];
-        file.read_index += 1;
-        return result;
-    }
-
-    pub fn write(file: File, buffer: []const u8, offset: u64) tempus.Result {
-        _ = offset;
-        std.debug.assert(file.written_len + buffer.len <= file.written.len);
-        @memcpy(file.written[file.written_len..][0..buffer.len], buffer);
-        file.written_len += buffer.len;
-        return ok(buffer.len);
-    }
-};
-
+test "Filesystem copy: direct sendfile chunks short reads partial writes and EOF" {
+    if (comptime builtin.os.tag == .linux) try direct_cases.chunks_case();
+}
 test "Filesystem copy: transfer decoding handles zero partial EOF and errors" {
     const transfer = platform.fs.transfer;
     const windows_eof: tempus.Result = .{ .failure = .{
@@ -580,4 +424,11 @@ test "Filesystem copy: transfer decoding handles zero partial EOF and errors" {
         },
         .progress => return error.ExpectedFailure,
     }
+}
+
+test "Filesystem copy: worker transfer cancellation stops between chunks" {
+    try live_cases.transfer_cancel_case();
+}
+test "Filesystem copy: worker progress stays coherent under writer preemption" {
+    try live_cases.progress_preemption_case();
 }
