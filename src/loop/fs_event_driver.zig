@@ -12,44 +12,19 @@ const errors = @import("../core/error.zig");
 const handle = @import("../core/handle.zig");
 const work_mod = @import("../executor/work.zig");
 const executor_mod = @import("../executor/executor.zig");
-const contract = @import("../platform/contract.zig");
 const platform_fs_event = @import("../platform/fs_event.zig");
 const fs_event_mod = @import("../filesystem/fs_event.zig");
+const token_mod = @import("fs_event_driver/token.zig");
 
 const FsEvent = fs_event_mod.FsEvent;
 const Event = platform_fs_event.Event;
 const StopOutcome = platform_fs_event.StopOutcome;
 
-const token_flag: u64 = contract.TokenNamespace.observer_flag;
-const token_generation_max: u32 = contract.TokenNamespace.generation_max;
-const index_marker: u32 = 1 << 31;
 const max_rearm_attempts: u32 = 8;
-
-fn encode_token(index: u32, generation: u32) u64 {
-    std.debug.assert(index & index_marker == 0);
-    return contract.TokenNamespace.encode(token_flag, index | index_marker, generation);
-}
-
-const TokenInfo = struct {
-    index: u32,
-    generation: u32,
-};
-
-fn decode_token(raw: u64) ?TokenInfo {
-    const decoded = contract.TokenNamespace.decode(token_flag, raw) orelse return null;
-    if ((decoded.index & index_marker) == 0) return null;
-    return .{ .index = decoded.index & ~index_marker, .generation = decoded.generation };
-}
-
-fn next_generation(current: u32) u32 {
-    const masked = current & token_generation_max;
-    const next = (masked +% 1) & token_generation_max;
-    return if (next == 0) 1 else next;
-}
 
 fn clear_state(event: *FsEvent) void {
     event.token = 0;
-    event.generation = next_generation(event.generation);
+    event.generation = token_mod.next_generation(event.generation);
     event.path = &.{};
     event.buffer = &.{};
     event.options = .{};
@@ -273,8 +248,8 @@ pub fn start(
     try platform_fs_event.validate_buffer_for(Backend, buffer);
     try platform_fs_event.validate_backend(Backend, &loop.backend);
 
-    const generation = next_generation(event.generation);
-    const token = encode_token(event.handle.slot.index, generation);
+    const generation = token_mod.next_generation(event.generation);
+    const token = token_mod.encode(event.handle.slot.index, generation);
     event.generation = generation;
     event.token = token;
     event.path = path;
@@ -454,7 +429,7 @@ pub fn process_events(
     const Backend = @TypeOf(loop.backend);
     if (comptime !@hasDecl(Backend.Event, "get_flags")) return;
     for (events) |event| {
-        const info = decode_token(event.token) orelse continue;
+        const info = token_mod.decode(event.token) orelse continue;
         const index: usize = @intCast(info.index);
         if (index >= loop.handle_ptrs.len) continue;
         const h = loop.handle_ptrs[index] orelse continue;
@@ -496,6 +471,20 @@ fn deliver_failure_event(
     event.last_event = .{ .path = event.path, .result = .{ .failure = failure } };
     if (event.callback) |callback| callback(event);
     if (event.generation != generation or event.state != .delivering) return;
+    clear_state(event);
+    try deactivate_if_active(Loop, loop, event);
+}
+
+fn finish_terminal(comptime Loop: type, loop: *Loop, event: *FsEvent) errors.Error!void {
+    const Backend = @TypeOf(loop.backend);
+    const outcome = try platform_fs_event.stop(
+        Backend,
+        &loop.backend,
+        &event.native,
+        event.token,
+        true,
+    );
+    std.debug.assert(outcome == .stopped);
     clear_state(event);
     try deactivate_if_active(Loop, loop, event);
 }
@@ -554,6 +543,10 @@ fn deliver_one(comptime Loop: type, loop: *Loop, event: *FsEvent) errors.Error!v
         if (event.generation != generation or event.state != .delivering) return;
         const post = loop.validated_hot(&event.handle) catch return;
         if (post.get_state() != .active or post.get_kind() != .fs_event) return;
+        if (platform_fs_event.is_terminal(Backend, &event.native)) {
+            try finish_terminal(Loop, loop, event);
+            return;
+        }
     }
     if (event.generation != generation or event.state != .delivering) return;
     const post = loop.validated_hot(&event.handle) catch return;

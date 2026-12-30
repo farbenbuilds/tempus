@@ -81,7 +81,7 @@ pub fn validate_options(options: Options) errors.Error!void {
 pub fn validate_buffer(buffer: []const u8) errors.Error!void {
     if (buffer.len < min_buffer_bytes) return error.BufferTooSmall;
     if (@intFromPtr(buffer.ptr) % @alignOf(u32) != 0) return error.InvalidArgument;
-    if (buffer.len > std.math.maxInt(u32)) return error.InvalidArgument;
+    if (buffer.len > sys.max_transfer_len) return error.InvalidArgument;
 }
 
 fn validate_native_buffer(buffer: []const u8) errors.Error!void {
@@ -376,12 +376,12 @@ pub fn next_event(
     const action = std.mem.readInt(u32, header[4..8], .little);
     const name_len: usize = std.mem.readInt(u32, header[8..12], .little);
     const name_start = offset + 12;
-    const name_end = name_start + name_len;
-    if (name_end > state.notify_bytes) {
+    if (name_len > state.notify_bytes - name_start) {
         state.notify_done = true;
         event_out.* = .{ .path = state.path, .result = .{ .failure = .{ .kind = error.Os } } };
         return .event;
     }
+    const name_end = name_start + name_len;
     const converted_len = decode_utf16le_to_utf8(name_buffer, buffer[name_start..name_end]) catch |err| {
         state.notify_done = true;
         event_out.* = .{ .path = state.path, .result = .{ .failure = .{ .kind = err } } };
@@ -398,7 +398,9 @@ pub fn next_event(
     if (next_offset == 0) {
         state.notify_done = true;
     } else {
-        if (next_offset < 12 or offset + next_offset > state.notify_bytes) {
+        if (next_offset < 12 or next_offset % 4 != 0 or
+            next_offset > state.notify_bytes - offset)
+        {
             state.notify_done = true;
             event_out.* = .{ .path = state.path, .result = .{ .failure = .{ .kind = error.Os } } };
             return .event;

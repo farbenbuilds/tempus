@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const tempus = @import("tempus");
 const support = @import("support");
+const audit_cases = @import("fs_event_live_cases.zig");
 
 const platform = tempus.platform;
 const gpa = std.testing.allocator;
@@ -575,4 +576,12 @@ fn run_windows_live() !void {
 
 test "Filesystem event live: windows directory delivery and close drain" {
     if (comptime platform.is_windows) try run_windows_live();
+}
+
+test "Filesystem event live: linux epoll file delete revokes once" {
+    if (comptime platform.is_linux) try audit_cases.run_linux_file_delete(.force_epoll);
+}
+
+test "Filesystem event live: linux io_uring file delete revokes once" {
+    if (comptime platform.is_linux) try audit_cases.run_linux_file_delete(.force_io_uring);
 }

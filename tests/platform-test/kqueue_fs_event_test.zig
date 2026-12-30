@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const support = @import("support");
 const tempus = @import("tempus");
+const audit_cases = @import("fs_event_kqueue_cases.zig");
 
 const platform = tempus.platform;
 const posix = platform.posix;
@@ -85,4 +86,24 @@ test "Platform kqueue fs event: vnode fault config and retry cancel cleanup" {
 
 test "Platform kqueue fs event: registration failure preserves raw errno" {
     if (comptime is_kqueue_target) try vnode_raw_registration_failure();
+}
+
+test "Platform kqueue fs event: vnode note mapping covers revoked and combined notes" {
+    if (comptime is_kqueue_target) try audit_cases.run_kqueue_mapping();
+}
+
+test "Platform kqueue fs event: delivery failure lifecycle and restart" {
+    if (comptime is_kqueue_target) try audit_cases.run_kqueue_delivery_and_lifecycle();
+}
+
+test "Filesystem event live: kqueue directory watch rearms and restarts" {
+    if (comptime is_kqueue_target) try audit_cases.run_live_directory_restart();
+}
+
+test "Filesystem event live: kqueue file rename and delete stay live" {
+    if (comptime is_kqueue_target) try audit_cases.run_live_file_rename_delete();
+}
+
+test "Filesystem event live: kqueue close armed watcher drains silently" {
+    if (comptime is_kqueue_target) try audit_cases.run_live_close_armed();
 }
