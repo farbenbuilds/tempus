@@ -1,33 +1,21 @@
 # tempus Performance Design Guide
 
-This is a targeted design guide for performance work in tempus. tempus has M0
-build scaffolding, M1 core loop, handle, request, completion, and timer
-modules, M2 shared POSIX, Linux epoll/eventfd fallback, io_uring, and selection
-modules, M3 kqueue/IOCP backends, M4 work requests, caller-supplied `std.Io`
-executor, and bounded concurrency, M5 observers, async, loop phase drivers,
-poll rearm helpers, and tests, and the M6 generic stream core and TCP
-implemented, M7 UDP is implemented in `src/network/udp/udp.zig`, and M8
-pipes/TTY are implemented in `src/stream/{pipe,tty}.zig`, and the M9 filesystem
-baseline request layer plus `fs_poll` descriptor readiness are implemented. Local
-Linux Debug and ReleaseSafe tests cover stream core, loopback TCP and UDP,
-pipe/TTY lifecycle, filesystem baseline operations/plans, and `fs_poll`
-readiness/close drain; native Windows x86_64 Zig 0.17.1 verification on commit
-d7e2e76 passed 528/567 tests per suite with 39 skipped per suite in Debug and
-ReleaseSafe, including M8/M9 Windows paths (see TESTING.md for central evidence
-and guard notes), with M8 Windows/macOS/BSD cross-target compile checks passing
-locally. Kqueue stream, UDP, and pipe/TTY suites remain gated and CI results are
-not asserted. M9 correctness
-work is complete; M13/M17 parity and benchmark gates remain deferred, no benchmark
-suite exists yet, and nothing here is a measured guarantee. CI workflows are
-configured for hosted Linux, macOS, Windows, a FreeBSD x86_64 VM, locked Nix
-checks, and 20 compile-only cross build/check targets; NetBSD and OpenBSD remain
-compile-only and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain. libuv is an API semantics guide
-only; it is not an implementation template, and design choices are optimized for
-Zig rather than C or ABI parity. No source is copied, vendored, or linked.
-All library code is pure Zig 0.17.1 using only the Zig standard library and
-native OS interfaces. No third-party libraries are allowed, including in tests
-and examples. Development tools stay separate from the library.
+This is a targeted design guide for performance work in tempus. M0-M12 are
+implemented, and M13 SIMD kernels, comptime layout proofs, hot-path counters,
+zero-dependency benchmarks, and measured Linux backend parity tests are
+implemented and verified on combined `main` `2f7ff24` (PR #70: 28/28 hosted CI
+checks passed including `macos-15` Apple Silicon ARM64). M14 hardening, the
+policy-gated M15 C facade, M16 candidates, and M17 downstream migration remain
+planned or future. The M13 measurements below are the recorded basis for
+performance claims; the Global Parity Gate remains partially open for external
+throughput, latency, RSS, and kernel syscall-count gaps before M17 migration.
+See [TESTING.md](TESTING.md) for per-run counts and guard notes. libuv is an API
+semantics guide only; it is not an implementation template, and design choices
+are optimized for Zig rather than C or ABI parity. No source is copied, vendored,
+or linked. All library code is pure Zig 0.17.1 using only the Zig standard
+library and native OS interfaces. No third-party libraries are allowed,
+including in tests and examples. Development tools stay separate from the
+library.
 
 ## Workflow and Evidence
 
@@ -163,3 +151,198 @@ Documentation-only checks are `git diff --check`,
 Documentation has no line-count limit. Keep imported skills unchanged.
 Once implementation exists, follow the gates in
 `CONTRIBUTING.md` and `TESTING.md`.
+
+## M13 Measured Results (main `2f7ff24`)
+
+M13 PRs merged on `main`: PR #66 (`0853285`) scalar-oracle stream/UDP SIMD
+kernels with differential tests; PR #67 (`8c1ef23`) layout proofs, hot-path
+counters, and perf gates; PR #68 (`c2893bc`) Linux backend parity tests and the
+zero-dependency benchmark suite; PR #69 (`2bc3f3e`) loop-thread wake-syscall
+elimination and small-part SIMD fixes; PR #70 (`2f7ff24`) empty handle-kind scan
+skipping, O(1) per-kind active/closing counts, and io_uring userspace CQ reap
+accounting. The benchmark suite lives in `bench/{main,harness,simd_bench,parity}.zig`
+and runs with `zig build bench` (options `-Dbench-section=all|simd|backends|parity`,
+`-Dbench-workload=<name>`, `-Dbench-backend=auto|force_epoll|force_io_uring`);
+`zig build check` compiles the `bench/` executable on all 20 cross targets.
+
+### Host, flags, and methodology
+
+- Host: AMD Ryzen AI 7 350 8C/16T x86_64 AVX2; WSL2 Linux
+  `6.18.40.1-microsoft-standard-WSL2`; Zig 0.17.1; `ReleaseSafe`; fixed seed
+  `0x9e3779b97f4a7c15` (11400714819323198485).
+- Benchmark process isolation: one fresh process per workload; each backend and
+  SIMD cell is the median of 3 isolated runs unless noted. Every workload
+  reports completed ops, bytes, failures, throughput, p50/p99 latency, CPU time,
+  post-init Tempus allocations, live bytes after deinit, and per-process peak
+  RSS (`VmHWM`). All recorded Linux backend runs had `failures=0`,
+  `alloc_calls=0`, and `live_bytes_after_deinit=0`.
+- SIMD table: 5-trial alternating-order median scalar versus vector comparison
+  (37 records across 64/1024/16384-byte stream inputs and 8/16/128-byte UDP
+  inputs), `active_isa=x86_avx2`, `active_width=32`.
+- External comparison: strictly external harnesses in WSL
+  `/home/sh1ro/m13-external-bench/harnesses/` against pinned libxev
+  `a8090ddf385af40c05c1d24c202646eaeed23ec8` and lalinsky/zio
+  `732606d7bba70570f9482ea481b1d83f569937aa` (`zio.ev` callback layer),
+  ReleaseSafe, Zig 0.17.1, 3 fresh isolated processes per workload, medians.
+  No repository file was modified by those harnesses.
+- `strace` was unavailable in WSL Ubuntu-24.04, so external kernel syscall
+  counts were not measured and are not fabricated. `libxev` `Loop.init` takes
+  no allocator (`alloc_calls` reported null); `zio.ev` and tempus both report
+  `0` post-init allocations. Pinned libxev `--backend=epoll` selected and
+  compiled the same generic harness and completed `timer_churn` and
+  `async_wake`, but `tcp_echo`, `udp_exchange`, `cancellation`, and
+  `close_drain` hit the harness timeout because pinned libxev epoll
+  cancel/stop_completion on fd completions does not deliver `error.Canceled` to
+  the target callback. `zio.ev` uses completion cancellation for `close_drain`
+  without handle-close callbacks; tempus elapsed includes handle close-drain.
+- `src/core/layout.zig` proves ABI-aware sizes, alignments, offsets, and
+  cache-line separation for M1-M5 hot records through comptime assertions;
+  `src/loop/metrics.zig` holds zero-allocation `BackendCounters`,
+  `TimerCounters`, `LoopCounters`, and `Snapshot`/`delta` values. Counters and
+  layout proofs are verified by `tests/perf-test/perf_gate_test.zig`,
+  `tests/check-test/m13_perf_surface_test.zig`, and
+  `tests/loop-test/kind_count_test.zig`, not asserted from wall-clock guesses.
+- PR #70 fixed io_uring reap accounting so ready CQEs are reaped in userspace
+  and `reap_syscalls` is 0 when no extra reap syscall is needed. Backend syscall
+  accounting is verified in `tests/perf-test/perf_gate_test.zig` and
+  `src/platform/io_uring.zig`: `io_uring` reports
+  `syscalls = submit_syscalls + reap_syscalls + wake_syscalls`, where
+  `poll_syscalls` is the derived subset of `submit_syscalls + reap_syscalls`
+  issued during `poll()` (including `0` `reap_syscalls` when CQEs drain from
+  the userspace mmap); `epoll` reports
+  `syscalls = poll_syscalls + register_calls + update_calls + unregister_calls
+  + cancel_calls + finish_calls + wake_syscalls`, counting unregister, cancel,
+  and finish `epoll_ctl` syscalls plus `eventfd` wake writes and drain reads.
+
+### SIMD scalar versus AVX2 (`2f7ff24`)
+
+Speedup is scalar ns/op divided by vector ns/op from the 37-record table; `copy`,
+`gather`, and `scatter` include the PR #69 small-copy fast path that removed the
+PR #68 `gather@64`/`scatter@64` regressions.
+
+| Kernel | 64 B | 1024 B | 16384 B | Notes |
+| --- | ---: | ---: | ---: | --- |
+| `find_byte` | 12.82x | 19.43x | 18.77x | stream scan |
+| `find_delimiter` | 13.55x | 20.39x | 17.97x | stream framing |
+| `find_crlf` | 11.48x | 8.67x | 18.25x | stream framing |
+| `validate_byte_range` | 11.04x | 20.48x | 19.07x | stream validation |
+| `validate_header` | 11.24x | 18.92x | 18.64x | stream validation |
+| `checksum32` | 3.29x | 7.71x | 8.05x | checksum |
+| `validate_checksum` | 2.66x | 7.31x | 7.88x | checksum |
+| `copy` | 8.23x | 16.06x | 13.44x | copy with tails |
+| `gather` | 1.27x | 7.86x | 14.59x | small-copy fast path |
+| `scatter` | 1.27x | 7.25x | 14.38x | small-copy fast path |
+
+UDP endpoint/address kernels in the same 37-record run:
+
+| Kernel | Input bytes | Speedup | Notes |
+| --- | ---: | ---: | --- |
+| `endpoint_match` | 16 | 1.29x | vector compare |
+| `endpoint_match` | 128 | 1.78x | vector compare |
+| `endpoint_match_batch` | 16 | 1.15x | batch compare |
+| `endpoint_match_batch` | 128 | 1.77x | batch compare |
+| `endpoint_equal` | 8 | 0.95x | flagged regressed; 0.98-1.14 ns/op noise band |
+| `address16_equal` | 16 | 1.00x | parity |
+| `dns_address_equal` | 16 | 1.00x | parity |
+
+`endpoint_equal` showed 0.9453x in the `2f7ff24` single-pass table and 1.001x
+in the PR #70 run; both scalar and vector paths sit at ~0.98-1.14 ns/op, within
+sub-0.1 ns measurement noise, and the scalar oracle remains the correctness
+reference. `tests/simd-test/differential_test.zig` and `simd_cases.zig` verify
+the scalar oracle and gated vector paths agree over fixed seeds, empty, tail,
+unaligned, and boundary lengths before benchmarking.
+
+### Linux forced epoll versus forced io_uring (`2f7ff24`)
+
+Isolated per-workload processes, median of 3 runs, all with `failures=0`,
+`alloc_calls=0`, and `live_bytes_after_deinit=0`. p50/p99 in microseconds; CPU in
+milliseconds; RSS in KiB; `syscalls` and `wake_sys` are Tempus internal counters.
+
+| Workload (spec) | Backend | ops/s | p50 us | p99 us | CPU ms | RSS KiB | syscalls | wake_sys |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `timer_churn` (256 h, 10k it) | io_uring | 5,137,228 | 41.05 | 100.27 | 1.91 | 3040 | 1 | 0 |
+| `timer_churn` (256 h, 10k it) | epoll | 4,937,247 | 43.49 | 104.21 | 1.99 | 3036 | 157 | 0 |
+| `async_wake` (32 h, 5k it) | io_uring | 12,928 | 38.93 | 97.93 | 367.69 | 3832 | 15,001 | 10,000 |
+| `async_wake` (32 h, 5k it) | epoll | 13,915 | 36.14 | 86.60 | 333.05 | 3824 | 15,001 | 10,000 |
+| `tcp_echo` (16 pairs, 2k, 1 KiB) | io_uring | 68,783 | 208.86 | 353.58 | 28.52 | 3040 | 252 | 0 |
+| `tcp_echo` (16 pairs, 2k, 1 KiB) | epoll | 44,031 | 326.45 | 516.79 | 44.50 | 3028 | 8,348 | 0 |
+| `udp_exchange` (16 pairs, 5k, 512 B) | io_uring | 78,783 | 187.64 | 541.62 | 62.18 | 3040 | 627 | 0 |
+| `udp_exchange` (16 pairs, 5k, 512 B) | epoll | 57,380 | 261.00 | 460.96 | 85.28 | 3036 | 20,659 | 0 |
+| `cancellation` (64 h, 2k it) | io_uring | 558,788 | 88.85 | 413.75 | 3.51 | 3044 | 32 | 0 |
+| `cancellation` (64 h, 2k it) | epoll | 312,046 | 166.26 | 678.65 | 6.29 | 3036 | 4,032 | 0 |
+| `close_drain` (64 h, 1k it) | io_uring | 1,570,144 | 17.48 | 57.62 | 0.62 | 3044 | 1 | 0 |
+| `close_drain` (64 h, 1k it) | epoll | 1,643,253 | 17.72 | 29.85 | 0.60 | 3036 | 16 | 0 |
+
+PR #70 loop changes removed redundant loop-thread wake syscalls
+(`timer_churn` io_uring wake_sys 0, syscalls 1; `tcp_echo`/`udp_exchange`/
+`cancellation`/`close_drain` io_uring wake_sys 0) and skipped empty handle-kind
+scans using O(1) active/closing per-kind counts. `async_wake` still pays
+`wake_sys=10,000` for cross-thread wake round trips. Counters show
+`max_completion_batch=32`/`64`, `max_ready_batch=16`/`32`/`64`,
+`max_timer_batch=64`, and bounded timer sift depths (`max_sift_down=7` for the
+256-handle timer churn), matching the configured batch budgets and O(log n)
+timer operations.
+
+### External libxev and zio.ev comparison
+
+`tempus` rows use `2f7ff24` `io_uring` metrics from the JSON above; `libxev`
+and `zio.ev` rows are the pinned external harness medians. p50/p99 in
+microseconds; CPU in milliseconds; RSS in KiB; `alloc` is post-init allocations
+(`null` when the library exposes no allocator hook).
+
+| Workload / library | ops/s | p50 us | p99 us | CPU ms | alloc | RSS KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `timer_churn` libxev | 598,687 | 408.94 | 828.84 | 16.40 | null | 2728 |
+| `timer_churn` zio.ev | 18,952,172 | 13.14 | 18.48 | 0.52 | 0 | 2792 |
+| `timer_churn` tempus | 5,137,228 | 41.05 | 100.27 | 1.91 | 0 | 3040 |
+| `async_wake` libxev | 122,153 | 2.45 | 6.11 | 61.59 | null | 3520 |
+| `async_wake` zio.ev | 179,512 | 0.48 | 0.81 | 39.40 | 0 | 3576 |
+| `async_wake` tempus | 12,928 | 38.93 | 97.93 | 367.69 | 0 | 3832 |
+| `tcp_echo` libxev | 79,422 | 175.97 | 288.04 | 24.72 | null | 2728 |
+| `tcp_echo` zio.ev | 72,419 | 200.07 | 338.18 | 27.08 | 0 | 2788 |
+| `tcp_echo` tempus | 68,783 | 208.86 | 353.58 | 28.52 | 0 | 3040 |
+| `udp_exchange` libxev | 114,016 | 135.13 | 178.25 | 43.05 | null | 2728 |
+| `udp_exchange` zio.ev | 112,140 | 137.91 | 186.44 | 43.77 | 0 | 2788 |
+| `udp_exchange` tempus | 78,783 | 187.64 | 541.62 | 62.18 | 0 | 3040 |
+| `cancellation` libxev | 733,192 | 54.90 | 119.17 | 2.68 | null | 2728 |
+| `cancellation` zio.ev | 853,082 | 75.38 | 111.32 | 2.30 | 0 | 2792 |
+| `cancellation` tempus | 558,788 | 88.85 | 413.75 | 3.51 | 0 | 3044 |
+| `close_drain` libxev | 652,508 | 66.47 | 100.42 | 1.50 | null | 2728 |
+| `close_drain` zio.ev | 12,158,350 | 2.57 | 3.67 | 0.08 | 0 | 2728 |
+| `close_drain` tempus | 1,570,144 | 17.48 | 57.62 | 0.62 | 0 | 3044 |
+
+Earlier external-harness rows also recorded `tempus` at baseline `c2893bc`
+(PR #68) in the external report; the table above pairs the external medians
+with the final `2f7ff24` `io_uring` numbers. Pinned libxev epoll selected and
+completed only `timer_churn` and `async_wake` before the described timeout;
+`zio.ev` `close_drain` uses completion cancellation without handle-close
+callbacks, while tempus includes handle close-drain.
+
+### Global Parity Gate status and open gaps
+
+The Global Measurable Performance Parity Gate is **not yet fully passed**; the
+following is the honest per-workload status against the pinned external
+references at `2f7ff24`:
+
+- Verified strengths: tempus beats libxev on `timer_churn` (8.6x throughput)
+  and `close_drain` (2.4x throughput); matches `zio.ev` on `tcp_echo` (95.0%
+  throughput, 1.04x p50); reports `0` post-init Tempus allocations on every
+  workload; verifies comptime layout proofs, bounded batch counters, and O(log n)
+  timer operations in tests.
+- Open external throughput/latency gaps: `async_wake` vs both libxev and
+  `zio.ev`; `udp_exchange` vs both references; `cancellation` vs both
+  references; `tcp_echo` vs libxev; `timer_churn` and `close_drain` vs
+  `zio.ev`.
+- Open memory/RSS gaps: tempus peak RSS is approximately 1.07-1.12x the
+  external harness processes at matched workloads, spanning `1.072x` on
+  `async_wake` vs `zio.ev` to `1.116x` on `cancellation`/`close_drain` vs
+  `libxev` (e.g. 3040/2728 KiB and 3044/2728 KiB), above the gate's 1.05x RSS
+  threshold.
+- Open syscall-accounting gap: external kernel syscall counts could not be
+  collected because `strace` is unavailable in WSL Ubuntu-24.04; only Tempus
+  internal syscall counters are recorded, so the syscall-per-readiness-operation
+  comparison against libxev/zio.ev remains unmeasured and must not be claimed.
+- These gaps are explicitly recorded open parity targets before the M17
+  uWebZockets migration; M17 repeats the gate on the downstream application.
+  M14 release hardening, M15 C facade policy, M16 experiments, and examples
+  remain planned or future.

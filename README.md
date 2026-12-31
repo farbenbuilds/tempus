@@ -41,28 +41,34 @@ native `fs_event` are implemented. The M11 DNS and OS entropy slice (`getaddrinf
 with caller storage and deterministic seams. The M12 process and signal watcher
 slice is implemented and verified on Linux, Windows, macOS Intel, and FreeBSD
 amd64 by combined-tree verification at commit `2e9b0b1`; the `macos-15` ARM test
-job remained queued without a runner at observation and is not claimed. M9-M11
-correctness is verified at commit `9681053`; earlier combined-tree and local
-runs remain historical in TESTING.md. M13/M17 parity and benchmark gates remain
-deferred. Combined-tree verification at `2e9b0b1` passed the local WSL Linux
-ext4 LF Nix gate (`zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
-`zig build test -j3 --summary all` with 772 passed and 1 skipped in each mode,
-773 total; 1544/1546, 2 skipped; and `pre-commit run --all-files`), local Windows
-(732 passed and 41 skipped in each mode, 773 total), and 27/28 hosted PR 65
-checks at observation (lint run `52977681023` succeeded; test run `52977680992`
-included 20 successful cross-target checks and Locked Nix Checks, Ubuntu x86_64
-and ARM each 772 passed and 1 skipped per mode, Windows 734 passed and 39
-skipped per mode, macOS Intel and FreeBSD amd64 each 763 passed and 10 skipped
-per mode). See
+job remained queued without a runner at that observation and is not claimed. The
+M13 SIMD differential kernels, comptime layout proofs, hot-path counters, Linux
+backend parity tests, and zero-dependency ReleaseSafe benchmark suite are
+implemented and verified on combined `main` `2f7ff24` (PR #70): hosted checks
+passed 28/28 including `macos-15` Apple Silicon ARM64, with Ubuntu x86_64/ARM
+each 1618/1620 passed (2 skipped), macOS Intel/ARM and FreeBSD amd64 each
+1600/1620 passed (20 skipped), Windows 1542/1620 passed (78 skipped), all 20
+compile-only cross-checks including `bench/`, and Locked Nix Checks; local PR
+#70 WSL Linux passed 1618/1620 and local Windows 1538/1620 with 2 extra skips
+per mode (4 total) versus CI from host symlink privileges. M13 measured SIMD
+scalar-vs-AVX2, Linux forced epoll-vs-io_uring, and
+external libxev/zio.ev results in [PERFORMANCE.md](PERFORMANCE.md); the Global
+Parity Gate remains partially open (external throughput/latency gaps on
+`async_wake`, `udp_exchange`, `cancellation`, `tcp_echo` vs libxev, and
+`timer_churn`/`close_drain` vs zio.ev, ~1.07-1.12x peak RSS, and unavailable
+external `strace` syscall counts) as open parity targets before M17. M9-M11
+correctness is verified at commit `9681053` and M12 at `2e9b0b1`; earlier
+combined-tree and local runs remain historical in TESTING.md. See
 [TESTING.md](TESTING.md#local-verification-evidence) for per-run counts, run
 IDs, coverage, and guard notes. Linux Debug and ReleaseSafe checks cover the
 stream core, deterministic capability/fallback/token and teardown cases,
 loopback TCP and UDP, pipe/TTY lifecycle on io_uring and forced epoll,
 filesystem baseline requests and plans, tree/transfer plans and hardening,
 `fs_poll` readiness, update, stop, and close drain on forced epoll and io_uring,
-and native `fs_event` delivery, async path preparation, backpressure/race drain,
-rearm, raw failure codes, revocation, cancellation, and close drain. Kqueue
-runtime suites run only on native kqueue targets. The repository contains the
+native `fs_event` delivery, async path preparation, backpressure/race drain,
+rearm, raw failure codes, revocation, cancellation, and close drain, and M13
+SIMD/layout/metrics/backend-parity cases. Kqueue runtime suites run only on
+native kqueue targets. The repository contains the
 architecture and policy documents, the MIT license, Nix development shells pinned
 to Zig 0.17.1, and `.pre-commit-config.yaml`, plus the build scaffolding, core
 runtime, Linux platform layer, M3 kqueue/IOCP backends, M4 executor, M5
@@ -198,6 +204,16 @@ and TTY/console transports:
   `WindowsProcess`, `LinuxSignal`/`KqueueSignal`/`WindowsSignal` aliases, and
   the ownership, mask, callback, and platform rules summarized under Process
   and signal API below,
+- M13 SIMD/layout/metrics and benchmarks: `src/core/{simd,layout}.zig`,
+  `src/stream/{simd,stream_dispatch}.zig`, `src/network/udp/simd.zig`,
+  `src/loop/{metrics,lifecycle}.zig`, `src/platform/io_uring/ops.zig`,
+  `src/platform/linux/stream_ops.zig`, and `bench/{main,harness,simd_bench,parity}.zig`;
+  scalar-oracle gated vector kernels with explicit tails and no assembly,
+  comptime ABI layout proofs, zero-allocation loop/backend/timer counters, O(1)
+  active/closing per-kind handle counts, loop-thread completion posting without
+  redundant wake syscalls, Linux userspace CQ reap accounting, and `zig build bench`
+  (options `-Dbench-section=all|simd|backends|parity`,
+  `-Dbench-workload=<name>`, `-Dbench-backend=auto|force_epoll|force_io_uring`),
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
@@ -205,8 +221,9 @@ and TTY/console transports:
   `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
   `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`,
   `tests/fs-test/`, `tests/dns-test/`, `tests/random-test/`,
-  `tests/process-test/`, `tests/signal-test/`, and
-  `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`,
+  `tests/process-test/`, `tests/signal-test/`, `tests/simd-test/`,
+  `tests/perf-test/`, and `tests/contract-test/`) with `tests/main.zig`,
+  `tests/support.zig`, `counting_allocator.zig`, `fake_backends.zig`,
   `DeferredIo`/`GatedIo`, `FakeObserverBackend`, `BlockingWakeBackend`,
   `FakeStreamTransportState`, `FakeStreamBackend`, `FakeProcessBackend`,
   `FakeProcessSeam`, `FakeProcessState`, `FakeSignalBackend`, `stream_stubs.zig`
@@ -250,7 +267,13 @@ and TTY/console transports:
   PID/HANDLE recovery, cancellation/close drain, platform lifecycle cases, Linux
   masks, shared ownership and fallback slices, kqueue filters/guard, Windows
   console registry behavior, and token isolation; combined-tree verification at
-  `2e9b0b1` is recorded in TESTING.md.
+  `2e9b0b1` remains historical in TESTING.md. M13 tests in
+  `tests/simd-test/{differential_test,simd_cases}.zig`, `tests/perf-test/`,
+  `tests/loop-test/kind_count_test.zig`, and
+  `tests/check-test/{m13_surface,m13_perf_surface}_test.zig` cover fixed-seed
+  scalar/vector differential cases, layout/counter surfaces, O(1) kind counts,
+  perf gate invariants, and Linux forced epoll-vs-io_uring workloads; M13
+  verification at `2f7ff24` is recorded in TESTING.md.
 
 The M9 filesystem baseline request layer, `fs_poll` descriptor readiness, and
 the M10 tree and transfer slice (`readlink`, `realpath`, `walk`, `copyfile`,
@@ -261,11 +284,14 @@ helpers) are implemented. M9-M11 correctness is verified on Linux, Windows,
 macOS Intel, and FreeBSD amd64 by combined-tree evidence at commit `9681053`;
 see [TESTING.md](TESTING.md#local-verification-evidence) for counts and guard
 notes. M12 process and signal watcher modules are implemented and verified at
-`2e9b0b1`; see TESTING.md for evidence (`macos-15` ARM runtime unclaimed).
-M13 SIMD/parity and benchmarks, M14 hardening,
-the policy-gated M15 C facade, M16 experiments/adapters, and M17 downstream
-migration remain deferred or planned, and examples are still planned. There are
-no examples or released API yet.
+`2e9b0b1`; see TESTING.md for evidence (`macos-15` ARM runtime unclaimed at that
+run). M13 SIMD/layout/metrics and the zero-dependency benchmark suite are
+implemented and verified at `2f7ff24` (28/28 hosted PR #70 checks including
+`macos-15` Apple Silicon ARM64), with measured results and open external parity
+gaps in [PERFORMANCE.md](PERFORMANCE.md). M14 hardening, the policy-gated M15 C
+facade, M16 experiments/adapters, and M17 downstream migration remain deferred
+or planned, and examples are still planned. There are no examples or released
+API yet.
 Remaining planned source paths and extensions are grouped under `src/c_api/`,
 with M16 loop adapters and experiments under `src/loop/` and examples; no stub
 files exist yet. GitHub Actions workflows in `.github/workflows/` are configured for formatting,
@@ -277,9 +303,11 @@ including macOS, FreeBSD, NetBSD, OpenBSD, Windows, and riscv64 Linux/BSD.
 Runtime test suites exist for Linux, Windows IOCP, and kqueue; NetBSD and
 OpenBSD remain compile-only, and DragonFly is not compile-checked because its
 libc is unavailable in the verified toolchain. Combined-tree verification at
-`2e9b0b1` passed local WSL Linux and Windows gates and 27/28 hosted PR 65 checks
-at observation; the `macos-15` ARM test job remained queued without a runner and
-is not claimed. Earlier `9681053` evidence remains historical in TESTING.md. See
+`2f7ff24` (PR #70) passed local WSL Linux (1618/1620, 2 skipped) and Windows
+(1538/1620, 82 skipped) gates and 28/28 hosted checks including `macos-15`
+Apple Silicon ARM64. M12 verification at `2e9b0b1` (27/28 hosted at observation,
+`macos-15` ARM queued and unclaimed at that run) and earlier `9681053` evidence
+remain historical in TESTING.md. See
 [TESTING.md](TESTING.md#local-verification-evidence) for current counts,
 coverage, and guard limits. See [CONTRIBUTING.md](CONTRIBUTING.md) for check
 commands.
@@ -319,7 +347,8 @@ These are central design priorities, detailed in
 - SIMD with scalar fallback: vectorized hotspots use Zig `@Vector` types gated
   by comptime ISA checks behind a portable scalar oracle. Test-first differential
   tests compare both paths before any benchmark; no architecture-specific
-  assembly in the baseline.
+  assembly in the baseline. M13 measured results and open external parity gaps
+  are recorded in [PERFORMANCE.md](PERFORMANCE.md#m13-measured-results-main-2f7ff24).
 
 ## API Surface
 
@@ -341,10 +370,11 @@ are omitted.
 The loop, lifecycle, timer, completion, observer, async, generic stream core,
 TCP, UDP, pipe/TTY, filesystem baseline and tree/transfer slice, `fs_poll`
 descriptor readiness, native `fs_event`, M11 DNS and OS entropy, M12 process and
-signal watcher modules, work request, executor, and platform modules exist
-today; combined-tree verification at `2e9b0b1` is recorded in TESTING.md
-(`macos-15` ARM runtime unclaimed). M9 correctness work is complete, with
-M13/M17 parity deferred. Filesystem requests select one
+signal watcher modules, M13 SIMD/layout/metrics and benchmark modules, work
+request, executor, and platform modules exist today; combined-tree verification
+at `2f7ff24` is recorded in TESTING.md with M12 at `2e9b0b1` historical
+(`macos-15` ARM runtime unclaimed at that run) and M17 downstream parity
+deferred. Filesystem requests select one
 pre-submit plan: direct Linux io_uring reads/writes where ring read/write is
 selected, otherwise bounded caller-supplied executor work for read/write,
 baseline open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink, and
@@ -778,11 +808,12 @@ freshly through a new wrapper.
 Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
 and RISC-V (riscv64). Test suites exist for Linux io_uring/epoll,
 Windows IOCP, and kqueue; kqueue runtime tests run only on native kqueue
-targets. Combined-tree verification at commit `2e9b0b1` covers local WSL Linux
-and Windows runs and hosted PR 65 checks including 20 cross-target checks,
-Locked Nix Checks, and Linux, Windows, macOS Intel, and FreeBSD amd64 runtime
-tests; the `macos-15` ARM test job remained queued without a runner and is not
-claimed. Earlier `9681053` evidence is historical. See
+targets. Combined-tree verification at commit `2f7ff24` (PR #70) covers local
+WSL Linux (1618/1620) and Windows (1538/1620) runs and 28/28 hosted checks
+including 20 cross-target checks (including `bench/`), Locked Nix Checks, and
+Linux x86_64/ARM, Windows, macOS Intel/Apple Silicon ARM64, and FreeBSD amd64
+runtime tests. M12 at `2e9b0b1` (27/28 hosted, `macos-15` ARM queued and
+unclaimed at that run) and earlier `9681053` evidence are historical. See
 [TESTING.md](TESTING.md#local-verification-evidence) for counts and guard notes.
 DragonFly is recognized by the kqueue selector but is not compile-checked
 because its libc is unavailable in the verified toolchain. Kqueue uses
@@ -865,21 +896,25 @@ direnv allow         # optional: selects .#musl on musl Linux, .#default elsewhe
 zig version          # must print 0.17.1
 zig fmt --check .    # formatting gate
 zig build            # module and static library build
-zig build check      # type-check library and tests
+zig build check      # type-check library, tests, and bench/
 zig build test --summary all  # Debug and ReleaseSafe suites
+zig build bench      # ReleaseSafe SIMD/backend/external suite
 git diff --check
 direnv exec . pre-commit install   # install hooks from .pre-commit-config.yaml
 pre-commit run --all-files         # run every hook on the tree
 ```
 
+`zig build bench` supports `-Dbench-section=all|simd|backends|parity`,
+`-Dbench-workload=<name>`, and `-Dbench-backend=auto|force_epoll|force_io_uring`.
 Cross-target checks use `zig build check -Dtarget=<target>`; CI also runs
 `zig build -Dtarget=<target>` plus the check. Linux, Windows IOCP, and BSD/macOS
-kqueue backends are implemented. Combined-tree verification at commit `2e9b0b1`
-passed local WSL Linux and Windows gates and 27/28 hosted PR 65 checks at
-observation; the `macos-15` ARM test job remained queued without a runner and is
-not claimed. See [TESTING.md](TESTING.md#local-verification-evidence) for
-verification evidence and per-run counts; kqueue runtime tests run only on
-native kqueue targets. DragonFly is not
+kqueue backends are implemented. Combined-tree verification at commit `2f7ff24`
+(PR #70) passed local WSL Linux and Windows gates and 28/28 hosted checks
+including `macos-15` Apple Silicon ARM64; M12 at `2e9b0b1` (27/28 hosted,
+`macos-15` ARM queued and unclaimed at that run) is historical. See
+[TESTING.md](TESTING.md#local-verification-evidence) for verification evidence
+and per-run counts; kqueue runtime tests run only on native kqueue targets.
+DragonFly is not
 compile-checked because its libc is unavailable in the verified toolchain.
 
 The hooks check staged whitespace and conflict markers, the 600-line cap on non-documentation

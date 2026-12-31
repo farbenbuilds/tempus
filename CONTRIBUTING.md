@@ -15,23 +15,34 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 The repository has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP,
 M8 pipes/TTY, the M9 filesystem baseline plus `fs_poll` descriptor readiness,
 the M10 tree/transfer slice plus native `fs_event`, the M11 DNS and OS entropy
-modules, and the M12 process and signal watcher modules implemented and verified
-at commit `2e9b0b1` (evidence in TESTING.md; `macos-15` ARM runtime unclaimed).
-M9 correctness work is complete; M13/M17 parity and benchmark gates remain
-deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
-deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
-pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline requests,
-`fs_poll` readiness, update, stop, and close drain on forced epoll and
-io_uring, and native `fs_event` deterministic plus live epoll/io_uring delivery,
-rearm, cancellation, raw failure codes, async path-preparation backpressure and
-race handling, close drain, and rejection cases. Native Windows x86_64 Zig
-0.17.1 verification on commit d7e2e76
-passed 528/567 tests per suite with 39 skipped per suite in Debug and
-ReleaseSafe, including IOCP stream/TCP/UDP and M8/M9 Windows paths; see
+modules, and the M12 process and signal watcher modules implemented; M12
+verification at `2e9b0b1` remains historical in TESTING.md (`macos-15` ARM
+runtime unclaimed at that run). M13 SIMD differential kernels, comptime layout
+proofs, hot-path counters, Linux backend parity tests, and the zero-dependency
+ReleaseSafe benchmark suite are implemented and verified on combined `main`
+`2f7ff24`: PR #70 hosted checks passed 28/28 including `macos-15` Apple
+Silicon ARM64 (Ubuntu x86_64/ARM each 1618/1620 passed with 2 skipped, macOS
+and FreeBSD each 1600/1620 with 20 skipped, Windows 1542/1620 with 78 skipped,
+all 20 compile-only cross checks including `bench/`, and Locked Nix Checks);
+local PR #70 WSL Linux passed 1618/1620 and Windows 1538/1620 with 2 extra
+skips per mode (4 total) versus CI from host symlink privileges. M13 measured
+SIMD, forced-epoll-versus-io_uring, and external
+libxev/zio.ev results in PERFORMANCE.md; the Global Parity Gate remains
+partially open (external throughput/latency gaps on `async_wake`,
+`udp_exchange`, `cancellation`, `tcp_echo` vs libxev, and
+`timer_churn`/`close_drain` vs zio.ev, ~1.07-1.12x peak RSS, and unavailable
+external `strace` syscall counts) as open targets before M17. Local Linux
+Debug and ReleaseSafe checks cover the stream core, deterministic
+capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
+lifecycle on io_uring and forced epoll, filesystem baseline requests, `fs_poll`
+readiness, update, stop, and close drain on forced epoll and io_uring, native
+`fs_event` deterministic plus live epoll/io_uring delivery, rearm, cancellation,
+raw failure codes, async path-preparation backpressure and race handling, close
+drain, rejection cases, and M13 SIMD/layout/metrics/backend-parity cases. See
 [TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
-guard notes. M8/M9 Windows/macOS/BSD cross-target compile checks pass locally.
-Kqueue stream, UDP, and pipe/TTY tests remain gated to native targets and CI
-results are not asserted here. It contains the license,
+guard notes; historical Windows x86_64 records on earlier commits remain there.
+M8/M9 Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream,
+UDP, and pipe/TTY tests remain gated to native targets. It contains the license,
 architecture and policy documents, Nix development shells pinned to Zig 0.17.1,
 `.envrc`, repository attributes and ignores, `.pre-commit-config.yaml`,
 `.github/FUNDING.yml`, `.github/workflows/lint.yml`,
@@ -70,7 +81,11 @@ and M8 pipes/TTY in `src/stream/{pipe,tty}.zig` with
 and the M12 process and signal watcher modules in
 `src/process/{process,handle,driver,delivery,signal}.zig`,
 `src/loop/{process_driver,signal_driver}*.zig`, and
-`src/platform/{process,signal}*.zig`.
+`src/platform/{process,signal}*.zig`, the M13 modules
+`src/core/{simd,layout}.zig`, `src/stream/{simd,stream_dispatch}.zig`,
+`src/network/udp/simd.zig`, `src/loop/{metrics,lifecycle}.zig`,
+`src/platform/io_uring/ops.zig`, and `src/platform/linux/stream_ops.zig`, and the
+zero-dependency benchmark suite `bench/{main,harness,simd_bench,parity}.zig`.
 Tests live under `tests/`
 (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
@@ -79,13 +94,15 @@ Tests live under `tests/`
 `tests/tty-test/`, `tests/dns-test/`, `tests/random-test/`,
 `tests/process-test/`, `tests/signal-test/`, `tests/work-test/`,
 `tests/executor-test/`,
-`tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`)
+`tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`,
+`tests/simd-test/`, and `tests/perf-test/`)
 with `tests/main.zig`, `tests/support.zig`, and
 `DeferredIo`/`GatedIo`/`FakeObserverBackend`/`BlockingWakeBackend`/
 `FakeStreamTransportState`/`FakeStreamBackend`/`FakeProcessBackend`/
 `FakeProcessSeam`/`FakeProcessState`/`FakeSignalBackend` plus `stream_stubs.zig`
 (`support.UnsupportedStreamBackend`), `socket_pair.zig`, `process_backend.zig`,
-and `fake_signal_backend.zig` fixtures under
+`counting_allocator.zig`, `fake_backends.zig`, and `fake_signal_backend.zig`
+fixtures under
 `tests/support/`. TCP tests include loopback lifecycle, per-kind ring
 capability and pre-acceptance fallback without replay, token namespace
 isolation, readiness teardown rollback, late partial cancellation progress,
@@ -115,8 +132,11 @@ status is tracked in TESTING.md. The M12 process and signal watcher modules
 (`src/process/{process,handle,driver,delivery,signal}.zig`, loop process/signal
 drivers, and platform process/signal backends) and their deterministic, race,
 fallback, and native-gated tests are implemented and verified at `2e9b0b1`
-(evidence in TESTING.md; `macos-15` ARM runtime unclaimed). M13/M17 deferred
-parity and benchmarks, M14-M16, and examples remain planned or
+(evidence in TESTING.md; `macos-15` ARM runtime unclaimed at that run). M13
+SIMD differential kernels, comptime layout proofs, hot-path counters, Linux
+backend parity tests, and the zero-dependency benchmark suite are implemented
+and verified at `2f7ff24` with recorded results and open external parity gaps in
+PERFORMANCE.md. M17 downstream parity, M14-M16, and examples remain planned or
 future. Remaining source paths and extensions are grouped under `src/c_api/`,
 with M16 loop adapters and experiments under `src/loop/`; no stub files exist
 yet. CI workflows are configured for
@@ -180,17 +200,27 @@ The following commands are the repository check interface:
 ```sh
 zig build          # module and static library build
 zig build test     # Debug and ReleaseSafe suites over tests/main.zig
-zig build check    # type-check library and tests
+zig build check    # type-check library, tests, and bench/
+zig build bench    # ReleaseSafe SIMD/backend/external benchmark suite
 zig fmt --check .  # formatting gate
 zig fmt .          # apply formatting
 ```
 
+`zig build bench` was verified at `2f7ff24` and accepts
+`-Dbench-section=all|simd|backends|parity`, `-Dbench-workload=<name>`, and
+`-Dbench-backend=auto|force_epoll|force_io_uring`. `zig build check` compiles
+`bench/` on all 20 cross targets.
+
 Build rules:
 
 - `build.zig` builds the `tempus` module and library with Zig 0.17.1.
+- `bench/` holds the zero-dependency ReleaseSafe benchmark suite; harness and
+  workload sources are owned by `testing` and `build.zig` wiring by `release`.
 - `tests/main.zig` aggregates category tests under `tests/<area>-test/`.
-- `tests/check-test/layout_test.zig` checks the grouped source layout and the
-  implemented TCP test/helper paths.
+- `tests/check-test/layout_test.zig` checks the grouped source layout, the
+  implemented TCP/M13 test and helper paths, and `bench/` sources;
+  `tests/check-test/style_test.zig` scans `build.zig`, `bench/`, `src/`, and
+  `tests/` for style rules.
 - Library sources contain no test blocks; tests and fixtures live under
   `tests/`.
 - Every implementation, feature, or bug fix specifies a deterministic failing
@@ -331,9 +361,14 @@ scenarios. These rules apply as tests and implementation are added:
   M8/M9 Windows paths (see
   [TESTING.md](TESTING.md#local-verification-evidence) for guard limits), and M8
   Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
-  and pipe/TTY tests remain gated to native targets. M13/M17 parity and benchmark
-  gates remain deferred. Do not claim CI results that were not observed.
+  and pipe/TTY tests remain gated to native targets. M17 downstream parity
+  remains deferred; M13 results and open external gaps are in PERFORMANCE.md.
+  Do not claim CI results that were not observed.
 - Run both Debug and ReleaseSafe suites before review.
+- For SIMD and performance changes, add deterministic scalar-versus-vector
+  differential tests before benchmarks and record measured results and open
+  gaps in [PERFORMANCE.md](PERFORMANCE.md); run `zig build bench` where
+  applicable and never weaken assertions or hidden bounds to pass a gate.
 - Never weaken an assertion, bound, or test to make a change pass.
 
 For M16 slices, link the relevant [roadmap task](TODO.md), identify the owner in

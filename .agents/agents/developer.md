@@ -26,26 +26,23 @@ complete change, and report paths and checks.
 Use architect -> developer -> reviewer -> integrator sequentially. Keep tasks bounded, pass
 exact paths and ownership boundaries, and wait for prerequisites. The tree has
 M0-M5 complete and the M6 generic stream core, TCP, M7 UDP, M8
-pipes/TTY, the M9 filesystem baseline plus descriptor `FsPoll` readiness, and the
-M10 tree/transfer slice plus native `fs_event` implemented. The M11 DNS and OS
-entropy slice is implemented over the bounded caller executor with caller
-storage, deterministic seams, resolver flags, exact cancel/shutdown drain, and
-Linux termios under libc linkage; M11 verification status is tracked in
-TESTING.md. M9, M10, and M11 correctness work is complete, with M13/M17 parity and benchmark
-gates deferred; M12 process and signal watchers are implemented and verified
-(evidence in TESTING.md; `macos-15` ARM runtime unclaimed), while later layers
-and the policy-gated C facade remain planned.
+pipes/TTY, the M9 filesystem baseline plus descriptor `FsPoll` readiness, the
+M10 tree/transfer slice plus native `fs_event`, M11 DNS/OS entropy, and M12
+process/signal watchers implemented. M12 verification at `2e9b0b1` (`macos-15`
+ARM runtime unclaimed at that run) and M9-M11 correctness at `9681053` are
+historical in TESTING.md. M13 SIMD differential kernels, comptime layout
+proofs, hot-path counters, Linux backend parity tests, and the zero-dependency
+benchmark suite are implemented and verified at combined `main` `2f7ff24`
+(PR #70: 28/28 hosted checks including `macos-15` Apple Silicon ARM64; local
+WSL Linux 1618/1620, Windows 1538/1620). Recorded SIMD,
+forced-epoll-vs-io_uring, and external libxev/zio.ev results and open external
+parity gaps (throughput/latency/RSS, unavailable external `strace` syscall
+counts) are in PERFORMANCE.md before M17; `zig build bench` runs the suite.
 Local Linux Debug and ReleaseSafe checks cover the stream core, TCP, UDP,
 filesystem baseline, `FsPoll` readiness/close drain, and `fs_event` delivery,
-async path preparation, backpressure/races, raw failures, and close drain;
-Windows tests run on native Windows CI runners. Combined main `9681053` verification is recorded in TESTING.md: local
-WSL Linux `zig fmt --check .`, `zig build`, and `zig build check` passed with Debug and ReleaseSafe each 663 passed, 1
-skipped (664 total), 1326/1328 passed and 2 skipped; hosted run 52817360535 passed 26/27 completed jobs with Linux
-x86_64/arm64 at 663 pass and 1 skip per mode, Windows x86_64 625 pass and 39 skip per mode, macOS Intel and FreeBSD
-amd64 654 pass and 10 skip per mode, Locked Nix Checks and all 20 cross-check targets passed, and Run Zig Tests
-(macos-15) Apple Silicon completed as cancelled and not claimed passed (the overall workflow failed only because of
-that cancelled job). Historical Windows main 4df5f61 passed 828/894 (66 skipped, 33 per
-suite), and older records remain in TESTING.md. M8/M9 Windows/macOS/BSD cross-target compile checks pass locally.
+async path preparation, backpressure/races, raw failures, close drain, and M13
+SIMD/layout/metrics/backend-parity cases; Windows tests run on native Windows CI
+runners. M8/M9 Windows/macOS/BSD cross-target compile checks pass locally.
 Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets.
 Do not present unimplemented behavior or unverified CI results as shipped.
 Documentation and agent updates do not require version bumps.

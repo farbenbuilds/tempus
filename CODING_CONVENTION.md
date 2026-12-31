@@ -296,24 +296,34 @@ scenarios.
 
 ## 11. Verification
 
-The M0-M5 tree, M6 stream core, TCP, M7 UDP, M8 pipes/TTY, and M9 filesystem
-baseline plus descriptor `fs_poll` provide the verified Zig baseline, with local
-Linux Debug and ReleaseSafe coverage of stream core, loopback TCP and UDP,
-pipe/Unix-socket/TTY lifecycle, filesystem requests, `fs_poll` readiness/update/
-stop/close drain, deterministic capability/fallback/token/teardown cases,
-accepted-socket and pipe SIGPIPE handling, and UDP datagram bounds/truncation,
-plus native Windows x86_64 Zig 0.17.1 Debug and ReleaseSafe verification on
-commit d7e2e76 of 528/567 tests per suite with 39 skipped per suite, covering
-IOCP stream/TCP/UDP and M8/M9 Windows paths (see
+The M0-M13 tree provides the verified Zig baseline, with M13 SIMD differential
+tests, comptime layout proofs, hot-path counters, Linux backend parity tests,
+and the zero-dependency benchmark suite implemented and verified on combined
+`main` `2f7ff24` (PR #70: 28/28 hosted checks passed including `macos-15` Apple
+Silicon ARM64; local WSL Linux 1618/1620, 2 skipped; local Windows 1538/1620,
+82 skipped). M13 measured SIMD, forced-epoll-versus-io_uring, and external
+libxev/zio.ev results are recorded in [PERFORMANCE.md](PERFORMANCE.md), with
+open external throughput/latency/RSS and `strace` syscall-count gaps documented
+before M17. Local Linux Debug and ReleaseSafe coverage spans the stream core,
+loopback TCP and UDP, pipe/Unix-socket/TTY lifecycle, filesystem requests,
+`fs_poll` readiness/update/stop/close drain, `fs_event` delivery and hardening,
+DNS/entropy seams, process/signal watchers, deterministic
+capability/fallback/token/teardown cases, accepted-socket and pipe SIGPIPE
+handling, UDP datagram bounds/truncation, SIMD differential cases, layout and
+counter surfaces, O(1) kind counts, and backend parity workloads, plus native
+Windows x86_64 verification recorded at PR #70 and historical commits (see
 [TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
-guard notes), and cross-target compile checks for M8/M9 Windows/macOS/BSD paths.
-macOS/BSD runtime suites remain gated to native targets and CI results are not
-asserted. M9 correctness work is complete; M13/M17 parity and benchmark gates
-remain deferred. The repository includes
+guard notes), and cross-target compile checks including `bench/` for all 20
+targets. macOS/BSD runtime suites remain gated to native targets where noted.
+The syntactic style scanner in `tests/check-test/style_test.zig` scans
+`build.zig`, `bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig`; keep
+Tempus-authored files within 120 columns and non-documentation files at 600
+lines or fewer. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`
-files, and `nix flake check --no-build --no-update-lock-file` on flake changes. Install them with
+files, and `nix flake check --no-build --no-update-lock-file` on flake changes.
+Install them with
 `direnv exec . pre-commit install` and run all hooks with
 `pre-commit run --all-files`. Also review links, the 120-column limit for
 Tempus-authored content, and clean scope. See [TESTING.md](TESTING.md) for
@@ -326,8 +336,12 @@ zig fmt --check .
 zig build
 zig build check
 zig build test --summary all
+zig build bench
 ```
 
+`zig build bench` runs the ReleaseSafe benchmark suite (`-Dbench-section`,
+`-Dbench-workload`, and `-Dbench-backend` options are supported) and is verified
+at `2f7ff24`; `zig build check` compiles `bench/` on all 20 cross targets.
 Reviewers verify that a change does not weaken these gates, remove coverage, or
 hide a failure. Keep [CONTRIBUTING.md](CONTRIBUTING.md) in sync with the
 verified commands; do not document unverified commands.
