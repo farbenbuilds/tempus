@@ -47,23 +47,29 @@ half-close while anonymous ends reject it; SIGPIPE is suppressed per thread or p
 changes; Windows adopts only overlapped named pipes through BoundHandle/IOCP and
 rejects synchronous handles; TTY/console controls are capability-gated with
 explicit `NotSupported` for unsupported async consoles and non-terminal
-descriptors. Local Linux Debug and ReleaseSafe checks
-cover the stream core, loopback TCP and UDP, and Linux pipe/TTY lifecycle; Windows
-tests run on native Windows CI runners. Combined main `9681053` verification is recorded in TESTING.md: local WSL
-Linux `zig fmt --check .`, `zig build`, and `zig build check` passed with Debug and ReleaseSafe each 663 passed, 1
-skipped (664 total), 1326/1328 passed and 2 skipped; hosted run 52817360535 passed 26/27 completed jobs with Linux
-x86_64/arm64 at 663 pass and 1 skip per mode, Windows x86_64 625 pass and 39 skip per mode, macOS Intel and FreeBSD
-amd64 654 pass and 10 skip per mode, Locked Nix Checks and all 20 cross-check targets passed, and Run Zig Tests
-(macos-15) Apple Silicon completed as cancelled and not claimed passed (the overall workflow failed only because of
-that cancelled job). Historical Windows main 4df5f61 passed 828/894 (66 skipped, 33 per
-suite), and older records remain in TESTING.md. M8/M9 Windows/macOS/BSD cross-target compile checks pass locally.
-Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets.
+descriptors. Local WSL Linux Debug and ReleaseSafe checks on combined main `2f7ff24` cover
+the stream core, loopback TCP and UDP, and Linux pipe/TTY lifecycle, passing
+`zig fmt --check .`, `zig build -j3`, `zig build check -j3`, and `zig build test
+-j3 --summary all` with 809 passed and 1 skipped per mode (1618/1620); local
+Windows passed 1538/1620 (82 skipped). PR #70 hosted checks passed 28/28
+including `macos-15` Apple Silicon ARM64, all 20 cross-checks, and Locked Nix
+Checks. M12 verification at `2e9b0b1` and M9-M11 at `9681053` remain historical
+in TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated
+to native targets. M13 adds scalar-oracle, comptime-ISA-gated stream and UDP
+SIMD kernels in `src/stream/simd.zig` and `src/network/udp/simd.zig` with
+explicit tails, no over-read, and no assembly; `src/stream/stream.zig`
+re-exports `src/stream/simd.zig`, `src/network/udp/udp.zig` re-exports
+`src/network/udp/simd.zig`, and `src/stream/stream_dispatch.zig` keeps
+`stream.zig` within 600 lines. Measured SIMD and Linux backend results and open
+external parity gaps are in PERFORMANCE.md before M17.
 
 ## Scope
 
 `src/stream/stream.zig`, `src/stream/requests.zig`, `src/stream/admission.zig`,
+`src/stream/simd.zig`, `src/stream/stream_dispatch.zig`,
 `src/network/tcp/tcp.zig`, `src/network/tcp/listener.zig`, `src/network/tcp/transport.zig`,
-`src/network/tcp/requests.zig`, `src/network/udp/udp.zig`, `src/network/udp/requests.zig`, `src/stream/pipe.zig`, and
+`src/network/tcp/requests.zig`, `src/network/udp/udp.zig`, `src/network/udp/requests.zig`,
+`src/network/udp/simd.zig`, `src/stream/pipe.zig`, and
 `src/stream/tty.zig`. Coordinate protocol-facing changes with loop-owned
 `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, and hand platform
 contract changes to the platform owner. Tests belong to the `testing` agent; hand test
@@ -95,7 +101,10 @@ process-global changes, use one-shot POSIX descriptor readiness with EAGAIN rear
 replay, reject synchronous or anonymous Windows handles, and return `NotSupported` for
 unsupported TTY/console async streams or platform options instead of silent emulation;
 tests use only loops, pipes, hermetic pseudo-terminals, and ephemeral loopback sockets
-with no external traffic.
+with no external traffic. Keep stream and UDP SIMD kernels behind a portable scalar oracle and comptime
+ISA checks with explicit tails, no over-read, and no assembly; keep `src/stream/stream.zig` within 600 lines
+using `src/stream/stream_dispatch.zig`, with `stream.zig` re-exporting `src/stream/simd.zig` and `udp.zig`
+re-exporting `src/network/udp/simd.zig`.
 
 ## Workflow
 

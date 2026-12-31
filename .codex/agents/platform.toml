@@ -27,19 +27,18 @@ cross-platform pipe/terminal descriptor and handle helpers, nonblocking POSIX
 descriptor readiness with per-thread or per-descriptor SIGPIPE-safe writes
 without global changes, Windows overlapped named-pipe validation and IOCP read/write hooks, and console
 capability/mode/window wrappers with explicit NotSupported for unsupported async
-consoles. Local WSL Linux Debug and ReleaseSafe checks on combined main `9681053` passed
-`zig fmt --check .`, `zig build`, and `zig build check`; each mode reported 663
-passed, 1 skipped (664 total), 1326/1328 passed and 2 skipped across both modes.
-Hosted GitHub Actions run 52817360535 passed 26/27 completed jobs: Ubuntu x86_64 and
-arm64 each 663 pass and 1 skip per mode, Windows x86_64 625 pass and 39 skip per
-mode (1250/1328 passed, 78 skipped), macOS Intel and FreeBSD amd64 each 654 pass
-and 10 skip per mode (1308/1328 passed, 20 skipped), Locked Nix Checks passed,
-and all 20 cross-check targets passed; Run Zig Tests (macos-15) Apple Silicon
-completed as cancelled and is not claimed passed (the overall workflow failed only because of that cancelled job).
-Historical Windows main 4df5f61 passed
-828/894 (66 skipped, 33 per suite) and older records remain in TESTING.md.
-Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets.
-M9 correctness work is complete with M13/M17 parity and benchmark gates deferred.
+consoles. Local WSL Linux Debug and ReleaseSafe checks on combined main `2f7ff24`
+passed `zig fmt --check .`, `zig build -j3`, `zig build check -j3`, and `zig
+build test -j3 --summary all` with 809 passed and 1 skipped per mode
+(1618/1620); local Windows passed 1538/1620 (82 skipped). PR #70 hosted checks
+passed 28/28 including `macos-15` Apple Silicon ARM64, all 20 cross-checks, and
+Locked Nix Checks. M12 verification at `2e9b0b1` and M9-M11 at `9681053` remain
+historical in TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event suites
+remain gated to native targets. M13 adds Linux syscall/ready-event metrics,
+userspace CQ reap accounting (`reap_syscalls` = 0 for ready CQEs), and
+line-budget extractions in `src/platform/io_uring/ops.zig` and
+`src/platform/linux/stream_ops.zig`; measured forced-epoll vs forced-io_uring
+results and open external parity gaps are in PERFORMANCE.md before M17.
 M10 platform hardening preserves truncated native path prefixes on Windows and
 POSIX, validates Windows reparse record lengths/units and long UTF-16/surrogate
 boundaries, validates Linux dirent alignment/records, maps Linux inotify flags so
@@ -61,9 +60,10 @@ runtime unclaimed).
 `src/platform/platform.zig`, `src/platform/contract.zig`, `src/platform/posix.zig`,
 `src/platform/posix/net.zig`, `src/platform/socket.zig`, `src/platform/datagram.zig`, `src/platform/epoll.zig`,
 `src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
-`src/platform/io_uring/datagram.zig`,
+`src/platform/io_uring/datagram.zig`, `src/platform/io_uring/ops.zig`,
 `src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
 `src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,
+`src/platform/linux/stream_ops.zig`,
 `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`,
 `src/platform/windows/datagram.zig`, `src/platform/windows/net.zig`,

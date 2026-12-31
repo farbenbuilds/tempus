@@ -82,11 +82,23 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   `macos-15` ARM test job remained queued without a runner and is not claimed.
   M9-M11 correctness is verified on Linux, Windows, macOS Intel, and FreeBSD
   amd64; see TESTING.md for counts and guard notes. Kqueue runtime suites run
-  only on native kqueue targets. M13/M17 parity and benchmark gates remain
-  deferred; M12 process and signal watcher modules (`src/process/{process,handle,driver,delivery,signal}.zig`,
-  loop process/signal drivers, and platform process/signal backends) are implemented and
-  verified at `2e9b0b1` (evidence in TESTING.md; `macos-15` ARM runtime unclaimed);
-  other remaining runtime layers remain planned.
+  only on native kqueue targets. M12 process and signal watcher modules
+  (`src/process/{process,handle,driver,delivery,signal}.zig`, loop process/signal
+  drivers, and platform process/signal backends) are implemented and verified
+  at `2e9b0b1` (evidence in TESTING.md; `macos-15` ARM runtime unclaimed at that
+  run). M13 SIMD differential kernels, comptime layout proofs, hot-path
+  counters, Linux backend parity tests, and the zero-dependency benchmark suite
+  are implemented and verified at `2f7ff24` (PR #70: 28/28 hosted checks
+  including `macos-15` Apple Silicon ARM64; local WSL Linux 1618/1620, Windows
+  1538/1620): `src/core/{simd,layout}.zig`, `src/stream/{simd,stream_dispatch}.zig`,
+  `src/network/udp/simd.zig`, `src/loop/{metrics,lifecycle}.zig`,
+  `src/platform/io_uring/ops.zig`, `src/platform/linux/stream_ops.zig`,
+  `bench/{main,harness,simd_bench,parity}.zig`, and `zig build bench`
+  (`-Dbench-section`, `-Dbench-workload`, `-Dbench-backend`). Recorded SIMD,
+  forced-epoll-vs-io_uring, and external libxev/zio.ev results are in
+  PERFORMANCE.md; the Global Parity Gate remains partially open (external
+  throughput/latency/RSS gaps and unavailable external `strace` syscall counts)
+  as open targets before M17. M14-M16 and examples remain planned or future.
   M12 adds spawned-child ownership with bounded cancel/close cleanup and retained CleanupRecord
   PID/HANDLE recovery through cleanup_record, retry_cleanup, and take_cleanup (adopted-child
   preservation; Windows borrowed HANDLE duplicated), Linux pidfd/signalfd mask ownership with

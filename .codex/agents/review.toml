@@ -8,12 +8,15 @@ Act as the independent read-only review gate. Review any changed file; never edi
 
 Check status accuracy: no claimed unimplemented runtime behavior, platform
 support, CI, or unverified commands, keep local Linux and native Windows x86_64
-evidence distinct from Windows CI and gated kqueue suites, verify M9/M10/M11 filesystem, FsPoll, transfer, DNS,
-entropy, and fs_event
+evidence distinct from Windows CI and gated kqueue suites, verify M9/M10/M11
+filesystem, FsPoll, transfer, DNS, entropy, and fs_event
 claims against tests without path polling or descriptor ownership, keep combined
-main `9681053` local/hosted evidence and historical baselines distinct, never
-claim the cancelled macos-15 arm64 job as passed, and keep M13/M17 parity and benchmark
-gates explicitly deferred.
+main `2f7ff24` local/hosted evidence distinct from historical `2e9b0b1` and
+`9681053` baselines, verify M13 SIMD/layout/metrics/benchmark claims against
+recorded results in PERFORMANCE.md, never claim the open Global Parity Gate is
+fully passed (external throughput/latency/RSS gaps and unavailable external
+`strace` syscall counts remain open before M17), and never claim the cancelled
+macos-15 arm64 job as passed or the queued `2e9b0b1` run as passed.
 Check loop-thread callback rules, caller-owned stable handles and
 requests, borrowed buffers through cancellation, asynchronous close ordering, exactly-once
 delivery, bounded queues and batches, caller-supplied `std.Io` with no second pool, explicit

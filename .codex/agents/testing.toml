@@ -33,22 +33,16 @@ retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. M8 add
 `tests/platform-test/iocp_pipe_test.zig` with named-pipe adoption/synchronous
 rejection coverage in `iocp_binding_test.zig`, proving EOF, QueueFull, cancel,
 close drain, Unix half-close, SIGPIPE-safe raw errors, descriptor adoption,
-hermetic PTY controls, and explicit NotSupported paths. Local WSL Linux Debug and ReleaseSafe runs on combined main
-`9681053` passed
-`zig fmt --check .`, `zig build`, and `zig build check`; each mode reported 663
-passed, 1 skipped (664 total), 1326/1328 passed and 2 skipped across both modes.
-Hosted GitHub Actions run 52817360535 on `9681053` passed 26/27 completed jobs: Ubuntu
-x86_64 and arm64 each 663 pass and 1 skip per mode, Windows x86_64 625 pass and
-39 skip per mode (1250/1328 passed, 78 skipped), macOS Intel and FreeBSD amd64
-each 654 pass and 10 skip per mode (1308/1328 passed, 20 skipped), Locked Nix
-Checks passed, and all 20 cross-check targets passed; Run Zig Tests (macos-15)
-Apple Silicon completed as cancelled and is not claimed passed (the overall workflow failed only because of that
-cancelled job). Historical Windows main
-4df5f61 passed 828/894 (66 skipped, 33 per suite), Windows d7e2e76 passed
-528/567 per suite (39 skipped), and Windows M10 a4b1fbd and standalone M11
-e9dab433 records remain in TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event
-tests remain gated to native targets. M9, M10, and M11 correctness work is
-complete with M13/M17 parity and benchmark gates deferred;
+hermetic PTY controls, and explicit NotSupported paths. Local WSL Linux Debug
+and ReleaseSafe runs on combined main `2f7ff24` passed `zig fmt --check .`,
+`zig build -j3`, `zig build check -j3`, and `zig build test -j3 --summary all`
+with 809 passed and 1 skipped per mode (1618/1620); local Windows passed
+1538/1620 (82 skipped). PR #70 hosted checks passed 28/28 including `macos-15`
+Apple Silicon ARM64, with Ubuntu x86_64/ARM each 1618/1620, macOS/FreeBSD each
+1600/1620, Windows 1542/1620, all 20 cross-checks, and Locked Nix Checks.
+M12 verification at `2e9b0b1` and M9-M11 at `9681053` remain historical in
+TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event tests remain gated to
+native targets;
 `tests/fs-test/fs_poll_test.zig` also covers native-gated kqueue readiness/close
 drain and Windows IOCP `NotSupported` rejection. M10 adds
 `tests/fs-test/fs_event_live_cases.zig`,
@@ -68,14 +62,26 @@ and aligned record parsing. M12 adds
 `tests/support/{process_backend,fake_signal_backend}.zig`, covering deterministic
 process/signal seams, cleanup exhaustion/recovery and retained PID/HANDLE cases,
 and self-owned live platform cases; combined-tree verification at `2e9b0b1` is
-recorded in TESTING.md (`macos-15` ARM runtime unclaimed).
+recorded in TESTING.md (`macos-15` ARM runtime unclaimed at that run). M13 adds
+`tests/simd-test/{differential_test,simd_cases}.zig`,
+`tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
+`tests/perf-test/{workloads,workload_core_helpers,workload_helpers}.zig`,
+`tests/perf-test/{workload_lifecycle_helpers,workload_tcp_helpers,workload_udp_helpers}.zig`,
+`tests/loop-test/kind_count_test.zig`,
+`tests/check-test/{m13_surface_test,m13_perf_surface_test}.zig`, and
+`tests/support/{counting_allocator,fake_backends}.zig`, plus the
+zero-dependency benchmark harness and workloads in
+`bench/{main,harness,simd_bench,parity}.zig` (owned by `testing`, wired in
+`build.zig` by `release`); M13 verification at `2f7ff24` is recorded in
+TESTING.md with measured results in PERFORMANCE.md.
 
 ## Scope
 
-`tests/main.zig`, `tests/support.zig`, `tests/support/*.zig`, and
+`tests/main.zig`, `tests/support.zig`, `tests/support/*.zig`,
 `tests/<area>-test/*.zig` (including split fs_event and copy/transfer case
-modules). Never modify production
-sources; hand fixes to the owning agent once the failing test exists. Never edit build, CI, or
+modules), and `bench/{main,harness,simd_bench,parity}.zig`. Never modify
+production sources or `build.zig`; hand fixes to the owning agent once the
+failing test exists. Never edit build, CI, or
 root documentation without routing it to the owning agent.
 
 M16 coverage includes stalled publication, slot returns, lifetime checks, FIFO admission,
@@ -96,9 +102,13 @@ token namespace isolation with stale/forged rejection, accepted-socket and pipe 
 suppression, Windows pre-bind validation, pipe/Unix-socket/TTY lifecycle including
 QueueFull, EOF, half-close, descriptor adoption, close drain, hermetic PTY controls,
 and Windows named-pipe adoption/synchronous rejection, and boundary arithmetic.
-Library sources contain no test blocks. Never weaken or delete assertions. Run Debug
-and ReleaseSafe via `zig build test`, and keep the source plus TCP, UDP, pipe, and
-TTY test/helper layout checked in `tests/check-test/layout_test.zig`.
+For M13, add deterministic scalar-versus-vector differential cases over fixed
+seeds, empty/tail/unaligned/boundary lengths and no over-read before benchmark
+claims, and keep measured M13 results and open external parity gaps accurate in
+PERFORMANCE.md. Library sources contain no test blocks. Never weaken or delete
+assertions. Run Debug and ReleaseSafe via `zig build test`, and keep the source
+plus TCP, UDP, pipe, TTY, and M13 test/helper and `bench/` layout checked in
+`tests/check-test/layout_test.zig`.
 
 ## Workflow
 

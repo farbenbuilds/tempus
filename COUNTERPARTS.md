@@ -133,15 +133,24 @@ and `tests/platform-test/{fs_event_kqueue_cases,fs_event_windows_cases,fs_event_
 The M11 DNS and OS entropy slice is implemented. The M12 process and signal
 watcher slice is implemented and verified at commit `2e9b0b1` on Linux, Windows,
 macOS Intel, and FreeBSD amd64; the `macos-15` ARM test job remained queued
-without a runner at observation and is not claimed. M9-M11 correctness is
+without a runner at that observation and is not claimed. M9-M11 correctness is
 verified at commit `9681053`; earlier combined-tree and local runs are
-historical in TESTING.md. Combined-tree verification at `2e9b0b1` passed local
-WSL Linux and Windows gates and 27/28 hosted PR 65 checks at observation; see
+historical in TESTING.md. M13 SIMD differential kernels, comptime layout
+proofs, hot-path counters, Linux backend parity tests, and the zero-dependency
+benchmark suite are implemented and verified at combined `main` `2f7ff24`
+(PR #70: 28/28 hosted checks passed including `macos-15` Apple Silicon ARM64;
+local WSL Linux 1618/1620 and Windows 1538/1620). M13 measured SIMD, forced
+epoll-versus-io_uring, and strictly external pinned libxev/zio.ev harness
+results in PERFORMANCE.md; the Global Parity Gate remains partially open
+(external throughput/latency gaps on `async_wake`, `udp_exchange`,
+`cancellation`, `tcp_echo` vs libxev, and `timer_churn`/`close_drain` vs zio.ev,
+~1.07-1.12x peak RSS, and unavailable external `strace` syscall counts) and
+those are open targets before M17. M17 downstream parity remains deferred, and
+M14-M16 plus examples remain planned or future. Policy-gated M15 C facade
+paths are documented below without changing the current no-C-ABI policy. See
 [TESTING.md](TESTING.md#local-verification-evidence) for counts, run IDs,
 coverage, and guard notes. Kqueue runtime suites run only on native kqueue
-targets. M13/M17 parity and benchmark gates remain deferred, and M14-M16 plus
-examples remain planned or future. Policy-gated M15 C facade paths are
-documented below without changing the current no-C-ABI policy.
+targets.
 
 ### Build, public surface, and errors
 
@@ -748,7 +757,17 @@ documented below without changing the current no-C-ABI policy.
   evidence is historical. M11 adds
   `tests/dns-test/{dns_test,dns_platform_test,dns_lifecycle_test}.zig`,
   `tests/random-test/random_test.zig`, and `tests/check-test/m11_surface_test.zig`;
-  M13/M17 parity remains deferred.
+  M13 adds `tests/simd-test/{differential_test,simd_cases}.zig`,
+  `tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
+  `tests/perf-test/{workloads,workload_*_helpers}.zig`,
+  `tests/loop-test/kind_count_test.zig`,
+  `tests/check-test/{m13_surface_test,m13_perf_surface_test}.zig`, and
+  `tests/support/{counting_allocator,fake_backends}.zig`, with benchmark harness
+  and workload counterparts in `bench/{main,harness,simd_bench,parity}.zig`
+  (external libxev/zio.ev competitor harnesses stay strictly external and are
+  not copied into this repository); M13 verification at `2f7ff24` is
+  recorded in TESTING.md with measured results in PERFORMANCE.md, and open
+  external parity gaps remain documented before M17.
 - `tests/<area>-test/`
   libuv: `test/test-*.c`, `test/benchmark-*.c`; libxev: inline `test` blocks
   across `src/` and `src/bench/`; zio: `src/ev/test/*.zig`, `src/ev/tests.zig`,
@@ -757,8 +776,9 @@ documented below without changing the current no-C-ABI policy.
   `tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`,
   `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,
   `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`,
-  `tests/dns-test/`, `tests/random-test/`, `tests/process-test/`, and
-  `tests/signal-test/`; deterministic fake backend and clock,
+  `tests/dns-test/`, `tests/random-test/`, `tests/process-test/`,
+  `tests/signal-test/`, `tests/simd-test/`, and `tests/perf-test/`;
+  deterministic fake backend and clock,
   loopbacks/pipes/self-owned children and self-owned signals only,
   boundary/error/cancel/close coverage, and no wall-clock or external network
   dependence. M12 adds `tests/support/{process_backend,fake_signal_backend}.zig`,
@@ -958,7 +978,17 @@ documented below without changing the current no-C-ABI policy.
   generation counters and comptime offset assertions, pure transitions with
   explicit effects, scalar-oracle-first SIMD behind comptime `@Vector` gates with
   differential tests before benchmarks, and external isolated parity harnesses
-  against pinned libxev and zio; no speed claim before measurement.
+  against pinned libxev and zio; no speed claim before measurement. M13
+  implements `src/core/simd.zig`, `src/core/layout.zig`,
+  `src/stream/{simd,stream_dispatch}.zig`, `src/network/udp/simd.zig`,
+  `src/loop/{metrics,lifecycle}.zig`, and `bench/*.zig` (zero-dependency
+  ReleaseSafe suite via `zig build bench`), and records measured results with
+  zero post-init Tempus allocations plus open external throughput/latency/RSS
+  and unavailable `strace` syscall-count gaps in PERFORMANCE.md. Competitor
+  harnesses (`libxev` `a8090ddf`, `lalinsky/zio` `732606d7`) are strictly
+  external and never vendored or linked; pinned libxev epoll timed out on
+  canceled fd completions, and `zio.ev` `close_drain` uses completion
+  cancellation without handle-close callbacks.
 
 ### Public surface, utility boundary, and non-goals
 

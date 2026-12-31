@@ -17,17 +17,33 @@ succeeded; test run `52977680992` included 20 successful cross-target checks
 and Locked Nix Checks, Ubuntu x86_64 and ARM each 772 passed and 1 skipped per
 mode, Windows 734 passed and 39 skipped per mode, macOS Intel and FreeBSD amd64
 each 763 passed and 10 skipped per mode), with the `macos-15` ARM test job
-queued without a runner at observation and not claimed. Code `2e9b0b1` hardens
-kqueue registration-miss recovery, termination-failure preservation, and
-bounded signal cancel teardown; `72b3fd6` resolved the `eadaa93` hosted
-regressions, and earlier `72b3fd6` and `eadaa93` local results plus `9681053`
-M9-M11 combined-tree results (local Debug and ReleaseSafe each 663 passed and
-1 skipped; hosted run `52817360535` 26/27 jobs, with `macos-15` ARM queued and
-not claimed) remain historical in [TESTING.md](TESTING.md). Kqueue runtime suites run only on native kqueue
-targets. M13/M17 parity and benchmark gates remain deferred, and examples, M14
-hardening, the policy-gated M15 C facade, M16 candidates, and the uWebZockets
-migration remain planned or future. No released API exists. See
-[CODEBASE.md](CODEBASE.md) for implemented paths.
+queued without a runner at observation and not claimed.
+
+The M13 SIMD differential tests, comptime layout proofs, hot-path counters, and
+measured parity gates are implemented on combined `main` `2f7ff24` (PRs #66-#70:
+`0853285`, `8c1ef23`, `c2893bc`, `2bc3f3e`, `2f7ff24`) and verified by PR #70
+hosted checks: 28/28 checks passed, including `macos-15` Apple Silicon ARM64.
+Hosted test runs reported Ubuntu x86_64 and ARM each 1618/1620 passed (809 pass,
+1 skip per Debug and ReleaseSafe mode), macOS Intel/ARM and FreeBSD amd64 each
+1600/1620 passed (800 pass, 10 skip per mode), and Windows 1542/1620 passed (771
+pass, 39 skip per mode). Local PR #70 verification recorded WSL Linux ext4 LF
+Zig 0.17.1 `zig fmt --check .`, `zig build -j3`, `zig build check -j3`, and
+`zig build test -j3 --summary all` passing 1618/1620 (2 skipped), and local
+Windows x86_64 passing 1538/1620 with 82 skipped and 2 extra skips per mode (4
+total) versus CI from host symlink privileges. M13 measured SIMD
+scalar-vs-AVX2, Linux
+forced-epoll-vs-io_uring, and external libxev/zio.ev results recorded in
+[PERFORMANCE.md](PERFORMANCE.md). The Global Parity Gate is not yet fully
+passed: external throughput/latency gaps on `async_wake`, `udp_exchange`,
+`cancellation`, `tcp_echo` vs libxev, and `timer_churn`/`close_drain` vs zio.ev,
+peak RSS at approximately 1.07-1.12x, and missing external `strace` syscall
+counts remain explicitly open parity targets before M17. M14-M16, examples, and
+the uWebZockets migration remain planned or future; M17 parity remains deferred
+to the downstream repository. Earlier `2e9b0b1`, `72b3fd6`, `eadaa93`, and
+`9681053` local and hosted results remain historical in
+[TESTING.md](TESTING.md). Kqueue runtime suites run only on native kqueue
+targets. No released API exists. See [CODEBASE.md](CODEBASE.md) for implemented
+paths.
 
 ## Milestone guide
 
@@ -41,8 +57,13 @@ is complete for the verified correctness scope, including filesystem requests,
 capacity, and no per-request Tempus allocation. [M12](#m12-process-and-signal-watchers)
 process and signal watchers are implemented and verified at commit `2e9b0b1` by
 local and hosted combined-tree evidence in TESTING.md (`macos-15` ARM runtime
-unclaimed). M13 measured parity/benchmarks and M17 downstream migration remain
-deferred. M8 pipes and TTY reuse the stream
+unclaimed). [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates)
+SIMD kernels, comptime layout proofs, hot-path counters, Linux backend parity
+tests, and the zero-dependency benchmark suite are implemented and verified at
+combined `main` `2f7ff24` (28/28 hosted checks including `macos-15` Apple
+Silicon ARM64), with recorded measurements in PERFORMANCE.md and open external
+parity gaps explicitly carried before M17 downstream migration. M8 pipes and
+TTY reuse the stream
 core's write queue, shutdown ordering, cancellation, and close drain over POSIX
 descriptor readiness and Windows overlapped named pipe handles.
 
@@ -57,21 +78,23 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M6](#m6-stream-core-and-tcp) | Streams and TCP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M7](#m7-udp) | UDP | Implemented (Linux and Windows x86_64 verified locally) |
 | [M8](#m8-pipes-and-tty) | Pipes and TTY | Implemented (Linux/Windows verified) |
-| [M9][m9-status] | File I/O | Complete (Linux/Windows verified, M13/M17 parity deferred) |
-| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Verified; M13/M17 deferred |
-| [M11](#m11-dns-and-os-random) | DNS and entropy | Verified; M13/M17 deferred |
-| [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M13/M17 deferred |
-| [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates) | Performance | Planned |
+| [M9][m9-status] | File I/O | Complete (Linux/Windows verified; M17 parity deferred) |
+| [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Verified; M17 parity deferred |
+| [M11](#m11-dns-and-os-random) | DNS and entropy | Verified; M17 parity deferred |
+| [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M17 parity deferred |
+| [M13][m13-status] | Performance | Implemented at `2f7ff24`; open gaps before M17 |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Planned |
 | [M15](#m15-future-c-facade-opaque-caller-storage-and-versioned-c11-abi) | C facade | Policy change required |
 | [M16](#m16-completion-and-executor-scaling-lifetime-checks-and-optional-loop-adapters) | Scaling | Planned |
 | [M17](#m17-replace-libxev-in-farbenbuildsuwebzockets) | Downstream migration | Planned in uWebZockets |
 
 [m9-status]: #m9-filesystem-baseline-fs_poll-and-bounded-blocking-work
+[m13-status]: #m13-simd-differential-tests-layout-proof-and-measured-parity-gates
 
 M10 and M11 are verified on Linux, Windows, macOS Intel, and FreeBSD amd64 by combined-tree
-evidence at commit `9681053`; M13/M17 parity and benchmark gates remain deferred, and the
-`macos-15` ARM runner queued in hosted run `52817360535` is not claimed.
+evidence at commit `9681053` (historical); M13 is implemented and verified at `2f7ff24` with
+recorded measurements in PERFORMANCE.md, M17 parity remains deferred, and the `macos-15` ARM
+runner queued in hosted run `52817360535` is not claimed.
 
 ### How to use a milestone
 
@@ -162,7 +185,8 @@ the public declarations; it first failed because the module and build graph did 
 **Acceptance:** Debug and ReleaseSafe test steps, check step, and target override scaffolding build; no
 third-party dependency appears in the manifest; library sources contain no test blocks.
 
-**Gate:** module compiles with zero dependencies; formatting and check steps pass; parity deferred to M13.
+**Gate:** module compiles with zero dependencies; formatting and check steps pass; parity was
+deferred to M13 and is now recorded in PERFORMANCE.md.
 
 ### File tasks for M0
 
@@ -233,8 +257,8 @@ loops/pipes/ephemeral loopback only in tests.
 
 **Gate:** correctness only: at most one blocking poll per iteration, no busy wait, bounded ready-event
 processing, exactly-once safe cancellation and close, no inline callback, and selection/fallback proven
-by tests. Benchmarks, including forced-epoll comparison, are deferred to M13; uWebZockets parity is
-deferred to M17.
+by tests. Benchmarks, including forced-epoll comparison, were deferred to M13 and are now
+recorded in PERFORMANCE.md; uWebZockets parity is deferred to M17.
 
 ### File tasks for M2
 
@@ -626,8 +650,8 @@ Keep file operations off the loop thread when native asynchronous submission is 
 
 **Status:** Correctness complete; Linux and Windows x86_64 verified locally in
 Debug and ReleaseSafe (Windows baseline, admission/planning, deterministic
-`FsPoll`, and IOCP `NotSupported`; M13/M17 parity and benchmark gates remain
-deferred).
+`FsPoll`, and IOCP `NotSupported`; M13 measured results are in PERFORMANCE.md
+and M17 parity remains deferred).
 
 **Depends on:** M2 ring backend and descriptor/path helpers; M4 caller-supplied executor and work requests.
 
@@ -649,8 +673,8 @@ typed capacity errors; raw OS errors preserved; cancellation Busy/Canceled rules
 
 **Gate:** zero per-request allocation in Tempus, bounded concurrency and queue depth, no blocking syscall
 on loop thread, one backend plan per request before submit, no replay, no temp allocation leak; M9
-correctness is complete, while measured FS parity and downstream verification remain deferred to
-M13/M17 and are not claimed here.
+correctness is complete, M13 baseline SIMD/backend results are recorded in PERFORMANCE.md, and
+downstream FS parity under M17 remains deferred and is not claimed here.
 
 ### File tasks for M9
 
@@ -675,8 +699,9 @@ because extended filesystem operations and event watchers are absent.
 fs_event silently emulates different semantics.
 
 **Status:** Implemented and verified on Linux, Windows, macOS Intel, and FreeBSD amd64 by
-combined-tree evidence at commit `9681053` (M13/M17 parity deferred; the `macos-15` ARM test job
-remained queued without a runner in hosted run `52817360535` and is not claimed).
+combined-tree evidence at commit `9681053` (M13 results are in PERFORMANCE.md and M17 parity
+remains deferred; the `macos-15` ARM test job remained queued without a runner in hosted run
+`52817360535` and is not claimed).
 
 **Acceptance:** readlink, realpath, walk, and copyfile always select the bounded worker plan before
 submission; sendfile selects sequenced positional direct io_uring alternating read/write chunks when
@@ -715,7 +740,8 @@ per suite (41 skipped) and 570/611 per suite (41 skipped) after splitting tree t
 [TESTING.md](TESTING.md) for that historical evidence and combined-tree counts.
 
 **Gate:** zero per-request Tempus allocation, bounded watcher/queue resources, no blocking loop calls,
-one backend plan per request before submit, no replay; FS extended parity via M13/M17.
+one backend plan per request before submit, no replay; M13 baseline results are in
+PERFORMANCE.md and extended FS parity remains under M17.
 
 ### File tasks for M10
 
@@ -768,7 +794,8 @@ pinned `bc91829cce983a35ec01f5dbc05465858a3df469` (v1.34.9, 2026-10-20) as a des
 only; never copy, vendor, or link it. Verified entry points are in [COUNTERPARTS.md](COUNTERPARTS.md).
 
 **Gate:** zero Tempus per-request allocation, bounded concurrent DNS slots, no loop blocking, no OS
-allocation retained at callback; DNS/random parity via M13/M17 where applicable.
+allocation retained at callback; M13 baseline results are in PERFORMANCE.md and
+DNS/random downstream parity remains under M17 where applicable.
 
 ### File tasks for M11
 
@@ -804,7 +831,8 @@ allocation retained at callback; DNS/random parity via M13/M17 where applicable.
   `windows-latest` 625 passed, 39 skipped per suite; `ubuntu-latest` and `ubuntu-24.04-arm` 663
   passed, 1 skipped per suite; `macos-15-intel` and FreeBSD amd64 654 passed, 10 skipped per suite;
   locked Nix checks and all 20 compile-only cross-target checks passed; `macos-15` ARM remained
-  queued without a runner and is not claimed). M13/M17 parity and benchmarks remain deferred.
+  queued without a runner and is not claimed). M13 is now implemented and measured at `2f7ff24`
+  with results in PERFORMANCE.md, and M17 downstream parity remains deferred.
 
 **Implemented status:** M11 is implemented and verified on Linux, Windows, macOS Intel, and FreeBSD
 amd64 by the combined-tree evidence at commit `9681053`; the M11 modules and deterministic/native-gated
@@ -828,7 +856,8 @@ cross-checks and Locked Nix Checks, Ubuntu x86_64 and ARM each 772 passed and 1
 skipped per mode, Windows 734 passed and 39 skipped per mode, macOS Intel and
 FreeBSD amd64 each 763 passed and 10 skipped per mode). The `macos-15` ARM test
 job remained queued without a runner at observation and is not claimed;
-M13/M17 parity and benchmark gates remain deferred. Code `2e9b0b1` hardens
+M13 is now implemented and measured at `2f7ff24` with results in PERFORMANCE.md,
+and M17 parity remains deferred. Code `2e9b0b1` hardens
 kqueue registration-miss recovery, termination-failure preservation, and
 bounded signal cancel teardown; `72b3fd6` resolved the `eadaa93` hosted
 regressions.
@@ -880,10 +909,11 @@ fs_event/process/signal. Full APIs, ownership
 rules, mask coordination, limits, and fallback behavior are in
 [CODEBASE.md](CODEBASE.md#processes-and-signals); combined-tree verification at `2e9b0b1` is
 recorded in [TESTING.md](TESTING.md) (earlier `72b3fd6` and `eadaa93` local results remain
-historical), and M13/M17 parity and benchmark gates remain deferred.
+historical); M13 results are in PERFORMANCE.md and M17 parity remains deferred.
 
 **Gate:** bounded child/watcher structures, zero per-request Tempus allocation, no callback from
-handler/worker, no loop blocking; process/signal parity via M13/M17 where applicable (deferred).
+handler/worker, no loop blocking; M13 measured SIMD/backend/baseline results are recorded and
+M17 downstream parity remains deferred.
 Combined-tree verification at `2e9b0b1` passed local and hosted gates recorded in TESTING.md;
 `macos-15` ARM runtime remains unclaimed.
 
@@ -940,11 +970,24 @@ Combined-tree verification at `2e9b0b1` passed local and hosted gates recorded i
   without a runner at observation and not claimed.
 - [x] Final M12 verification gate - verified at `2e9b0b1` on Linux, Windows, macOS Intel, and
   FreeBSD amd64 by local and hosted evidence in TESTING.md; `macos-15` ARM runtime remains
-  unclaimed, and M13/M17 parity and benchmark gates remain deferred.
+  unclaimed at that run; M13 is now verified at `2f7ff24` with results in PERFORMANCE.md, and
+  M17 parity remains deferred.
 
 ## M13: SIMD Differential Tests, Layout Proof, and Measured Parity Gates
 
 Establish comparable costs and prove vectorized paths agree with the scalar implementation.
+
+**Status:** Implemented and measured on combined `main` `2f7ff24` across PRs #66 (`0853285`),
+#67 (`8c1ef23`), #68 (`c2893bc`), #69 (`2bc3f3e`), and #70 (`2f7ff24`). PR #70 hosted checks
+passed 28/28 including `macos-15` Apple Silicon ARM64: Linux x86_64/ARM 1618/1620 (2 skipped),
+macOS/FreeBSD 1600/1620 (20 skipped), Windows 1542/1620 (78 skipped), all 20 cross-target checks,
+and Locked Nix Checks; local PR #70 WSL Linux passed 1618/1620 and local Windows 1538/1620 with 2
+extra skips per mode (4 total) versus CI from host symlink privileges. Recorded SIMD, Linux
+epoll-vs-io_uring, and external libxev/zio.ev measurements
+live in [PERFORMANCE.md](PERFORMANCE.md). The Global Parity Gate is not fully passed: external
+throughput/latency gaps on `async_wake`, `udp_exchange`, `cancellation`, `tcp_echo` vs libxev, and
+`timer_churn`/`close_drain` vs `zio.ev`, peak RSS at approximately 1.07-1.12x, and unavailable
+external `strace` syscall counts remain open parity targets before M17 migration.
 
 **Depends on:** M2 and M6-M12 behavior and M1/M4/M5 layout instrumentation; all correctness suites green.
 
@@ -966,15 +1009,61 @@ latency, CPU time, syscall counts, and memory; no speed claim is made before rec
 
 **Gate:** the global thresholds above plus zero Tempus allocations per accepted request, measured
 layout offsets, and recorded forced-epoll versus ring results; any regression rejects the change and
-keeps the scalar path.
+keeps the scalar path. M13 implementation verifies zero post-init Tempus allocations, comptime layout
+proofs, bounded batch counters, and O(log n) timer operations; the external throughput/latency/RSS
+and external syscall-count portions of the global gate remain open and must not be claimed passed.
+
+**Implementation notes:** `src/core/simd.zig` (`tempus.simd`) provides comptime ISA gating (`Isa`,
+`active_isa`, `active_width`, `vector_enabled`), aligned/unaligned `@Vector` helpers, and zero
+assembly. `src/core/layout.zig` (`tempus.layout`) proves ABI-aware size/alignment/offset/cache-line
+separation for M1-M5 hot records at comptime. `src/stream/simd.zig` (re-exported as
+`tempus.stream.simd`/`tempus.stream_simd`) and `src/stream/stream_dispatch.zig` provide scalar-oracle
+and gated vector `find_byte`, `find_delimiter`, `find_crlf`, `validate_byte_range`, `validate_header`,
+`validate_length`, `checksum32`, `validate_checksum`, `copy`, `gather`, and `scatter` with explicit
+tails and copy fast paths while keeping `stream.zig` within 600 lines. `src/network/udp/simd.zig`
+(`tempus.udp.simd`/`tempus.udp_simd`) provides scalar-oracle and gated vector `endpoint_equal`,
+`endpoint_match`, `endpoint_match_batch`, `address16_equal`, and `dns_address_equal`.
+`src/loop/metrics.zig` (`tempus.metrics`) provides zero-allocation `BackendCounters`,
+`TimerCounters`, `LoopCounters`, and `Snapshot`/`delta`. `src/loop/lifecycle.zig` extracts loop
+storage init/deinit; loop, timer, async, fs_event, signal, process, and Linux epoll/io_uring modules
+record hot-path counters, use O(1) active/closing per-kind handle counts with empty-kind phase fast
+paths, post completions on the loop thread without redundant wake syscalls, and account io_uring
+userspace CQ reaping so `reap_syscalls` stays 0 for ready CQEs. Line-budget extractions include
+`src/platform/io_uring/ops.zig` and `src/platform/linux/stream_ops.zig`. `bench/{main,harness,simd_bench,parity}.zig`
+is the zero-dependency ReleaseSafe benchmark suite wired through `zig build bench`
+(`-Dbench-section=all|simd|backends|parity`, `-Dbench-workload=<name>`,
+`-Dbench-backend=auto|force_epoll|force_io_uring`) and compiled by `zig build check` on all 20 cross
+targets. Tests include `tests/simd-test/{differential_test,simd_cases}.zig`,
+`tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
+  `tests/perf-test/{workloads,workload_helpers,workload_core_helpers}.zig`,
+  `tests/perf-test/{workload_lifecycle_helpers,workload_tcp_helpers,workload_udp_helpers}.zig`,
+`tests/loop-test/kind_count_test.zig`, `tests/check-test/{m13_surface_test,m13_perf_surface_test}.zig`,
+`tests/support/{counting_allocator,fake_backends}.zig`, and `tests/check-test/style_tree.zig`
+extended to scan `bench/`.
 
 ### File tasks for M13
 
-- [ ] src/stream/stream.zig - scalar oracle and gated vector scan, framing, validation, copy with tails.
-- [ ] src/network/udp/udp.zig - scalar-oracle address/endpoint compare behind comptime ISA checks.
-- [ ] tests/simd-test/differential_test.zig - fixed seeds, boundaries, alignments, no-overread.
-- [ ] tests/perf-test/perf_gate_test.zig - zero per-request alloc, batch/queue/syscall invariants.
-- [ ] tests/perf-test/linux_backend_test.zig - forced epoll vs ring, fixed seeds, recorded parity.
+- [x] src/stream/stream.zig - re-exports src/stream/simd.zig scalar-oracle and gated vector scan,
+  framing, validation, copy with tails, with src/stream/stream_dispatch.zig keeping stream.zig
+  under 600 lines.
+- [x] src/network/udp/udp.zig - re-exports src/network/udp/simd.zig scalar-oracle address/endpoint
+  compare behind comptime ISA checks.
+- [x] tests/simd-test/differential_test.zig - fixed seeds, boundaries, alignments, no-overread.
+- [x] tests/perf-test/perf_gate_test.zig - zero per-request alloc, batch/queue/syscall invariants.
+- [x] tests/perf-test/linux_backend_test.zig - forced epoll vs ring, fixed seeds, recorded parity.
+- [x] src/core/simd.zig, src/core/layout.zig, src/stream/simd.zig, src/stream/stream_dispatch.zig,
+  src/network/udp/simd.zig, src/loop/{metrics,lifecycle}.zig, and Linux backend metrics/reap
+  accounting and line-budget extractions
+  (`src/platform/{epoll.zig,io_uring.zig,io_uring/ops.zig,io_uring/sys.zig,linux.zig}` and
+  `src/platform/linux/stream_ops.zig`).
+- [x] bench/{main,harness,simd_bench,parity}.zig - zero-dependency ReleaseSafe benchmark suite wired
+  via `zig build bench`, with `-Dbench-section`, `-Dbench-workload`, and `-Dbench-backend` options,
+  measured SIMD/backend/external outputs recorded in PERFORMANCE.md, and cross-target check coverage.
+- [x] tests/check-test/{m13_surface_test,m13_perf_surface_test}.zig, tests/loop-test/kind_count_test.zig,
+  tests/support/{counting_allocator,fake_backends}.zig, and bench scanning in `style_tree.zig`.
+- [x] PR #70 hosted and local combined verification recorded in TESTING.md for `2f7ff24` (28/28
+  hosted checks including `macos-15` Apple Silicon ARM64; local WSL Linux 1618/1620 and Windows
+  1538/1620), with open external parity gaps recorded in PERFORMANCE.md.
 
 ## M14: Cross-Platform Matrix, Stress, Packaging, CI, and Release Readiness
 

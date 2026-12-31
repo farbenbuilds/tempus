@@ -95,8 +95,8 @@ tooling stays separate from the library.
   readiness/update/stop/stale token/bounded capacity/one-shot cancel close
   drain, live Linux epoll and io_uring pipe readiness plus borrowed-fd close
   drain, native-gated kqueue readiness/close drain, and Windows IOCP
-  `NotSupported` rejection; M9 correctness work is complete with M13/M17 parity
-  and benchmark gates deferred. Native Windows verification covers the
+  `NotSupported` rejection; M9 correctness work is complete, with M13 results in
+  PERFORMANCE.md and M17 downstream parity deferred. Native Windows verification covers the
   temporary-file filesystem baseline, admission and worker-path planning,
   deterministic `FsPoll` registry cases, and the IOCP `NotSupported` path; it
   does not claim Linux epoll/io_uring or kqueue `FsPoll` runtime behavior.
@@ -164,12 +164,23 @@ tooling stays separate from the library.
   `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`, and
   `tests/support/{process_backend,fake_signal_backend}.zig`; these files exist
   with deterministic fake backends/seams and native-gated live cases.
-  Combined-tree verification at commit `2e9b0b1` is recorded under
+  Combined-tree verification at `2f7ff24` is recorded under
   [Local verification evidence](#local-verification-evidence); earlier
-  `72b3fd6` and `eadaa93` results are retained there as historical evidence.
+  `2e9b0b1`, `72b3fd6`, and `eadaa93` results are retained there as historical
+  evidence. M13 adds `tests/simd-test/differential_test.zig` and `simd_cases.zig`,
+  `tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
+  `tests/perf-test/{workloads,workload_helpers,workload_core_helpers}.zig`,
+  `tests/perf-test/{workload_lifecycle_helpers,workload_tcp_helpers,workload_udp_helpers}.zig`,
+  `tests/loop-test/kind_count_test.zig`,
+  `tests/check-test/{m13_surface_test,m13_perf_surface_test}.zig`, and
+  `tests/support/{counting_allocator,fake_backends}.zig`, covering fixed-seed
+  scalar-versus-vector differential cases over empty, tail, unaligned, and
+  boundary lengths without over-read, zero-allocation layout and counter
+  surface checks, O(1) active/closing per-kind handle counts, performance gate
+  invariants, and Linux forced epoll-versus-io_uring parity fixtures.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
-  scans `build.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
+  scans `build.zig`, `bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
   names, 120-column lines, 600-line files, declaration/function/parameter/capture
   naming, type-valued PascalCase constants, `<Area>: <behavior>` named test
   strings, forbidden comment markers and builtins, and direct `tests/main.zig`
@@ -184,10 +195,11 @@ tooling stays separate from the library.
   `tests/check-test/layout_test.zig` keeps the grouped source layout
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
   `src/network/`, `src/random/`, `src/process/`), removed flattened paths, and
-  the listed stream/TCP/UDP/pipe/TTY/platform, M11 DNS/random, and M12
-  process/signal test, source, and support helper paths, including
-  `tests/tcp-test/accept_queue_test.zig`, verified. M12 verification at
-  `2e9b0b1` is recorded under Local verification evidence. It and
+  the listed stream/TCP/UDP/pipe/TTY/platform, M11 DNS/random, M12
+  process/signal, and M13 SIMD/perf/check test, source, benchmark (`bench/`),
+  and support helper paths, including `tests/tcp-test/accept_queue_test.zig`,
+  verified. M13 verification at `2f7ff24` and M12 verification at `2e9b0b1`
+  are recorded under Local verification evidence. It and
   `tests/check-test/root_surface_test.zig` read repository paths from the
   process working directory; `build.zig` pins test runs to the repository root
   with `setCwd`, so direct runs must match.
@@ -210,14 +222,48 @@ tooling stays separate from the library.
 
 ## Local verification evidence
 
-Combined-tree verification at commit `2e9b0b1` covers M12, the signal cancel
-retry and process teardown hardening, the process cleanup recovery API, and
-lifecycle/platform tests, with local Linux and Windows runs and hosted PR 65
-checks recorded below. Earlier `72b3fd6`, `eadaa93`, and `9681053` results are
-retained below as historical evidence. The `macos-15` ARM test job remained
-queued without a runner at observation and is not claimed.
+Combined-tree verification at commit `2f7ff24` (PR #70) covers M13 SIMD
+differential tests, comptime layout proofs, hot-path counters, Linux backend
+parity tests, and the zero-dependency benchmark suite, with local Linux and
+Windows runs and 28/28 hosted PR 70 checks recorded below (including
+`macos-15` Apple Silicon ARM64). Combined-tree verification at `2e9b0b1` covers
+M12 and earlier work, and `72b3fd6`, `eadaa93`, and `9681053` results are
+retained below as historical evidence.
 
-Combined-tree verification with Zig 0.17.1 at commit `2e9b0b1`:
+Combined-tree verification with Zig 0.17.1 at commit `2f7ff24` (PR #70):
+
+- Local WSL Linux ext4 LF Zig 0.17.1 passed `zig fmt --check .`,
+  `zig build -j3`, `zig build check -j3`, and `zig build test -j3 --summary all`
+  with 1618/1620 tests passed and 2 skipped (Debug and ReleaseSafe each 809
+  passed, 1 skipped, of 810).
+- Local Windows x86_64 Zig 0.17.1 passed `zig build`, `zig build check`, and
+  `zig build test --summary all` with 1538/1620 tests passed and 82 skipped
+  (each mode 769 passed, 41 skipped, of 810); 2 extra skips per mode (4 total)
+  versus CI are host symlink privilege skips.
+- PR #70 hosted checks passed 28/28:
+  - `Check Zig Formatting` lint run `53029145475` passed.
+  - Test run `53029145499`: `Locked Nix Checks` passed (flake check, Zig 0.17.1
+    default and musl, `pre-commit run --all-files`, build, static library,
+    check, test, and musl target test); all 20 compile-only cross-checks
+    including `bench/` passed; `Run Zig Tests (ubuntu-latest)` and
+    `Run Zig Tests (ubuntu-24.04-arm)` each reported 1618/1620 passed with 2
+    skipped (809 pass, 1 skip per mode); `Run Zig Tests (macos-15)` Apple
+    Silicon ARM64 and `Run Zig Tests (macos-15-intel)` each reported 1600/1620
+    passed with 20 skipped (800 pass, 10 skip per mode); `Run Zig Tests
+    (windows-latest)` reported 1542/1620 passed with 78 skipped (771 pass, 39
+    skip per mode); `FreeBSD VM Tests (amd64)` reported 1600/1620 passed with
+    20 skipped (800 pass, 10 skip per mode).
+- M13 measured benchmark evidence is recorded in
+  [PERFORMANCE.md](PERFORMANCE.md): SIMD scalar-vs-AVX2 speedups, Linux forced
+  epoll-vs-io_uring metrics with zero post-init Tempus allocations and
+  `live_bytes_after_deinit=0`, and external libxev/zio.ev comparison rows with
+  open parity gaps (external throughput/latency on `async_wake`,
+  `udp_exchange`, `cancellation`, `tcp_echo` vs libxev, `timer_churn` and
+  `close_drain` vs `zio.ev`, approximately 1.07-1.12x peak RSS, and unavailable
+  external `strace` syscall counts).
+
+Historical combined-tree verification with Zig 0.17.1 at commit `2e9b0b1`
+(superseded by `2f7ff24`, retained for M12 evidence):
 
 - Local WSL Linux ext4 LF checkout in the pinned Nix shell passed
   `zig fmt --check .`, `zig build -j3`, `zig build check -j3`,

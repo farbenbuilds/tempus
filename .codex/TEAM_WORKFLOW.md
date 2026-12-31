@@ -34,18 +34,15 @@ pipes/TTY reuse the stream core and token driver for connected/adopted Unix
 sockets, anonymous pipes, Windows overlapped named pipes, and POSIX terminal
 streams with one-shot readiness and no replay, explicit half-close `NotSupported`,
 per-thread or per-descriptor SIGPIPE protection without global changes, and capability-gated TTY/console
-controls with explicit async console `NotSupported`. Local WSL Linux Debug and ReleaseSafe checks on combined main
-`9681053` passed
-`zig fmt --check .`, `zig build`, and `zig build check`; each mode reported 663
-passed, 1 skipped (664 total), 1326/1328 passed and 2 skipped across both modes.
-Hosted GitHub Actions run 52817360535 passed 26/27 completed jobs: Ubuntu x86_64 and
-arm64 each 663 pass and 1 skip per mode, Windows x86_64 625 pass and 39 skip per
-mode (1250/1328 passed, 78 skipped), macOS Intel and FreeBSD amd64 each 654 pass
-and 10 skip per mode (1308/1328 passed, 20 skipped), Locked Nix Checks passed,
-and all 20 cross-check targets passed; Run Zig Tests (macos-15) Apple Silicon
-completed as cancelled and is not claimed passed (the overall workflow failed only because of that cancelled job).
-Historical Windows main 4df5f61 passed
-828/894 (66 skipped, 33 per suite) and older records remain in TESTING.md.
+controls with explicit async console `NotSupported`. Local WSL Linux Debug and
+ReleaseSafe checks on combined main `2f7ff24` passed `zig fmt --check .`,
+`zig build -j3`, `zig build check -j3`, and `zig build test -j3 --summary all`
+with 809 passed and 1 skipped per mode (1618/1620); local Windows passed
+1538/1620 (82 skipped). PR #70 hosted checks passed 28/28 including `macos-15`
+Apple Silicon ARM64, with Ubuntu x86_64/ARM each 1618/1620, macOS/FreeBSD each
+1600/1620, Windows 1542/1620, all 20 cross-checks including `bench/`, and
+Locked Nix Checks. M12 verification at `2e9b0b1` and M9-M11 at `9681053` remain
+historical in TESTING.md.
 M9 filesystem baseline, `FsPoll` descriptor readiness, M10 tree/transfer
 operations (`src/filesystem/{fs,admission,sendfile,worker}.zig`) with direct
 sequenced positional io_uring sendfile, worker cooperative cancellation and
@@ -65,9 +62,21 @@ modules (`src/process/{process,handle,driver,delivery,signal}.zig`, loop
 drivers, and platform process/signal backends) are implemented, including
 bounded process cleanup with retained CleanupRecord PID/HANDLE recovery through
 cleanup_record, retry_cleanup, and take_cleanup; verified at `2e9b0b1`
-(evidence in TESTING.md; `macos-15` ARM runtime unclaimed). M9, M10, and M11 correctness work is complete
-with M13/M17 parity and benchmark gates deferred, and other remaining runtime
-layers stay planned. CI workflows
+(evidence in TESTING.md; `macos-15` ARM runtime unclaimed at that run). M13
+SIMD differential kernels, comptime layout proofs, hot-path counters, Linux
+backend parity tests, and the zero-dependency benchmark suite are implemented
+and verified at `2f7ff24` (PR #70: 28/28 hosted checks including `macos-15`
+Apple Silicon ARM64): `src/core/{simd,layout}.zig`,
+`src/stream/{simd,stream_dispatch}.zig`, `src/network/udp/simd.zig`,
+`src/loop/{metrics,lifecycle}.zig`, `src/platform/io_uring/ops.zig`,
+`src/platform/linux/stream_ops.zig`, and
+`bench/{main,harness,simd_bench,parity}.zig` (`zig build bench` with
+`-Dbench-section`, `-Dbench-workload`, `-Dbench-backend`; harness/workloads
+owned by `testing`, build wiring by `release`). Recorded SIMD,
+forced-epoll-vs-io_uring, and external libxev/zio.ev results and open external
+parity gaps (throughput/latency/RSS and unavailable external `strace` syscall
+counts) are in PERFORMANCE.md before M17. M17 downstream parity remains
+deferred, and other remaining runtime layers stay planned. CI workflows
 are configured for native Linux, macOS, Windows, and FreeBSD x86_64 VM tests,
 locked Nix checks, and compile-only cross build/check targets; NetBSD and OpenBSD
 remain compile-only and DragonFly is not compile-checked because its libc is

@@ -55,14 +55,17 @@ suite with 39 skipped per suite in Debug and ReleaseSafe, covering IOCP
 stream/TCP/UDP and M8/M9 Windows paths (see
 [TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
 guard limits); M8/M9 Windows/macOS/BSD cross-target compile checks pass locally,
-while macOS/BSD runtime suites remain gated and CI results are not asserted
-here. M9 correctness work is complete; M13/M17 parity and benchmark
-gates remain deferred. M11 DNS and OS entropy modules are implemented (see
-TESTING.md for verification status). M12 process and signal watcher modules are
-implemented and verified at `2e9b0b1` (evidence in TESTING.md; `macos-15` ARM
-runtime unclaimed). Code `2e9b0b1` hardens kqueue registration-miss recovery,
-termination-failure preservation, and bounded signal cancel teardown. Examples,
-packaging, and release do not exist yet. This
+while macOS/BSD runtime suites remain gated. M11 DNS and OS entropy modules are
+implemented (see TESTING.md for verification status). M12 process and signal
+watcher modules are implemented and verified at `2e9b0b1` (evidence in
+TESTING.md; `macos-15` ARM runtime unclaimed at that run). M13 SIMD kernels,
+comptime layout proofs, hot-path metrics, Linux backend parity tests, and the
+zero-dependency benchmark suite are implemented and verified at `2f7ff24`
+(28/28 hosted PR #70 checks including `macos-15` Apple Silicon ARM64); M13
+measured results and open external parity gaps are in PERFORMANCE.md. M17
+downstream parity remains deferred. Code `2e9b0b1` hardens kqueue
+registration-miss recovery, termination-failure preservation, and bounded
+signal cancel teardown. Examples, packaging, and release do not exist yet. This
 policy applies to the library and tooling as they are added.
 
 ## Scope
@@ -148,6 +151,13 @@ Security-relevant areas include:
   bounded `EINTR` retries, BSD/macOS `getentropy` 256-byte chunk bounds, Windows
   `BCryptGenRandom` u32 chunk bounds, zero-progress/overshoot rejection, and
   Linux native termios layout/`EINTR` retry safety under libc linkage.
+- SIMD, layout, metrics, and benchmarks (M13): scalar-oracle equivalence on
+  empty, tail, unaligned, and boundary lengths, explicit vector tails and
+  bounds checking with no reads past caller buffers, comptime ISA gating with a
+  scalar fallback and no architecture-specific assembly, comptime layout proofs
+  for hot records, zero-allocation counters, bounded batch and timer-sift
+  caps, no C ABI or third-party dependency in the benchmark suite, and never
+  vendoring or linking external libxev/zio.ev competitor harnesses.
 - Concurrency policy: callbacks executing off the loop thread or while internal
   locks are held; misuse of `std.Io.async` to offload blocking loop work;
   unbounded `std.Io.concurrent` submissions or missing
