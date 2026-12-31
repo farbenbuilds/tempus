@@ -304,3 +304,42 @@ pub fn check_source(scan: *Scan, path: []const u8, source: [:0]const u8) !Summar
     }
     return .{ .has_test_keyword = has_test };
 }
+
+fn check_debug_print(
+    scan: *Scan,
+    path: []const u8,
+    source: []const u8,
+    tokens: []const std.zig.Token,
+) !void {
+    var index: usize = 0;
+    while (index + 4 < tokens.len) : (index += 1) {
+        if (tokens[index].tag != .identifier) continue;
+        if (tokens[index + 1].tag != .period) continue;
+        if (tokens[index + 2].tag != .identifier) continue;
+        if (tokens[index + 3].tag != .period) continue;
+        if (tokens[index + 4].tag != .identifier) continue;
+        const first = source[tokens[index].loc.start..tokens[index].loc.end];
+        const second = source[tokens[index + 2].loc.start..tokens[index + 2].loc.end];
+        const third = source[tokens[index + 4].loc.start..tokens[index + 4].loc.end];
+        if (std.mem.eql(u8, first, "std") and std.mem.eql(u8, second, "debug") and
+            std.mem.eql(u8, third, "print"))
+        {
+            try scan.report(
+                path,
+                core.line_of_offset(source, tokens[index].loc.start),
+                .debug_print,
+                "benchmark sources must not call std.debug.print",
+            );
+        }
+    }
+}
+
+pub fn check_bench_source(scan: *Scan, path: []const u8, source: [:0]const u8) !void {
+    const summary = try check_source(scan, path, source);
+    if (summary.has_test_keyword) {
+        try scan.report(path, 1, .bench_test, "benchmark sources must not contain test blocks");
+    }
+    const tokens = try core.tokenize(scan.allocator, source);
+    defer scan.allocator.free(tokens);
+    try check_debug_print(scan, path, source, tokens);
+}

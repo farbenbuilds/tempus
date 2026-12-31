@@ -17,6 +17,8 @@ pub const Rule = enum {
     test_block_import,
     test_aggregation,
     support_test,
+    bench_test,
+    debug_print,
 };
 
 pub const Diagnostic = struct {

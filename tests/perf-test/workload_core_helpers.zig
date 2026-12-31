@@ -1,0 +1,314 @@
+//! Core zero-allocation workloads: timer churn and async wake.
+
+const std = @import("std");
+const tempus = @import("tempus");
+const common = @import("workload_helpers.zig");
+
+const max_handles = common.max_handles;
+const Outcome = common.Outcome;
+const Spec = common.Spec;
+
+pub fn run_timer_churn(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    spec: Spec,
+    samples: []u64,
+) tempus.Error!Outcome {
+    if (spec.handles == 0 or spec.handles > max_handles) return error.InvalidArgument;
+    const active = common.active_count(spec.handles, spec.iterations, max_handles);
+    if (active == 0) return common.outcome_for(Loop, loop, 0, 0, 0);
+    const State = TimerChurn(Loop);
+    var state: State = .{
+        .loop = loop,
+        .io = io,
+        .samples = samples,
+        .active = active,
+        .total = spec.iterations,
+    };
+    errdefer {
+        state.close_all();
+        common.drain_quiet(Loop, loop, io);
+    }
+    for (0..active) |index| {
+        const slot = &state.slots[index];
+        slot.* = .{
+            .owner = &state,
+            .index = index,
+            .quota = common.quota_for(index, active, spec.iterations),
+        };
+        slot.timer.init_in_place(State.on_timer, State.on_close, slot);
+        state.attempted = index + 1;
+        try loop.register_handle(&slot.timer.handle, false);
+        state.registered += 1;
+        if (state.samples.len > 0) slot.armed_ns = common.now_ns(io);
+        try loop.timer_arm(&slot.timer, 0, 0);
+    }
+    try common.drive_bounded(Loop, State, loop, io, &state, common.timeout_ns);
+    return common.outcome_for(
+        Loop,
+        loop,
+        state.completed,
+        0,
+        state.failures,
+    );
+}
+
+fn TimerChurn(comptime Loop: type) type {
+    return struct {
+        const Self = @This();
+        const Slot = struct {
+            owner: *Self,
+            index: usize,
+            timer: tempus.Timer = .{},
+            quota: u32 = 0,
+            fired: u32 = 0,
+            armed_ns: u64 = 0,
+        };
+
+        loop: *Loop,
+        io: std.Io,
+        samples: []u64,
+        sample_index: usize = 0,
+        active: usize,
+        total: u64,
+        completed: u64 = 0,
+        failures: u64 = 0,
+        progress: u64 = 0,
+        close_callbacks: usize = 0,
+        attempted: usize = 0,
+        registered: usize = 0,
+        slots: [max_handles]Slot = undefined,
+
+        pub fn progress_count(self: *const Self) u64 {
+            return self.progress;
+        }
+
+        pub fn done(self: *const Self) bool {
+            return self.registered > 0 and self.close_callbacks >= self.registered;
+        }
+
+        fn close_all(self: *Self) void {
+            for (self.slots[0..self.attempted]) |*slot| {
+                common.close_quiet(Loop, self.loop, &slot.timer.handle, &self.failures);
+            }
+        }
+
+        fn on_close(h: *tempus.Handle) void {
+            const slot: *Slot = @ptrCast(@alignCast(h.userdata.?));
+            const self = slot.owner;
+            self.close_callbacks += 1;
+            self.progress += 1;
+        }
+
+        fn on_timer(t: *tempus.Timer) void {
+            const slot: *Slot = @ptrCast(@alignCast(t.userdata.?));
+            const self = slot.owner;
+            self.completed += 1;
+            slot.fired += 1;
+            self.progress += 1;
+            if (self.samples.len > 0) {
+                const now = common.now_ns(self.io);
+                common.record_sample(
+                    self.samples,
+                    &self.sample_index,
+                    common.elapsed_ns(slot.armed_ns, now),
+                );
+                slot.armed_ns = now;
+            }
+            if (slot.fired < slot.quota) {
+                self.loop.timer_arm(t, 0, 0) catch {
+                    self.failures += 1;
+                    self.progress += 1;
+                    common.close_quiet(Loop, self.loop, &slot.timer.handle, &self.failures);
+                };
+                return;
+            }
+            common.close_quiet(Loop, self.loop, &slot.timer.handle, &self.failures);
+        }
+    };
+}
+
+pub fn run_async_wake(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    spec: Spec,
+    samples: []u64,
+) tempus.Error!Outcome {
+    if (spec.handles == 0 or spec.handles > max_handles) return error.InvalidArgument;
+    const active = common.active_count(spec.handles, spec.iterations, max_handles);
+    if (active == 0) return common.outcome_for(Loop, loop, 0, 0, 0);
+    const State = AsyncWake(Loop);
+    var state: State = .{
+        .loop = loop,
+        .io = io,
+        .samples = samples,
+        .active = active,
+        .total = spec.iterations,
+    };
+    errdefer {
+        state.abort_helper();
+        state.close_all();
+        common.drain_quiet(Loop, loop, io);
+    }
+    for (0..active) |index| {
+        const slot = &state.slots[index];
+        slot.* = .{
+            .owner = &state,
+            .index = index,
+            .quota = common.quota_for(index, active, spec.iterations),
+        };
+        slot.async_handle.init_in_place(State.on_async, State.on_close, slot);
+        state.attempted = index + 1;
+        try loop.register_handle(&slot.async_handle.handle, false);
+        state.registered += 1;
+        try loop.async_start(&slot.async_handle);
+    }
+    try state.drive();
+    return common.outcome_for(
+        Loop,
+        loop,
+        state.completed,
+        0,
+        state.failures,
+    );
+}
+
+fn AsyncWake(comptime Loop: type) type {
+    return struct {
+        const Self = @This();
+        const Slot = struct {
+            owner: *Self,
+            index: usize,
+            async_handle: tempus.Async = .{},
+            quota: u32 = 0,
+        };
+
+        loop: *Loop,
+        io: std.Io,
+        samples: []u64,
+        sample_index: usize = 0,
+        active: usize,
+        total: u64,
+        completed: u64 = 0,
+        failures: u64 = 0,
+        progress: u64 = 0,
+        close_callbacks: usize = 0,
+        attempted: usize = 0,
+        registered: usize = 0,
+        slots: [max_handles]Slot = undefined,
+        ack: std.Io.Event = .unset,
+        // The helper stores sent_ns before Async.send releases the pending
+        // flag; the loop callback loads it after acquiring that flag.
+        sent_ns: u64 = 0,
+        helper_failed: std.atomic.Value(bool) = .init(false),
+        abort_flag: std.atomic.Value(bool) = .init(false),
+        thread: ?std.Thread = null,
+        last_driver_progress: u64 = 0,
+
+        pub fn progress_count(self: *const Self) u64 {
+            return self.progress;
+        }
+
+        pub fn done(self: *const Self) bool {
+            return self.registered > 0 and self.close_callbacks >= self.registered;
+        }
+
+        fn completed_all(self: *const Self) bool {
+            return self.completed >= self.total;
+        }
+
+        fn close_all(self: *Self) void {
+            for (self.slots[0..self.attempted]) |*slot| {
+                common.close_quiet(Loop, self.loop, &slot.async_handle.handle, &self.failures);
+            }
+        }
+
+        fn abort_helper(self: *Self) void {
+            if (self.thread) |thread| {
+                self.abort_flag.store(true, .release);
+                self.ack.set(self.io);
+                thread.join();
+                self.thread = null;
+            }
+        }
+
+        fn on_close(h: *tempus.Handle) void {
+            const slot: *Slot = @ptrCast(@alignCast(h.userdata.?));
+            const self = slot.owner;
+            self.close_callbacks += 1;
+            self.progress += 1;
+        }
+
+        fn on_async(a: *tempus.Async) void {
+            const slot: *Slot = @ptrCast(@alignCast(a.userdata.?));
+            const self = slot.owner;
+            self.completed += 1;
+            self.progress += 1;
+            if (self.samples.len > 0) {
+                const now = common.now_ns(self.io);
+                common.record_sample(
+                    self.samples,
+                    &self.sample_index,
+                    common.elapsed_ns(self.sent_ns, now),
+                );
+            }
+            self.ack.set(self.io);
+        }
+
+        fn helper_main(self: *Self) void {
+            for (self.slots[0..self.active]) |*slot| {
+                var remaining = slot.quota;
+                while (remaining > 0) : (remaining -= 1) {
+                    if (self.abort_flag.load(.acquire)) return;
+                    if (self.samples.len > 0) {
+                        self.sent_ns = common.now_ns(self.io);
+                    }
+                    slot.async_handle.send() catch {
+                        self.helper_failed.store(true, .release);
+                        return;
+                    };
+                    self.ack.waitUncancelable(self.io);
+                    self.ack.reset();
+                    if (self.abort_flag.load(.acquire)) return;
+                }
+            }
+        }
+
+        fn drive(self: *Self) tempus.Error!void {
+            self.thread = std.Thread.spawn(.{}, helper_main, .{self}) catch {
+                return error.ConcurrencyUnavailable;
+            };
+            const start_ns = common.now_ns(self.io);
+            var steps: usize = 0;
+            // Bounded by the deadline check and the helper/completion state.
+            while (!self.completed_all() and !self.helper_failed.load(.acquire)) {
+                try self.loop.run_now(self.io);
+                steps += 1;
+                if (self.completed_all() or self.helper_failed.load(.acquire)) break;
+                if (!self.loop.alive()) break;
+                if (steps % 64 == 0 and common.elapsed_ns(start_ns, common.now_ns(self.io)) >= common.timeout_ns) {
+                    self.abort_helper();
+                    return error.Timeout;
+                }
+                if (self.progress == self.last_driver_progress) {
+                    // Yield is best-effort backoff while the helper thread wakes.
+                    std.Thread.yield() catch {};
+                } else {
+                    self.last_driver_progress = self.progress;
+                }
+            }
+            if (!self.completed_all()) {
+                self.abort_helper();
+                self.failures += self.total - self.completed;
+                self.progress += 1;
+            } else if (self.thread) |thread| {
+                thread.join();
+                self.thread = null;
+            }
+            self.close_all();
+            try common.drive_bounded(Loop, Self, self.loop, self.io, self, common.timeout_ns);
+        }
+    };
+}

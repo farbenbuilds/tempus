@@ -45,6 +45,7 @@ fn scan_source_tree(
     rel_prefix: []const u8,
     root_name: []const u8,
     depth: usize,
+    bench: bool,
 ) !void {
     if (depth > max_scan_depth) return error.SourceTreeTooDeep;
     var iterator = dir.iterate();
@@ -54,7 +55,7 @@ fn scan_source_tree(
             defer scan.allocator.free(next_prefix);
             var sub = try dir.openDir(io, entry.name, .{ .iterate = true });
             defer sub.close(io);
-            try scan_source_tree(scan, io, sub, next_prefix, root_name, depth + 1);
+            try scan_source_tree(scan, io, sub, next_prefix, root_name, depth + 1, bench);
             continue;
         }
         if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".zig")) continue;
@@ -64,7 +65,11 @@ fn scan_source_tree(
         defer scan.allocator.free(display_path);
         const source = try read_source(scan.allocator, io, dir, entry.name);
         defer scan.allocator.free(source);
-        _ = try rules.check_source(scan, display_path, source);
+        if (bench) {
+            try rules.check_bench_source(scan, display_path, source);
+        } else {
+            _ = try rules.check_source(scan, display_path, source);
+        }
     }
 }
 
@@ -181,11 +186,21 @@ pub fn scan_repository(scan: *rules.Scan, io: std.Io) !void {
         defer tests_dir.close(io);
         try collect_tree_type_factories(scan, io, tests_dir, 0);
     }
+    {
+        var bench_dir = try std.Io.Dir.cwd().openDir(io, "bench", .{ .iterate = true });
+        defer bench_dir.close(io);
+        try collect_tree_type_factories(scan, io, bench_dir, 0);
+    }
     try scan_root_file(scan, io, "build.zig");
     {
         var src_dir = try std.Io.Dir.cwd().openDir(io, "src", .{ .iterate = true });
         defer src_dir.close(io);
-        try scan_source_tree(scan, io, src_dir, "", "src", 0);
+        try scan_source_tree(scan, io, src_dir, "", "src", 0, false);
+    }
+    {
+        var bench_dir = try std.Io.Dir.cwd().openDir(io, "bench", .{ .iterate = true });
+        defer bench_dir.close(io);
+        try scan_source_tree(scan, io, bench_dir, "", "bench", 0, true);
     }
     try scan_tests(scan, io, true);
 }
