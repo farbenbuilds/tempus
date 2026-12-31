@@ -541,3 +541,41 @@ test "Platform linux: backend forwards register, update, cancel, and close" {
         try linux_backend_forwarding();
     }
 }
+
+test "Platform epoll: metrics count cancel, finish, unregister, wake, and drain once" {
+    if (comptime platform.is_linux) {
+        const gpa = std.testing.allocator;
+        var backend = try epoll.EpollBackend.init(gpa);
+        defer backend.deinit();
+        const pair = try posix.Runtime.pipe_nonblocking();
+        defer support.close_fd_quiet(pair[0]);
+        defer support.close_fd_quiet(pair[1]);
+
+        const canceled = try backend.register_fd(pair[0], .{ .readable = true }, 0x31);
+        try backend.update_fd(canceled, .{ .readable = true, .writable = true });
+        try backend.cancel(canceled);
+        _ = try backend.poll(0);
+        _ = try backend.register_fd(pair[1], .{ .readable = true }, 0x32);
+        try backend.finish_token_strict(0x32);
+        const removed = try backend.register_fd(pair[0], .{ .readable = true }, 0x33);
+        try backend.unregister_fd(removed);
+        backend.wake();
+        _ = try backend.poll(0);
+
+        const m = backend.metrics();
+        try std.testing.expectEqual(@as(u64, 3), m.register_calls);
+        try std.testing.expectEqual(@as(u64, 1), m.update_calls);
+        try std.testing.expectEqual(@as(u64, 1), m.cancel_calls);
+        try std.testing.expectEqual(@as(u64, 1), m.finish_calls);
+        try std.testing.expectEqual(@as(u64, 1), m.unregister_calls);
+        try std.testing.expectEqual(@as(u64, 1), m.deferred_cancels);
+        try std.testing.expectEqual(@as(u64, 1), m.wake_calls);
+        try std.testing.expect(m.wake_syscalls > m.wake_calls);
+        const epoll_ctl_calls = m.register_calls + m.update_calls + m.cancel_calls +
+            m.finish_calls + m.unregister_calls;
+        try std.testing.expectEqual(
+            epoll_ctl_calls,
+            m.syscalls - m.poll_syscalls - m.wake_syscalls,
+        );
+    }
+}

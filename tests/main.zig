@@ -9,6 +9,7 @@ test {
     _ = @import("async-test/async_test.zig");
     _ = @import("check-test/layout_test.zig");
     _ = @import("check-test/m11_surface_test.zig");
+    _ = @import("check-test/m13_perf_surface_test.zig");
     _ = @import("check-test/m13_surface_test.zig");
     _ = @import("check-test/root_surface_test.zig");
     _ = @import("check-test/style_test.zig");
@@ -54,6 +55,7 @@ test {
     _ = @import("observers-test/observers_platform_test.zig");
     _ = @import("observers-test/observers_rearm_test.zig");
     _ = @import("observers-test/observers_test.zig");
+    _ = @import("perf-test/perf_gate_test.zig");
     _ = @import("pipe-test/pipe_test.zig");
     _ = @import("pipe-test/readiness_test.zig");
     _ = @import("pipe-test/sigpipe_test.zig");

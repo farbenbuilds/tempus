@@ -8,6 +8,7 @@ const std = @import("std");
 const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const posix = @import("posix.zig");
+const metrics_mod = @import("../loop/metrics.zig");
 
 const linux = std.os.linux;
 
@@ -22,6 +23,10 @@ const wake_retry_max: usize = 8;
 const wake_drain_max: usize = 4;
 
 const max_registrations_limit: u32 = 1 << 24;
+
+// 32-bit targets cannot perform 64-bit atomics without libatomic; wake
+// counters remain diagnostic and widen to u64 when snapshots are read.
+const AtomicCounter = if (@sizeOf(usize) >= 8) u64 else u32;
 
 /// Fixed capacities for the epoll backend; per-operation work never allocates.
 pub const Config = struct {
@@ -116,6 +121,9 @@ pub const EpollBackend = struct {
     cancel_head: u32,
     cancel_len: u32,
     active_registrations: u32,
+    counters: metrics_mod.BackendCounters = .{},
+    wake_calls: std.atomic.Value(AtomicCounter) = .init(0),
+    wake_syscalls: std.atomic.Value(AtomicCounter) = .init(0),
 
     pub fn init(gpa: std.mem.Allocator) errors.Error!EpollBackend {
         return init_with_config(gpa, .{});
@@ -226,12 +234,20 @@ pub const EpollBackend = struct {
     }
 
     fn delete_fd(self: *EpollBackend, fd: linux.fd_t) errors.Error!void {
+        self.counters.syscalls += 1;
         const rc = linux.epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_DEL, fd, null);
         const errno = linux.errno(rc);
         switch (errno) {
             .SUCCESS, .NOENT, .BADF => return,
             else => return posix.map_errno(errno),
         }
+    }
+
+    fn remove_slot(self: *EpollBackend, slot: *HotSlot) errors.Error!void {
+        try self.delete_fd(slot.fd);
+        clear_slot(slot);
+        std.debug.assert(self.active_registrations > 0);
+        self.active_registrations -= 1;
     }
 
     pub fn register_fd(
@@ -268,6 +284,8 @@ pub const EpollBackend = struct {
             .data = .{ .u64 = contract.UserData.encode(index_u24, generation, .oneshot) },
         };
 
+        self.counters.register_calls += 1;
+        self.counters.syscalls += 1;
         const rc = linux.epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_ADD, fd.raw(), &event);
         const errno = linux.errno(rc);
         if (errno != .SUCCESS) {
@@ -298,6 +316,8 @@ pub const EpollBackend = struct {
             },
         };
 
+        self.counters.update_calls += 1;
+        self.counters.syscalls += 1;
         const rc = linux.epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_MOD, slot.fd, &event);
         const errno = linux.errno(rc);
         if (errno != .SUCCESS) return posix.map_errno(errno);
@@ -306,20 +326,16 @@ pub const EpollBackend = struct {
 
     pub fn unregister_fd(self: *EpollBackend, id: RegistrationId) errors.Error!void {
         const slot = try self.resolve_slot(id);
-        try self.delete_fd(slot.fd);
-        clear_slot(slot);
-        std.debug.assert(self.active_registrations > 0);
-        self.active_registrations -= 1;
+        self.counters.unregister_calls += 1;
+        try self.remove_slot(slot);
     }
 
     pub fn cancel(self: *EpollBackend, id: RegistrationId) errors.Error!void {
         const slot = try self.resolve_slot(id);
         if (@as(usize, self.cancel_len) >= self.cancel_queue.len) return error.QueueFull;
-        try self.delete_fd(slot.fd);
+        self.counters.cancel_calls += 1;
         const token = slot.token;
-        clear_slot(slot);
-        std.debug.assert(self.active_registrations > 0);
-        self.active_registrations -= 1;
+        try self.remove_slot(slot);
 
         var canceled: contract.ReadyEvent = .{
             .token = token,
@@ -330,6 +346,7 @@ pub const EpollBackend = struct {
         const tail: usize = (@as(usize, self.cancel_head) + @as(usize, self.cancel_len)) % capacity;
         self.cancel_queue[tail] = canceled;
         self.cancel_len += 1;
+        self.counters.deferred_cancels += 1;
         std.debug.assert(self.cancel_len <= self.cancel_queue.len);
     }
 
@@ -342,11 +359,15 @@ pub const EpollBackend = struct {
     }
 
     pub fn wake(self: *EpollBackend) void {
+        // Monotonic RMWs suffice for diagnostic wake totals: no payload memory
+        // or wake-ordering state is published through these counters.
+        _ = self.wake_calls.fetchAdd(1, .monotonic);
         const value: u64 = 1;
         const bytes: [*]const u8 = @ptrCast(&value);
         const size: usize = @sizeOf(u64);
         var attempt: usize = 0;
         while (attempt < wake_retry_max) : (attempt += 1) {
+            _ = self.wake_syscalls.fetchAdd(1, .monotonic);
             const rc = linux.write(self.wake_fd, bytes, size);
             const errno = linux.errno(rc);
             switch (errno) {
@@ -368,6 +389,8 @@ pub const EpollBackend = struct {
         const bytes: [*]u8 = @ptrCast(&value);
         var attempt: usize = 0;
         while (attempt < wake_drain_max) : (attempt += 1) {
+            self.counters.wake_syscalls += 1;
+            self.counters.syscalls += 1;
             const rc = linux.read(self.wake_fd, bytes, @sizeOf(u64));
             const errno = linux.errno(rc);
             switch (errno) {
@@ -389,6 +412,8 @@ pub const EpollBackend = struct {
     fn wait_raw(self: *EpollBackend, max_events: usize, timeout_ms: i32) errors.Error!usize {
         std.debug.assert(max_events > 0 and max_events <= self.raw_events.len);
         const max_events_u32: u32 = @intCast(max_events);
+        self.counters.poll_syscalls += 1;
+        self.counters.syscalls += 1;
         // At most one epoll_wait per poll(); EINTR returns no events so timeouts
         // are never extended across retries.
         const rc = linux.epoll_wait(self.epoll_fd, self.raw_events.ptr, max_events_u32, timeout_ms);
@@ -424,6 +449,7 @@ pub const EpollBackend = struct {
     pub fn poll(self: *EpollBackend, timeout_ns: ?u64) errors.Error![]const contract.ReadyEvent {
         const batch_max: usize = @intCast(self.config.event_batch_max);
         std.debug.assert(batch_max > 0 and batch_max == self.ready_events.len);
+        self.counters.poll_calls += 1;
         var out_len: usize = 0;
 
         // Restore deferred cancels if the wait fails so cancellation events are never lost.
@@ -464,7 +490,22 @@ pub const EpollBackend = struct {
                 }
             }
         }
+        self.counters.ready_events += @as(u64, @intCast(out_len));
         return self.ready_events[0..out_len];
+    }
+
+    /// Returns loop-thread counters merged with cross-thread wake atomics.
+    pub fn metrics(self: *const EpollBackend) metrics_mod.BackendCounters {
+        var result = self.counters;
+        // Monotonic loads suffice for diagnostic wake totals; no payload or
+        // ordering state is synchronized through them.
+        const wake_writes = @as(u64, self.wake_syscalls.load(.monotonic));
+        result.wake_calls = @as(u64, self.wake_calls.load(.monotonic));
+        // Loop-thread drain reads live in counters.wake_syscalls; wake writes
+        // are cross-thread atomic attempts, and both count toward syscalls.
+        result.wake_syscalls += wake_writes;
+        result.syscalls += wake_writes;
+        return result;
     }
 
     pub fn active_count(self: *const EpollBackend) u32 {
@@ -472,13 +513,10 @@ pub const EpollBackend = struct {
     }
 
     pub fn finish_token_strict(self: *EpollBackend, token: u64) errors.Error!void {
-        for (self.slots, 0..) |slot, index| {
+        for (self.slots) |*slot| {
             if (slot.fd < 0 or slot.token != token) continue;
-            const id: RegistrationId = .{
-                .index = @intCast(index),
-                .generation = slot.generation,
-            };
-            return self.unregister_fd(id);
+            self.counters.finish_calls += 1;
+            return self.remove_slot(slot);
         }
         return error.InvalidArgument;
     }

@@ -98,6 +98,7 @@ pub fn iterate(
     const Backend = @TypeOf(loop.backend);
     std.debug.assert(loop.iterating);
     loop.iteration_id +%= 1;
+    loop.counters.iterations += 1;
     observe_phase(Loop, loop, .update_time);
     loop.update_time();
     observe_phase(Loop, loop, .timers);
@@ -157,6 +158,10 @@ pub fn post_completion_or_retain(
             std.debug.assert(index < loop.retained_completions.len);
             loop.retained_completions[index] = req;
             loop.retained_completion_len += 1;
+            loop.counters.retained_completions_peak = @max(
+                loop.counters.retained_completions_peak,
+                loop.retained_completion_len,
+            );
             return;
         },
         else => {
@@ -257,8 +262,12 @@ fn poll_and_process(
             (!loop.close.is_empty() and !has_in_flight_cancels) or close_progress,
             loop.timer_heap.next_timeout_ns(loop.now_ns),
         );
+    loop.counters.polls += 1;
     const event_slice: []const Backend.Event = try loop.backend.poll(timeout_ns);
     std.debug.assert(event_slice.len <= loop.config.poll_event_batch_max);
+    const ready_count: u32 = @intCast(event_slice.len);
+    loop.counters.ready_events += @as(u64, ready_count);
+    loop.counters.max_ready_batch = @max(loop.counters.max_ready_batch, ready_count);
     return try process_events(Loop, Backend, loop, io, event_slice, true);
 }
 
@@ -292,6 +301,7 @@ fn defer_pending_events(
     }
     std.debug.assert(kept <= loop.deferred_events.len);
     loop.deferred_len = kept;
+    loop.counters.retained_events_peak = @max(loop.counters.retained_events_peak, kept);
 }
 
 fn process_events(
@@ -338,6 +348,10 @@ fn run_timers(
         const t = loop.timer_heap.pop_due(loop.now_ns) orelse break;
         loop.timer_batch[count] = t;
     }
+    if (count > 0) {
+        loop.counters.timer_batches += 1;
+        loop.counters.max_timer_batch = @max(loop.counters.max_timer_batch, count);
+    }
     // Snapshot due timers first: a callback that arms an earlier timer waits
     // for the next iteration, and the batch budget keeps timers fair.
     var index: u32 = 0;
@@ -366,6 +380,7 @@ fn fire_timer(
         std.debug.assert(fire.handle_transition != null);
         loop.apply_handle_transition(&t.handle, fire.handle_transition.?);
     }
+    loop.counters.timers_fired += 1;
     if (t.callback) |callback| callback(t);
 }
 
@@ -375,7 +390,12 @@ fn run_completions(
     io: std.Io,
 ) errors.Error!void {
     var batch = loop.completions.splice_batch(io, loop.config.completion_batch_max);
-    std.debug.assert(batch.count() <= loop.config.completion_batch_max);
+    const batch_len = batch.count();
+    std.debug.assert(batch_len <= loop.config.completion_batch_max);
+    if (batch_len > 0) {
+        loop.counters.completion_batches += 1;
+        loop.counters.max_completion_batch = @max(loop.counters.max_completion_batch, batch_len);
+    }
     // The spliced batch is bounded by completion_batch_max.
     while (batch.pop()) |req| {
         try deliver_completion(Loop, loop, req);
@@ -403,6 +423,7 @@ fn deliver_completion(
         const tr = try handle.transition_finish_op(hot.*);
         loop.apply_handle_transition(h, tr);
     }
+    loop.counters.completions_delivered += 1;
 }
 
 fn run_closes(
@@ -420,6 +441,10 @@ fn run_closes(
 
     const count = loop.close.pop_batch(loop.close_batch);
     std.debug.assert(count <= loop.config.close_batch_max);
+    if (count > 0) {
+        loop.counters.close_batches += 1;
+        loop.counters.max_close_batch = @max(loop.counters.max_close_batch, count);
+    }
     var index: u32 = 0;
     while (index < count) : (index += 1) {
         try complete_close(Loop, loop, loop.close_batch[index]);
@@ -464,4 +489,5 @@ fn complete_close(
         if (release_callback) |callback| callback(h);
     }
     if (close_callback) |callback| callback(h);
+    loop.counters.close_callbacks += 1;
 }
