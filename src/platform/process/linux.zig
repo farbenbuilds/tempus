@@ -243,7 +243,7 @@ pub fn kill(state: *types.State, signal: ?u32, _: ?*anyopaque) errors.Result {
             return .{ .failure = failure_raw(errno) };
         }
     }
-    if (state.worker_wait and state.pid > 0 and !state.reaped) {
+    if (state.pid > 0 and !state.reaped and !state.early_exit) {
         return posix_native.kill_raw(state, signal);
     }
     return .{ .failure = failure(error.InvalidArgument) };

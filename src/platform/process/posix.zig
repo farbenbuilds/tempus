@@ -92,13 +92,13 @@ pub fn validate_spawn(
     if (@intFromPtr(scratch.ptr) % @alignOf(?[*:0]const u8) != 0) return error.InvalidArgument;
 }
 
-fn required_scratch_for(file_len: usize, argv: []const []const u8, original_len: usize) errors.Error!usize {
+fn required_scratch_for(argv: []const []const u8, original_len: usize) errors.Error!usize {
     const count = types.argument_count(argv);
     const ptr_bytes = std.math.mul(usize, count + 1, @sizeOf(?[*:0]const u8)) catch return error.BufferTooSmall;
     const ptr_region = std.mem.alignForward(usize, ptr_bytes, @alignOf(?[*:0]const u8));
-    var strings_len = file_len + 1;
+    var strings_len: usize = 0;
     if (argv.len == 0) {
-        strings_len += original_len + 1;
+        strings_len = std.math.add(usize, original_len, 1) catch return error.BufferTooSmall;
     } else {
         for (argv) |argument| {
             const add = std.math.add(usize, argument.len, 1) catch return error.BufferTooSmall;
@@ -109,7 +109,7 @@ fn required_scratch_for(file_len: usize, argv: []const []const u8, original_len:
 }
 
 fn required_scratch(executable: []const u8, argv: []const []const u8) errors.Error!usize {
-    return required_scratch_for(executable.len, argv, executable.len);
+    return required_scratch_for(argv, executable.len);
 }
 
 const ScratchLayout = struct {
@@ -118,12 +118,11 @@ const ScratchLayout = struct {
 };
 
 fn layout_scratch_for(
-    file_len: usize,
     original_len: usize,
     argv: []const []const u8,
     scratch: []u8,
 ) errors.Error!ScratchLayout {
-    const needed = try required_scratch_for(file_len, argv, original_len);
+    const needed = try required_scratch_for(argv, original_len);
     if (scratch.len < needed) return error.BufferTooSmall;
     if (@intFromPtr(scratch.ptr) % @alignOf(?[*:0]const u8) != 0) return error.InvalidArgument;
     const count = types.argument_count(argv);
@@ -141,8 +140,12 @@ fn write_cstring(dest: []u8, offset: *usize, source: []const u8) [:0]const u8 {
     return dest[start .. start + source.len :0];
 }
 
-fn resolve_executable(executable: []const u8, buffer: *[max_path_units]u8) []const u8 {
-    if (std.mem.indexOfScalar(u8, executable, '/') != null) return executable;
+fn resolve_executable(executable: []const u8, buffer: *[max_path_units + 1]u8) [:0]const u8 {
+    if (std.mem.indexOfScalar(u8, executable, '/') != null) {
+        @memcpy(buffer[0..executable.len], executable);
+        buffer[executable.len] = 0;
+        return buffer[0..executable.len :0];
+    }
     var entry_index: usize = 0;
     while (entry_index < 1024) : (entry_index += 1) {
         const entry_ptr = std.c.environ[entry_index] orelse break;
@@ -174,25 +177,26 @@ fn resolve_executable(executable: []const u8, buffer: *[max_path_units]u8) []con
                 len += executable.len;
                 buffer[len] = 0;
                 const candidate: [*:0]const u8 = @ptrCast(buffer);
-                if (access(candidate, exec_access_mode) == 0) return buffer[0..len];
+                if (access(candidate, exec_access_mode) == 0) return buffer[0..len :0];
             }
             if (end == path.len) break;
             cursor = end + 1;
         }
         break;
     }
-    return executable;
+    @memcpy(buffer[0..executable.len], executable);
+    buffer[executable.len] = 0;
+    return buffer[0..executable.len :0];
 }
 
 fn prepare_argv(
     executable: []const u8,
-    file_path: []const u8,
+    file_path: [:0]const u8,
     argv: []const []const u8,
     scratch: []u8,
 ) errors.Error!struct { file: [:0]const u8, pointers: [*]?[*:0]const u8 } {
-    const layout = try layout_scratch_for(file_path.len, executable.len, argv, scratch);
+    const layout = try layout_scratch_for(executable.len, argv, scratch);
     var offset: usize = 0;
-    const file = write_cstring(layout.strings, &offset, file_path);
     if (argv.len == 0) {
         const arg0 = write_cstring(layout.strings, &offset, executable);
         layout.pointers[0] = arg0.ptr;
@@ -204,7 +208,7 @@ fn prepare_argv(
         }
         layout.pointers[argv.len] = null;
     }
-    return .{ .file = file, .pointers = layout.pointers };
+    return .{ .file = file_path, .pointers = layout.pointers };
 }
 
 fn reset_child_signal_mask() void {
@@ -328,7 +332,7 @@ pub fn spawn_raw(
         return .{ .failure = failure_error(err) };
     };
     validate_sigchld() catch |err| return .{ .failure = failure_error(err) };
-    var path_buffer: [max_path_units]u8 = undefined;
+    var path_buffer: [max_path_units + 1]u8 = undefined;
     const file_path = resolve_executable(executable, &path_buffer);
     const prepared = prepare_argv(executable, file_path, argv, scratch) catch |err| {
         return .{ .failure = failure_error(err) };
@@ -408,6 +412,39 @@ pub fn kill_raw(state: *types.State, signal: ?u32) errors.Result {
 
 pub fn terminate_raw(state: *types.State) errors.Result {
     return kill_raw(state, null);
+}
+
+const registration_miss_reap_attempts: usize = 64;
+
+/// Bounded WNOHANG cleanup for a failed process exit registration. An early
+/// exit can race the kqueue filter attach; verifying with waitpid preserves the
+/// real status instead of reporting the registration error.
+pub fn reap_registration_miss(state: *types.State) bool {
+    if (state.early_exit) return true;
+    if (state.reaped or state.pid <= 0) return false;
+    var attempts: usize = 0;
+    while (attempts < registration_miss_reap_attempts) : (attempts += 1) {
+        var status: c_int = 0;
+        const rc = c.waitpid(state.pid, &status, @intCast(c.W.NOHANG));
+        if (rc == state.pid) {
+            state.reaped = true;
+            state.early_exit = true;
+            state.early_status = @bitCast(status);
+            return true;
+        }
+        if (rc == 0) {
+            if (attempts + 1 < registration_miss_reap_attempts) sleep_ms(1);
+            continue;
+        }
+        const err = last_errno();
+        if (errno_is(err, .INTR)) continue;
+        if (errno_is(err, .CHILD)) {
+            // The child was already reaped elsewhere; never signal that stale PID.
+            state.reaped = true;
+        }
+        return false;
+    }
+    return false;
 }
 
 pub fn reap_posix(state: *types.State, wait_result: ?errors.Result) errors.Result {

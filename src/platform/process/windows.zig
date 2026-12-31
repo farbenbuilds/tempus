@@ -82,6 +82,7 @@ const ProcessInformation = extern struct {
 
 const create_no_window: u32 = 0x08000000;
 const wait_object_0: u32 = 0;
+const wait_timeout: u32 = 0x102;
 const wait_failed: u32 = 0xffffffff;
 const still_active: u32 = 259;
 
@@ -425,7 +426,23 @@ pub fn reap(state: *types.State, wait_result: ?errors.Result, _: ?*anyopaque) er
         state.reaped = true;
         return .{ .progress = .{ .amount = state.early_status } };
     }
-    const result: errors.Result = wait_result orelse .{ .failure = failure(error.InvalidArgument) };
+    if (wait_result == null) {
+        if (state.reaped or state.handle == 0) return .{ .failure = failure(error.InvalidArgument) };
+        const handle: windows.HANDLE = @ptrFromInt(state.handle);
+        const rc = WaitForSingleObject(handle, 0);
+        if (rc == wait_object_0) {
+            var code: u32 = 0;
+            if (!GetExitCodeProcess(handle, &code).toBool()) {
+                return .{ .failure = sys.failure_from_code(sys.get_last_error()) };
+            }
+            close_handle(state);
+            state.reaped = true;
+            return .{ .progress = .{ .amount = code } };
+        }
+        if (rc == wait_timeout) return .{ .failure = failure(error.WouldBlock) };
+        return .{ .failure = sys.failure_from_code(sys.get_last_error()) };
+    }
+    const result: errors.Result = wait_result.?;
     close_handle(state);
     switch (result) {
         .progress => {

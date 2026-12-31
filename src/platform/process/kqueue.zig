@@ -109,6 +109,9 @@ pub fn arm(
     kqueue_types.apply_changes_failure(backend.kq_fd, changes[0..], &pending) catch |err| {
         // Best-effort filter cleanup after failed registration; watcher is rejected.
         kqueue_types.delete_filter(backend.kq_fd, @intCast(state.pid), c.EVFILT.PROC) catch {};
+        if (posix_native.reap_registration_miss(state)) {
+            return .{ .progress = .{ .amount = 0 } };
+        }
         return .{ .failure = pending orelse failure(err) };
     };
     slot.* = .{

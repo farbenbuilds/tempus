@@ -76,6 +76,8 @@ pub const ProcessExitStatus = process.ExitStatus;
 pub const ProcessStatus = process.Status;
 pub const ProcessNativeId = process.NativeId;
 pub const ProcessCancelOutcome = process.CancelOutcome;
+pub const ProcessCleanup = process.CleanupRecord;
+pub const ProcessCleanupOutcome = process.CleanupOutcome;
 
 pub const LinuxSignal = platform.LinuxSignal;
 pub const KqueueSignal = platform.KqueueSignal;

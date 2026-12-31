@@ -24,6 +24,14 @@ pub const Callback = handle_mod.Callback;
 pub const NativeId = handle_mod.NativeId;
 pub const ExitStatus = handle_mod.ExitStatus;
 pub const CancelOutcome = handle_mod.CancelOutcome;
+pub const CleanupRecord = handle_mod.CleanupRecord;
+
+/// Result of an explicit nonblocking cleanup retry on an exhausted process.
+pub const CleanupOutcome = union(enum) {
+    pending,
+    reaped: ExitStatus,
+    failure: errors.Failure,
+};
 
 fn validate_idle(comptime Loop: type, loop: *Loop, process: *Process) errors.Error!void {
     const hot = try loop.validated_hot(&process.handle);
@@ -35,6 +43,7 @@ fn validate_idle(comptime Loop: type, loop: *Loop, process: *Process) errors.Err
         .active => return error.Busy,
     }
     if (process.state != .idle) return error.Busy;
+    if (process.cleanup_exhausted) return error.Busy;
     if (process.callback == null) return error.InvalidArgument;
 }
 
@@ -266,7 +275,7 @@ pub fn ProcessDriver(comptime Loop: type, comptime Seam: type) type {
                 process.seam_data,
             );
             switch (arm_result) {
-                .progress => process.state = .watching,
+                .progress => process.state = if (process.native.early_exit) .ready else .watching,
                 .failure => |value| {
                     _ = platform_process.stop(
                         driver.backend_of(Loop),
@@ -307,6 +316,59 @@ pub fn ProcessDriver(comptime Loop: type, comptime Seam: type) type {
                     return value.kind;
                 },
             }
+        }
+
+        /// Nonblocking recovery for a process whose bounded cleanup retries
+        /// were exhausted. Retries termination when not yet sent and reaps with
+        /// a nonblocking poll; the retained record stays live until reaped.
+        pub fn retry_cleanup(self: *Self, process: *Process) errors.Error!CleanupOutcome {
+            if (!process.cleanup_exhausted) return error.InvalidArgument;
+            const Backend = driver.backend_of(Loop);
+            if (!process.terminate_sent and !process.native.reaped and !process.native.early_exit) {
+                switch (platform_process.terminate(Backend, &self.loop.backend, &process.native, process.seam_data)) {
+                    .progress => process.terminate_sent = true,
+                    .failure => |failure_value| {
+                        process.cleanup_failure = failure_value;
+                        process.last_failure = failure_value;
+                    },
+                }
+            }
+            const direct = platform_process.reap(Backend, &self.loop.backend, &process.native, null, process.seam_data);
+            switch (direct) {
+                .progress => {
+                    const exit = platform_process.decode_exit(
+                        Backend,
+                        &self.loop.backend,
+                        direct,
+                        process.seam_data,
+                    );
+                    platform_process.discard(Backend, &self.loop.backend, &process.native, process.seam_data);
+                    process.native = .{};
+                    process.terminate_sent = false;
+                    process.cleanup_exhausted = false;
+                    process.cleanup_failure = null;
+                    return .{ .reaped = exit };
+                },
+                .failure => |failure_value| {
+                    if (failure_value.kind == error.WouldBlock) return .pending;
+                    process.cleanup_failure = failure_value;
+                    process.last_failure = failure_value;
+                    return .{ .failure = failure_value };
+                },
+            }
+        }
+
+        /// Takes the retained native PID/HANDLE record from an exhausted
+        /// process and releases Tempus ownership; the caller becomes
+        /// responsible for the retained OS resource and the handle is reusable.
+        pub fn take_cleanup(self: *Self, process: *Process) ?CleanupRecord {
+            _ = self;
+            const record = process.cleanup_record() orelse return null;
+            process.native = .{};
+            process.terminate_sent = false;
+            process.cleanup_exhausted = false;
+            process.cleanup_failure = null;
+            return record;
         }
 
         pub fn cancel(self: *Self, process: *Process) CancelOutcome {

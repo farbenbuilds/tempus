@@ -37,6 +37,17 @@ pub const Event = struct {
     spawned: bool = false,
 };
 
+/// Retained ownership record for a spawned child whose bounded cleanup
+/// retries were exhausted. The record exposes the native PID or Windows HANDLE
+/// and the preserved typed raw failure; callers resolve it with driver
+/// `retry_cleanup` (nonblocking terminate/reap) or `take_cleanup` (take the
+/// native reference) before reusing the Process handle.
+pub const CleanupRecord = struct {
+    failure: errors.Failure,
+    pid: ?u32 = null,
+    handle: ?*anyopaque = null,
+};
+
 pub const Callback = *const fn (*Process) void;
 
 /// Caller-owned process handle; keep it stable until its close callback returns.
@@ -60,6 +71,10 @@ pub const Process = struct {
     pending_cancel: bool = false,
     cancel_retry: bool = false,
     wait_submit_pending: bool = false,
+    cleanup_pending: bool = false,
+    cleanup_attempts: u32 = 0,
+    cleanup_exhausted: bool = false,
+    cleanup_failure: ?errors.Failure = null,
     wait_active: bool = false,
     stop_attempts: u32 = 0,
     terminate_sent: bool = false,
@@ -100,6 +115,25 @@ pub const Process = struct {
 
     pub fn pid(self: *const Process) ?u32 {
         return if (self.has_pid) self.pid_value else null;
+    }
+
+    /// Returns the retained cleanup record after bounded cleanup exhaustion.
+    /// The native PID/HANDLE and raw failure stay available even after close
+    /// until caller recovery or `take_cleanup` releases ownership.
+    pub fn cleanup_record(self: *const Process) ?CleanupRecord {
+        if (!self.cleanup_exhausted) return null;
+        const failure_value: errors.Failure = self.cleanup_failure orelse errors.Failure{ .kind = error.Busy };
+        const pid_value: ?u32 = if (self.native.process_id != 0)
+            self.native.process_id
+        else if (self.native.pid > 0)
+            @intCast(self.native.pid)
+        else
+            null;
+        const handle_value: ?*anyopaque = if (self.native.handle != 0)
+            @ptrFromInt(self.native.handle)
+        else
+            null;
+        return .{ .failure = failure_value, .pid = pid_value, .handle = handle_value };
     }
 };
 
@@ -148,6 +182,10 @@ pub fn clear_runtime(process: *Process) void {
     process.pending_cancel = false;
     process.cancel_retry = false;
     process.wait_submit_pending = false;
+    process.cleanup_pending = false;
+    process.cleanup_attempts = 0;
+    process.cleanup_exhausted = false;
+    process.cleanup_failure = null;
     process.wait_active = false;
     process.stop_attempts = 0;
     process.terminate_sent = false;
@@ -158,6 +196,24 @@ pub fn clear_runtime(process: *Process) void {
     process.wait_worker = null;
     process.wait_policy = null;
     reset_wait_flags(&process.flags);
+}
+
+/// Clears transient runtime fields after exhaustion while preserving the
+/// retained cleanup record and native child ownership. If a callback already
+/// resolved or took the record, falls back to a full clear.
+pub fn clear_runtime_keep_cleanup(process: *Process) void {
+    if (!process.cleanup_exhausted) {
+        clear_runtime(process);
+        return;
+    }
+    const native = process.native;
+    const terminate_sent = process.terminate_sent;
+    const cleanup_failure_value = process.cleanup_failure;
+    clear_runtime(process);
+    process.native = native;
+    process.terminate_sent = terminate_sent;
+    process.cleanup_exhausted = true;
+    process.cleanup_failure = cleanup_failure_value;
 }
 
 pub fn reset_for_start(process: *Process) void {

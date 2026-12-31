@@ -178,6 +178,8 @@ const implemented_test_paths = [_][]const u8{
     "tests/support/process_backend.zig",
     "tests/support/fake_signal_backend.zig",
     "tests/process-test/process_kqueue_test.zig",
+    "tests/process-test/process_lifecycle_test.zig",
+    "tests/process-test/process_live_platform_test.zig",
     "tests/process-test/process_live_test.zig",
     "tests/process-test/process_signal_live_test.zig",
     "tests/process-test/process_test.zig",

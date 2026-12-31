@@ -17,6 +17,7 @@ pub const FakeProcessState = struct {
     adopt_exit_code: u32 = 3,
     arm_calls: u32 = 0,
     arm_failure: ?tempus.Failure = null,
+    arm_early_exit: bool = false,
     stop_calls: u32 = 0,
     stop_async_cancel: bool = false,
     stop_failure: ?tempus.Error = null,
@@ -28,6 +29,7 @@ pub const FakeProcessState = struct {
     reap_calls: u32 = 0,
     reap_failure: ?tempus.Failure = null,
     reap_would_block_once: bool = false,
+    reap_would_block_always: bool = false,
     discard_calls: u32 = 0,
     relinquish_calls: u32 = 0,
     wait_calls: u32 = 0,
@@ -40,6 +42,7 @@ pub const FakeProcessState = struct {
     kill_failure: ?tempus.Failure = null,
     terminate_calls: u32 = 0,
     terminate_failure: ?tempus.Failure = null,
+    terminate_failure_always: ?tempus.Failure = null,
     active_registrations: u32 = 0,
     next_pid: u32 = 1000,
     last_arm_token: u64 = 0,
@@ -203,6 +206,7 @@ pub const FakeProcessSeam = struct {
         _ = state;
         const fake = fake_from_ctx(ctx) orelse return .{ .failure = failure(error.InvalidArgument) };
         fake.terminate_calls += 1;
+        if (fake.terminate_failure_always) |value| return .{ .failure = value };
         if (fake.terminate_failure) |value| {
             fake.terminate_failure = null;
             return .{ .failure = value };
@@ -265,6 +269,13 @@ pub const FakeProcessBackend = struct {
         if (fake.arm_failure) |value| {
             fake.arm_failure = null;
             return .{ .failure = value };
+        }
+        if (fake.arm_early_exit) {
+            state.reaped = true;
+            state.early_exit = true;
+            state.early_status = fake.exit_code;
+            state.watching = false;
+            return .{ .progress = .{ .amount = 0 } };
         }
         fake.active_registrations += 1;
         fake.last_arm_token = token;
@@ -364,6 +375,7 @@ pub const FakeProcessBackend = struct {
                 },
             }
         }
+        if (fake.reap_would_block_always) return .{ .failure = failure(error.WouldBlock) };
         if (fake.reap_would_block_once) {
             fake.reap_would_block_once = false;
             return .{ .failure = failure(error.WouldBlock) };
@@ -385,6 +397,7 @@ pub const FakeProcessBackend = struct {
         _ = state;
         const fake = fake_from_ctx(ctx) orelse return .{ .failure = failure(error.InvalidArgument) };
         fake.terminate_calls += 1;
+        if (fake.terminate_failure_always) |value| return .{ .failure = value };
         if (fake.terminate_failure) |value| {
             fake.terminate_failure = null;
             return .{ .failure = value };

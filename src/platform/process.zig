@@ -290,6 +290,12 @@ pub fn decode_exit(
     return .{};
 }
 
+/// Bounded WNOHANG cleanup when an exit-registration attach races child exit.
+pub fn reap_registration_miss(state: *State) bool {
+    if (comptime is_posix) return posix_shared.reap_registration_miss(state);
+    return false;
+}
+
 /// Test-only pure guard for the exclusive child-reaping precondition.
 pub fn sigchld_allows_exclusive_reap(default_handler: bool, nocldwait: bool) errors.Error!void {
     if (comptime is_posix) return posix_shared.sigchld_allows_exclusive_reap(default_handler, nocldwait);

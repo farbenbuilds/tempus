@@ -35,6 +35,8 @@ test "Process: root and platform exports expose process surface" {
     try std.testing.expect(@hasDecl(tempus, "ProcessExitStatus"));
     try std.testing.expect(@hasDecl(tempus, "ProcessStatus"));
     try std.testing.expect(@hasDecl(tempus, "ProcessNativeId"));
+    try std.testing.expect(@hasDecl(tempus, "ProcessCleanup"));
+    try std.testing.expect(@hasDecl(tempus, "ProcessCleanupOutcome"));
     try std.testing.expect(@hasDecl(tempus, "LinuxProcess"));
     try std.testing.expect(@hasDecl(tempus, "KqueueProcess"));
     try std.testing.expect(@hasDecl(tempus, "WindowsProcess"));
@@ -78,7 +80,7 @@ test "Process: deterministic spawn delivers exit in completions phase" {
     try wait_callback(&loop, &probe);
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
     const result = probe.result.?;
-    try std.testing.expectEqual(@as(u64, 0), result.progress.amount);
+    try fx.expect_progress(result, 0);
     try std.testing.expectEqual(@as(u32, 7), probe.exit.code);
     try std.testing.expectEqual(@as(u32, 0), probe.exit.signal);
     try std.testing.expect(probe.spawned);
@@ -93,6 +95,75 @@ test "Process: deterministic spawn delivers exit in completions phase" {
     try support.wait_for(FakeLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
     try std.testing.expectEqual(@as(u8, @backingInt(tempus.LoopPhase.close)), probe.close_phase);
+}
+
+test "Process: spawn arm-time early exit preserves status without termination" {
+    var clock: support.Clock = .{};
+    var tracker: PhaseTracker = .{};
+    var loop: FakeLoop = undefined;
+    try init_fake(&loop, &clock, &tracker);
+    defer loop.deinit(gpa);
+    var exec: FakeExecutor = undefined;
+    try init_fake_exec(&exec, &loop, io, 2);
+    defer deinit_fake_exec(&exec);
+    var driver: FakeProcess = undefined;
+    try init_driver(&driver, &loop, &exec);
+
+    var fake: support.FakeProcessState = .{
+        .use_worker_wait = false,
+        .arm_early_exit = true,
+        .exit_code = 11,
+    };
+    var probe: Probe = .{ .tracker = &tracker };
+    var process: Process = undefined;
+    var scratch: [4096]u8 align(16) = undefined;
+    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
+    try spawn_default(&process, &driver, &scratch);
+    try wait_callback(&loop, &probe);
+    try fx.expect_progress(probe.result.?, 0);
+    try std.testing.expectEqual(@as(u32, 11), probe.exit.code);
+    try std.testing.expectEqual(@as(u32, 1), fake.arm_calls);
+    try std.testing.expectEqual(@as(u32, 0), fake.terminate_calls);
+    try std.testing.expectEqual(@as(u32, 0), fake.kill_calls);
+    try std.testing.expectEqual(@as(u32, 0), fake.active_registrations);
+    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
+    try loop.close_handle(&process.handle);
+    try support.wait_for(FakeLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
+}
+
+test "Process: adopted arm-time early exit preserves status without termination" {
+    var clock: support.Clock = .{};
+    var tracker: PhaseTracker = .{};
+    var loop: FakeLoop = undefined;
+    try init_fake(&loop, &clock, &tracker);
+    defer loop.deinit(gpa);
+    var exec: FakeExecutor = undefined;
+    try init_fake_exec(&exec, &loop, io, 2);
+    defer deinit_fake_exec(&exec);
+    var driver: FakeProcess = undefined;
+    try init_driver(&driver, &loop, &exec);
+
+    var fake: support.FakeProcessState = .{
+        .use_worker_wait = false,
+        .arm_early_exit = true,
+        .exit_code = 5,
+    };
+    var probe: Probe = .{ .tracker = &tracker };
+    var process: Process = undefined;
+    var scratch: [4096]u8 align(16) = undefined;
+    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
+    try driver.adopt(&process, .{ .pid = 5555 }, &scratch);
+    try std.testing.expectEqual(tempus.ProcessStatus.ready, process.state);
+    try std.testing.expectEqual(@as(u32, 0), fake.terminate_calls);
+    try std.testing.expectEqual(@as(u32, 0), fake.kill_calls);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try fx.expect_progress(probe.result.?, 0);
+    try std.testing.expectEqual(@as(u32, 5), probe.exit.code);
+    try std.testing.expectEqual(@as(u32, 0), fake.active_registrations);
+    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
+    try loop.close_handle(&process.handle);
+    try support.wait_for(FakeLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
 }
 
 test "Process: deterministic readiness delivers exit and rejects stale tokens" {
@@ -302,287 +373,4 @@ test "Process: saturation rejects before acceptance and allows retry" {
     try loop.run_now(io);
     try support.wait_for(FakeLoop, &loop, io, &first_probe, Probe.closes_reached, timeout_ns);
     try support.wait_for(FakeLoop, &loop, io, &second_probe, Probe.closes_reached, timeout_ns);
-}
-
-test "Process: kill and cancel preserve ownership and deliver Canceled" {
-    var clock: support.Clock = .{};
-    var tracker: PhaseTracker = .{};
-    var loop: FakeLoop = undefined;
-    try init_fake(&loop, &clock, &tracker);
-    defer loop.deinit(gpa);
-    var exec: FakeExecutor = undefined;
-    try init_fake_exec(&exec, &loop, io, 2);
-    defer deinit_fake_exec(&exec);
-    var driver: FakeProcess = undefined;
-    try init_driver(&driver, &loop, &exec);
-
-    var fake: support.FakeProcessState = .{ .use_worker_wait = false };
-    var probe: Probe = .{ .tracker = &tracker };
-    var process: Process = undefined;
-    var scratch: [4096]u8 align(16) = undefined;
-    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
-    try std.testing.expectEqual(tempus.ProcessCancelOutcome.not_submitted, driver.cancel(&process));
-    try spawn_default(&process, &driver, &scratch);
-    try wait_armed(&loop, &process);
-    try driver.kill(&process, 15);
-    try std.testing.expectEqual(@as(u32, 1), fake.kill_calls);
-    try std.testing.expectEqual(@as(u32, 15), fake.kill_signals[0]);
-    try std.testing.expectEqual(tempus.ProcessCancelOutcome.accepted, driver.cancel(&process));
-    try std.testing.expectEqual(tempus.ProcessCancelOutcome.accepted, driver.cancel(&process));
-    try std.testing.expectEqual(@as(u32, 1), fake.terminate_calls);
-    try std.testing.expectEqual(@as(usize, 0), probe.calls);
-    try loop.backend.push(.{ .token = process.token, .result_code = 0 });
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 1), probe.calls);
-    try std.testing.expectEqual(tempus.Error.Canceled, probe.result.?.failure.kind);
-    try std.testing.expectEqual(tempus.OsDomain.none, probe.result.?.failure.os.domain);
-    try std.testing.expectEqual(@as(u32, 0), probe.result.?.failure.os.value);
-    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
-    try loop.close_handle(&process.handle);
-    try support.wait_for(FakeLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
-}
-
-test "Process: close drains readiness without exit callback" {
-    var clock: support.Clock = .{};
-    var tracker: PhaseTracker = .{};
-    var loop: FakeLoop = undefined;
-    try init_fake(&loop, &clock, &tracker);
-    defer loop.deinit(gpa);
-    var exec: FakeExecutor = undefined;
-    try init_fake_exec(&exec, &loop, io, 2);
-    defer deinit_fake_exec(&exec);
-    var driver: FakeProcess = undefined;
-    try init_driver(&driver, &loop, &exec);
-
-    var fake: support.FakeProcessState = .{ .use_worker_wait = false };
-    var probe: Probe = .{ .tracker = &tracker };
-    var process: Process = undefined;
-    var scratch: [4096]u8 align(16) = undefined;
-    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
-    try spawn_default(&process, &driver, &scratch);
-    try wait_armed(&loop, &process);
-    const token = process.token;
-    try loop.close_handle(&process.handle);
-    try std.testing.expectEqual(@as(usize, 0), probe.close_calls);
-    try std.testing.expect(loop.alive());
-    try std.testing.expectEqual(@as(u32, 1), fake.terminate_calls);
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 0), probe.close_calls);
-    try loop.backend.push(.{ .token = token, .result_code = 0 });
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 0), probe.calls);
-    try support.wait_for(FakeLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
-    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expectEqual(@as(u8, @backingInt(tempus.LoopPhase.close)), probe.close_phase);
-    try std.testing.expectEqual(@as(u32, 1), fake.reap_calls);
-    try std.testing.expectEqual(@as(u32, 0), fake.active_registrations);
-    try loop.backend.push(.{ .token = token, .result_code = 0 });
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 0), probe.calls);
-}
-
-test "Process: arm failure terminates and reaps before failure callback" {
-    var clock: support.Clock = .{};
-    var tracker: PhaseTracker = .{};
-    var loop: FakeLoop = undefined;
-    try init_fake(&loop, &clock, &tracker);
-    defer loop.deinit(gpa);
-    var exec: FakeExecutor = undefined;
-    try init_fake_exec(&exec, &loop, io, 2);
-    defer deinit_fake_exec(&exec);
-    var driver: FakeProcess = undefined;
-    try init_driver(&driver, &loop, &exec);
-
-    var fake: support.FakeProcessState = .{
-        .use_worker_wait = false,
-        .arm_failure = .{ .kind = error.Os, .os = .{ .domain = .posix, .value = 24 } },
-    };
-    var probe: Probe = .{ .tracker = &tracker };
-    var process: Process = undefined;
-    var scratch: [4096]u8 align(16) = undefined;
-    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
-    try spawn_default(&process, &driver, &scratch);
-    try wait_callback(&loop, &probe);
-    try std.testing.expectEqual(tempus.Error.Os, probe.result.?.failure.kind);
-    try std.testing.expectEqual(@as(u32, 24), probe.result.?.failure.os.value);
-    try std.testing.expect(fake.terminate_calls >= 1);
-    try std.testing.expect(fake.wait_calls >= 1);
-    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
-    try std.testing.expectEqual(@as(u32, 0), fake.active_registrations);
-    try loop.close_handle(&process.handle);
-    try support.wait_for(FakeLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
-}
-
-test "Process: SIGCHLD guard rejects auto-reap dispositions" {
-    const guard = tempus.platform.process.sigchld_allows_exclusive_reap;
-    try guard(true, false);
-    if (comptime tempus.platform.is_posix) {
-        try std.testing.expectError(error.InvalidArgument, guard(false, false));
-        try std.testing.expectError(error.InvalidArgument, guard(true, true));
-    }
-}
-
-test "Process: spawn validation rejects bounds, NULs, and bad scratch" {
-    const validate = tempus.platform.process.validate_spawn;
-    var scratch: [4096]u8 align(16) = @splat(0);
-    try validate("prog", &.{ "prog", "arg", "" }, &scratch);
-    try std.testing.expectError(error.InvalidArgument, validate("", &.{"prog"}, &scratch));
-    try std.testing.expectError(error.InvalidArgument, validate("bad\x00prog", &.{"prog"}, &scratch));
-    try std.testing.expectError(error.InvalidArgument, validate("prog", &.{"bad\x00arg"}, &scratch));
-    try std.testing.expectError(error.BufferTooSmall, validate("prog", &.{"prog"}, scratch[0..1]));
-    try std.testing.expectError(error.InvalidArgument, validate("prog", &.{"prog"}, scratch[1..]));
-    var long_arg: [tempus.platform.process.max_argument_len + 1]u8 = @splat('a');
-    try std.testing.expectError(error.InvalidArgument, validate("prog", &.{&long_arg}, &scratch));
-}
-
-const CloseProbe = struct {
-    tracker: *const PhaseTracker,
-    loop: *FakeLoop,
-    calls: usize = 0,
-    close_calls: usize = 0,
-    close_calls_after_close: usize = 0,
-    phase: u8 = 255,
-
-    fn callback(process: *Process) void {
-        const self: *CloseProbe = @ptrCast(@alignCast(process.userdata.?));
-        self.calls += 1;
-        self.phase = self.tracker.current;
-        self.loop.close_handle(&process.handle) catch return;
-        self.close_calls_after_close = self.close_calls;
-    }
-
-    fn close(h: *Handle) void {
-        const self: *CloseProbe = @ptrCast(@alignCast(h.userdata.?));
-        self.close_calls += 1;
-    }
-};
-
-test "Process: callback-triggered close defers until delivery returns" {
-    var clock: support.Clock = .{};
-    var tracker: PhaseTracker = .{};
-    var loop: FakeLoop = undefined;
-    try init_fake(&loop, &clock, &tracker);
-    defer loop.deinit(gpa);
-    var exec: FakeExecutor = undefined;
-    try init_fake_exec(&exec, &loop, io, 2);
-    defer deinit_fake_exec(&exec);
-    var driver: FakeProcess = undefined;
-    try init_driver(&driver, &loop, &exec);
-
-    var fake: support.FakeProcessState = .{ .use_worker_wait = false };
-    var probe: CloseProbe = .{ .tracker = &tracker, .loop = &loop };
-    var process: Process = undefined;
-    process.init_in_place(CloseProbe.callback, CloseProbe.close, &probe);
-    process.seam_data = &fake;
-    try loop.register_handle(&process.handle, false);
-    var scratch: [4096]u8 align(16) = undefined;
-    try spawn_default(&process, &driver, &scratch);
-    try wait_armed(&loop, &process);
-    try loop.backend.push(.{ .token = process.token, .result_code = 0 });
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 1), probe.calls);
-    try std.testing.expectEqual(@as(u8, @backingInt(tempus.LoopPhase.completions)), probe.phase);
-    try std.testing.expectEqual(@as(usize, 0), probe.close_calls_after_close);
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-    try std.testing.expect(!loop.alive());
-}
-
-test "Process: pending failure cleanup settles without wait worker on shutdown" {
-    var clock: support.Clock = .{};
-    var tracker: PhaseTracker = .{};
-    var loop: FakeLoop = undefined;
-    try init_fake(&loop, &clock, &tracker);
-    defer loop.deinit(gpa);
-    var exec: FakeExecutor = undefined;
-    try init_fake_exec(&exec, &loop, io, 2);
-    defer deinit_fake_exec(&exec);
-    var driver: FakeProcess = undefined;
-    try init_driver(&driver, &loop, &exec);
-
-    var fake: support.FakeProcessState = .{ .use_worker_wait = false };
-    var probe: Probe = .{ .tracker = &tracker };
-    var process: Process = undefined;
-    var scratch: [4096]u8 align(16) = undefined;
-    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
-    try spawn_default(&process, &driver, &scratch);
-    try wait_armed(&loop, &process);
-    exec.shutdown();
-    try loop.backend.push(.{ .token = process.token, .result_code = -13 });
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 1), probe.calls);
-    try std.testing.expectEqual(tempus.Error.Os, probe.result.?.failure.kind);
-    try std.testing.expectEqual(@as(u32, 13), probe.result.?.failure.os.value);
-    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
-    try loop.close_handle(&process.handle);
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
-}
-
-test "Process: timeout resubmission settles without worker when executor closes" {
-    var clock: support.Clock = .{};
-    var tracker: PhaseTracker = .{};
-    var deferred = support.DeferredIo.init(gpa, io, .{});
-    defer deferred.deinit();
-    var loop: FakeLoop = undefined;
-    try init_fake(&loop, &clock, &tracker);
-    defer loop.deinit(gpa);
-    var exec: FakeExecutor = undefined;
-    try init_fake_exec(&exec, &loop, deferred.io(), 1);
-    defer deinit_fake_exec(&exec);
-    var driver: FakeProcess = undefined;
-    try init_driver(&driver, &loop, &exec);
-
-    var fake: support.FakeProcessState = .{ .use_worker_wait = true, .wait_failure_times = 16 };
-    var probe: Probe = .{ .tracker = &tracker };
-    var process: Process = undefined;
-    var scratch: [4096]u8 align(16) = undefined;
-    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
-    try spawn_default(&process, &driver, &scratch);
-    try std.testing.expectEqual(@as(usize, 1), deferred.run_all());
-    try loop.run_now(io);
-    fake.wait_failure = .{ .kind = error.Timeout };
-    try std.testing.expectEqual(tempus.ProcessCancelOutcome.accepted, driver.cancel(&process));
-    try std.testing.expectEqual(@as(usize, 1), deferred.run_all());
-    try loop.run_now(io);
-    try std.testing.expect(process.wait_submit_pending);
-    exec.shutdown();
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 1), probe.calls);
-    try std.testing.expectEqual(tempus.Error.Canceled, probe.result.?.failure.kind);
-    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
-    try close_after_drain(&loop, &process, &probe);
-}
-
-test "Process: cleanup registration failure delivers typed failure once" {
-    var clock: support.Clock = .{};
-    var tracker: PhaseTracker = .{};
-    var loop: FakeLoop = undefined;
-    try init_fake(&loop, &clock, &tracker);
-    defer loop.deinit(gpa);
-    var exec: FakeExecutor = undefined;
-    try init_fake_exec(&exec, &loop, io, 2);
-    defer deinit_fake_exec(&exec);
-    var driver: FakeProcess = undefined;
-    try init_driver(&driver, &loop, &exec);
-
-    var fake: support.FakeProcessState = .{ .use_worker_wait = false, .stop_failure = error.AccessDenied };
-    var probe: Probe = .{ .tracker = &tracker };
-    var process: Process = undefined;
-    var scratch: [4096]u8 align(16) = undefined;
-    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
-    try spawn_default(&process, &driver, &scratch);
-    try wait_armed(&loop, &process);
-    try loop.backend.push(.{ .token = process.token, .result_code = 0 });
-    try loop.run_now(io);
-    try std.testing.expectEqual(@as(usize, 1), probe.calls);
-    try std.testing.expectEqual(tempus.Error.AccessDenied, probe.result.?.failure.kind);
-    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
-    try close_after_drain(&loop, &process, &probe);
-}
-
-fn close_after_drain(loop: *FakeLoop, process: *Process, probe: *Probe) !void {
-    try loop.close_handle(&process.handle);
-    try support.wait_for(FakeLoop, loop, io, probe, Probe.closes_reached, timeout_ns);
-    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
 }

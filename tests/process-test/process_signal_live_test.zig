@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const tempus = @import("tempus");
 const support = @import("support");
+const fx = @import("process_fixture.zig");
 
 const gpa = std.testing.allocator;
 const io = std.testing.io;
@@ -226,7 +227,7 @@ fn run_combined(preference: tempus.LinuxBackendPreference) !void {
     try std.testing.expectEqual(@as(usize, 1), probe.signal_calls);
     try std.testing.expectEqual(@as(u8, @backingInt(tempus.LoopPhase.completions)), probe.process_phase);
     try std.testing.expectEqual(@as(u8, @backingInt(tempus.LoopPhase.completions)), probe.signal_phase);
-    try std.testing.expectEqual(@as(u64, 0), probe.process_result.?.progress.amount);
+    try fx.expect_progress(probe.process_result.?, 0);
     try std.testing.expectEqual(kind, probe.signal_kind.?);
     try std.testing.expect(probe.signal_count >= 1);
 

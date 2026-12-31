@@ -96,13 +96,15 @@ pub fn complete_spawn(comptime Loop: type, loop: *Loop, process: *Process, resul
     const arm_result = platform_process.arm(Backend, &loop.backend, &process.native, process.token, process.seam_data);
     switch (arm_result) {
         .progress => {
-            process.state = .watching;
+            process.state = if (process.native.early_exit) .ready else .watching;
             finish_spawn_op(Loop, loop, process);
         },
         .failure => |value| {
             process.pending_failure = value;
             process.flags.stop.store(true, .release);
-            _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
+            if (!process.native.reaped and !process.native.early_exit) {
+                _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
+            }
             process.native.worker_wait = true;
             process.state = .cancelling;
             finish_spawn_op(Loop, loop, process);
@@ -239,6 +241,7 @@ pub fn retry_pending(comptime Loop: type, loop: *Loop) errors.Error!void {
             }
             continue;
         }
+        if (process.cleanup_pending) continue;
         if (process.wait_submit_pending and (process.state == .watching or process.state == .cancelling)) {
             const raw_executor = process.executor orelse continue;
             const executor: *executor_mod.ExecutorType(Loop) = @ptrCast(@alignCast(raw_executor));
@@ -269,6 +272,7 @@ pub fn process_events(
         if (hot.get_kind() != .process) continue;
         const process: *Process = handle_mod.from_handle(h);
         if (process.token != event.token or process.generation != info.generation) continue;
+        if (process.cleanup_pending) continue;
         if (process.state == .cancelling and process.adopted) {
             platform_process.finish_stop(
                 backend_of(Loop),
@@ -314,7 +318,7 @@ pub fn deliver_ready(comptime Loop: type, loop: *Loop, io: std.Io) errors.Error!
         if (hot_state != .active and hot_state != .closing) continue;
         const h = loop.handle_ptrs[index] orelse continue;
         const process: *Process = handle_mod.from_handle(h);
-        if (process.state != .ready) continue;
+        if (process.state != .ready and !process.cleanup_pending) continue;
         try deliver_ready_one(Loop, loop, process);
     }
 }
@@ -325,6 +329,10 @@ fn deliver_ready_one(comptime Loop: type, loop: *Loop, process: *Process) errors
     const hot_state = hot.get_state();
     if (hot_state != .active and hot_state != .closing) return;
     const Backend = backend_of(Loop);
+    if (process.cleanup_pending) {
+        delivery.advance_cleanup(Loop, loop, process);
+        return;
+    }
     if (process.no_reap_ready) {
         process.no_reap_ready = false;
         if (process.stop_requested or hot_state == .closing) {
@@ -350,6 +358,7 @@ fn deliver_ready_one(comptime Loop: type, loop: *Loop, process: *Process) errors
             return;
         }
         _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
+        process.terminate_sent = true;
         process.flags.stop.store(true, .release);
         delivery.cleanup_registration(Loop, loop, process, true) catch |err| {
             process.last_failure = failure(err);
@@ -404,7 +413,7 @@ pub fn has_pending_work(comptime Loop: type, loop: *const Loop) bool {
         const h = loop.handle_ptrs[index] orelse continue;
         const process: *const Process = handle_mod.from_handle(h);
         if (process.state == .ready) return true;
-        if (process.cancel_retry or process.wait_submit_pending) return true;
+        if (process.cancel_retry or process.wait_submit_pending or process.cleanup_pending) return true;
     }
     return false;
 }

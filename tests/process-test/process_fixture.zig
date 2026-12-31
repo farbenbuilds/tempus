@@ -63,6 +63,20 @@ pub fn noop_callback(_: *Process) void {}
 
 pub fn noop_close(_: *Handle) void {}
 
+/// Prints the typed raw failure before unwrapping progress to keep CI diagnostics actionable.
+pub fn expect_progress(result: tempus.Result, expected: u64) !void {
+    switch (result) {
+        .failure => |failure| {
+            std.debug.print(
+                "expected progress {d}, got failure {s} raw {s}:{d}\n",
+                .{ expected, @errorName(failure.kind), @tagName(failure.os.domain), failure.os.value },
+            );
+            return error.UnexpectedProcessFailure;
+        },
+        .progress => |progress| try std.testing.expectEqual(expected, progress.amount),
+    }
+}
+
 pub fn init_fake(
     loop: *FakeLoop,
     clock: *support.Clock,

@@ -78,6 +78,8 @@ test {
     _ = @import("platform-test/socket_test.zig");
     _ = @import("platform-test/winsock_startup_test.zig");
     _ = @import("process-test/process_kqueue_test.zig");
+    _ = @import("process-test/process_lifecycle_test.zig");
+    _ = @import("process-test/process_live_platform_test.zig");
     _ = @import("process-test/process_live_test.zig");
     _ = @import("process-test/process_race_test.zig");
     _ = @import("process-test/process_signal_live_test.zig");

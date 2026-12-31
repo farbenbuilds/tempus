@@ -137,6 +137,7 @@ test "Process: timeout retains cleanup ownership until cancel settles" {
     try std.testing.expectEqual(tempus.ProcessStatus.cancelling, process.state);
     try std.testing.expect(process.wait_submit_pending);
     try loop.run_now(io);
+    try std.testing.expect(!process.wait_submit_pending);
     try std.testing.expectEqual(@as(usize, 1), deferred.pending_count());
     try std.testing.expectEqual(@as(usize, 1), deferred.run_all());
     try loop.run_now(io);
@@ -531,14 +532,18 @@ test "Process: timeout exhaustion settles with terminal Timeout failure" {
     fake.wait_failure = .{ .kind = error.Timeout };
     try std.testing.expectEqual(tempus.ProcessCancelOutcome.accepted, driver.cancel(&process));
     var rounds: usize = 0;
-    while (rounds < 8 and process.state != .idle) : (rounds += 1) {
-        try std.testing.expectEqual(@as(usize, 1), deferred.run_all());
+    while (rounds < 12 and process.state != .idle) : (rounds += 1) {
+        if (!process.cleanup_pending) {
+            try std.testing.expectEqual(@as(usize, 1), deferred.run_all());
+        }
         try loop.run_now(io);
         if (process.wait_submit_pending) try loop.run_now(io);
     }
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
     try std.testing.expectEqual(tempus.Error.Timeout, probe.result.?.failure.kind);
     try std.testing.expectEqual(@as(u32, 4), fake.wait_calls);
+    try std.testing.expect(!process.cleanup_pending);
+    try std.testing.expectEqual(@as(u32, 1), fake.discard_calls);
     try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
     try close_after_drain(&loop, &process, &probe);
 }
@@ -559,6 +564,7 @@ test "Process: arm failure cleanup settles when executor is closing" {
 
     var fake: support.FakeProcessState = .{
         .use_worker_wait = false,
+        .reap_would_block_once = true,
         .arm_failure = .{ .kind = error.Os, .os = .{ .domain = .posix, .value = 24 } },
     };
     var probe: Probe = .{ .tracker = &tracker };
@@ -569,10 +575,21 @@ test "Process: arm failure cleanup settles when executor is closing" {
     try std.testing.expectEqual(@as(usize, 1), deferred.run_all());
     exec.shutdown();
     try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 0), probe.calls);
+    try std.testing.expect(process.cleanup_pending);
+    try std.testing.expectEqual(@as(u32, 0), fake.discard_calls);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 0), probe.calls);
+    try std.testing.expect(process.cleanup_pending);
+    try std.testing.expectEqual(@as(u32, 1), fake.reap_calls);
+    try std.testing.expectEqual(@as(u32, 0), fake.discard_calls);
+    try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
     try std.testing.expectEqual(tempus.Error.Os, probe.result.?.failure.kind);
     try std.testing.expectEqual(@as(u32, 24), probe.result.?.failure.os.value);
+    try std.testing.expect(!process.cleanup_pending);
     try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
+    try std.testing.expectEqual(@as(u32, 1), fake.discard_calls);
     try loop.close_handle(&process.handle);
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);

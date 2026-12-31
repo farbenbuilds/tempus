@@ -41,6 +41,7 @@ pub fn deactivate_if_active(comptime Loop: type, loop: *Loop, process: *Process)
 }
 
 const max_stop_retries: u32 = 3;
+const max_cleanup_retries: u32 = 8;
 
 pub fn needs_worker_wait(process: *const Process) bool {
     if (process.wait_policy) |policy| return policy(&process.native);
@@ -80,6 +81,7 @@ pub fn submit_wait(
         process.wait_active = false;
         return err;
     };
+    process.wait_submit_pending = false;
 }
 
 pub fn submit_wait_with_fallback(comptime Loop: type, loop: *Loop, process: *Process) void {
@@ -109,7 +111,6 @@ pub fn settle_unadmitted_wait(
     err: errors.Error,
 ) void {
     process.wait_submit_pending = false;
-    const Backend = backend_of(Loop);
     if (process.adopted) {
         relinquish_process(Loop, loop, process);
         if (process.stop_requested) {
@@ -124,10 +125,58 @@ pub fn settle_unadmitted_wait(
         deliver_canceled(Loop, loop, process, .{});
         return;
     }
-    const direct = platform_process.reap(Backend, &loop.backend, &process.native, null, process.seam_data);
+    if (!process.stop_requested and !process.cancel_requested and process.pending_failure == null) {
+        process.pending_failure = failure(err);
+    }
+    process.cleanup_pending = true;
+    process.cleanup_attempts = 0;
+    process.state = .cancelling;
+}
+
+fn deliver_failure_retaining_cleanup(
+    comptime Loop: type,
+    loop: *Loop,
+    process: *Process,
+    failure_value: errors.Failure,
+) void {
+    const generation = process.generation;
+    process.last_event = .{
+        .result = .{ .failure = failure_value },
+        .exit = .{},
+        .spawned = true,
+    };
+    process.state = .delivering;
+    if (process.callback) |callback| callback(process);
+    if (process.generation == generation and process.state == .delivering) {
+        handle_mod.clear_runtime_keep_cleanup(process);
+        deactivate_if_active(Loop, loop, process) catch |err| unexpected(err);
+    }
+}
+
+fn finish_cleanup(
+    comptime Loop: type,
+    loop: *Loop,
+    process: *Process,
+    direct: ?errors.Result,
+    retain: bool,
+) void {
+    const Backend = backend_of(Loop);
     cleanup_registration(Loop, loop, process, true) catch |cleanup_err| {
         if (process.pending_failure == null) process.pending_failure = failure(cleanup_err);
     };
+    if (retain) {
+        const failure_value = process.pending_failure orelse failure(error.Timeout);
+        process.pending_failure = null;
+        process.cleanup_exhausted = true;
+        process.cleanup_failure = failure_value;
+        process.last_failure = failure_value;
+        if (process.stop_requested) {
+            handle_mod.clear_runtime_keep_cleanup(process);
+            return;
+        }
+        deliver_failure_retaining_cleanup(Loop, loop, process, failure_value);
+        return;
+    }
     discard_process(Loop, loop, process);
     if (process.stop_requested) {
         handle_mod.clear_runtime(process);
@@ -139,24 +188,64 @@ pub fn settle_unadmitted_wait(
         return;
     }
     if (process.cancel_requested) {
-        if (direct == .failure and direct.failure.kind != error.WouldBlock and
-            direct.failure.kind != error.Canceled)
-        {
-            deliver_exit_or_failure(Loop, loop, process, direct, .{});
-            return;
-        }
-        const exit = if (direct == .progress)
-            platform_process.decode_exit(Backend, &loop.backend, direct, process.seam_data)
+        const exit = if (direct) |result|
+            switch (result) {
+                .progress => platform_process.decode_exit(Backend, &loop.backend, result, process.seam_data),
+                .failure => ExitStatus{},
+            }
         else
             ExitStatus{};
         deliver_canceled(Loop, loop, process, exit);
         return;
     }
-    if (direct == .failure and direct.failure.kind != error.WouldBlock) {
-        deliver_exit_or_failure(Loop, loop, process, direct, .{});
+    if (direct) |result| {
+        switch (result) {
+            .failure => |failure_value| {
+                deliver_exit_or_failure(Loop, loop, process, .{ .failure = failure_value }, .{});
+                return;
+            },
+            .progress => {},
+        }
+        const exit = platform_process.decode_exit(Backend, &loop.backend, result, process.seam_data);
+        deliver_exit_or_failure(Loop, loop, process, .{ .progress = .{ .amount = 0 } }, exit);
         return;
     }
-    deliver_exit_or_failure(Loop, loop, process, .{ .failure = failure(err) }, .{});
+    deliver_exit_or_failure(Loop, loop, process, .{ .progress = .{ .amount = 0 } }, .{});
+}
+
+fn request_terminate(comptime Loop: type, loop: *Loop, process: *Process) void {
+    if (process.terminate_sent or process.native.reaped or process.native.early_exit) return;
+    const Backend = backend_of(Loop);
+    switch (platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data)) {
+        .progress => process.terminate_sent = true,
+        .failure => |terminate_failure| {
+            process.last_failure = terminate_failure;
+            process.pending_failure = terminate_failure;
+        },
+    }
+}
+
+/// Advances executor-independent cleanup with bounded retries until the
+/// spawned child is reaped or cleanup ownership is explicitly released.
+pub fn advance_cleanup(comptime Loop: type, loop: *Loop, process: *Process) void {
+    const Backend = backend_of(Loop);
+    request_terminate(Loop, loop, process);
+    const direct = platform_process.reap(Backend, &loop.backend, &process.native, null, process.seam_data);
+    if (direct == .failure and direct.failure.kind == error.WouldBlock) {
+        process.cleanup_attempts +|= 1;
+        if (process.cleanup_attempts < max_cleanup_retries) return;
+        if (process.pending_failure == null) process.pending_failure = failure(error.Timeout);
+        process.cleanup_pending = false;
+        finish_cleanup(Loop, loop, process, null, true);
+        return;
+    }
+    process.cleanup_pending = false;
+    if (direct == .failure) {
+        if (process.pending_failure == null) process.pending_failure = direct.failure;
+        finish_cleanup(Loop, loop, process, null, false);
+        return;
+    }
+    finish_cleanup(Loop, loop, process, direct, false);
 }
 
 pub fn begin_terminate_cleanup(
@@ -166,6 +255,7 @@ pub fn begin_terminate_cleanup(
     process: *Process,
 ) void {
     _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
+    process.terminate_sent = true;
     process.stop_requested = true;
     process.flags.stop.store(true, .release);
     process.state = .cancelling;
@@ -243,21 +333,14 @@ fn complete_wait(comptime Loop: type, loop: *Loop, process: *Process, wait_resul
     if (timed_out and (closing or process.cancel_requested)) {
         if (process.stop_attempts < max_stop_retries) {
             process.stop_attempts += 1;
-            _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
+            request_terminate(Loop, loop, process);
             process.state = .cancelling;
             process.wait_submit_pending = true;
             return;
         }
-        // Best-effort registration cleanup after bounded timeout exhaustion.
-        cleanup_registration(Loop, loop, process, true) catch |err| {
-            process.last_failure = failure(err);
-        };
-        discard_process(Loop, loop, process);
-        if (closing) {
-            handle_mod.clear_runtime(process);
-            return;
-        }
-        deliver_exit_or_failure(Loop, loop, process, wait_result, .{});
+        process.pending_failure = wait_result.failure;
+        process.cancel_requested = false;
+        settle_unadmitted_wait(Loop, loop, process, error.Timeout);
         return;
     }
     const final_result = platform_process.reap(Backend, &loop.backend, &process.native, wait_result, process.seam_data);
