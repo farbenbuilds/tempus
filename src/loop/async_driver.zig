@@ -75,6 +75,7 @@ pub fn has_ready_closing(
     comptime Loop: type,
     loop: *const Loop,
 ) bool {
+    if (loop.closing_kind_count(.async) == 0) return false;
     const capacity = loop.handle_hot.len;
     std.debug.assert(capacity == loop.handle_ptrs.len);
     var index: usize = 0;
@@ -92,6 +93,7 @@ pub fn has_closing_progress(
     comptime Loop: type,
     loop: *const Loop,
 ) bool {
+    if (loop.closing_kind_count(.async) == 0) return false;
     const capacity = loop.handle_hot.len;
     std.debug.assert(capacity == loop.handle_ptrs.len);
     var index: usize = 0;
@@ -110,6 +112,7 @@ pub fn reap_closing(
     comptime Loop: type,
     loop: *Loop,
 ) errors.Error!void {
+    if (loop.closing_kind_count(.async) == 0) return;
     const capacity = loop.handle_hot.len;
     std.debug.assert(capacity == loop.handle_ptrs.len);
     var index: usize = 0;
@@ -136,6 +139,7 @@ pub fn run_phase(
 ) errors.Error!void {
     const budget = loop.config.async_batch_max;
     std.debug.assert(budget > 0);
+    if (loop.active_kind_count(.async) == 0) return;
     const batch = loop.observer_batch[0..budget];
     const count = snapshot.take_handles(
         Loop,

@@ -23,6 +23,9 @@ pub const HandleKind = enum(u8) {
     fs_event = 11,
 };
 
+/// Number of handle kinds, indexed by the kind's backing integer.
+pub const kind_count: usize = 12;
+
 /// Lifecycle states. A closing handle stays alive until its callback runs.
 /// A closed HotRecord is a pure-transition sentinel: loop slots are released on
 /// close completion, so loop entry points report InvalidArgument for a closed
@@ -433,6 +436,7 @@ pub fn transition_complete_close(hot: HotRecord) errors.Error!Transition {
 }
 
 comptime {
+    std.debug.assert(@as(usize, @backingInt(HandleKind.fs_event)) + 1 == kind_count);
     std.debug.assert(@sizeOf(Flags) == 1);
     std.debug.assert(@sizeOf(SlotId) == 8);
     std.debug.assert(@alignOf(SlotId) == 4);

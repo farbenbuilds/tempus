@@ -87,6 +87,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         async_cursor: u32 = 0,
         request_sequence_next: u64 = 1,
         alive_handles: u32 = 0,
+        active_kind_counts: [handle.kind_count]u32 = @splat(0),
+        closing_kind_counts: [handle.kind_count]u32 = @splat(0),
         pending_requests: u32 = 0,
         loop_ref_count: u32 = 0,
         walk_head: ?*handle.Handle = null,
@@ -149,6 +151,16 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
                 .timer = self.timer_heap.counters,
                 .backend = backend_counters,
             };
+        }
+
+        /// Active handles of one kind, maintained in O(1) on every transition.
+        pub fn active_kind_count(self: *const Self, kind: handle.HandleKind) u32 {
+            return self.active_kind_counts[@intCast(@backingInt(kind))];
+        }
+
+        /// Closing handles of one kind, maintained in O(1) on every transition.
+        pub fn closing_kind_count(self: *const Self, kind: handle.HandleKind) u32 {
+            return self.closing_kind_counts[@intCast(@backingInt(kind))];
         }
 
         pub fn now(self: *const Self) u64 {

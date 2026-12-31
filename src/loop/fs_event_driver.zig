@@ -331,6 +331,7 @@ pub fn prepare_close(comptime Loop: type, loop: *Loop, h: *handle.Handle) errors
 }
 
 pub fn retry_pending(comptime Loop: type, loop: *Loop) errors.Error!void {
+    if (loop.active_kind_count(.fs_event) == 0 and loop.closing_kind_count(.fs_event) == 0) return;
     const Backend = @TypeOf(loop.backend);
     const capacity = loop.handle_hot.len;
     var index: usize = 0;
@@ -396,6 +397,7 @@ pub fn retry_pending(comptime Loop: type, loop: *Loop) errors.Error!void {
 }
 
 pub fn has_pending_work(comptime Loop: type, loop: *const Loop) bool {
+    if (loop.active_kind_count(.fs_event) == 0 and loop.closing_kind_count(.fs_event) == 0) return false;
     for (loop.handle_hot, 0..) |hot, index| {
         if (!hot.is_registered() or hot.get_kind() != .fs_event) continue;
         const state = hot.get_state();
@@ -411,6 +413,7 @@ pub fn has_pending_work(comptime Loop: type, loop: *const Loop) bool {
 }
 
 pub fn close_pending_count(comptime Loop: type, loop: *const Loop) u32 {
+    if (loop.closing_kind_count(.fs_event) == 0) return 0;
     var count: u32 = 0;
     for (loop.handle_hot, 0..) |hot, index| {
         if (!hot.is_registered() or hot.get_kind() != .fs_event) continue;
@@ -577,6 +580,7 @@ fn deliver_one(comptime Loop: type, loop: *Loop, event: *FsEvent) errors.Error!v
 
 pub fn deliver_ready(comptime Loop: type, loop: *Loop, io: std.Io) errors.Error!void {
     _ = io;
+    if (loop.active_kind_count(.fs_event) == 0) return;
     const capacity = loop.handle_hot.len;
     var index: usize = 0;
     while (index < capacity) : (index += 1) {

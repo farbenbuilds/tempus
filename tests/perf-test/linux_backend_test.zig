@@ -29,6 +29,7 @@ fn expect_metrics_invariants(
     config: tempus.LoopConfig,
     workload: perf_workloads.Workload,
     kind: tempus.BackendKind,
+    iterations: u64,
 ) !void {
     try std.testing.expect(snapshot.loop.iterations > 0);
     try std.testing.expect(snapshot.loop.max_timer_batch <= config.timer_batch_max);
@@ -38,14 +39,20 @@ fn expect_metrics_invariants(
     switch (kind) {
         // epoll poll() issues a single epoll_wait syscall.
         .epoll => try std.testing.expect(snapshot.backend.poll_syscalls <= snapshot.loop.polls),
-        // io_uring poll() submits SQEs plus reaps CQEs, with a bounded extra
-        // submit_pending path in the backend.
+        // io_uring poll() submits SQEs and reaps ready userspace CQEs without
+        // issuing an io_uring_enter reap syscall when none is needed.
         .io_uring => {
             try std.testing.expectEqual(
                 snapshot.backend.poll_syscalls,
                 snapshot.backend.submit_syscalls + snapshot.backend.reap_syscalls,
             );
-            try std.testing.expect(snapshot.backend.poll_syscalls <= snapshot.loop.polls * 3);
+            switch (workload) {
+                .tcp_echo, .udp_exchange, .cancellation => {
+                    try std.testing.expectEqual(@as(u64, 0), snapshot.backend.reap_syscalls);
+                    try std.testing.expect(snapshot.backend.poll_syscalls <= snapshot.loop.polls);
+                },
+                else => try std.testing.expect(snapshot.backend.poll_syscalls <= snapshot.loop.polls * 2),
+            }
         },
         else => return error.UnexpectedBackend,
     }
@@ -54,6 +61,11 @@ fn expect_metrics_invariants(
             try std.testing.expect(snapshot.backend.syscalls > 0);
         },
         else => {},
+    }
+    if (workload == .async_wake) {
+        // Blocking loop.run wakes once per cross-thread send; close drain adds
+        // a bounded number of turns rather than busy-spun nonblocking polls.
+        try std.testing.expect(snapshot.loop.polls <= iterations + 16);
     }
 }
 
@@ -79,9 +91,9 @@ fn run_workload(
     loop: *tempus.LinuxLoop,
     counting: *support.CountingAllocator,
     workload: perf_workloads.Workload,
+    spec: perf_workloads.Spec,
     samples: []u64,
 ) !perf_workloads.Outcome {
-    const spec = perf_workloads.test_spec(workload);
     const after_init = counting.snapshot();
     const outcome = try perf_workloads.run(
         tempus.LinuxLoop,
@@ -105,13 +117,14 @@ fn run_workload(
     try std.testing.expect(counting.is_zero_since(after_init));
     const snapshot = loop.metrics();
     try expect_single_threaded_wake_budget(snapshot, workload);
-    try expect_metrics_invariants(snapshot, loop_config, workload, loop.backend.active_kind());
+    try expect_metrics_invariants(snapshot, loop_config, workload, loop.backend.active_kind(), spec.iterations);
     return outcome;
 }
 
 fn linux_parity_case() !void {
     const gpa = std.testing.allocator;
     for (perf_workloads.all) |workload| {
+        const spec = perf_workloads.test_spec(workload);
         var epoll_samples: [sample_len]u64 = @splat(sample_sentinel);
         var io_uring_samples: [sample_len]u64 = @splat(sample_sentinel);
 
@@ -137,6 +150,7 @@ fn linux_parity_case() !void {
             &epoll_loop,
             &epoll_counting,
             workload,
+            spec,
             &epoll_samples,
         ) catch |err| {
             epoll_loop.deinit(epoll_counting.allocator());
@@ -172,6 +186,7 @@ fn linux_parity_case() !void {
             &uring_loop,
             &uring_counting,
             workload,
+            spec,
             &io_uring_samples,
         ) catch |err| {
             uring_loop.deinit(uring_counting.allocator());
@@ -186,6 +201,34 @@ fn linux_parity_case() !void {
         try std.testing.expectEqual(epoll_outcome.bytes, uring_outcome.bytes);
         try std.testing.expectEqual(epoll_outcome.failures, uring_outcome.failures);
     }
+}
+
+fn linux_async_wake_blocking_case() !void {
+    const gpa = std.testing.allocator;
+    const spec: perf_workloads.Spec = .{
+        .handles = 8,
+        .iterations = 512,
+        .payload_len = 0,
+        .seed = perf_workloads.default_seed,
+    };
+    var samples: [sample_len]u64 = @splat(sample_sentinel);
+    var counting = support.CountingAllocator.init(gpa);
+    var loop: tempus.LinuxLoop = undefined;
+    try loop.init_in_place_with_backend_config(
+        counting.allocator(),
+        tempus.platform.posix.MonotonicClock{},
+        .{ .preference = .force_epoll },
+        loop_config,
+    );
+    const outcome = run_workload(&loop, &counting, .async_wake, spec, &samples) catch |err| {
+        loop.deinit(counting.allocator());
+        return err;
+    };
+    loop.deinit(counting.allocator());
+    try std.testing.expectEqual(@as(usize, 0), counting.snapshot().live_bytes);
+    try std.testing.expectEqual(spec.iterations, outcome.completed);
+    try std.testing.expectEqual(@as(u64, 0), outcome.failures);
+    try std.testing.expect(samples[0] != sample_sentinel);
 }
 
 fn linux_forced_ring_denied_case() !void {
@@ -227,4 +270,8 @@ test "Perf: linux forced epoll and io_uring workloads match with zero post-init 
 
 test "Perf: linux forced io_uring denied probe returns typed error without epoll fallback" {
     if (comptime builtin.os.tag == .linux) try linux_forced_ring_denied_case();
+}
+
+test "Perf: linux async wake blocks in loop.run with bounded polls" {
+    if (comptime builtin.os.tag == .linux) try linux_async_wake_blocking_case();
 }

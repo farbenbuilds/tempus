@@ -27,21 +27,18 @@ fn has_runnable_observers(
     comptime Loop: type,
     loop: *const Loop,
 ) bool {
+    if (loop.active_kind_count(.idle) > 0) return true;
+    if (loop.active_kind_count(.async) == 0) return false;
     const capacity = loop.handle_hot.len;
     std.debug.assert(capacity == loop.handle_ptrs.len);
     var index: usize = 0;
     while (index < capacity) : (index += 1) {
         const hot = loop.handle_hot[index];
         if (!hot.is_registered() or hot.get_state() != .active) continue;
-        switch (hot.get_kind()) {
-            .idle => return true,
-            .async => {
-                const h = loop.handle_ptrs[index] orelse continue;
-                const a: *const async_mod.Async = @fieldParentPtr("handle", h);
-                if (a.state() == .active and a.is_pending()) return true;
-            },
-            else => {},
-        }
+        if (hot.get_kind() != .async) continue;
+        const h = loop.handle_ptrs[index] orelse continue;
+        const a: *const async_mod.Async = @fieldParentPtr("handle", h);
+        if (a.state() == .active and a.is_pending()) return true;
     }
     return false;
 }
@@ -135,6 +132,7 @@ fn run_observer_phase(
         .check => .check,
         else => std.debug.assert(false),
     });
+    if (loop.active_kind_count(kind) == 0) return;
     try observers_driver.run_phase(Loop, kind, loop, cursor, budget);
 }
 

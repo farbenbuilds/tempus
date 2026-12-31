@@ -205,7 +205,11 @@ fn AsyncWake(comptime Loop: type) type {
         helper_failed: std.atomic.Value(bool) = .init(false),
         abort_flag: std.atomic.Value(bool) = .init(false),
         thread: ?std.Thread = null,
-        last_driver_progress: u64 = 0,
+        watchdog_timer: tempus.Timer = .{},
+        watchdog_registered: bool = false,
+        abort_check: tempus.Check = .{},
+        abort_check_registered: bool = false,
+        timed_out: bool = false,
 
         pub fn progress_count(self: *const Self) u64 {
             return self.progress;
@@ -222,6 +226,12 @@ fn AsyncWake(comptime Loop: type) type {
         fn close_all(self: *Self) void {
             for (self.slots[0..self.attempted]) |*slot| {
                 common.close_quiet(Loop, self.loop, &slot.async_handle.handle, &self.failures);
+            }
+            if (self.watchdog_registered) {
+                common.close_quiet(Loop, self.loop, &self.watchdog_timer.handle, &self.failures);
+            }
+            if (self.abort_check_registered) {
+                common.close_quiet(Loop, self.loop, &self.abort_check.handle, &self.failures);
             }
         }
 
@@ -241,9 +251,30 @@ fn AsyncWake(comptime Loop: type) type {
             self.progress += 1;
         }
 
+        fn on_watchdog(t: *tempus.Timer) void {
+            const self: *Self = @ptrCast(@alignCast(t.userdata.?));
+            self.timed_out = true;
+            self.loop.stop();
+        }
+
+        fn on_aux_close(h: *tempus.Handle) void {
+            const self: *Self = @ptrCast(@alignCast(h.userdata.?));
+            self.close_callbacks += 1;
+            self.progress += 1;
+        }
+
+        fn on_abort_check(c: *tempus.Check) void {
+            const self: *Self = @ptrCast(@alignCast(c.userdata.?));
+            if (self.helper_failed.load(.acquire)) self.loop.stop();
+        }
+
         fn on_async(a: *tempus.Async) void {
             const slot: *Slot = @ptrCast(@alignCast(a.userdata.?));
             const self = slot.owner;
+            if (self.helper_failed.load(.acquire)) {
+                self.loop.stop();
+                return;
+            }
             self.completed += 1;
             self.progress += 1;
             if (self.samples.len > 0) {
@@ -255,6 +286,15 @@ fn AsyncWake(comptime Loop: type) type {
                 );
             }
             self.ack.set(self.io);
+            if (self.completed_all()) self.loop.stop();
+        }
+
+        fn wake_abort(self: *Self) void {
+            // Active handles accept sends; a failed send wakes the poll so the
+            // abort check observes helper_failed on that turn instead of the watchdog.
+            self.slots[0].async_handle.send() catch {
+                self.loop.wake();
+            };
         }
 
         fn helper_main(self: *Self) void {
@@ -267,6 +307,7 @@ fn AsyncWake(comptime Loop: type) type {
                     }
                     slot.async_handle.send() catch {
                         self.helper_failed.store(true, .release);
+                        self.wake_abort();
                         return;
                     };
                     self.ack.waitUncancelable(self.io);
@@ -280,24 +321,21 @@ fn AsyncWake(comptime Loop: type) type {
             self.thread = std.Thread.spawn(.{}, helper_main, .{self}) catch {
                 return error.ConcurrencyUnavailable;
             };
-            const start_ns = common.now_ns(self.io);
-            var steps: usize = 0;
-            // Bounded by the deadline check and the helper/completion state.
-            while (!self.completed_all() and !self.helper_failed.load(.acquire)) {
-                try self.loop.run_now(self.io);
-                steps += 1;
-                if (self.completed_all() or self.helper_failed.load(.acquire)) break;
-                if (!self.loop.alive()) break;
-                if (steps % 64 == 0 and common.elapsed_ns(start_ns, common.now_ns(self.io)) >= common.timeout_ns) {
-                    self.abort_helper();
-                    return error.Timeout;
-                }
-                if (self.progress == self.last_driver_progress) {
-                    // Yield is best-effort backoff while the helper thread wakes.
-                    std.Thread.yield() catch {};
-                } else {
-                    self.last_driver_progress = self.progress;
-                }
+            errdefer self.abort_helper();
+            self.watchdog_timer.init_in_place(Self.on_watchdog, Self.on_aux_close, self);
+            try self.loop.register_handle(&self.watchdog_timer.handle, false);
+            self.watchdog_registered = true;
+            self.registered += 1;
+            self.abort_check.init_in_place(Self.on_abort_check, Self.on_aux_close, self);
+            try self.loop.register_handle(&self.abort_check.handle, false);
+            self.abort_check_registered = true;
+            self.registered += 1;
+            try self.loop.check_start(&self.abort_check);
+            try self.loop.timer_arm(&self.watchdog_timer, common.timeout_ns, 0);
+            try self.loop.run(self.io);
+            if (self.timed_out and !self.completed_all()) {
+                self.abort_helper();
+                return error.Timeout;
             }
             if (!self.completed_all()) {
                 self.abort_helper();
