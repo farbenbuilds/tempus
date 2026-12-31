@@ -34,10 +34,13 @@ Historical Windows main 4df5f61 passed
 828/894 (66 skipped, 33 per suite) and older records remain in TESTING.md.
 Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native targets.
 `src/root.zig` re-exports Work, Executor, M5 observer/async, stream core, TCP,
-UDP, pipe, TTY, filesystem baseline, `FsPoll`, and fs_event types. The M9
+UDP, pipe, TTY, filesystem baseline, `FsPoll`, fs_event, M11 DNS/entropy, and
+M12 process/signal types. The M9
 filesystem baseline and descriptor `FsPoll` readiness share the M5 poll
 registry/driver via comptime specialization; M9, M10, and M11 correctness work is
-complete with M13/M17 parity deferred, and later work stays planned.
+complete with M13/M17 parity deferred; M12 process and signal watchers are
+implemented and verified (evidence in TESTING.md; `macos-15` ARM runtime
+unclaimed), and later work stays planned.
 
 ## Scope
 

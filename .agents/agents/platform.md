@@ -63,7 +63,15 @@ boundaries, validates Linux dirent alignment/records, maps Linux inotify flags s
 transient/terminal combinations emit clean revoked events, and validates Windows
 `max_transfer_len` with overflow-safe aligned `FILE_NOTIFY_INFORMATION` parsing;
 junction fixtures and deterministic path/tree seams live in
-`tests/support/{fs_tree_fixture,fs_tree_seams}.zig`.
+`tests/support/{fs_tree_fixture,fs_tree_seams}.zig`. M12 adds process and signal
+platform modules (`src/platform/process.zig`, `src/platform/process/*.zig`,
+`src/platform/signal.zig`, `src/platform/signal/*.zig`, and
+`src/platform/kqueue/signal.zig`) covering pidfd/signalfd, kqueue
+registration-miss reap cleanup, shared Linux per-signal ownership,
+platform-default scope, kqueue filters and the disposition guard, Windows process
+wait/duplicate-handle and nonblocking retained cleanup paths, and the bounded
+console registry; verified at `2e9b0b1` (evidence in TESTING.md; `macos-15` ARM
+runtime unclaimed).
 
 ## Scope
 

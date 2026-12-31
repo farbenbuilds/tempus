@@ -17,6 +17,9 @@ const async_driver = @import("async_driver.zig");
 const async_mod = @import("async.zig");
 const stream_driver = @import("stream_driver.zig");
 const fs_event_driver = @import("fs_event_driver.zig");
+const process_driver = @import("process_driver.zig");
+const signal_driver = @import("signal_driver.zig");
+const platform_signal = @import("../platform/signal.zig");
 
 const Phase = loop_config.Phase;
 
@@ -107,6 +110,8 @@ pub fn iterate(
     observe_phase(Loop, loop, .completions);
     try async_driver.run_phase(Loop, loop);
     try fs_event_driver.deliver_ready(Loop, loop, io);
+    try process_driver.deliver_ready(Loop, loop, io);
+    try signal_driver.deliver_ready(Loop, platform_signal.NativeBackend(Loop), loop, io);
     const retained_error = try run_retained_completions(Loop, Backend, loop, io);
     if (deferred_error == null) deferred_error = retained_error;
     try run_observer_phase(Loop, .check, loop, &loop.check_cursor, loop.config.check_batch_max);
@@ -218,6 +223,8 @@ fn poll_and_process(
 ) errors.Error!?errors.Error {
     const had_pending_cancels = loop.ops.has_pending_cancels() or loop.stream_ops.has_pending_cancels();
     try fs_event_driver.retry_pending(Loop, loop);
+    try process_driver.retry_pending(Loop, loop);
+    try signal_driver.retry_pending(Loop, platform_signal.NativeBackend(Loop), loop);
     try observers_driver.retry_cancels(Loop, loop);
     try poll_rearm.retry_rearms(Loop, loop);
     try loop.ops.retry_cancels(Loop, loop);
@@ -232,7 +239,9 @@ fn poll_and_process(
     const rearm_pending = loop.poll_registry.needs_rearm();
     const close_progress = cancel_retry or rearm_pending or
         async_driver.has_closing_progress(Loop, loop) or
-        fs_event_driver.has_pending_work(Loop, loop);
+        fs_event_driver.has_pending_work(Loop, loop) or
+        process_driver.has_pending_work(Loop, loop) or
+        signal_driver.has_pending_work(Loop, loop);
     // Retained completions and events, pending async sends, active idle handles,
     // poll rearm retries, and close progress keep the next poll nonblocking.
     const runnable = !loop.completions.is_empty(io) or loop.retained_completion_len != 0 or
@@ -295,7 +304,9 @@ fn process_events(
 ) errors.Error!?errors.Error {
     var observer_error: ?errors.Error = null;
     // Retained batches were already observed; replay only pending stream and op work.
+    try process_driver.process_events(Loop, loop, events);
     try fs_event_driver.process_events(Loop, loop, events);
+    try signal_driver.process_events(Loop, platform_signal.NativeBackend(Loop), loop, events);
     if (run_observers and comptime observers_driver.events_supported(Backend)) {
         observers_driver.process_events(Loop, loop, events) catch |err| {
             observer_error = err;
@@ -404,6 +415,8 @@ fn run_closes(
     }
     if (loop.poll_registry.close_pending_count() > 0) return;
     if (fs_event_driver.close_pending_count(Loop, loop) > 0) return;
+    if (process_driver.close_pending_count(Loop, loop) > 0) return;
+    if (signal_driver.close_pending_count(Loop, loop) > 0) return;
 
     const count = loop.close.pop_batch(loop.close_batch);
     std.debug.assert(count <= loop.config.close_batch_max);

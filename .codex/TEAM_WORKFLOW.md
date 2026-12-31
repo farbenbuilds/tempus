@@ -60,9 +60,14 @@ Windows bounds/record parsing are implemented. The M11 DNS and OS entropy slice
 `src/platform/random.zig`) is implemented over the bounded caller executor with
 caller storage, deterministic seams, resolver flags, queued cancel/active
 `Busy`, shutdown drain, libc and `ws2_32`/`bcrypt` linkage, and Linux native
-kernel termios controls under libc linkage. M9, M10, and M11 correctness work is
-complete with M13/M17 parity and benchmark gates deferred, and signal and
-process watchers and other remaining runtime layers stay planned. CI workflows
+kernel termios controls under libc linkage. M12 process and signal watcher
+modules (`src/process/{process,handle,driver,delivery,signal}.zig`, loop
+drivers, and platform process/signal backends) are implemented, including
+bounded process cleanup with retained CleanupRecord PID/HANDLE recovery through
+cleanup_record, retry_cleanup, and take_cleanup; verified at `2e9b0b1`
+(evidence in TESTING.md; `macos-15` ARM runtime unclaimed). M9, M10, and M11 correctness work is complete
+with M13/M17 parity and benchmark gates deferred, and other remaining runtime
+layers stay planned. CI workflows
 are configured for native Linux, macOS, Windows, and FreeBSD x86_64 VM tests,
 locked Nix checks, and compile-only cross build/check targets; NetBSD and OpenBSD
 remain compile-only and DragonFly is not compile-checked because its libc is

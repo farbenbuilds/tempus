@@ -7,7 +7,10 @@ M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree and
 transfer slice plus native `fs_event` are implemented. The M11 DNS and OS entropy
 slice (`getaddrinfo`, `getnameinfo`, and `random.fill`) is implemented over the
 bounded caller executor with caller storage and deterministic seams; verification
-status is tracked in TESTING.md. M9, M10, and M11 correctness work is complete
+status is tracked in TESTING.md. The M12 process and signal watcher slice is
+implemented and verified at commit `2e9b0b1` on Linux, Windows, macOS Intel, and
+FreeBSD amd64; the `macos-15` ARM test job remained queued without a runner at
+observation and is not claimed. M9, M10, and M11 correctness work is complete
 and verified on combined main `9681053`: local WSL Linux Zig 0.17.1
 `zig fmt --check .`, `zig build`, and `zig build check` passed, and Debug and
 ReleaseSafe each reported 663 passed, 1 skipped (664 total), 1326/1328 passed
@@ -22,7 +25,9 @@ Zig 0.17.1 on `d7e2e76` passed 528/567 per suite with 39 skipped, Windows M10
 on `a4b1fbd` reported 568/609 and 570/611 per suite (41 skipped), and standalone
 M11 on `e9dab433` reported 583/624 on Windows and 623/624 on Linux Nix.
 M8/M9 Windows/macOS/BSD cross-target compile checks pass locally. Kqueue
-stream, UDP, pipe/TTY, and fs_event tests remain gated to native targets.
+stream, UDP, pipe/TTY, fs_event, process, and signal runtime tests remain gated
+to native targets; M12 combined-tree verification at `2e9b0b1` (27/28 hosted PR
+65 checks at observation, ARM queued/unclaimed) is recorded in TESTING.md.
 M13/M17 parity and benchmark gates remain deferred. M10 now includes sequenced
 positional direct io_uring sendfile with exact written-prefix progress and no
 replay, cooperative worker `CancelCheck` cancellation with portable tagged
@@ -46,7 +51,15 @@ M5 modules `src/loop/observers.zig`, `src/loop/async.zig`, and loop drivers
 and IOCP backends `src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
 `src/platform/windows.zig`, `src/platform/windows/sys.zig`,
 `src/platform/windows/net.zig`, and `src/platform/windows/winsock_startup.zig`,
-the M9 filesystem baseline `src/filesystem/fs.zig`, `admission.zig`, and M10
+the M12 process and signal modules `src/process/{process,handle,driver,delivery,signal}.zig`,
+loop drivers `src/loop/process_driver.zig`, `src/loop/process_driver/token.zig`,
+`src/loop/signal_driver.zig`, `src/loop/signal_driver/{token,fallback}.zig`,
+platform facades/backends `src/platform/process.zig`,
+`src/platform/process/{types,posix,linux,kqueue,windows}.zig`,
+`src/platform/signal.zig`,
+`src/platform/signal/{types,linux,linux_owner,kqueue,windows,fallback}.zig`, and
+`src/platform/kqueue/signal.zig`, the M9 filesystem baseline
+`src/filesystem/fs.zig`, `admission.zig`, and M10
 `src/filesystem/sendfile.zig` and `src/filesystem/worker.zig`, native
 `fs_event` in `src/filesystem/fs_event.zig` with `src/platform/fs_event.zig` and
 `src/platform/fs_event/{types,linux,kqueue,windows}.zig`, loop token helpers in
@@ -69,22 +82,27 @@ sources `src/stream/{pipe,tty}.zig`, `src/platform/{pipe,tty}.zig`,
 `src/platform/random.zig`, tests including
 `tests/tcp-test/accept_queue_test.zig`, `tests/tcp-test/`, `tests/udp-test/`,
 `tests/pipe-test/`, `tests/tty-test/`, `tests/fs-test/`, `tests/dns-test/`,
-`tests/random-test/`, `tests/check-test/m11_surface_test.zig`,
+`tests/random-test/`, `tests/process-test/`, `tests/signal-test/`,
+`tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`,
+`tests/check-test/m11_surface_test.zig`,
 platform socket/IOCP stream/pipe tests,
 and support helpers under `tests/support/` (including `deferred_io.zig`,
 `gated_io.zig`, `observer_backend.zig`, `blocking_wake_backend.zig`,
 `stream_transport.zig`, `stream_fixture.zig`, `fake_stream_backend.zig`,
 `stream_stubs.zig`, `socket_pair.zig`, `fs_event_backend.zig`,
-`fs_tree_fixture.zig`, and `fs_tree_seams.zig`), split M10 cases in
+`fs_tree_fixture.zig`, `fs_tree_seams.zig`, `process_backend.zig`, and
+`fake_signal_backend.zig`), split M10 cases in
 `tests/fs-test/{fs_event_live_cases,copy_fixture,direct_cases,live_cases}.zig`
 and `tests/platform-test/fs_event_{kqueue,windows,windows_protocol}_cases.zig`,
 and lint/test workflows in `.github/workflows/`. The M9 filesystem baseline request
 layer, `fs_poll` descriptor readiness, and native `fs_event` are implemented;
-M11 DNS and OS entropy modules are implemented; see TESTING.md for current
-verification status. Process and signal layers, M13/M17 deferred parity work, and
-examples remain planned. Signal and process watchers are not implemented.
-Remaining planned paths and extensions are grouped under `src/process/` and
-`src/c_api/`, with M16 loop adapters under `src/loop/`; no stub files exist yet.
+M11 DNS and OS entropy modules and M12 process and signal watchers are
+implemented and verified (M12 at `2e9b0b1`); see TESTING.md for evidence and
+`macos-15` ARM status. M13/M17 deferred parity work, M14 hardening, M15
+policy-gated C facade, M16 experiments/adapters, and examples remain planned or
+deferred. Remaining planned
+paths and extensions are grouped under `src/c_api/`, with M16 loop adapters and
+experiments under `src/loop/` and examples; no stub files exist yet.
 CI workflows are configured for hosted Linux (x86_64 and arm64), macOS (Intel
 and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, and 20 compile-only
 cross build/check targets; NetBSD and OpenBSD remain compile-only and DragonFly
@@ -137,7 +155,7 @@ tools only.
 | `executor` | Caller `std.Io`, work requests, concurrency | `src/executor/*.zig` |
 | `stream` | Streams, TCP, UDP, pipes, TTY | `src/stream/*.zig`, `src/network/tcp/*.zig`, `src/network/udp/*.zig` |
 | `filesystem` | Filesystem, DNS, OS entropy | `src/filesystem/*.zig`, `src/network/dns.zig`, `src/random/*.zig` |
-| `process` | Process lifecycle and signal watchers | `src/process/*.zig` |
+| `process` | Process/signal | `src/process/`, `src/loop/{process,signal}_driver*`, `src/platform/{process,signal}*` |
 | `platform` | POSIX, io_uring, epoll, kqueue, IOCP | `src/platform/*.zig`, `src/platform/**/*.zig` |
 | `testing` | Tests and fixtures | `tests/main.zig`, `tests/support.zig`, `tests/support/*.zig`, `tests/<area>-test/` |
 | `review` | Read-only review of any change | any changed file |
@@ -176,6 +194,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
   `src/loop/async_driver.zig`, `src/loop/fs_event_driver.zig`,
   `src/loop/fs_event_driver/token.zig`,
+  `src/loop/process_driver.zig`, `src/loop/process_driver/token.zig`,
+  `src/loop/signal_driver.zig`, `src/loop/signal_driver/{token,fallback}.zig`,
   `src/loop/stream_driver.zig`, and `src/loop/stream_driver/types.zig`. It
   enforces the single loop thread,
   eight-phase order, pure transitions plus explicit effects, bounded fair
@@ -273,9 +293,31 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   OS codes on failures, delivers callbacks only in the completions phase, and
   drains stop/close cancellation asynchronously through the platform layer.
 - `process` owns process lifecycle and signal watchers in
-  `src/process/{process,signal}.zig`. Callbacks run only on the loop thread in
-  the completion phase, never from a signal handler or worker, and tests use
-  only self-owned children and signals.
+  `src/process/{process,handle,driver,delivery,signal}.zig`, with process/signal
+  loop drivers under `src/loop/process_driver*` and `src/loop/signal_driver*`
+  coordinated with the `loop` owner and platform facades/backends under
+  `src/platform/{process,signal}*` and `src/platform/kqueue/signal.zig`
+  coordinated with the `platform` owner. Callbacks run only on the loop thread
+  in the completion phase, never from a signal handler or worker. Spawned
+  children are Tempus-owned while active; cancel/close cleanup is bounded and
+  termination is not guaranteed, so exhausted cleanup retains the native
+  PID/HANDLE and preserved failure for `cleanup_record()`, `retry_cleanup`, or
+  `take_cleanup` recovery (keeping `Process` storage alive until resolved or
+  taken, including after close; while exhausted `spawn`/`adopt` reject `Busy` on
+  an open handle, `Closing` while closing, and `InvalidArgument` once close
+  completes and unregisters the handle). Adopted
+  children stay caller-owned (POSIX requires exclusive reaping preconditions;
+  Windows duplicates a borrowed process `HANDLE` and closes only its duplicate);
+  Linux thread-scope signal masks own only the watched bit, a process-wide Linux
+  ownership registry covers native and executor signal plans, callers quiesce
+  senders across start and teardown, process scope requires caller preblocking
+  on every thread, and kqueue/Windows native watchers default to process scope
+  with `NotSupported` for unsupported kinds/plans/scopes; kqueue
+  registration-miss recovery is sleep-free and accepts only raw POSIX `ESRCH`
+  with `worker_wait` handoff, and signal cancel teardown is bounded to
+  `max_cancel_attempts = 8` with `force_unregister` slot release. Tests use
+  only self-owned children and self-owned signals. M12 verification at `2e9b0b1`
+  is recorded in TESTING.md (`macos-15` ARM runtime unclaimed).
 - `platform` owns the shared POSIX layer, socket helpers, and Linux, kqueue, and
   Windows backends in `src/platform/platform.zig`, `src/platform/**/*.zig`,
   `src/platform/socket.zig`, `src/platform/datagram.zig`,
@@ -292,7 +334,16 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   report the output flag with copied length, and Windows overlapped datagram
   receive maps synchronous or deferred WSAEMSGSIZE to truncation. Shared
   observer, operation, and stream tokens keep disjoint
-  namespace bits and generation masks. Windows stream submission validates
+  namespace bits and generation masks; observer markers isolate fs_event
+  (bit 31), process (bit 30), and signal (bit 29). M12 platform modules include
+  `src/platform/process.zig`, `src/platform/process/{types,posix,linux,kqueue,windows}.zig`,
+  `src/platform/signal.zig`, `src/platform/signal/{types,linux,linux_owner,kqueue,windows,fallback}.zig`,
+  and `src/platform/kqueue/signal.zig`, covering pidfd readiness, signalfd mask
+  ownership, shared Linux per-signal ownership and pending drain, kqueue
+  process/signal filters and disposition guard, Windows process
+  waits/duplicate-handle adoption, and console control handler registry; M12
+  verification at `2e9b0b1` is recorded in TESTING.md (`macos-15` ARM runtime
+  unclaimed). Windows stream submission validates
   arguments and probes AcceptEx/ConnectEx before binding, leaving pre-bind
   rejections unbound and rebindable while retaining post-bind wrapper
   association after slot rollback. Accepted POSIX sockets set nonblocking,
@@ -321,7 +372,16 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `tests/platform-test/fs_event_{kqueue,windows,windows_protocol}_cases.zig`,
   split transfer fixtures/cases in
   `tests/fs-test/{copy_fixture,direct_cases,live_cases}.zig`, the
-  `tests/check-test/style_test.zig` scan with helpers
+  `tests/support/{process_backend,fake_signal_backend}.zig` fixtures,
+  `tests/process-test/process_test.zig`, `process_lifecycle_test.zig`,
+  `process_race_test.zig`, `process_live_test.zig`,
+  `process_live_platform_test.zig`, `process_signal_live_test.zig`,
+  `process_kqueue_test.zig`, and `process_fixture.zig`,
+  `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
+  and `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig` covering self-owned child
+  and signal ownership, bounded cleanup/retained PID/HANDLE recovery, masks, fallback, live platform
+  paths, and M12 token isolation,
+  the `tests/check-test/style_test.zig` scan with helpers
   `style_{core,naming,rules,tree}.zig` over `build.zig`, `src/`, and `tests/`
   for naming, size, `<Area>: <behavior>` test strings, anonymous aggregation,
   comments/markers/builtins, and reason comments on empty catch/unreachable and
@@ -375,11 +435,14 @@ planned until the corresponding approval and files land.
 
 ## Required Checks
 
-The M0-M11 build graph and implementation paths exist, including the generic
+The M0-M12 build graph and implementation paths exist, including the generic
 stream core, TCP, UDP, pipes/TTY, M9 filesystem baseline and `fs_poll`
-descriptor readiness, M10 tree/transfer and native `fs_event`, and M11 DNS/OS
-entropy. Combined main `9681053` verification is recorded in TESTING.md: local
-WSL Linux Zig 0.17.1 `zig fmt --check .`, `zig build`, and `zig build check`
+descriptor readiness, M10 tree/transfer and native `fs_event`, M11 DNS/OS
+entropy, and M12 process/signal watchers. M12 combined-tree verification at
+`2e9b0b1` is recorded in TESTING.md: local WSL Linux and Windows gates passed,
+and PR 65 hosted checks passed 27/28 at observation with `macos-15` ARM queued
+and unclaimed. Combined main `9681053` verification is recorded in TESTING.md:
+local WSL Linux Zig 0.17.1 `zig fmt --check .`, `zig build`, and `zig build check`
 passed with Debug and ReleaseSafe each 663 passed, 1 skipped (664 total),
 1326/1328 passed and 2 skipped across both modes; hosted GitHub Actions run
 52817360535 passed 26/27 completed jobs with Linux x86_64/arm64 at 663 pass and 1 skip
@@ -391,9 +454,11 @@ workflow failed only because of that cancelled job). Historical Windows x86_64 o
 skipped), Windows M10 on `a4b1fbd`, and standalone M11 on `e9dab433` records
 remain in TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event tests remain
 gated to native targets. M9, M10, and M11 correctness work and the native
-`fs_event` slice with async path preparation are complete; M13/M17 parity and
-benchmark gates remain deferred, and process, signal, and later slices are
-planned. Code changes use the
+`fs_event` slice with async path preparation are complete; M12 process and
+signal watchers are implemented and verified at `2e9b0b1` (evidence in
+TESTING.md; `macos-15` ARM runtime unclaimed); M13/M17 parity and benchmark
+gates remain deferred, and M14-M16 plus examples remain planned or deferred.
+Code changes use the
 verified Zig commands recorded in
 [CONTRIBUTING.md](CONTRIBUTING.md), including cross-target checks through
 `zig build check -Dtarget=<target>`. Do not assert CI results that were not

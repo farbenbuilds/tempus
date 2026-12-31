@@ -43,8 +43,9 @@ cancelled job). Historical Windows main
 e9dab433 records remain in TESTING.md.
 Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated to native
 targets. M9, M10, and M11 correctness work is complete; M13/M17 parity and
-benchmark gates remain deferred, and process, signal, and other policy-gated
-future work remain planned.
+benchmark gates remain deferred; M12 process and signal watchers are
+implemented and verified (evidence in TESTING.md; `macos-15` ARM runtime
+unclaimed), while other policy-gated future work remains planned.
 
 ## Scope
 

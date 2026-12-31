@@ -130,15 +130,18 @@ inotify flags (no spurious empty-flag events from unmapped bits such as
 `tests/support/{fs_tree_fixture,fs_tree_seams}.zig`,
 `tests/fs-test/{copy_fixture,direct_cases,live_cases,fs_event_live_cases}.zig`,
 and `tests/platform-test/{fs_event_kqueue_cases,fs_event_windows_cases,fs_event_windows_protocol_cases}.zig`.
-The M11 DNS and OS entropy slice is implemented. M9-M11 correctness is verified
-on Linux, Windows, macOS Intel, and FreeBSD amd64 by combined-tree evidence at
-commit `9681053` (local WSL Linux Nix gate plus 26/27 hosted GitHub Actions jobs;
-the `macos-15` ARM test job remained queued without a runner and is not claimed).
-See [TESTING.md](TESTING.md#local-verification-evidence) for counts, coverage,
-and guard notes; earlier local runs are historical. Kqueue runtime suites run
-only on native kqueue targets. M13/M17 parity and benchmark gates remain
-deferred. Process and signal paths remain planned. Policy-gated M15 C facade
-paths are documented below without changing the current no-C-ABI policy.
+The M11 DNS and OS entropy slice is implemented. The M12 process and signal
+watcher slice is implemented and verified at commit `2e9b0b1` on Linux, Windows,
+macOS Intel, and FreeBSD amd64; the `macos-15` ARM test job remained queued
+without a runner at observation and is not claimed. M9-M11 correctness is
+verified at commit `9681053`; earlier combined-tree and local runs are
+historical in TESTING.md. Combined-tree verification at `2e9b0b1` passed local
+WSL Linux and Windows gates and 27/28 hosted PR 65 checks at observation; see
+[TESTING.md](TESTING.md#local-verification-evidence) for counts, run IDs,
+coverage, and guard notes. Kqueue runtime suites run only on native kqueue
+targets. M13/M17 parity and benchmark gates remain deferred, and M14-M16 plus
+examples remain planned or future. Policy-gated M15 C facade paths are
+documented below without changing the current no-C-ABI policy.
 
 ### Build, public surface, and errors
 
@@ -162,8 +165,16 @@ paths are documented below without changing the current no-C-ABI policy.
   Tempus: static Zig API with explicit types, including M5 observer/async and
   M11 DNS/OS entropy re-exports (`DnsType`, `DnsTypeWith`, `DnsRequest`,
   `DnsAddress`, resolver option types, `RandomType`, `RandomTypeWith`,
-  `RandomRequest`, `platform.dns`/`platform.random`, and platform aliases); no
-  `uv_*` C ABI, no `xev` C API, and no runtime backend-vtable facade.
+  `RandomRequest`, `platform.dns`/`platform.random`, and platform aliases), and
+  M12 process/signal re-exports (`ProcessType`, `ProcessTypeWith`, `Process`,
+  `ProcessOptions`, `ProcessEvent`, `ProcessExitStatus`, `ProcessNativeId`,
+  `ProcessCancelOutcome`, `ProcessCleanup`, `ProcessCleanupOutcome`,
+  `LinuxProcess`/`KqueueProcess`/`WindowsProcess`,
+  `SignalType`, `SignalTypeWith`, `Signal`, `SignalEvent`, `SignalKind`,
+  `SignalScope`, `SignalPlan`, `SignalOptions`, `SignalCapabilities`,
+  `platform.process`/`platform.signal`, and `LinuxSignal`/`KqueueSignal`/
+  `WindowsSignal`); no `uv_*` C ABI, no `xev` C API, and no runtime
+  backend-vtable facade.
 - `src/core/error.zig`
   libuv: `include/uv.h` (`UV_ERRNO_MAP`), `include/uv/errno.h`, `src/win/error.c`,
   `docs/src/errors.rst`; libxev: per-backend `*Error` sets in `src/backend/*.zig`,
@@ -483,24 +494,61 @@ paths are documented below without changing the current no-C-ABI policy.
 
 ### Processes and signals
 
-- `src/process/process.zig`
+- `src/process/process.zig` (with `handle.zig`, `driver.zig`, `delivery.zig`,
+  `src/loop/process_driver.zig`, `src/loop/process_driver/token.zig`,
+  `src/platform/process.zig`, and `src/platform/process/*.zig`)
   libuv: `src/unix/process.c`, `src/win/process.c`, `src/win/process-stdio.c`,
   `docs/src/process.rst`; libxev: `src/watcher/process.zig` (wait for an existing
   pid/job where supported); zio: `src/process.zig` (`childWait`, `childKill` over
   `std.process.Child`), `src/ev/completion.zig` (`ProcessWait`),
   `src/ev/test/process_wait.zig`.
-  Tempus: planned for M12, not implemented. Spawn, exit notification, and kill
-  with handle adoption, cancel/drain, typed errors, loop-thread completion, and
-  self-owned child processes only in tests; no fork helper in the public surface.
-- `src/process/signal.zig`
+  Tempus: implemented M12. Caller-owned `Process` handles provide spawn, adopt,
+  kill, cancel, close drain, typed raw errors, and loop-thread completion-phase
+  callbacks. Spawn runs on the bounded caller executor and borrows executable,
+  argv, and aligned scratch; POSIX resets the child signal mask and requires
+  default `SIGCHLD` for exclusive adoption reaping; Windows launches
+  `CreateProcessW` without handle inheritance and duplicates a borrowed adopted
+  process `HANDLE` while closing only its duplicate. Spawned children are owned
+  while active, but cancel/close cleanup is bounded and not guaranteed to
+  terminate: exhausted cleanup retains the native PID/HANDLE and preserved raw
+  failure in `CleanupRecord` through `cleanup_record()`, recoverable via
+  nonblocking `retry_cleanup` (`CleanupOutcome` pending/reaped/failure) or
+  `take_cleanup` (caller assumes retained OS ownership); `Process` storage must
+  outlive retained cleanup including after close, and while exhausted
+  `spawn`/`adopt` reject `Busy` on an open handle (`Closing` while closing, and
+  `InvalidArgument` once close completes and unregisters the handle) until
+  resolved or taken. Adopted children stay caller-owned and are never
+  killed or reaped implicitly. Linux uses pidfd readiness with `WNOHANG` reap
+  and bounded executor wait fallback, kqueue uses one-shot `EVFILT_PROC` with
+  sleep-free raw-`ESRCH` registration-miss recovery and `worker_wait` handoff,
+  and Windows uses bounded executor wait slices; termination failures are
+  preserved into bounded cleanup without falsely setting `terminate_sent`.
+  Limits include no stdio pipes, environment, working directory, process
+  groups/sessions, detached mode, shell lookup, or public fork helper; verified
+  at `2e9b0b1` (evidence in TESTING.md; `macos-15` ARM runtime unclaimed).
+- `src/process/signal.zig` (with `src/loop/signal_driver.zig`,
+  `src/loop/signal_driver/{token,fallback}.zig`, `src/platform/signal.zig`,
+  `src/platform/signal/*.zig`, and `src/platform/kqueue/signal.zig`)
   libuv: `src/unix/signal.c`, `src/win/signal.c`, `docs/src/signal.rst`;
   libxev: no signal watcher in `src/watcher/`; zio: `src/signal.zig` (`Signal`,
   `SignalKind`, `ExecutorHook`), `src/io.zig` signal waits.
-  Tempus: planned for M12, not implemented. POSIX watchers via signalfd/kqueue
-  filters and Windows console equivalents where available, bounded
-  caller-supplied concurrency fallback where no native watcher exists, callbacks
-  only on the loop thread in completion phase, stop/cancel drain, and
-  `NotSupported` where absent.
+  Tempus: implemented M12. Caller-owned `Signal` handles arm portable kinds with
+  `auto`/`thread`/`process` scope and `auto`/`native`/`executor` plan options;
+  callbacks run only on the loop thread in the completion phase, may repeat,
+  and stop/close drain cancellation. Default scope is thread on Linux and
+  process on kqueue/Windows, where explicit thread scope and executor plans
+  return `NotSupported`. Linux uses signalfd over epoll or io_uring with
+  per-thread watched-bit ownership and a shared process-wide native/executor
+  per-signal ownership registry, caller-preblocked process scope verified
+  without mask changes, quiescent senders across start/teardown, and pending
+  watcher-signal drain, falling back to bounded executor `sigtimedwait` slices
+  where selected or signalfd is unavailable. kqueue uses persistent
+  `EVFILT.SIGNAL` filters with a disposition guard and bounded
+  `max_cancel_attempts = 8` teardown with `force_unregister` slot/guard release
+  on exhaustion, and Windows uses a bounded
+  console control handler registry that posts IOCP wakes without handler
+  callbacks. Unsupported kinds/plans/scopes return `NotSupported`; verification
+  status is in TESTING.md.
 
 ### Platform backends
 
@@ -581,7 +629,12 @@ paths are documented below without changing the current no-C-ABI policy.
   report `NotSupported` without staging an SQE or replay and stream drivers
   select readiness before acceptance.
   Shared observer/operation/stream tokens use disjoint namespace bits with
-  isolated generations and a stream wait flag.
+  isolated generations and a stream wait flag; observer markers isolate
+  fs_event (bit 31), process (bit 30), and signal (bit 29). Linux process
+  watchers use pidfd readiness through epoll or io_uring poll with `WNOHANG`
+  reap and bounded executor wait fallback, and signal watchers use signalfd with
+  per-thread mask ownership or the bounded executor `sigtimedwait` fallback for
+  process scope.
 - `src/platform/kqueue.zig`
   libuv: `src/unix/kqueue.c`, `src/unix/darwin.c`, `src/unix/freebsd.c`,
   `src/unix/netbsd.c`, `src/unix/openbsd.c`, `src/unix/bsd-ifaddrs.c`,
@@ -589,8 +642,11 @@ paths are documented below without changing the current no-C-ABI policy.
   libxev: `src/backend/kqueue.zig`, `src/darwin.zig`; zio:
   `src/ev/backends/kqueue.zig`, `src/os/darwin.zig`, `src/dns/darwin.zig`.
   Tempus: kqueue readiness filters and `EVFILT_USER` wake are implemented;
-  signal and process filters are planned for M12 and are not implemented.
-  Compile-time dispatch, platform differences isolated here, and `NotSupported`
+  M12 adds one-shot `EVFILT_PROC` `NOTE_EXIT` process filters and persistent
+  `EVFILT.SIGNAL` filters with bounded slots, coalesced counts, and a
+  refcounted disposition guard for terminating `SIG_DFL` signals (preserving
+  custom handlers and rejecting `SIG_IGN` for `SIGCHLD`). Compile-time dispatch,
+  platform differences isolated here, and `NotSupported`
   for unavailable features. Implemented in `src/platform/kqueue.zig` and
   `src/platform/kqueue/types.zig` with bounded generation-tagged slots,
   transactional filter updates with per-filter rollback and generation advance on
@@ -621,7 +677,9 @@ paths are documented below without changing the current no-C-ABI policy.
   specialized overlapped paths are not yet added. Implemented in
   `src/platform/windows.zig` and `src/platform/windows/sys.zig` with bounded
   overlapped slots and caller buffers retained until the matching completion
-  packet; process and signal support remains planned for M12. TCP uses
+  packet; M12 adds `CreateProcessW` process spawn with bounded executor waits,
+  duplicated adopted process handles, and the bounded console control handler
+  registry for Windows console signal kinds. TCP uses
   overlapped AcceptEx/ConnectEx with context update and overlapped send/recv;
   UDP uses overlapped WSARecvFrom/WSASendTo with stable WSABUF/source storage and
   WSAEMSGSIZE reported as truncation;
@@ -683,9 +741,11 @@ paths are documented below without changing the current no-C-ABI policy.
   listed above plus
   `tests/fs-test/{copy_test,copy_hardening_test,fs_tree_test,tree_hardening_test}.zig`
   and `tests/fs-test/{fs_event_test,fs_event_hardening_test}.zig`;
-  combined-tree verification at commit `9681053` covers the local WSL Linux Nix
-  gate and 26/27 hosted GitHub Actions jobs, with per-run counts and guard notes
-  in [TESTING.md](TESTING.md#local-verification-evidence). M11 adds
+  combined-tree verification at commit `2e9b0b1` covers local WSL Linux and
+  Windows gates and 27/28 hosted PR 65 checks at observation (`macos-15` ARM
+  queued and unclaimed), with per-run counts, run IDs, and guard notes in
+  [TESTING.md](TESTING.md#local-verification-evidence); earlier `9681053`
+  evidence is historical. M11 adds
   `tests/dns-test/{dns_test,dns_platform_test,dns_lifecycle_test}.zig`,
   `tests/random-test/random_test.zig`, and `tests/check-test/m11_surface_test.zig`;
   M13/M17 parity remains deferred.
@@ -697,9 +757,18 @@ paths are documented below without changing the current no-C-ABI policy.
   `tests/work-test/`, `tests/executor-test/`, `tests/concurrency-test/`,
   `tests/observers-test/`, `tests/async-test/`, `tests/stream-test/`,
   `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`,
-  `tests/dns-test/`, and `tests/random-test/`; deterministic fake backend and clock,
-  loopbacks/pipes/self-owned processes only, boundary/error/cancel/close
-  coverage, and no wall-clock or external network dependence.
+  `tests/dns-test/`, `tests/random-test/`, `tests/process-test/`, and
+  `tests/signal-test/`; deterministic fake backend and clock,
+  loopbacks/pipes/self-owned children and self-owned signals only,
+  boundary/error/cancel/close coverage, and no wall-clock or external network
+  dependence. M12 adds `tests/support/{process_backend,fake_signal_backend}.zig`,
+  `tests/process-test/process_test.zig`, `process_lifecycle_test.zig`,
+  `process_race_test.zig`, `process_live_test.zig`,
+  `process_live_platform_test.zig`, `process_signal_live_test.zig`,
+  `process_kqueue_test.zig`, and `process_fixture.zig`,
+  `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
+  and `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`;
+  combined-tree verification at `2e9b0b1` is recorded in TESTING.md.
 
 ## Behavioral Comparisons
 
@@ -829,9 +898,17 @@ paths are documented below without changing the current no-C-ABI policy.
   IDNA/punycode; active lookups cannot be cancelled.
 - Process and signals: libuv has native watchers; libxev only waits on an existing
   process/job and has no signal watcher; zio layers waits on its runtime. Tempus
-  plans spawn/exit/kill plus platform watchers or bounded concurrency fallback
-  for M12, with callbacks only on the loop thread; neither process nor signal
-  watchers are implemented yet.
+  implements M12 spawn/adopt/kill/exit with portable process watches over
+  Linux pidfd/epoll/io_uring, kqueue `EVFILT_PROC`, Windows bounded executor
+  waits, and remaining POSIX bounded waits; signal watchers use Linux signalfd
+  (with Linux process-scope executor fallback), kqueue `EVFILT.SIGNAL` with a
+  disposition guard, and Windows console control handlers. Callbacks run only
+  on the loop thread in the completion phase; spawned children are owned while
+  active with bounded cancel/close cleanup that retains a CleanupRecord
+  (PID/HANDLE/failure) when exhausted for retry_cleanup or take_cleanup
+  recovery; adopted children remain caller-owned (Windows duplicates a borrowed
+  handle); unsupported kinds/plans return `NotSupported`. Verified at `2e9b0b1`
+  (evidence in TESTING.md; `macos-15` ARM runtime unclaimed).
 
 ### Cancellation, close, buffers, and errors
 
@@ -856,7 +933,14 @@ paths are documented below without changing the current no-C-ABI policy.
   preserve raw codes such as `ECANCELED` or 995; M11 DNS/entropy queued cancel
   settles as `Canceled` with `OsDomain.none` without running the worker, active
   blocking work returns `Busy` and completes normally, and executor shutdown
-  drains accepted requests to a once-only `Canceled` callback; errors are typed
+  drains accepted requests to a once-only `Canceled` callback; M12 process
+  cancel and close use bounded terminate/reap cleanup rather than guaranteed
+  termination: normal cancel settles once as `Canceled` with no raw code after
+  reap and adopted cancel/close only relinquishes the watch, while exhausted
+  cleanup retains the native PID/HANDLE and preserved failure for
+  `cleanup_record`, `retry_cleanup`, or `take_cleanup` recovery; signal stop/close
+  drains native cancellation (and executor fallback workers) before close
+  callbacks without invoking callbacks from handlers or workers; errors are typed
   with raw OS codes preserved separately; capacities are validated before
   acceptance.
 

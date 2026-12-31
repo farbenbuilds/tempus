@@ -1,5 +1,4 @@
 //! Shared kqueue configuration, dense slots, and kevent user-data helpers.
-
 const std = @import("std");
 const errors = @import("../../core/error.zig");
 const contract = @import("../contract.zig");
@@ -8,22 +7,20 @@ const socket_mod = @import("../socket.zig");
 const pipe_mod = @import("../pipe.zig");
 const kqueue = @import("../kqueue.zig");
 const fs_event_types = @import("../fs_event/types.zig");
-
 const c = std.c;
-
 pub const Change = c.Kevent;
 pub const ChangeFilter = @TypeOf(@as(Change, undefined).filter);
 pub const ChangeFlags = @TypeOf(@as(Change, undefined).flags);
 pub const ChangeFflags = @TypeOf(@as(Change, undefined).fflags);
-
 pub const slot_unused: u8 = 0;
 pub const slot_registered: u8 = 1;
 pub const slot_reported_flag: u8 = 1 << 0;
 pub const read_filter_bit: u8 = 1 << 0;
 pub const write_filter_bit: u8 = 1 << 1;
 pub const vnode_filter_bit: u8 = 1 << 2;
+pub const proc_filter_bit: u8 = 1 << 3;
+pub const signal_filter_bit: u8 = 1 << 4;
 pub const max_registrations_limit: u32 = if (@sizeOf(usize) >= 8) 1 << 24 else 1 << 17;
-
 /// Fixed capacities for the kqueue backend; per-operation work never allocates.
 pub const BackendConfig = struct {
     max_registrations: u32 = 1024,
@@ -34,19 +31,18 @@ pub const BackendConfig = struct {
     test_fail_remove_bits: u8 = 0,
     /// Test-only count of delete attempts allowed before removal faults apply.
     test_fail_remove_after: u8 = 0,
-
     pub fn validate(self: BackendConfig) errors.Error!void {
         if (self.max_registrations == 0 or self.max_registrations > max_registrations_limit) {
             return error.InvalidArgument;
         }
         if (self.event_batch_max == 0) return error.InvalidArgument;
-        const filter_mask = read_filter_bit | write_filter_bit | vnode_filter_bit;
+        const filter_mask = read_filter_bit | write_filter_bit | vnode_filter_bit |
+            proc_filter_bit | signal_filter_bit;
         if ((self.test_fail_filter_bits & ~filter_mask) != 0) return error.InvalidArgument;
         if ((self.test_fail_remove_bits & ~filter_mask) != 0) return error.InvalidArgument;
         _ = try raw_scratch_capacity(self);
     }
 };
-
 pub fn raw_scratch_capacity(config: BackendConfig) errors.Error!usize {
     const slot_count: usize = @intCast(config.max_registrations);
     const filter_events = std.math.mul(usize, slot_count, 2) catch return error.InvalidArgument;
@@ -56,7 +52,6 @@ pub fn raw_scratch_capacity(config: BackendConfig) errors.Error!usize {
     if (capacity > @as(usize, @intCast(std.math.maxInt(c_int)))) return error.InvalidArgument;
     return capacity;
 }
-
 /// Hot per-registration slot stored in the backend's contiguous slot array.
 pub const HotSlot = extern struct {
     token: u64 align(8),
@@ -67,7 +62,6 @@ pub const HotSlot = extern struct {
     state: u8,
     flags: u8,
 };
-
 comptime {
     std.debug.assert(@sizeOf(HotSlot) == 24);
     std.debug.assert(@alignOf(HotSlot) == 8);
@@ -81,40 +75,33 @@ comptime {
     std.debug.assert(@offsetOf(Change, "ident") == 0);
     std.debug.assert(@offsetOf(Change, "filter") == @sizeOf(usize));
 }
-
 pub const Decoded = struct {
     index: u32,
     generation: u32,
 };
-
 pub fn validate_interest(interest: contract.Interest) errors.Error!void {
     if (!interest.readable and !interest.writable) return error.InvalidArgument;
 }
-
 pub fn filter_bits(interest: contract.Interest) u8 {
     var bits: u8 = 0;
     if (interest.readable) bits |= read_filter_bit;
     if (interest.writable) bits |= write_filter_bit;
     return bits;
 }
-
 pub fn encode_udata(index: u32, generation: u32) errors.Error!usize {
     if (comptime @sizeOf(usize) < 8) return error.NotSupported;
     return @intCast(contract.UserData.encode(@intCast(index), generation, .oneshot));
 }
-
 pub fn decode_udata(raw: usize) ?Decoded {
     if (comptime @sizeOf(usize) < 8) return null;
     const decoded = contract.UserData.decode(@as(u64, @intCast(raw))) orelse return null;
     if (decoded.tag != .oneshot) return null;
     return .{ .index = decoded.index, .generation = decoded.generation };
 }
-
 pub fn generation_matches(slot_generation: u32, decoded_generation: u32) bool {
     if (comptime @sizeOf(usize) < 8) return false;
     return slot_generation == decoded_generation;
 }
-
 pub fn merge_event(existing: *contract.ReadyEvent, incoming: contract.ReadyEvent) bool {
     if (existing.token != incoming.token) return false;
     const combined = existing.get_interest();
@@ -130,14 +117,25 @@ pub fn merge_event(existing: *contract.ReadyEvent, incoming: contract.ReadyEvent
     existing.reserved |= incoming.reserved;
     return true;
 }
-
 pub fn is_interest_filter(filter: ChangeFilter) bool {
-    return filter == c.EVFILT.READ or filter == c.EVFILT.WRITE or filter == c.EVFILT.VNODE;
+    return filter == c.EVFILT.READ or filter == c.EVFILT.WRITE or filter == c.EVFILT.VNODE or
+        filter == c.EVFILT.PROC or filter == c.EVFILT.SIGNAL;
 }
-
+pub fn slot_is_process(slot: HotSlot) bool {
+    return (slot.filters & proc_filter_bit) != 0;
+}
+pub fn slot_is_signal(slot: HotSlot) bool {
+    return (slot.filters & signal_filter_bit) != 0;
+}
+pub fn slot_conflicts_with_fd(slot: HotSlot, fd: i32) bool {
+    return slot.state == slot_registered and slot.fd == fd and
+        !slot_is_process(slot) and !slot_is_signal(slot);
+}
+pub fn slot_conflicts_with_pid(slot: HotSlot, pid: i32) bool {
+    return slot.state == slot_registered and slot.fd == pid and slot_is_process(slot);
+}
 pub const vnode_notes = c.NOTE.DELETE | c.NOTE.WRITE | c.NOTE.EXTEND | c.NOTE.ATTRIB |
     c.NOTE.LINK | c.NOTE.RENAME | c.NOTE.REVOKE;
-
 pub fn add_vnode_filter(kq_fd: posix.Fd, config: *const BackendConfig, fd: i32, udata: usize) errors.Error!void {
     if ((config.test_fail_filter_bits & vnode_filter_bit) != 0) return error.Os;
     const changes = [1]Change{make_change(
@@ -149,7 +147,6 @@ pub fn add_vnode_filter(kq_fd: posix.Fd, config: *const BackendConfig, fd: i32, 
     )};
     try apply_changes(kq_fd, changes[0..]);
 }
-
 pub fn translate_slot(slot: *const HotSlot, raw: Change) ?contract.ReadyEvent {
     var interest: contract.Interest = .{};
     if (raw.filter == c.EVFILT.READ) interest.readable = true;
@@ -175,7 +172,6 @@ pub fn translate_slot(slot: *const HotSlot, raw: Change) ?contract.ReadyEvent {
     event.set_interest(interest);
     return event;
 }
-
 pub fn make_change(
     ident: usize,
     filter: ChangeFilter,
@@ -192,9 +188,7 @@ pub fn make_change(
         .udata = udata,
     };
 }
-
 const retry_max: usize = 8;
-
 pub fn submit_user_change(kq_fd: posix.Fd, flags: ChangeFlags, fflags: ChangeFflags) errors.Error!void {
     const changes = [1]Change{make_change(0, c.EVFILT.USER, flags, fflags, 0)};
     var dummy = [1]Change{std.mem.zeroes(Change)};
@@ -208,7 +202,6 @@ pub fn submit_user_change(kq_fd: posix.Fd, flags: ChangeFlags, fflags: ChangeFfl
     }
     return error.Interrupted;
 }
-
 pub fn checked_change_count(count: usize) errors.Error!c_int {
     const max_count: usize = @intCast(std.math.maxInt(c_int));
     if (count > max_count) return error.InvalidArgument;
@@ -315,6 +308,25 @@ pub fn add_slot_bits(
     if (first_error) |err| return err;
 }
 
+const removable_filter_bits = [_]u8{
+    read_filter_bit,
+    write_filter_bit,
+    vnode_filter_bit,
+    proc_filter_bit,
+    signal_filter_bit,
+};
+
+fn filter_for_bit(bit: u8) errors.Error!ChangeFilter {
+    return switch (bit) {
+        read_filter_bit => c.EVFILT.READ,
+        write_filter_bit => c.EVFILT.WRITE,
+        vnode_filter_bit => c.EVFILT.VNODE,
+        proc_filter_bit => c.EVFILT.PROC,
+        signal_filter_bit => c.EVFILT.SIGNAL,
+        else => error.InvalidArgument,
+    };
+}
+
 fn delete_filter_bit(
     kq_fd: posix.Fd,
     config: *BackendConfig,
@@ -328,15 +340,9 @@ fn delete_filter_bit(
             return error.Os;
         }
     }
-    if (bit == read_filter_bit) {
-        try delete_filter(kq_fd, fd, c.EVFILT.READ);
-    } else if (bit == write_filter_bit) {
-        try delete_filter(kq_fd, fd, c.EVFILT.WRITE);
-    } else if (bit == vnode_filter_bit) {
-        try delete_filter(kq_fd, fd, c.EVFILT.VNODE);
-    } else {
-        return error.InvalidArgument;
-    }
+    const filter = try filter_for_bit(bit);
+    const ident = if (bit == signal_filter_bit and fd < 0) -fd else fd;
+    try delete_filter(kq_fd, ident, filter);
 }
 
 pub fn remove_slot_bits(
@@ -347,23 +353,10 @@ pub fn remove_slot_bits(
 ) errors.Error!void {
     const selected = bits & slot.filters;
     var first_error: ?errors.Error = null;
-    if ((selected & read_filter_bit) != 0) {
-        if (delete_filter_bit(kq_fd, config, slot.fd, read_filter_bit)) |_| {
-            slot.filters &= ~read_filter_bit;
-        } else |err| {
-            first_error = first_error orelse err;
-        }
-    }
-    if ((selected & write_filter_bit) != 0) {
-        if (delete_filter_bit(kq_fd, config, slot.fd, write_filter_bit)) |_| {
-            slot.filters &= ~write_filter_bit;
-        } else |err| {
-            first_error = first_error orelse err;
-        }
-    }
-    if ((selected & vnode_filter_bit) != 0) {
-        if (delete_filter_bit(kq_fd, config, slot.fd, vnode_filter_bit)) |_| {
-            slot.filters &= ~vnode_filter_bit;
+    for (removable_filter_bits) |bit| {
+        if ((selected & bit) == 0) continue;
+        if (delete_filter_bit(kq_fd, config, slot.fd, bit)) |_| {
+            slot.filters &= ~bit;
         } else |err| {
             first_error = first_error orelse err;
         }
