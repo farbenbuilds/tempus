@@ -8,6 +8,8 @@ const contract = @import("contract.zig");
 const posix = @import("posix.zig");
 const io_uring_state = @import("io_uring/state.zig");
 const sys = @import("io_uring/sys.zig");
+const ops = @import("io_uring/ops.zig");
+const metrics_mod = @import("../loop/metrics.zig");
 
 const linux = std.os.linux;
 
@@ -15,13 +17,15 @@ const Err = errors.Error;
 
 const OpId = io_uring_state.OpId;
 
-const OneshotState = io_uring_state.OneshotState;
-
 const cleanup_attempts_max: usize = 512;
 
 const max_sq_entries: u16 = sys.max_sq_entries;
 
 const ecanceled_neg: i32 = -@as(i32, @intCast(@backingInt(linux.E.CANCELED)));
+
+// 32-bit targets cannot perform 64-bit atomics without libatomic; wake
+// counters remain diagnostic and widen to u64 when snapshots are read.
+const AtomicCounter = if (@sizeOf(usize) >= 8) u64 else u32;
 
 comptime {
     std.debug.assert(io_uring_state.cqe_flag_buffer == linux.IORING_CQE_F_BUFFER);
@@ -173,6 +177,9 @@ pub const IoUringBackend = struct {
     state: io_uring_state.RingState,
     timeout_spec: linux.kernel_timespec,
     timeout_spec_pinned: bool,
+    counters: metrics_mod.BackendCounters = .{},
+    wake_calls: std.atomic.Value(AtomicCounter) = .init(0),
+    wake_syscalls: std.atomic.Value(AtomicCounter) = .init(0),
 
     pub fn init(gpa: std.mem.Allocator) Err!IoUringBackend {
         return init_with_config(gpa, .{});
@@ -203,8 +210,11 @@ pub const IoUringBackend = struct {
         const staged_before = self.state.staged_sqes;
         if (self.ring.sq_ready() == 0 and wait_nr == 0) return 0;
 
+        self.counters.submit_syscalls += 1;
+        self.counters.syscalls += 1;
         if (self.ring.submit_and_wait(wait_nr)) |submitted| {
             std.debug.assert(submitted <= staged_before);
+            self.counters.sqes_submitted += @as(u64, submitted);
             self.state.mark_submitted(submitted);
             if (self.ring.sq_ready() == 0) self.timeout_spec_pinned = false;
             return submitted;
@@ -212,7 +222,10 @@ pub const IoUringBackend = struct {
             const pending = self.ring.sq_ready();
             std.debug.assert(pending <= staged_before);
             const consumed = staged_before - pending;
-            if (consumed > 0) self.state.mark_submitted(consumed);
+            if (consumed > 0) {
+                self.counters.sqes_submitted += @as(u64, consumed);
+                self.state.mark_submitted(consumed);
+            }
             if (pending == 0) self.timeout_spec_pinned = false;
             if (err == error.SignalInterrupt) return consumed;
             return sys.map_ring_error(err);
@@ -224,53 +237,7 @@ pub const IoUringBackend = struct {
         cancel_wake: *bool,
         cancel_timeouts: *bool,
     ) bool {
-        var staged = false;
-        if (self.state.wake_armed and !cancel_wake.*) {
-            if (self.state.begin_cancel_wake()) |req| {
-                if (self.ring.cancel(req.cancel_user_data, req.target_user_data, 0)) |_| {
-                    cancel_wake.* = true;
-                    staged = true;
-                } else |_| {
-                    self.state.rollback_cancel_control();
-                    return staged;
-                }
-            } else |_| return staged;
-        }
-
-        if (self.state.in_flight_timeouts > 0 and !cancel_timeouts.*) {
-            if (self.state.begin_cancel_timeouts()) |req| {
-                const flags: u32 = linux.IORING_ASYNC_CANCEL_ALL;
-                if (self.ring.cancel(req.cancel_user_data, req.target_user_data, flags)) |_| {
-                    cancel_timeouts.* = true;
-                    staged = true;
-                } else |_| {
-                    self.state.rollback_cancel_control();
-                    return staged;
-                }
-            } else |_| return staged;
-        }
-
-        for (self.state.oneshots, 0..) |slot, index| {
-            if (slot.get_state() == .unused or slot.get_state() == .cancel_requested) continue;
-            const id: OpId = .{ .index = @intCast(index), .generation = slot.generation };
-            self.cancel_oneshot(id) catch |err| switch (err) {
-                error.QueueFull => return staged,
-                else => continue,
-            };
-            staged = true;
-        }
-
-        for (self.state.multishots, 0..) |slot, index| {
-            if (slot.get_state() == .unused or slot.get_state() == .cancel_requested) continue;
-            const id: OpId = .{ .index = @intCast(index), .generation = slot.generation };
-            self.cancel_multishot(id) catch |err| switch (err) {
-                error.QueueFull => return staged,
-                else => continue,
-            };
-            staged = true;
-        }
-
-        return staged;
+        return ops.stage_cleanup_cancels(IoUringBackend, self, cancel_wake, cancel_timeouts);
     }
 
     fn cleanup_can_block(
@@ -317,8 +284,16 @@ pub const IoUringBackend = struct {
         std.debug.assert(!self.state.has_in_flight_work());
     }
 
+    fn drain_wake(self: *IoUringBackend) void {
+        const attempts = sys.drain_wake_eventfd(self.wake_fd);
+        self.counters.wake_syscalls += @as(u64, attempts);
+        self.counters.syscalls += @as(u64, attempts);
+    }
+
     fn reap_internal(self: *IoUringBackend, wait_nr: u32) Err!u32 {
         const batch_max: usize = self.raw_cqes.len;
+        self.counters.reap_syscalls += 1;
+        self.counters.syscalls += 1;
         const reaped = self.ring.copy_cqes(self.raw_cqes[0..batch_max], wait_nr) catch |err| {
             if (err == error.SignalInterrupt) return 0;
             return sys.map_ring_error(err);
@@ -331,7 +306,7 @@ pub const IoUringBackend = struct {
                 cqe.flags,
                 ecanceled_neg,
             )) {
-                .wake_rearm => sys.drain_wake_eventfd(self.wake_fd),
+                .wake_rearm => self.drain_wake(),
                 else => {},
             }
         }
@@ -339,13 +314,23 @@ pub const IoUringBackend = struct {
     }
 
     pub fn wake(self: *IoUringBackend) void {
-        sys.wake_eventfd(self.wake_fd);
+        // Monotonic RMWs suffice for diagnostic wake totals: no payload memory
+        // or wake-ordering state is published through these counters.
+        _ = self.wake_calls.fetchAdd(1, .monotonic);
+        const attempts = sys.wake_eventfd(self.wake_fd);
+        if (attempts > 0) _ = self.wake_syscalls.fetchAdd(@intCast(attempts), .monotonic);
     }
 
     /// Ready events borrow internal backend storage and stay valid only until the next poll() or deinit().
     pub fn poll(self: *IoUringBackend, timeout_ns: ?u64) Err![]const contract.ReadyEvent {
         const batch_max: usize = self.raw_cqes.len;
         std.debug.assert(batch_max > 0 and batch_max == self.ready_events.len);
+        self.counters.poll_calls += 1;
+        const syscalls_before = self.counters.submit_syscalls + self.counters.reap_syscalls;
+        defer {
+            const syscalls_after = self.counters.submit_syscalls + self.counters.reap_syscalls;
+            self.counters.poll_syscalls += syscalls_after - syscalls_before;
+        }
 
         if (!self.state.wake_armed) {
             if (self.state.staged_sqes >= self.state.config.sq_entries) {
@@ -386,6 +371,8 @@ pub const IoUringBackend = struct {
         _ = try self.submit_pending(wait_nr);
 
         var reaped: u32 = 0;
+        self.counters.reap_syscalls += 1;
+        self.counters.syscalls += 1;
         if (self.ring.copy_cqes(self.raw_cqes[0..batch_max], 0)) |count| {
             reaped = count;
         } else |err| {
@@ -398,7 +385,7 @@ pub const IoUringBackend = struct {
             const action = self.state.classify_cqe(cqe.user_data, cqe.res, cqe.flags, ecanceled_neg);
             switch (action) {
                 .ignore => {},
-                .wake_rearm => sys.drain_wake_eventfd(self.wake_fd),
+                .wake_rearm => self.drain_wake(),
                 .cancel_reaped => {},
                 .oneshot_complete => |raw_event| {
                     var event = raw_event;
@@ -416,20 +403,12 @@ pub const IoUringBackend = struct {
                 },
             }
         }
+        self.counters.ready_events += @as(u64, @intCast(out_len));
         return self.ready_events[0..out_len];
     }
 
-    fn rollback_sqe(self: *IoUringBackend, id: OpId) Err {
-        self.state.rollback_oneshot(id);
-        return error.QueueFull;
-    }
-
     pub fn submit_nop(self: *IoUringBackend, token: u64) Err!OpId {
-        const staged = try self.state.stage_oneshot(-1, .nop, token, false);
-        _ = self.ring.nop(staged.user_data) catch {
-            return self.rollback_sqe(staged.id);
-        };
-        return staged.id;
+        return ops.submit_nop(IoUringBackend, self, token);
     }
 
     pub fn submit_poll_add(
@@ -438,13 +417,7 @@ pub const IoUringBackend = struct {
         interest: contract.Interest,
         token: u64,
     ) Err!OpId {
-        if (!fd.is_valid()) return error.InvalidArgument;
-        const mask = try sys.poll_mask(interest);
-        const staged = try self.state.stage_oneshot(fd.raw(), .poll_add, token, false);
-        _ = self.ring.poll_add(staged.user_data, fd.raw(), mask) catch {
-            return self.rollback_sqe(staged.id);
-        };
-        return staged.id;
+        return ops.submit_poll_add(IoUringBackend, self, fd, interest, token);
     }
 
     pub fn submit_read(
@@ -454,12 +427,7 @@ pub const IoUringBackend = struct {
         offset: u64,
         token: u64,
     ) Err!OpId {
-        if (!fd.is_valid() or buf.len == 0) return error.InvalidArgument;
-        const st = try self.state.stage_oneshot(fd.raw(), .read, token, true);
-        _ = self.ring.read(st.user_data, fd.raw(), .{ .buffer = buf }, offset) catch {
-            return self.rollback_sqe(st.id);
-        };
-        return st.id;
+        return ops.submit_read(IoUringBackend, self, fd, buf, offset, token);
     }
 
     pub fn submit_write(
@@ -469,12 +437,7 @@ pub const IoUringBackend = struct {
         offset: u64,
         token: u64,
     ) Err!OpId {
-        if (!fd.is_valid() or buf.len == 0) return error.InvalidArgument;
-        const st = try self.state.stage_oneshot(fd.raw(), .write, token, true);
-        _ = self.ring.write(st.user_data, fd.raw(), buf, offset) catch {
-            return self.rollback_sqe(st.id);
-        };
-        return st.id;
+        return ops.submit_write(IoUringBackend, self, fd, buf, offset, token);
     }
 
     pub fn submit_accept(
@@ -485,12 +448,7 @@ pub const IoUringBackend = struct {
         flags: u32,
         token: u64,
     ) Err!OpId {
-        if (!fd.is_valid() or (addr == null) != (addrlen == null)) return error.InvalidArgument;
-        const st = try self.state.stage_oneshot(fd.raw(), .accept, token, false);
-        _ = self.ring.accept(st.user_data, fd.raw(), addr, addrlen, flags) catch {
-            return self.rollback_sqe(st.id);
-        };
-        return st.id;
+        return ops.submit_accept(IoUringBackend, self, fd, addr, addrlen, flags, token);
     }
 
     pub fn submit_connect(
@@ -500,12 +458,7 @@ pub const IoUringBackend = struct {
         addrlen: std.posix.socklen_t,
         token: u64,
     ) Err!OpId {
-        if (!fd.is_valid() or addrlen == 0) return error.InvalidArgument;
-        const st = try self.state.stage_oneshot(fd.raw(), .connect, token, false);
-        _ = self.ring.connect(st.user_data, fd.raw(), addr, addrlen) catch {
-            return self.rollback_sqe(st.id);
-        };
-        return st.id;
+        return ops.submit_connect(IoUringBackend, self, fd, addr, addrlen, token);
     }
 
     pub fn submit_send(
@@ -515,13 +468,7 @@ pub const IoUringBackend = struct {
         flags: u32,
         token: u64,
     ) Err!OpId {
-        if (!fd.is_valid() or buf.len == 0) return error.InvalidArgument;
-        const st = try self.state.stage_oneshot(fd.raw(), .send, token, true);
-        const send_flags: u32 = flags | @as(u32, linux.MSG.NOSIGNAL);
-        _ = self.ring.send(st.user_data, fd.raw(), buf, send_flags) catch {
-            return self.rollback_sqe(st.id);
-        };
-        return st.id;
+        return ops.submit_send(IoUringBackend, self, fd, buf, flags, token);
     }
 
     pub fn submit_recv(
@@ -531,47 +478,33 @@ pub const IoUringBackend = struct {
         flags: u32,
         token: u64,
     ) Err!OpId {
-        if (!fd.is_valid() or buf.len == 0) return error.InvalidArgument;
-        const st = try self.state.stage_oneshot(fd.raw(), .recv, token, true);
-        _ = self.ring.recv(st.user_data, fd.raw(), .{ .buffer = buf }, flags) catch {
-            return self.rollback_sqe(st.id);
-        };
-        return st.id;
+        return ops.submit_recv(IoUringBackend, self, fd, buf, flags, token);
     }
 
     pub fn submit_close(self: *IoUringBackend, fd: posix.Fd, token: u64) Err!OpId {
-        if (!fd.is_valid()) return error.InvalidArgument;
-        const staged = try self.state.stage_oneshot(fd.raw(), .close, token, false);
-        _ = self.ring.close(staged.user_data, fd.raw()) catch {
-            return self.rollback_sqe(staged.id);
-        };
-        return staged.id;
+        return ops.submit_close(IoUringBackend, self, fd, token);
     }
 
     pub fn cancel_oneshot(self: *IoUringBackend, id: OpId) Err!void {
-        var rollback_state: OneshotState = .submitted;
-        if (id.is_valid() and @as(usize, id.index) < self.state.oneshots.len) {
-            const slot = self.state.oneshots[@intCast(id.index)];
-            if (slot.generation == id.generation and
-                slot.get_state() == .staged)
-            {
-                rollback_state = .staged;
-            }
-        }
-
-        const cancel = try self.state.begin_cancel_oneshot(id);
-        _ = self.ring.cancel(cancel.cancel_user_data, cancel.target_user_data, 0) catch {
-            self.state.rollback_cancel_oneshot(id, rollback_state);
-            return error.QueueFull;
-        };
+        return ops.cancel_oneshot(IoUringBackend, self, id);
     }
 
     pub fn cancel_multishot(self: *IoUringBackend, id: OpId) Err!void {
-        const cancel = try self.state.begin_cancel_multishot(id);
-        _ = self.ring.cancel(cancel.cancel_user_data, cancel.target_user_data, 0) catch {
-            self.state.rollback_cancel_multishot(id);
-            return error.QueueFull;
-        };
+        return ops.cancel_multishot(IoUringBackend, self, id);
+    }
+
+    /// Returns loop-thread counters merged with cross-thread wake atomics.
+    pub fn metrics(self: *const IoUringBackend) metrics_mod.BackendCounters {
+        var result = self.counters;
+        // Monotonic loads suffice for diagnostic wake totals; no payload or
+        // ordering state is synchronized through them.
+        const wake_writes = @as(u64, self.wake_syscalls.load(.monotonic));
+        result.wake_calls = @as(u64, self.wake_calls.load(.monotonic));
+        // Loop-thread drain reads live in counters.wake_syscalls; wake writes
+        // are cross-thread atomic attempts, and both count toward syscalls.
+        result.wake_syscalls += wake_writes;
+        result.syscalls += wake_writes;
+        return result;
     }
 
     pub fn capabilities(self: *const IoUringBackend) contract.RingCapabilities {

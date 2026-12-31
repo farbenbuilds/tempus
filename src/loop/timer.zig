@@ -8,6 +8,7 @@
 const std = @import("std");
 const errors = @import("../core/error.zig");
 const handle = @import("../core/handle.zig");
+const metrics = @import("metrics.zig");
 
 /// Sentinel heap index for a timer that is not armed.
 pub const no_index: u32 = std.math.maxInt(u32);
@@ -214,6 +215,7 @@ pub const TimerHeap = struct {
     len: u32 = 0,
     capacity_max: u32 = 0,
     sequence_next: u64 = 1,
+    counters: metrics.TimerCounters = .{},
 
     pub fn init_in_place(self: *TimerHeap, gpa: std.mem.Allocator, capacity_max: u32) errors.Error!void {
         if (capacity_max == 0) return error.InvalidArgument;
@@ -266,6 +268,7 @@ pub const TimerHeap = struct {
         }
         if (self.len >= self.capacity_max) return error.QueueFull;
 
+        self.counters.arms += 1;
         const index = self.len;
         const sequence = self.next_sequence();
         self.entries[index] = .{
@@ -291,6 +294,7 @@ pub const TimerHeap = struct {
     /// Updates an armed timer's key and sequence in place with O(log n) sifts.
     pub fn rearm(self: *TimerHeap, timer: *Timer, new_deadline_ns: u64, new_repeat_ns: u64) void {
         std.debug.assert(timer.is_armed());
+        self.counters.rearms += 1;
         const index = timer.heap_index;
         self.assert_live(index, timer);
         const sequence = self.next_sequence();
@@ -315,6 +319,7 @@ pub const TimerHeap = struct {
     /// Removes an armed timer and reports whether a slot was freed.
     pub fn disarm(self: *TimerHeap, timer: *Timer) bool {
         if (!timer.is_armed()) return false;
+        self.counters.disarms += 1;
         const index = timer.heap_index;
         self.assert_live(index, timer);
         const last = self.len - 1;
@@ -367,6 +372,7 @@ pub const TimerHeap = struct {
         const timer = self.timers[0].?;
         std.debug.assert(timer.heap_index == 0);
         self.assert_live(0, timer);
+        self.counters.pops += 1;
         const last = self.len - 1;
         if (last != 0) {
             self.entries[0] = self.entries[last];
@@ -424,13 +430,17 @@ pub const TimerHeap = struct {
         std.debug.assert(start_index < self.len);
         var index = start_index;
         var step: u32 = 0;
+        var swaps: u32 = 0;
         while (step < max_sift_steps) : (step += 1) {
             if (index == 0) break;
             const parent = (index - 1) / 2;
             if (!entry_less(self.entries[index], self.entries[parent])) break;
             self.swap_indices(index, parent);
+            swaps += 1;
             index = parent;
         }
+        self.counters.sift_up_steps += @as(u64, swaps);
+        self.counters.max_sift_up = @max(self.counters.max_sift_up, swaps);
         if (index > 0) std.debug.assert(!entry_less(self.entries[index], self.entries[(index - 1) / 2]));
         std.debug.assert(self.timers[index].?.heap_index == index);
     }
@@ -440,12 +450,16 @@ pub const TimerHeap = struct {
         std.debug.assert(start_index < self.len);
         var index = start_index;
         var step: u32 = 0;
+        var swaps: u32 = 0;
         while (step < max_sift_steps) : (step += 1) {
             const child = self.min_child(index) orelse break;
             if (!entry_less(self.entries[child], self.entries[index])) break;
             self.swap_indices(index, child);
+            swaps += 1;
             index = child;
         }
+        self.counters.sift_down_steps += @as(u64, swaps);
+        self.counters.max_sift_down = @max(self.counters.max_sift_down, swaps);
         if (self.min_child(index)) |child| {
             std.debug.assert(!entry_less(self.entries[child], self.entries[index]));
         }

@@ -70,37 +70,43 @@ pub fn close_internal(fd: linux.fd_t) void {
     std.debug.assert(errno == .SUCCESS or errno == .INTR);
 }
 
-/// Writes one wake byte to the eventfd with bounded EINTR retries.
-pub fn wake_eventfd(fd: linux.fd_t) void {
+/// Writes one wake byte to the eventfd with bounded EINTR retries and returns
+/// the number of write syscalls attempted, including interrupted retries.
+pub fn wake_eventfd(fd: linux.fd_t) usize {
     const value: u64 = 1;
     const bytes: [*]const u8 = @ptrCast(&value);
-    var attempt: usize = 0;
-    while (attempt < wake_retry_max) : (attempt += 1) {
+    var attempts: usize = 0;
+    while (attempts < wake_retry_max) {
+        attempts += 1;
         const errno = linux.errno(linux.write(fd, bytes, @sizeOf(u64)));
-        if (errno == .SUCCESS or errno == .AGAIN) return;
+        if (errno == .SUCCESS or errno == .AGAIN) return attempts;
         if (errno == .INTR) continue;
         std.debug.assert(false);
-        return;
+        return attempts;
     }
+    return attempts;
 }
 
-/// Drains one wake byte from the eventfd with bounded EINTR retries.
-pub fn drain_wake_eventfd(fd: linux.fd_t) void {
+/// Drains one wake byte from the eventfd with bounded EINTR retries and returns
+/// the number of read syscalls attempted, including interrupted retries.
+pub fn drain_wake_eventfd(fd: linux.fd_t) usize {
     var value: u64 = 0;
     const bytes: [*]u8 = @ptrCast(&value);
-    var attempt: usize = 0;
-    while (attempt < wake_drain_max) : (attempt += 1) {
+    var attempts: usize = 0;
+    while (attempts < wake_drain_max) {
+        attempts += 1;
         const rc = linux.read(fd, bytes, @sizeOf(u64));
         const errno = linux.errno(rc);
         if (errno == .SUCCESS) {
             std.debug.assert(rc == @sizeOf(u64));
-            return;
+            return attempts;
         }
-        if (errno == .AGAIN) return;
+        if (errno == .AGAIN) return attempts;
         if (errno == .INTR) continue;
         std.debug.assert(false);
-        return;
+        return attempts;
     }
+    return attempts;
 }
 
 pub fn cqe_interest(
