@@ -27,6 +27,9 @@ pub const Config = struct {
 
 pub const Endpoint = contract.Endpoint;
 
+/// SIMD endpoint, address, and DNS address comparison kernels.
+pub const simd = @import("simd.zig");
+
 pub const State = enum(u8) {
     initial = 0,
     bound = 1,

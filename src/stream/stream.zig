@@ -18,6 +18,10 @@ const handle = @import("../core/handle.zig");
 const request = @import("../core/request.zig");
 const requests = @import("requests.zig");
 const admit = @import("admission.zig");
+const stream_dispatch = @import("stream_dispatch.zig");
+
+/// SIMD stream kernels and scalar oracles.
+pub const simd = @import("simd.zig");
 
 /// Caller-configured stream admission bounds.
 pub const Config = admit.Config;
@@ -478,6 +482,16 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
             };
         }
 
+        const DispatchHooks = struct {
+            pub fn unlink_write(stream: *Self, req: *WriteRequest) void {
+                stream.unlink_write(req);
+            }
+
+            pub fn pump_writes(stream: *Self) void {
+                stream.pump_writes();
+            }
+        };
+
         fn prepare_close(h: *handle.Handle) errors.Error!void {
             const stream: *Self = @fieldParentPtr("handle", h);
             if (stream.state_value != .open) return error.Closing;
@@ -504,88 +518,23 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
         }
 
         fn dispatch_read_request(req: *request.Request) void {
-            const rd: *ReadRequest = @fieldParentPtr("request", req);
-            const h = req.handle orelse {
-                std.debug.assert(false);
-                return;
-            };
-            const stream: *Self = @fieldParentPtr("handle", h);
-            std.debug.assert(stream.read_active == rd);
-            stream.read_active = null;
-            stream.read_cancel_accepted = false;
-            const callback = rd.callback orelse {
-                std.debug.assert(false);
-                return;
-            };
-            callback(rd);
+            stream_dispatch.dispatch_read_request(Self, req);
         }
 
         fn dispatch_write_request(req: *request.Request) void {
-            const wr: *WriteRequest = @fieldParentPtr("request", req);
-            const h = req.handle orelse {
-                std.debug.assert(false);
-                return;
-            };
-            const stream: *Self = @fieldParentPtr("handle", h);
-            if (stream.write_active == wr) {
-                stream.write_active = null;
-                stream.write_cancel_accepted = false;
-                std.debug.assert(wr.linked);
-                stream.unlink_write(wr);
-            } else if (wr.linked) {
-                stream.unlink_write(wr);
-            }
-            wr.buffer = wr.submitted_buffer;
-            const callback = wr.callback orelse {
-                std.debug.assert(false);
-                return;
-            };
-            callback(wr);
-            stream.pump_writes();
+            stream_dispatch.dispatch_write_request(Self, DispatchHooks, req);
         }
 
         fn dispatch_shutdown_request(req: *request.Request) void {
-            const sh: *ShutdownRequest = @fieldParentPtr("request", req);
-            const h = req.handle orelse {
-                std.debug.assert(false);
-                return;
-            };
-            const stream: *Self = @fieldParentPtr("handle", h);
-            const was_started = sh.started;
-            if (stream.shutdown_req == sh) {
-                stream.shutdown_req = null;
-                stream.shutdown_cancel_accepted = false;
-            }
-            if (was_started) stream.write_closed = true;
-            const callback = sh.callback orelse {
-                std.debug.assert(false);
-                return;
-            };
-            callback(sh);
-            stream.pump_writes();
-        }
-
-        fn close_transport_once(self: *Self) void {
-            if (self.transport_closed) return;
-            self.transport_closed = true;
-            Transport.close(&self.transport, self);
+            stream_dispatch.dispatch_shutdown_request(Self, DispatchHooks, req);
         }
 
         fn dispatch_release(h: *handle.Handle) void {
-            const stream: *Self = @fieldParentPtr("handle", h);
-            stream.close_transport_once();
+            stream_dispatch.dispatch_release(Self, h);
         }
 
         fn dispatch_close(h: *handle.Handle) void {
-            const stream: *Self = @fieldParentPtr("handle", h);
-            std.debug.assert(stream.state_value == .closing);
-            stream.close_transport_once();
-            stream.state_value = .closed;
-            const callback = stream.close_callback orelse {
-                std.debug.assert(false);
-                return;
-            };
-            callback(h);
+            stream_dispatch.dispatch_close(Self, h);
         }
 
         comptime {
