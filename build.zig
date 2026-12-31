@@ -40,6 +40,15 @@ fn test_root_module(
         },
     });
 
+    const perf_workloads = b.createModule(.{
+        .root_source_file = b.path("tests/perf-test/workloads.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "tempus", .module = tempus },
+        },
+    });
+
     const root = b.createModule(.{
         .root_source_file = b.path("tests/main.zig"),
         .target = target,
@@ -47,12 +56,15 @@ fn test_root_module(
         .imports = &.{
             .{ .name = "tempus", .module = tempus },
             .{ .name = "support", .module = support },
+            .{ .name = "perf_workloads", .module = perf_workloads },
         },
     });
     const tempus_import = root.import_table.get("tempus") orelse @panic("missing tempus import");
     std.debug.assert(tempus_import.optimize == root.optimize);
     const support_import = root.import_table.get("support") orelse @panic("missing support import");
     std.debug.assert(support_import.optimize == root.optimize);
+    const workloads_import = root.import_table.get("perf_workloads") orelse @panic("missing perf_workloads import");
+    std.debug.assert(workloads_import.optimize == root.optimize);
     return root;
 }
 
@@ -95,8 +107,56 @@ pub fn build(b: *std.Build) void {
     const test_debug_step = b.step("test-debug", "Run only the Debug test suite");
     test_debug_step.dependOn(&run_test_debug.step);
 
+    const bench_tempus = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = .safe,
+    });
+    link_platform(bench_tempus, target);
+    const bench_counting = b.createModule(.{
+        .root_source_file = b.path("tests/support/counting_allocator.zig"),
+        .target = target,
+        .optimize = .safe,
+    });
+    const bench_workloads = b.createModule(.{
+        .root_source_file = b.path("tests/perf-test/workloads.zig"),
+        .target = target,
+        .optimize = .safe,
+        .imports = &.{
+            .{ .name = "tempus", .module = bench_tempus },
+        },
+    });
+    const bench_root = b.createModule(.{
+        .root_source_file = b.path("bench/main.zig"),
+        .target = target,
+        .optimize = .safe,
+        .imports = &.{
+            .{ .name = "tempus", .module = bench_tempus },
+            .{ .name = "perf_workloads", .module = bench_workloads },
+            .{ .name = "counting_allocator", .module = bench_counting },
+        },
+    });
+    link_platform(bench_root, target);
+    const bench_exe = b.addExecutable(.{
+        .name = "tempus-bench",
+        .root_module = bench_root,
+    });
+
+    const bench_section = b.option([]const u8, "bench-section", "Benchmark section: all, simd, backends, parity");
+    const bench_workload = b.option([]const u8, "bench-workload", "Benchmark workload filter");
+    const bench_backend = b.option([]const u8, "bench-backend", "Benchmark Linux backend choice");
+
+    const bench_run = b.addRunArtifact(bench_exe);
+    if (bench_section) |value| bench_run.addArg(b.fmt("--section={s}", .{value}));
+    if (bench_workload) |value| bench_run.addArg(b.fmt("--workload={s}", .{value}));
+    if (bench_backend) |value| bench_run.addArg(b.fmt("--backend={s}", .{value}));
+
+    const bench_step = b.step("bench", "Run ReleaseSafe SIMD and backend benchmarks");
+    bench_step.dependOn(&bench_run.step);
+
     const check_step = b.step("check", "Type-check the library and tests");
     check_step.dependOn(&lib.step);
     check_step.dependOn(&test_debug.step);
     check_step.dependOn(&test_safe.step);
+    check_step.dependOn(&bench_exe.step);
 }
