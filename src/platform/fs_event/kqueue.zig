@@ -66,7 +66,7 @@ fn token_in_use(backend: anytype, token: u64) bool {
 
 fn fd_in_use(backend: anytype, fd: i32) bool {
     for (backend.slots) |slot| {
-        if (slot.state == kqueue_types.slot_registered and slot.fd == fd) return true;
+        if (kqueue_types.slot_conflicts_with_fd(slot, fd)) return true;
     }
     return false;
 }

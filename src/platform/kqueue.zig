@@ -169,7 +169,7 @@ pub const KqueueBackend = struct {
 
     fn fd_already_registered(self: *const KqueueBackend, fd: i32) bool {
         for (self.slots) |slot| {
-            if (slot.state == slot_registered and slot.fd == fd) return true;
+            if (types.slot_conflicts_with_fd(slot, fd)) return true;
         }
         return false;
     }

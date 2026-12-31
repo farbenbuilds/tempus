@@ -5,6 +5,9 @@ pub const GatedIo = @import("support/gated_io.zig").GatedIo;
 pub const BlockingWakeBackend = @import("support/blocking_wake_backend.zig").BlockingWakeBackend;
 pub const FakeObserverBackend = @import("support/observer_backend.zig").FakeObserverBackend;
 pub const FakeFsEventBackend = @import("support/fs_event_backend.zig").FakeFsEventBackend;
+pub const FakeProcessBackend = @import("support/process_backend.zig").FakeProcessBackend;
+pub const FakeProcessSeam = @import("support/process_backend.zig").FakeProcessSeam;
+pub const FakeProcessState = @import("support/process_backend.zig").FakeProcessState;
 pub const WriteOpsBackend = @import("support/ops_write_backend.zig").WriteOpsBackend;
 pub const FakeStreamTransportState =
     @import("support/stream_transport.zig").FakeStreamTransportState;

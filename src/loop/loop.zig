@@ -15,23 +15,19 @@ const snapshot = @import("snapshot.zig");
 const observers_driver = @import("observers_driver.zig");
 const async_driver = @import("async_driver.zig");
 const fs_event_driver = @import("fs_event_driver.zig");
+const process_driver = @import("process_driver.zig");
 const observers = @import("observers.zig");
 const async_mod = @import("async.zig");
 const contract = @import("../platform/contract.zig");
 pub const ops = @import("ops.zig");
 pub const stream_driver = @import("stream_driver.zig");
 pub const Phase = loop_config.Phase;
-
 pub const PhaseHook = loop_config.PhaseHook;
-
 pub const Config = loop_config.Config;
-
 pub const derive_poll_timeout_ns = loop_config.derive_poll_timeout_ns;
-
 pub const is_alive_state = loop_config.is_alive_state;
 /// Snapshot-safe iterator over registered handles in the intrusive walk list.
 pub const HandleWalk = loop_handles.Walk;
-
 /// Comptime-dispatched loop type for a backend and monotonic clock.
 ///
 /// The thread that calls run or run_now is the loop thread. Only wake,
@@ -337,6 +333,10 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             }
             if (h.kind == .fs_event) {
                 try fs_event_driver.prepare_close(Self, self, h);
+                hot = try self.validated_hot(h);
+            }
+            if (h.kind == .process) {
+                try process_driver.prepare_close(Self, self, h);
                 hot = try self.validated_hot(h);
             }
             if (h.prepare_close) |prepare| {
