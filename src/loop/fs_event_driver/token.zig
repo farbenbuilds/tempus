@@ -9,6 +9,7 @@ const contract = @import("../../platform/contract.zig");
 const token_flag: u64 = contract.TokenNamespace.observer_flag;
 const token_generation_max: u32 = contract.TokenNamespace.generation_max;
 const index_marker: u32 = 1 << 31;
+const other_observer_markers: u32 = (1 << 30) | (1 << 29);
 
 pub fn encode(index: u32, generation: u32) u64 {
     std.debug.assert(index & index_marker == 0);
@@ -23,6 +24,7 @@ pub const TokenInfo = struct {
 pub fn decode(raw: u64) ?TokenInfo {
     const decoded = contract.TokenNamespace.decode(token_flag, raw) orelse return null;
     if ((decoded.index & index_marker) == 0) return null;
+    if ((decoded.index & other_observer_markers) != 0) return null;
     return .{ .index = decoded.index & ~index_marker, .generation = decoded.generation };
 }
 

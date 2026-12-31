@@ -10,7 +10,6 @@ const kqueue = @import("../kqueue.zig");
 const fs_event_types = @import("../fs_event/types.zig");
 
 const c = std.c;
-
 pub const Change = c.Kevent;
 pub const ChangeFilter = @TypeOf(@as(Change, undefined).filter);
 pub const ChangeFlags = @TypeOf(@as(Change, undefined).flags);
@@ -22,6 +21,7 @@ pub const slot_reported_flag: u8 = 1 << 0;
 pub const read_filter_bit: u8 = 1 << 0;
 pub const write_filter_bit: u8 = 1 << 1;
 pub const vnode_filter_bit: u8 = 1 << 2;
+pub const signal_filter_bit: u8 = 1 << 4;
 pub const max_registrations_limit: u32 = if (@sizeOf(usize) >= 8) 1 << 24 else 1 << 17;
 
 /// Fixed capacities for the kqueue backend; per-operation work never allocates.
@@ -40,7 +40,7 @@ pub const BackendConfig = struct {
             return error.InvalidArgument;
         }
         if (self.event_batch_max == 0) return error.InvalidArgument;
-        const filter_mask = read_filter_bit | write_filter_bit | vnode_filter_bit;
+        const filter_mask = read_filter_bit | write_filter_bit | vnode_filter_bit | signal_filter_bit;
         if ((self.test_fail_filter_bits & ~filter_mask) != 0) return error.InvalidArgument;
         if ((self.test_fail_remove_bits & ~filter_mask) != 0) return error.InvalidArgument;
         _ = try raw_scratch_capacity(self);
@@ -132,9 +132,9 @@ pub fn merge_event(existing: *contract.ReadyEvent, incoming: contract.ReadyEvent
 }
 
 pub fn is_interest_filter(filter: ChangeFilter) bool {
-    return filter == c.EVFILT.READ or filter == c.EVFILT.WRITE or filter == c.EVFILT.VNODE;
+    return filter == c.EVFILT.READ or filter == c.EVFILT.WRITE or filter == c.EVFILT.VNODE or
+        filter == c.EVFILT.SIGNAL;
 }
-
 pub const vnode_notes = c.NOTE.DELETE | c.NOTE.WRITE | c.NOTE.EXTEND | c.NOTE.ATTRIB |
     c.NOTE.LINK | c.NOTE.RENAME | c.NOTE.REVOKE;
 

@@ -34,7 +34,7 @@ const encode_udata = types.encode_udata;
 const decode_udata = types.decode_udata;
 const generation_matches = types.generation_matches;
 const merge_event = types.merge_event;
-const translate_slot = types.translate_slot;
+const kqueue_signal = @import("kqueue/signal.zig");
 const is_interest_filter = types.is_interest_filter;
 
 pub const Config = types.BackendConfig;
@@ -344,7 +344,7 @@ pub const KqueueBackend = struct {
             if (slot.state != slot_registered) continue;
             if (!generation_matches(slot.generation, decoded.generation)) continue;
             const slot_interest: contract.Interest = @fromBackingInt(slot.interest);
-            const event = translate_slot(slot, raw) orelse continue;
+            const event = kqueue_signal.translate_slot(slot, raw) orelse continue;
             if (event.token == target_token) target_ready.* = true;
             // Retain before fallible cleanup so consumed readiness is kept.
             self.retain_event(event);
@@ -444,7 +444,7 @@ pub const KqueueBackend = struct {
                 if (slot.state != slot_registered) continue;
                 if (!generation_matches(slot.generation, decoded.generation)) continue;
                 const slot_interest: contract.Interest = @fromBackingInt(slot.interest);
-                const event = translate_slot(slot, raw) orelse continue;
+                const event = kqueue_signal.translate_slot(slot, raw) orelse continue;
                 // Retain every dequeued event before any fallible cleanup so an
                 // error never loses a consumed kernel event or duplicates it later.
                 self.retain_event(event);
