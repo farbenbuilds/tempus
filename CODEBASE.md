@@ -1278,7 +1278,8 @@ layers:
   64-bit progress, prefix/reparse/dirent validation, junction handling, and
   watcher terminal revocation.
   M12 process and signal tests in `tests/process-test/{process_test,
-  process_race_test,process_live_test,process_fixture}.zig`,
+  process_race_test,process_live_test,process_signal_live_test,process_kqueue_test,
+  process_fixture}.zig`,
   `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,
   signal_fallback_test}.zig`, and
   `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig` with

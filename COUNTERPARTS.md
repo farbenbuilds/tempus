@@ -746,7 +746,7 @@ are documented below without changing the current no-C-ABI policy.
   loopbacks/pipes/self-owned children and self-owned signals only,
   boundary/error/cancel/close coverage, and no wall-clock or external network
   dependence. M12 adds `tests/support/{process_backend,fake_signal_backend}.zig`,
-  `tests/process-test/{process_test,process_live_test,process_race_test,process_fixture}.zig`,
+  `tests/process-test/{process_test,process_live_test,process_signal_live_test,process_race_test,process_kqueue_test,process_fixture}.zig`,
   `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
   and `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`;
   verification status is tracked in TESTING.md.

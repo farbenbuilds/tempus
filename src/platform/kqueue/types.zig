@@ -19,6 +19,7 @@ pub const read_filter_bit: u8 = 1 << 0;
 pub const write_filter_bit: u8 = 1 << 1;
 pub const vnode_filter_bit: u8 = 1 << 2;
 pub const proc_filter_bit: u8 = 1 << 3;
+pub const signal_filter_bit: u8 = 1 << 4;
 pub const max_registrations_limit: u32 = if (@sizeOf(usize) >= 8) 1 << 24 else 1 << 17;
 /// Fixed capacities for the kqueue backend; per-operation work never allocates.
 pub const BackendConfig = struct {
@@ -35,7 +36,8 @@ pub const BackendConfig = struct {
             return error.InvalidArgument;
         }
         if (self.event_batch_max == 0) return error.InvalidArgument;
-        const filter_mask = read_filter_bit | write_filter_bit | vnode_filter_bit | proc_filter_bit;
+        const filter_mask = read_filter_bit | write_filter_bit | vnode_filter_bit |
+            proc_filter_bit | signal_filter_bit;
         if ((self.test_fail_filter_bits & ~filter_mask) != 0) return error.InvalidArgument;
         if ((self.test_fail_remove_bits & ~filter_mask) != 0) return error.InvalidArgument;
         _ = try raw_scratch_capacity(self);
@@ -117,13 +119,17 @@ pub fn merge_event(existing: *contract.ReadyEvent, incoming: contract.ReadyEvent
 }
 pub fn is_interest_filter(filter: ChangeFilter) bool {
     return filter == c.EVFILT.READ or filter == c.EVFILT.WRITE or filter == c.EVFILT.VNODE or
-        filter == c.EVFILT.PROC;
+        filter == c.EVFILT.PROC or filter == c.EVFILT.SIGNAL;
 }
 pub fn slot_is_process(slot: HotSlot) bool {
     return (slot.filters & proc_filter_bit) != 0;
 }
+pub fn slot_is_signal(slot: HotSlot) bool {
+    return (slot.filters & signal_filter_bit) != 0;
+}
 pub fn slot_conflicts_with_fd(slot: HotSlot, fd: i32) bool {
-    return slot.state == slot_registered and slot.fd == fd and !slot_is_process(slot);
+    return slot.state == slot_registered and slot.fd == fd and
+        !slot_is_process(slot) and !slot_is_signal(slot);
 }
 pub fn slot_conflicts_with_pid(slot: HotSlot, pid: i32) bool {
     return slot.state == slot_registered and slot.fd == pid and slot_is_process(slot);
@@ -302,6 +308,25 @@ pub fn add_slot_bits(
     if (first_error) |err| return err;
 }
 
+const removable_filter_bits = [_]u8{
+    read_filter_bit,
+    write_filter_bit,
+    vnode_filter_bit,
+    proc_filter_bit,
+    signal_filter_bit,
+};
+
+fn filter_for_bit(bit: u8) errors.Error!ChangeFilter {
+    return switch (bit) {
+        read_filter_bit => c.EVFILT.READ,
+        write_filter_bit => c.EVFILT.WRITE,
+        vnode_filter_bit => c.EVFILT.VNODE,
+        proc_filter_bit => c.EVFILT.PROC,
+        signal_filter_bit => c.EVFILT.SIGNAL,
+        else => error.InvalidArgument,
+    };
+}
+
 fn delete_filter_bit(
     kq_fd: posix.Fd,
     config: *BackendConfig,
@@ -315,17 +340,9 @@ fn delete_filter_bit(
             return error.Os;
         }
     }
-    if (bit == read_filter_bit) {
-        try delete_filter(kq_fd, fd, c.EVFILT.READ);
-    } else if (bit == write_filter_bit) {
-        try delete_filter(kq_fd, fd, c.EVFILT.WRITE);
-    } else if (bit == vnode_filter_bit) {
-        try delete_filter(kq_fd, fd, c.EVFILT.VNODE);
-    } else if (bit == proc_filter_bit) {
-        try delete_filter(kq_fd, fd, c.EVFILT.PROC);
-    } else {
-        return error.InvalidArgument;
-    }
+    const filter = try filter_for_bit(bit);
+    const ident = if (bit == signal_filter_bit and fd < 0) -fd else fd;
+    try delete_filter(kq_fd, ident, filter);
 }
 
 pub fn remove_slot_bits(
@@ -336,30 +353,10 @@ pub fn remove_slot_bits(
 ) errors.Error!void {
     const selected = bits & slot.filters;
     var first_error: ?errors.Error = null;
-    if ((selected & read_filter_bit) != 0) {
-        if (delete_filter_bit(kq_fd, config, slot.fd, read_filter_bit)) |_| {
-            slot.filters &= ~read_filter_bit;
-        } else |err| {
-            first_error = first_error orelse err;
-        }
-    }
-    if ((selected & write_filter_bit) != 0) {
-        if (delete_filter_bit(kq_fd, config, slot.fd, write_filter_bit)) |_| {
-            slot.filters &= ~write_filter_bit;
-        } else |err| {
-            first_error = first_error orelse err;
-        }
-    }
-    if ((selected & vnode_filter_bit) != 0) {
-        if (delete_filter_bit(kq_fd, config, slot.fd, vnode_filter_bit)) |_| {
-            slot.filters &= ~vnode_filter_bit;
-        } else |err| {
-            first_error = first_error orelse err;
-        }
-    }
-    if ((selected & proc_filter_bit) != 0) {
-        if (delete_filter_bit(kq_fd, config, slot.fd, proc_filter_bit)) |_| {
-            slot.filters &= ~proc_filter_bit;
+    for (removable_filter_bits) |bit| {
+        if ((selected & bit) == 0) continue;
+        if (delete_filter_bit(kq_fd, config, slot.fd, bit)) |_| {
+            slot.filters &= ~bit;
         } else |err| {
             first_error = first_error orelse err;
         }

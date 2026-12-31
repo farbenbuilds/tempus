@@ -8,6 +8,7 @@ pub const FakeFsEventBackend = @import("support/fs_event_backend.zig").FakeFsEve
 pub const FakeProcessBackend = @import("support/process_backend.zig").FakeProcessBackend;
 pub const FakeProcessSeam = @import("support/process_backend.zig").FakeProcessSeam;
 pub const FakeProcessState = @import("support/process_backend.zig").FakeProcessState;
+pub const FakeSignalBackend = @import("support/fake_signal_backend.zig").FakeSignalBackend;
 pub const WriteOpsBackend = @import("support/ops_write_backend.zig").WriteOpsBackend;
 pub const FakeStreamTransportState =
     @import("support/stream_transport.zig").FakeStreamTransportState;

@@ -15,6 +15,7 @@ const executor_mod = @import("../executor/executor.zig");
 const platform_fs_event = @import("../platform/fs_event.zig");
 const fs_event_mod = @import("../filesystem/fs_event.zig");
 const token_mod = @import("fs_event_driver/token.zig");
+pub const token_codec = token_mod;
 
 const FsEvent = fs_event_mod.FsEvent;
 const Event = platform_fs_event.Event;

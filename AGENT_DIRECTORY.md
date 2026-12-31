@@ -360,7 +360,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   split transfer fixtures/cases in
   `tests/fs-test/{copy_fixture,direct_cases,live_cases}.zig`, the
   `tests/support/{process_backend,fake_signal_backend}.zig` fixtures,
-  `tests/process-test/{process_test,process_race_test,process_live_test,process_fixture}.zig`,
+  `tests/process-test/{process_test,process_race_test,process_live_test,process_signal_live_test,process_kqueue_test,process_fixture}.zig`,
   `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
   and `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig` covering self-owned child
   and signal ownership, masks, fallback, live paths, and M12 token isolation,

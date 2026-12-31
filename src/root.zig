@@ -14,12 +14,15 @@ pub const fs = @import("filesystem/fs.zig");
 pub const fs_event = @import("filesystem/fs_event.zig");
 pub const handle = @import("core/handle.zig");
 pub const loop = @import("loop/loop.zig");
+pub const fs_event_driver = @import("loop/fs_event_driver.zig");
+pub const signal_driver = @import("loop/signal_driver.zig");
 pub const observers = @import("loop/observers.zig");
 pub const pipe = @import("stream/pipe.zig");
 pub const platform = @import("platform/platform.zig");
 pub const process = @import("process/process.zig");
 pub const random = @import("random/random.zig");
 pub const request = @import("core/request.zig");
+pub const signal = @import("process/signal.zig");
 pub const stream = @import("stream/stream.zig");
 pub const tcp = @import("network/tcp/tcp.zig");
 pub const udp = @import("network/udp/udp.zig");
@@ -73,6 +76,10 @@ pub const ProcessExitStatus = process.ExitStatus;
 pub const ProcessStatus = process.Status;
 pub const ProcessNativeId = process.NativeId;
 pub const ProcessCancelOutcome = process.CancelOutcome;
+
+pub const LinuxSignal = platform.LinuxSignal;
+pub const KqueueSignal = platform.KqueueSignal;
+pub const WindowsSignal = platform.WindowsSignal;
 
 pub const FsType = fs.FsType;
 pub const FsRequest = fs.Request;
@@ -200,6 +207,19 @@ pub const RandomTypeWith = random.RandomTypeWith;
 pub const RandomRequest = random.Request;
 pub const RandomCallback = random.Callback;
 pub const RandomOp = random.Op;
+
+pub const SignalType = signal.SignalType;
+pub const SignalTypeWith = signal.SignalTypeWith;
+pub const Signal = signal.Signal;
+pub const SignalCallback = signal.Callback;
+pub const SignalEvent = signal.Event;
+pub const SignalKind = signal.Kind;
+pub const SignalScope = signal.Scope;
+pub const SignalPlan = signal.Plan;
+pub const SignalOptions = signal.Options;
+pub const SignalCapabilities = signal.Capabilities;
+pub const SignalStatus = signal.Status;
+pub const signal_executor_fallback_supported = signal.executor_fallback_supported;
 
 pub const Timer = timer.Timer;
 pub const TimerCallback = timer.Callback;

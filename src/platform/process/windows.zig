@@ -388,7 +388,16 @@ pub fn wait(
             if (!flags.terminate_on_stop) return .{ .failure = failure(error.Canceled) };
             stop_started = true;
             if (!TerminateProcess(handle, 1).toBool()) {
-                return .{ .failure = sys.failure_from_code(sys.get_last_error()) };
+                const terminate_error = sys.get_last_error();
+                // A concurrent cancel may have already terminated the child.
+                if (WaitForSingleObject(handle, types.wait_slice_ms) != wait_object_0) {
+                    return .{ .failure = sys.failure_from_code(terminate_error) };
+                }
+                var code: u32 = 0;
+                if (!GetExitCodeProcess(handle, &code).toBool()) {
+                    return .{ .failure = sys.failure_from_code(sys.get_last_error()) };
+                }
+                return .{ .progress = .{ .amount = code } };
             }
         }
         const rc = WaitForSingleObject(handle, types.wait_slice_ms);

@@ -232,7 +232,7 @@ and TTY/console transports:
   and entry copying, borrowed buffer lifetime, queued and active cancel,
   backpressure retry, admission rollback, shutdown drain, and root/platform
   exports with `EntropyUnavailable`. M12 tests in
-  `tests/process-test/{process_test,process_live_test,process_race_test,process_fixture}.zig`,
+  `tests/process-test/{process_test,process_live_test,process_signal_live_test,process_race_test,process_kqueue_test,process_fixture}.zig`,
   `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
   and `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig` cover
   deterministic seams, child ownership/adoption, cancellation/close drain,
