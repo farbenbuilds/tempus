@@ -57,6 +57,24 @@ fn expect_metrics_invariants(
     }
 }
 
+fn expect_single_threaded_wake_budget(
+    snapshot: tempus.metrics.Snapshot,
+    workload: perf_workloads.Workload,
+) !void {
+    switch (workload) {
+        .tcp_echo, .udp_exchange, .cancellation => {
+            // Single-threaded stream, datagram, and cancel completions run on
+            // the loop thread and must not wake the backend poller.
+            try std.testing.expectEqual(@as(u64, 0), snapshot.backend.wake_syscalls);
+        },
+        .async_wake => {
+            // Cross-thread async wake must still issue a backend wake syscall.
+            try std.testing.expect(snapshot.backend.wake_syscalls > 0);
+        },
+        else => {},
+    }
+}
+
 fn run_workload(
     loop: *tempus.LinuxLoop,
     counting: *support.CountingAllocator,
@@ -86,6 +104,7 @@ fn run_workload(
     }
     try std.testing.expect(counting.is_zero_since(after_init));
     const snapshot = loop.metrics();
+    try expect_single_threaded_wake_budget(snapshot, workload);
     try expect_metrics_invariants(snapshot, loop_config, workload, loop.backend.active_kind());
     return outcome;
 }

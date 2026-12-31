@@ -141,6 +141,8 @@ fn run_observer_phase(
 /// Posts a completion, retaining the completing request in bounded loop
 /// storage when the completion queue is full. The retained FIFO drains before
 /// the next poll, so an accepted completion is never lost or resubmitted.
+/// Loop-thread only: queued completions drain this turn or keep the next poll
+/// nonblocking, so no cross-thread backend wake is issued.
 pub fn post_completion_or_retain(
     comptime Loop: type,
     loop: *Loop,
@@ -170,7 +172,6 @@ pub fn post_completion_or_retain(
             return err;
         },
     };
-    loop.backend.wake();
 }
 
 /// Moves retained completions into the completion queue in FIFO order while

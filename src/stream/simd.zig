@@ -262,6 +262,15 @@ pub fn copy_scalar(dst: []u8, src: []const u8) usize {
     return count;
 }
 
+fn copy_bytes_small(dst: [*]u8, src: [*]const u8, count: usize) void {
+    var index: usize = 0;
+    while (index + 8 <= count) : (index += 8) {
+        const word = @as(*align(1) const u64, @ptrCast(src + index)).*;
+        @as(*align(1) u64, @ptrCast(dst + index)).* = word;
+    }
+    while (index < count) : (index += 1) dst[index] = src[index];
+}
+
 pub fn copy_vector(comptime width: usize, dst: []u8, src: []const u8) usize {
     comptime {
         std.debug.assert(core_simd.width_supported(width));
@@ -269,6 +278,10 @@ pub fn copy_vector(comptime width: usize, dst: []u8, src: []const u8) usize {
     const count = @min(dst.len, src.len);
     if (count == 0) return 0;
     assert_non_overlapping(dst.ptr, src.ptr, count);
+    if (count < width) {
+        copy_bytes_small(dst.ptr, src.ptr, count);
+        return count;
+    }
     const prefix = align_prefix_len(width, src.ptr, count);
     var index: usize = 0;
     while (index < prefix) : (index += 1) dst[index] = src[index];
