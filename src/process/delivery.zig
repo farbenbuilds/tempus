@@ -165,7 +165,7 @@ fn finish_cleanup(
         if (process.pending_failure == null) process.pending_failure = failure(cleanup_err);
     };
     if (retain) {
-        const failure_value = process.pending_failure orelse failure(error.Timeout);
+        const failure_value = process.cleanup_failure orelse process.pending_failure orelse failure(error.Timeout);
         process.pending_failure = null;
         process.cleanup_exhausted = true;
         process.cleanup_failure = failure_value;
@@ -213,14 +213,21 @@ fn finish_cleanup(
     deliver_exit_or_failure(Loop, loop, process, .{ .progress = .{ .amount = 0 } }, .{});
 }
 
-fn request_terminate(comptime Loop: type, loop: *Loop, process: *Process) void {
-    if (process.terminate_sent or process.native.reaped or process.native.early_exit) return;
+pub fn request_terminate(comptime Loop: type, loop: *Loop, process: *Process) bool {
+    if (process.terminate_sent or process.native.reaped or process.native.early_exit) return true;
     const Backend = backend_of(Loop);
     switch (platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data)) {
-        .progress => process.terminate_sent = true,
+        .progress => {
+            process.terminate_sent = true;
+            return true;
+        },
         .failure => |terminate_failure| {
+            process.terminate_sent = false;
+            if (terminate_failure.kind == error.NotFound) return false;
             process.last_failure = terminate_failure;
-            process.pending_failure = terminate_failure;
+            if (process.pending_failure == null) process.pending_failure = terminate_failure;
+            process.cleanup_failure = terminate_failure;
+            return false;
         },
     }
 }
@@ -229,7 +236,7 @@ fn request_terminate(comptime Loop: type, loop: *Loop, process: *Process) void {
 /// spawned child is reaped or cleanup ownership is explicitly released.
 pub fn advance_cleanup(comptime Loop: type, loop: *Loop, process: *Process) void {
     const Backend = backend_of(Loop);
-    request_terminate(Loop, loop, process);
+    _ = request_terminate(Loop, loop, process);
     const direct = platform_process.reap(Backend, &loop.backend, &process.native, null, process.seam_data);
     if (direct == .failure and direct.failure.kind == error.WouldBlock) {
         process.cleanup_attempts +|= 1;
@@ -254,19 +261,33 @@ pub fn begin_terminate_cleanup(
     comptime Backend: type,
     process: *Process,
 ) void {
-    _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
-    process.terminate_sent = true;
     process.stop_requested = true;
     process.flags.stop.store(true, .release);
     process.state = .cancelling;
+    if (!request_terminate(Loop, loop, process)) {
+        process.cleanup_pending = true;
+        process.cleanup_attempts = 0;
+        return;
+    }
+    if (process.native.early_exit) {
+        process.state = .ready;
+        return;
+    }
     if (needs_worker_wait(process)) {
         submit_wait_with_fallback(Loop, loop, process);
         return;
     }
     const arm_result = platform_process.arm(Backend, &loop.backend, &process.native, process.token, process.seam_data);
     switch (arm_result) {
-        .progress => {},
-        .failure => {
+        .progress => {
+            if (process.native.early_exit) {
+                process.state = .ready;
+            } else if (process.native.worker_wait or needs_worker_wait(process)) {
+                submit_wait_with_fallback(Loop, loop, process);
+            }
+        },
+        .failure => |failure_value| {
+            if (process.pending_failure == null) process.pending_failure = failure_value;
             process.native.worker_wait = true;
             submit_wait_with_fallback(Loop, loop, process);
         },
@@ -333,7 +354,7 @@ fn complete_wait(comptime Loop: type, loop: *Loop, process: *Process, wait_resul
     if (timed_out and (closing or process.cancel_requested)) {
         if (process.stop_attempts < max_stop_retries) {
             process.stop_attempts += 1;
-            request_terminate(Loop, loop, process);
+            _ = request_terminate(Loop, loop, process);
             process.state = .cancelling;
             process.wait_submit_pending = true;
             return;

@@ -108,9 +108,7 @@ pub fn finish_stop(
 ) void {
     _ = token;
     if (state.registration.is_valid()) {
-        kqueue_signal.unregister(backend, state.registration) catch {
-            // Best-effort cancellation teardown: kqueue removal is synchronous.
-        };
+        kqueue_signal.force_unregister(backend, state.registration);
     }
     state.* = .{};
 }

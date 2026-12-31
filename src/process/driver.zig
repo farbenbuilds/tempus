@@ -1,7 +1,8 @@
 //! Process lifecycle transitions, completion delivery, and loop hooks.
 //!
 //! All callbacks run on the loop thread in the completion phase. Spawn-owned
-//! children are terminated and reaped during cancel/close; adopted processes
+//! children use bounded cancel/close cleanup and retain a recoverable
+//! `CleanupRecord` with native ownership on exhaustion; adopted processes
 //! relinquish their watch without kill or implicit reap on stop, while
 //! successful POSIX adoption reaps normal exit exclusively.
 
@@ -96,18 +97,29 @@ pub fn complete_spawn(comptime Loop: type, loop: *Loop, process: *Process, resul
     const arm_result = platform_process.arm(Backend, &loop.backend, &process.native, process.token, process.seam_data);
     switch (arm_result) {
         .progress => {
-            process.state = if (process.native.early_exit) .ready else .watching;
             finish_spawn_op(Loop, loop, process);
+            if (process.native.early_exit) {
+                process.state = .ready;
+            } else if (process.native.worker_wait or delivery.needs_worker_wait(process)) {
+                process.state = .watching;
+                delivery.submit_wait_with_fallback(Loop, loop, process);
+            } else {
+                process.state = .watching;
+            }
         },
         .failure => |value| {
             process.pending_failure = value;
             process.flags.stop.store(true, .release);
-            if (!process.native.reaped and !process.native.early_exit) {
-                _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
-            }
-            process.native.worker_wait = true;
             process.state = .cancelling;
             finish_spawn_op(Loop, loop, process);
+            if (!process.native.reaped and !process.native.early_exit and
+                !delivery.request_terminate(Loop, loop, process))
+            {
+                process.cleanup_pending = true;
+                process.cleanup_attempts = 0;
+                return;
+            }
+            process.native.worker_wait = true;
             delivery.submit_wait_with_fallback(Loop, loop, process);
         },
     }
@@ -189,8 +201,19 @@ pub fn prepare_close(comptime Loop: type, loop: *Loop, h: *handle.Handle) errors
                 }
                 return;
             }
-            _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
-            process.terminate_sent = true;
+            const terminated = delivery.request_terminate(Loop, loop, process);
+            if (!terminated and !process.native.reaped and !process.native.early_exit) {
+                if (!process.wait_active) {
+                    delivery.cleanup_registration(Loop, loop, process, true) catch |err| {
+                        process.last_failure = failure(err);
+                    };
+                    process.cleanup_pending = true;
+                    process.cleanup_attempts = 0;
+                    process.state = .cancelling;
+                }
+            } else if (terminated and process.native.early_exit) {
+                process.state = .ready;
+            }
         },
         .ready, .delivering, .cancelling => {},
     }
@@ -357,12 +380,17 @@ fn deliver_ready_one(comptime Loop: type, loop: *Loop, process: *Process) errors
             delivery.deliver_exit_or_failure(Loop, loop, process, .{ .failure = pending }, .{});
             return;
         }
-        _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
-        process.terminate_sent = true;
+        const terminated = delivery.request_terminate(Loop, loop, process);
         process.flags.stop.store(true, .release);
         delivery.cleanup_registration(Loop, loop, process, true) catch |err| {
             process.last_failure = failure(err);
         };
+        if (!terminated and !process.native.reaped and !process.native.early_exit) {
+            process.cleanup_pending = true;
+            process.cleanup_attempts = 0;
+            process.state = .cancelling;
+            return;
+        }
         process.native.worker_wait = true;
         process.state = .cancelling;
         delivery.submit_wait_with_fallback(Loop, loop, process);
@@ -371,8 +399,14 @@ fn deliver_ready_one(comptime Loop: type, loop: *Loop, process: *Process) errors
     const result = platform_process.reap(Backend, &loop.backend, &process.native, null, process.seam_data);
     if (result == .failure and result.failure.kind == error.WouldBlock) {
         if (!process.terminate_sent and (process.stop_requested or process.cancel_requested or hot_state == .closing)) {
-            _ = platform_process.terminate(Backend, &loop.backend, &process.native, process.seam_data);
-            process.terminate_sent = true;
+            if (!delivery.request_terminate(Loop, loop, process)) {
+                delivery.cleanup_registration(Loop, loop, process, true) catch |err| {
+                    if (process.pending_failure == null) process.pending_failure = failure(err);
+                };
+                process.cleanup_pending = true;
+                process.cleanup_attempts = 0;
+                process.state = .cancelling;
+            }
         }
         return;
     }

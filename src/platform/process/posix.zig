@@ -414,17 +414,17 @@ pub fn terminate_raw(state: *types.State) errors.Result {
     return kill_raw(state, null);
 }
 
-const registration_miss_reap_attempts: usize = 64;
+const registration_miss_eintr_retries: usize = 8;
 
-/// Bounded WNOHANG cleanup for a failed process exit registration. An early
-/// exit can race the kqueue filter attach; verifying with waitpid preserves the
-/// real status instead of reporting the registration error.
+/// Nonblocking WNOHANG check for a failed process exit registration. Only
+/// EINTR is retried a bounded number of times; a live child returns false
+/// immediately so callers never sleep on the loop thread.
 pub fn reap_registration_miss(state: *types.State) bool {
     if (state.early_exit) return true;
     if (state.reaped or state.pid <= 0) return false;
+    var status: c_int = 0;
     var attempts: usize = 0;
-    while (attempts < registration_miss_reap_attempts) : (attempts += 1) {
-        var status: c_int = 0;
+    while (attempts < registration_miss_eintr_retries) : (attempts += 1) {
         const rc = c.waitpid(state.pid, &status, @intCast(c.W.NOHANG));
         if (rc == state.pid) {
             state.reaped = true;
@@ -432,10 +432,7 @@ pub fn reap_registration_miss(state: *types.State) bool {
             state.early_status = @bitCast(status);
             return true;
         }
-        if (rc == 0) {
-            if (attempts + 1 < registration_miss_reap_attempts) sleep_ms(1);
-            continue;
-        }
+        if (rc == 0) return false;
         const err = last_errno();
         if (errno_is(err, .INTR)) continue;
         if (errno_is(err, .CHILD)) {

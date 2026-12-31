@@ -2,8 +2,10 @@
 //!
 //! Spawn and adopt input/scratch are borrowed until completion or close.
 //! Exit, spawn-failure, and cancellation callbacks run only on the loop thread
-//! in the completions phase, never inline. Spawn-owned children are terminated
-//! and reaped on close/cancel. Successful POSIX adoption takes exclusive
+//! in the completions phase, never inline. Spawn-owned child cleanup on
+//! close/cancel is bounded; on exhaustion Tempus retains native PID/HANDLE
+//! ownership and the raw failure in a recoverable `CleanupRecord` instead of
+//! guaranteeing termination or reap. Successful POSIX adoption takes exclusive
 //! normal-exit reaping; rejected adoption preserves caller ownership, and
 //! cancel/close of an adopted process relinquishes the watch without killing or
 //! reaping it. Tempus allocates nothing per process.
@@ -275,7 +277,31 @@ pub fn ProcessDriver(comptime Loop: type, comptime Seam: type) type {
                 process.seam_data,
             );
             switch (arm_result) {
-                .progress => process.state = if (process.native.early_exit) .ready else .watching,
+                .progress => {
+                    if (process.native.early_exit) {
+                        process.state = .ready;
+                        return;
+                    }
+                    if (process.native.worker_wait or Seam.needs_worker_wait(&process.native)) {
+                        process.state = .watching;
+                        driver.submit_wait(Loop, self.loop, self.executor, process) catch |err| {
+                            _ = platform_process.stop(
+                                driver.backend_of(Loop),
+                                &self.loop.backend,
+                                &process.native,
+                                process.token,
+                                true,
+                                process.seam_data,
+                            ) catch platform_process.StopOutcome.stopped;
+                            self.loop.handle_deactivate(&process.handle) catch |cleanup| driver.unexpected(cleanup);
+                            driver.relinquish_process(Loop, self.loop, process);
+                            handle_mod.clear_runtime(process);
+                            return err;
+                        };
+                        return;
+                    }
+                    process.state = .watching;
+                },
                 .failure => |value| {
                     _ = platform_process.stop(
                         driver.backend_of(Loop),
@@ -328,8 +354,12 @@ pub fn ProcessDriver(comptime Loop: type, comptime Seam: type) type {
                 switch (platform_process.terminate(Backend, &self.loop.backend, &process.native, process.seam_data)) {
                     .progress => process.terminate_sent = true,
                     .failure => |failure_value| {
-                        process.cleanup_failure = failure_value;
-                        process.last_failure = failure_value;
+                        process.terminate_sent = false;
+                        if (failure_value.kind != error.NotFound) {
+                            process.last_failure = failure_value;
+                            if (process.pending_failure == null) process.pending_failure = failure_value;
+                            process.cleanup_failure = failure_value;
+                        }
                     },
                 }
             }

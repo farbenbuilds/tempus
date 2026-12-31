@@ -233,20 +233,9 @@ pub fn register(
     return .{ .index = @intCast(index), .generation = generation };
 }
 
-pub fn unregister(backend: anytype, id: contract.RegistrationId) errors.Error!void {
-    if (!id.is_valid()) return error.InvalidArgument;
-    const index: usize = @intCast(id.index);
-    if (index >= backend.slots.len) return error.InvalidArgument;
+fn release_slot(backend: anytype, index: usize) void {
     const slot = &backend.slots[index];
-    if (slot.state != types.slot_registered) return error.InvalidArgument;
-    if (slot.generation != id.generation) return error.InvalidArgument;
-    if ((slot.filters & signal_filter_bit) == 0) return error.InvalidArgument;
-    const signal_number = -slot.fd;
-    const number_u32: u32 = @intCast(signal_number);
-    const sig: c.SIG = std.enums.fromInt(c.SIG, number_u32) orelse {
-        return error.InvalidArgument;
-    };
-    try delete_and_release_guard(backend, signal_number, sig);
+    std.debug.assert(slot.state == types.slot_registered);
     const token = slot.token;
     const generation = contract.RegistrationId.next_generation(slot.generation);
     slot.* = .{
@@ -267,4 +256,50 @@ pub fn unregister(backend: anytype, id: contract.RegistrationId) errors.Error!vo
         kept += 1;
     }
     backend.flushed_len = kept;
+}
+
+pub fn unregister(backend: anytype, id: contract.RegistrationId) errors.Error!void {
+    if (!id.is_valid()) return error.InvalidArgument;
+    const index: usize = @intCast(id.index);
+    if (index >= backend.slots.len) return error.InvalidArgument;
+    const slot = &backend.slots[index];
+    if (slot.state != types.slot_registered) return error.InvalidArgument;
+    if (slot.generation != id.generation) return error.InvalidArgument;
+    if ((slot.filters & signal_filter_bit) == 0) return error.InvalidArgument;
+    const signal_number = -slot.fd;
+    const number_u32: u32 = @intCast(signal_number);
+    const sig: c.SIG = std.enums.fromInt(c.SIG, number_u32) orelse {
+        return error.InvalidArgument;
+    };
+    try delete_and_release_guard(backend, signal_number, sig);
+    release_slot(backend, index);
+}
+
+/// Best-effort teardown after bounded retry exhaustion; never leaves the slot live.
+pub fn force_unregister(backend: anytype, id: contract.RegistrationId) void {
+    if (!id.is_valid()) return;
+    const index: usize = @intCast(id.index);
+    if (index >= backend.slots.len) return;
+    const slot = &backend.slots[index];
+    if (slot.state != types.slot_registered) return;
+    if (slot.generation != id.generation) return;
+    if ((slot.filters & signal_filter_bit) == 0) return;
+    const signal_number = -slot.fd;
+    const number_u32: u32 = @intCast(signal_number);
+    const sig: c.SIG = std.enums.fromInt(c.SIG, number_u32) orelse return;
+    delete_signal_filter(backend, signal_number) catch {
+        // Best-effort teardown: the slot and guard are still released.
+    };
+    var attempts: usize = 0;
+    while (attempts < 16) : (attempts += 1) {
+        if (release_guard(sig)) |failure| {
+            if (failure.kind != error.Busy) break;
+            std.Thread.yield() catch {
+                // Best-effort scheduling hint while waiting for the short lock.
+            };
+            continue;
+        }
+        break;
+    }
+    release_slot(backend, index);
 }

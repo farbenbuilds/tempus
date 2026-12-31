@@ -12,11 +12,14 @@ const SignalKind = tempus.SignalKind;
 const Handle = tempus.Handle;
 const Signals = tempus.SignalType(FakeLoop);
 const platform_signal = tempus.platform.signal;
+const SigState = platform_signal.State;
+const SigEvent = platform_signal.Event;
+const SigStop = platform_signal.StopOutcome;
+const SigNext = platform_signal.NextOutcome;
 
 /// Fake backend wrapper with deterministic completed-stop faults for teardown tests.
 const FaultSignalBackend = struct {
     pub const Event = tempus.ReadyEvent;
-
     inner: support.FakeSignalBackend,
     stop_retry_remaining: u32 = 0,
     stop_error_remaining: u32 = 0,
@@ -28,46 +31,30 @@ const FaultSignalBackend = struct {
     pub fn init(allocator: std.mem.Allocator) tempus.Error!FaultSignalBackend {
         return .{ .inner = try support.FakeSignalBackend.init(allocator) };
     }
-
     pub fn deinit(self: *FaultSignalBackend) void {
         self.inner.deinit();
     }
-
     pub fn poll_event_limit(self: *const FaultSignalBackend) u32 {
         return self.inner.poll_event_limit();
     }
-
     pub fn poll(self: *FaultSignalBackend, timeout_ns: ?u64) tempus.Error![]const Event {
         return self.inner.poll(timeout_ns);
     }
-
     pub fn wake(self: *FaultSignalBackend) void {
         self.inner.wake();
     }
-
     pub fn signal_validate(self: *FaultSignalBackend, kind: SignalKind) tempus.Error!void {
         return self.inner.signal_validate(kind);
     }
-
-    pub fn signal_start(
-        self: *FaultSignalBackend,
-        state: *platform_signal.State,
-        token: u64,
-        kind: SignalKind,
-    ) tempus.Result {
+    pub fn signal_start(self: *FaultSignalBackend, state: *SigState, token: u64, kind: SignalKind) tempus.Result {
         return self.inner.signal_start(state, token, kind);
     }
-
-    pub fn signal_discard(self: *FaultSignalBackend, state: *platform_signal.State) void {
-        self.inner.signal_discard(state);
-    }
-
     pub fn signal_stop(
         self: *FaultSignalBackend,
-        state: *platform_signal.State,
+        state: *SigState,
         token: u64,
         completed: bool,
-    ) tempus.Error!platform_signal.StopOutcome {
+    ) tempus.Error!SigStop {
         self.stop_attempts += 1;
         if (self.stop_error_remaining > 0) {
             self.stop_error_remaining -= 1;
@@ -79,12 +66,7 @@ const FaultSignalBackend = struct {
         }
         return self.inner.signal_stop(state, token, completed);
     }
-
-    pub fn signal_retry_cancel(
-        self: *FaultSignalBackend,
-        state: *platform_signal.State,
-        token: u64,
-    ) tempus.Error!platform_signal.StopOutcome {
+    pub fn signal_retry_cancel(self: *FaultSignalBackend, state: *SigState, token: u64) tempus.Error!SigStop {
         self.retry_attempts += 1;
         if (self.retry_error_remaining > 0) {
             self.retry_error_remaining -= 1;
@@ -96,51 +78,32 @@ const FaultSignalBackend = struct {
         }
         return self.inner.signal_stop(state, token, true);
     }
-
-    pub fn signal_finish_stop(
-        self: *FaultSignalBackend,
-        state: *platform_signal.State,
-        token: u64,
-    ) void {
+    pub fn signal_finish_stop(self: *FaultSignalBackend, state: *SigState, token: u64) void {
         self.inner.signal_finish_stop(state, token);
     }
-
-    pub fn signal_rearm(
-        self: *FaultSignalBackend,
-        state: *platform_signal.State,
-        token: u64,
-    ) tempus.Result {
+    pub fn signal_rearm(self: *FaultSignalBackend, state: *SigState, token: u64) tempus.Result {
         return self.inner.signal_rearm(state, token);
     }
-
     pub fn signal_begin_delivery(
         self: *FaultSignalBackend,
-        state: *platform_signal.State,
+        state: *SigState,
         token: u64,
-        pending_result_code: i32,
-        pending_flags: u16,
+        code: i32,
+        flags: u16,
     ) void {
-        self.inner.signal_begin_delivery(state, token, pending_result_code, pending_flags);
+        self.inner.signal_begin_delivery(state, token, code, flags);
     }
-
     pub fn signal_next(
         self: *FaultSignalBackend,
-        state: *platform_signal.State,
+        state: *SigState,
         token: u64,
-        pending_result_code: i32,
-        pending_flags: u16,
-        event_out: *platform_signal.Event,
-    ) platform_signal.NextOutcome {
-        return self.inner.signal_next(
-            state,
-            token,
-            pending_result_code,
-            pending_flags,
-            event_out,
-        );
+        code: i32,
+        flags: u16,
+        event_out: *SigEvent,
+    ) SigNext {
+        return self.inner.signal_next(state, token, code, flags, event_out);
     }
 };
-
 const FaultLoop = tempus.LoopType(FaultSignalBackend, *support.Clock);
 const FaultSignals = tempus.SignalType(FaultLoop);
 
@@ -427,7 +390,6 @@ test "Signal: failure teardown retries stop busy and releases registration once"
     defer deinit_fault_exec(&exec);
     var signals: FaultSignals = undefined;
     try signals.init_in_place(&loop, &exec);
-
     var probe: Probe = .{};
     var watcher: Signal = undefined;
     watcher.init_in_place(Probe.callback, Probe.close, &probe);
@@ -467,7 +429,6 @@ test "Signal: failure delivery retries stop error before settling once" {
     defer deinit_fault_exec(&exec);
     var signals: FaultSignals = undefined;
     try signals.init_in_place(&loop, &exec);
-
     var probe: Probe = .{};
     var watcher: Signal = undefined;
     watcher.init_in_place(Probe.callback, Probe.close, &probe);
@@ -514,7 +475,6 @@ test "Signal: close drains deferred failure teardown and suppresses callback" {
     defer deinit_fault_exec(&exec);
     var signals: FaultSignals = undefined;
     try signals.init_in_place(&loop, &exec);
-
     var probe: Probe = .{};
     var watcher: Signal = undefined;
     watcher.init_in_place(Probe.callback, Probe.close, &probe);
@@ -549,4 +509,90 @@ test "Signal: close drains deferred failure teardown and suppresses callback" {
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
     try std.testing.expectEqual(@as(usize, 0), probe.calls);
+}
+
+fn run_cancel_exhaustion(use_error: bool, close_only: bool, stop_each_turn: bool) !void {
+    var clock: support.Clock = .{};
+    var loop: FaultLoop = undefined;
+    try init_fault(&loop, &clock);
+    defer loop.deinit(gpa);
+    var exec: tempus.ExecutorType(FaultLoop) = undefined;
+    try init_fault_exec(&exec, &loop);
+    defer deinit_fault_exec(&exec);
+    var signals: FaultSignals = undefined;
+    try signals.init_in_place(&loop, &exec);
+    var probe: Probe = .{};
+    var watcher: Signal = undefined;
+    watcher.init_in_place(Probe.callback, Probe.close, &probe);
+    try loop.register_handle(&watcher.handle, false);
+    try signals.start(&watcher, .user1);
+    const max = std.math.maxInt(u32);
+    if (use_error) {
+        loop.backend.stop_error_remaining = max;
+        loop.backend.retry_error_remaining = max;
+    } else {
+        loop.backend.stop_retry_remaining = max;
+        loop.backend.retry_retry_remaining = max;
+    }
+    if (close_only) {
+        try loop.close_handle(&watcher.handle);
+    } else {
+        const raw_failure: tempus.Failure = .{
+            .kind = error.Os,
+            .os = .{ .domain = .posix, .value = 2 },
+        };
+        try loop.backend.inner.inject_result(watcher.token, .{ .failure = raw_failure });
+    }
+    var turns: usize = 0;
+    while (turns < 12 and probe.calls == 0 and probe.close_calls == 0 and watcher.state != .idle) : (turns += 1) {
+        if (stop_each_turn and watcher.state == .cancelling) try signals.stop(&watcher);
+        try loop.run_now(io);
+    }
+    try std.testing.expect(turns < 12);
+    try std.testing.expectEqual(@as(u32, 8), loop.backend.retry_attempts);
+    try std.testing.expectEqual(@as(u32, 1), loop.backend.inner.finish_stop_calls);
+    try std.testing.expectEqual(@as(u32, 0), loop.backend.inner.active_count());
+    try std.testing.expect(watcher.last_failure() != null);
+    try std.testing.expect(!tempus.signal_driver.has_pending_work(FaultLoop, &loop));
+    if (stop_each_turn) {
+        try std.testing.expectEqual(@as(usize, 0), probe.calls);
+        try std.testing.expectEqual(tempus.SignalStatus.idle, watcher.state);
+        try std.testing.expectEqual(tempus.HandleState.idle, loop.handle_hot[watcher.handle.slot.index].get_state());
+        try loop.close_handle(&watcher.handle);
+        try loop.run_now(io);
+        try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+        try std.testing.expect(!loop.alive());
+        return;
+    }
+    if (close_only) {
+        try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+        try std.testing.expectEqual(@as(usize, 0), probe.calls);
+        try std.testing.expectEqual(tempus.SignalStatus.idle, watcher.state);
+        try std.testing.expect(!loop.alive());
+        return;
+    }
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try expect_failure(&probe, error.Os, .posix, 2);
+    try std.testing.expectEqual(tempus.SignalStatus.idle, watcher.state);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try loop.close_handle(&watcher.handle);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+    try std.testing.expect(!loop.alive());
+}
+
+test "Signal: permanent cancel failure exhausts bounded retries and settles once" {
+    try run_cancel_exhaustion(false, false, false);
+    try run_cancel_exhaustion(true, false, false);
+}
+
+test "Signal: permanent cancel failure during close drains bounded and completes" {
+    try run_cancel_exhaustion(false, true, false);
+    try run_cancel_exhaustion(true, true, false);
+}
+
+test "Signal: repeated stop during cancel retries keeps bounded attempts" {
+    try run_cancel_exhaustion(false, false, true);
+    try run_cancel_exhaustion(true, false, true);
 }

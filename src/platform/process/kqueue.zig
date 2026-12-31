@@ -20,6 +20,14 @@ pub fn validate_backend(_: anytype) errors.Error!void {
     if (comptime @sizeOf(usize) < 8) return error.NotSupported;
 }
 
+/// Raw POSIX ESRCH is the only attach failure repaired as an early-exit race;
+/// ENOENT/NotFound and other attach errors must be returned unchanged.
+pub fn is_registration_miss(failure_value: errors.Failure) bool {
+    if (failure_value.os.domain != .posix) return false;
+    const esrch_value: u32 = @intCast(@backingInt(std.posix.E.SRCH));
+    return failure_value.os.value == esrch_value;
+}
+
 pub fn spawn(
     state: *types.State,
     executable: []const u8,
@@ -109,10 +117,18 @@ pub fn arm(
     kqueue_types.apply_changes_failure(backend.kq_fd, changes[0..], &pending) catch |err| {
         // Best-effort filter cleanup after failed registration; watcher is rejected.
         kqueue_types.delete_filter(backend.kq_fd, @intCast(state.pid), c.EVFILT.PROC) catch {};
-        if (posix_native.reap_registration_miss(state)) {
-            return .{ .progress = .{ .amount = 0 } };
+        const failure_value = pending orelse failure(err);
+        if (is_registration_miss(failure_value)) {
+            if (posix_native.reap_registration_miss(state)) {
+                return .{ .progress = .{ .amount = 0 } };
+            }
+            if (!state.reaped) {
+                // The child may be exiting to a zombie that WNOHANG cannot see yet.
+                state.worker_wait = true;
+                return .{ .progress = .{ .amount = 0 } };
+            }
         }
-        return .{ .failure = pending orelse failure(err) };
+        return .{ .failure = failure_value };
     };
     slot.* = .{
         .token = token,

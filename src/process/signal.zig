@@ -57,6 +57,7 @@ pub const Signal = struct {
     rearm_pending: bool = false,
     rearm_attempts: u32 = 0,
     cancel_retry: bool = false,
+    cancel_attempts: u32 = 0,
     pending_result_code: i32 = 0,
     pending_flags: u16 = 0,
     pending_failure: ?errors.Failure = null,

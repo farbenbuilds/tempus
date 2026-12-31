@@ -388,3 +388,53 @@ fn run_windows_shutdown_cleanup_case() !void {
 test "Process live: windows spawn cleanup retains child through shutdown" {
     if (comptime builtin.os.tag == .windows) try run_windows_shutdown_cleanup_case();
 }
+
+test "Process: begin terminate cleanup retains termination failure and retries" {
+    const FakeLoop = fx.FakeLoop;
+    const FakeExecutor = fx.FakeExecutor;
+    const FakeProcess = fx.FakeProcess;
+    var clock: support.Clock = .{};
+    var tracker: PhaseTracker = .{};
+    var deferred = support.DeferredIo.init(gpa, io, .{});
+    defer deferred.deinit();
+    var loop: FakeLoop = undefined;
+    try fx.init_fake(&loop, &clock, &tracker);
+    defer loop.deinit(gpa);
+    var exec: FakeExecutor = undefined;
+    try fx.init_fake_exec(&exec, &loop, deferred.io(), 1);
+    defer fx.deinit_fake_exec(&exec);
+    var driver: FakeProcess = undefined;
+    try fx.init_driver(&driver, &loop, &exec);
+    const denied: tempus.Failure = .{ .kind = error.AccessDenied, .os = .{ .domain = .posix, .value = 13 } };
+    var fake: support.FakeProcessState = .{
+        .use_worker_wait = false,
+        .terminate_failure_always = denied,
+        .reap_would_block_always = true,
+    };
+    var probe: Probe = .{ .tracker = &tracker };
+    var process: Process = undefined;
+    var scratch: [4096]u8 align(16) = undefined;
+    try fx.setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
+    try fx.spawn_default(&process, &driver, &scratch);
+    try std.testing.expectEqual(@as(usize, 1), deferred.run_all());
+    try loop.close_handle(&process.handle);
+    var rounds: usize = 0;
+    while (rounds < 16 and probe.close_calls == 0) : (rounds += 1) try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+    try std.testing.expectEqual(@as(usize, 0), probe.calls);
+    try std.testing.expect(process.cleanup_exhausted);
+    try std.testing.expect(!process.terminate_sent);
+    try std.testing.expectEqual(@as(u32, 0), fake.discard_calls);
+    const record = process.cleanup_record() orelse return error.MissingCleanupRecord;
+    try std.testing.expectEqual(denied.kind, record.failure.kind);
+    try std.testing.expectEqual(@as(u32, 13), record.failure.os.value);
+    try std.testing.expect(process.native.pid > 0);
+    fake.terminate_failure_always = null;
+    fake.reap_would_block_always = false;
+    switch (try driver.retry_cleanup(&process)) {
+        .reaped => |exit| try std.testing.expectEqual(@as(u32, 7), exit.code),
+        else => return error.ExpectedReap,
+    }
+    try std.testing.expect(process.cleanup_record() == null);
+    try std.testing.expectEqual(@as(u32, 1), fake.discard_calls);
+}

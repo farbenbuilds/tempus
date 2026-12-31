@@ -325,6 +325,106 @@ test "Process: deterministic spawn failure callback preserves raw error" {
     try support.wait_for(FakeLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
 }
 
+test "Process: prepare_close terminate failure retains cleanup and retries termination" {
+    var clock: support.Clock = .{};
+    var tracker: PhaseTracker = .{};
+    var loop: FakeLoop = undefined;
+    try init_fake(&loop, &clock, &tracker);
+    defer loop.deinit(gpa);
+    var exec: FakeExecutor = undefined;
+    try init_fake_exec(&exec, &loop, io, 2);
+    defer deinit_fake_exec(&exec);
+    var driver: FakeProcess = undefined;
+    try init_driver(&driver, &loop, &exec);
+
+    const denied: tempus.Failure = .{ .kind = error.AccessDenied, .os = .{ .domain = .posix, .value = 13 } };
+    var fake: support.FakeProcessState = .{
+        .use_worker_wait = false,
+        .terminate_failure_always = denied,
+        .reap_would_block_always = true,
+    };
+    var probe: Probe = .{ .tracker = &tracker };
+    var process: Process = undefined;
+    var scratch: [4096]u8 align(16) = undefined;
+    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
+    try spawn_default(&process, &driver, &scratch);
+    try wait_armed(&loop, &process);
+    try loop.close_handle(&process.handle);
+    var rounds: usize = 0;
+    while (rounds < 16 and probe.close_calls == 0) : (rounds += 1) try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+    try std.testing.expectEqual(@as(usize, 0), probe.calls);
+    try std.testing.expect(process.cleanup_exhausted);
+    try std.testing.expect(!process.cleanup_pending);
+    try std.testing.expect(!process.terminate_sent);
+    try std.testing.expectEqual(@as(u32, 0), fake.active_registrations);
+    try std.testing.expectEqual(@as(u32, 0), fake.discard_calls);
+    try std.testing.expectEqual(@as(u32, 8), fake.reap_calls);
+    const record = process.cleanup_record() orelse return error.MissingCleanupRecord;
+    try std.testing.expectEqual(denied.kind, record.failure.kind);
+    try std.testing.expectEqual(@as(u32, 13), record.failure.os.value);
+    try std.testing.expect(record.pid != null);
+    try std.testing.expect(process.native.pid > 0);
+    fake.terminate_failure_always = null;
+    fake.reap_would_block_always = false;
+    switch (try driver.retry_cleanup(&process)) {
+        .reaped => |exit| try std.testing.expectEqual(@as(u32, 7), exit.code),
+        else => return error.ExpectedReap,
+    }
+    try std.testing.expect(!process.cleanup_exhausted);
+    try std.testing.expect(process.cleanup_record() == null);
+    try std.testing.expectEqual(@as(u32, 1), fake.discard_calls);
+}
+
+test "Process: deliver_ready termination failure retains cleanup and recovers" {
+    var clock: support.Clock = .{};
+    var tracker: PhaseTracker = .{};
+    var loop: FakeLoop = undefined;
+    try init_fake(&loop, &clock, &tracker);
+    defer loop.deinit(gpa);
+    var exec: FakeExecutor = undefined;
+    try init_fake_exec(&exec, &loop, io, 2);
+    defer deinit_fake_exec(&exec);
+    var driver: FakeProcess = undefined;
+    try init_driver(&driver, &loop, &exec);
+
+    const denied: tempus.Failure = .{ .kind = error.AccessDenied, .os = .{ .domain = .posix, .value = 13 } };
+    var fake: support.FakeProcessState = .{
+        .use_worker_wait = false,
+        .terminate_failure_always = denied,
+        .reap_would_block_always = true,
+    };
+    var probe: Probe = .{ .tracker = &tracker };
+    var process: Process = undefined;
+    var scratch: [4096]u8 align(16) = undefined;
+    try setup_process(&process, &probe, &driver, &fake, &loop, &exec, &scratch);
+    try spawn_default(&process, &driver, &scratch);
+    try wait_armed(&loop, &process);
+    try loop.backend.push(.{ .token = process.token, .result_code = -13 });
+    var rounds: usize = 0;
+    while (rounds < 16 and probe.calls == 0) : (rounds += 1) try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expectEqual(tempus.Error.AccessDenied, probe.result.?.failure.kind);
+    try std.testing.expectEqual(@as(u32, 13), probe.result.?.failure.os.value);
+    try std.testing.expect(process.cleanup_exhausted);
+    try std.testing.expect(!process.terminate_sent);
+    try std.testing.expectEqual(@as(u32, 0), fake.active_registrations);
+    try std.testing.expectEqual(@as(u32, 0), fake.discard_calls);
+    const record = process.cleanup_record() orelse return error.MissingCleanupRecord;
+    try std.testing.expectEqual(denied.kind, record.failure.kind);
+    try std.testing.expectEqual(@as(u32, 13), record.failure.os.value);
+    fake.terminate_failure_always = null;
+    fake.reap_would_block_always = false;
+    switch (try driver.retry_cleanup(&process)) {
+        .reaped => |exit| try std.testing.expectEqual(@as(u32, 7), exit.code),
+        else => return error.ExpectedReap,
+    }
+    try std.testing.expect(process.cleanup_record() == null);
+    try std.testing.expectEqual(@as(u32, 1), fake.discard_calls);
+    try loop.close_handle(&process.handle);
+    try support.wait_for(FakeLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
+}
+
 test "Process: saturation rejects before acceptance and allows retry" {
     var clock: support.Clock = .{};
     var tracker: PhaseTracker = .{};

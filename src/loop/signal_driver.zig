@@ -20,6 +20,7 @@ const Event = platform_signal.Event;
 const StopOutcome = platform_signal.StopOutcome;
 
 const max_rearm_attempts: u32 = 8;
+const max_cancel_attempts: u32 = 8;
 const max_events_per_turn: u32 = 16;
 
 fn unexpected(err: errors.Error) noreturn {
@@ -44,6 +45,7 @@ pub fn clear_state(signal: *Signal) void {
     signal.rearm_pending = false;
     signal.rearm_attempts = 0;
     signal.cancel_retry = false;
+    signal.cancel_attempts = 0;
     signal.pending_result_code = 0;
     signal.pending_flags = 0;
     signal.pending_failure = null;
@@ -72,6 +74,22 @@ fn SignalDriverHook(comptime Loop: type, comptime Backend: type) type {
 pub fn deactivate_if_active(comptime Loop: type, loop: *Loop, signal: *Signal) errors.Error!void {
     const hot = loop.validated_hot(&signal.handle) catch return;
     if (hot.get_state() == .active) try loop.handle_deactivate(&signal.handle);
+}
+
+fn enter_cancelling(signal: *Signal, cancel_retry: bool) void {
+    signal.state = .cancelling;
+    signal.cancel_retry = cancel_retry;
+    signal.cancel_attempts = 0;
+    signal.rearm_pending = false;
+    signal.rearm_attempts = 0;
+}
+
+fn ready_pending_failure(signal: *Signal) void {
+    signal.state = .ready;
+    signal.cancel_retry = false;
+    signal.cancel_attempts = 0;
+    signal.rearm_pending = false;
+    signal.rearm_attempts = 0;
 }
 
 fn same_kind_active(comptime Loop: type, loop: *const Loop, signal: *const Signal, kind: signal_mod.Kind) bool {
@@ -132,6 +150,7 @@ pub fn start(
     signal.rearm_pending = false;
     signal.rearm_attempts = 0;
     signal.cancel_retry = false;
+    signal.cancel_attempts = 0;
     signal.pending_result_code = 0;
     signal.pending_flags = 0;
     signal.pending_failure = null;
@@ -172,21 +191,12 @@ fn begin_stop(
     signal: *Signal,
     completed: bool,
 ) errors.Error!StopOutcome {
+    signal.cancel_attempts = 0;
     const outcome = try Backend.stop(loop, &signal.native, signal.token, completed);
     switch (outcome) {
         .stopped => clear_state(signal),
-        .cancelling => {
-            signal.state = .cancelling;
-            signal.cancel_retry = false;
-            signal.rearm_pending = false;
-            signal.rearm_attempts = 0;
-        },
-        .cancel_retry => {
-            signal.state = .cancelling;
-            signal.cancel_retry = true;
-            signal.rearm_pending = false;
-            signal.rearm_attempts = 0;
-        },
+        .cancelling => enter_cancelling(signal, false),
+        .cancel_retry => enter_cancelling(signal, true),
     }
     return outcome;
 }
@@ -212,10 +222,7 @@ pub fn stop(
     if (signal.state == .cancelling) return;
     if (signal.plan == .executor) {
         signal.fallback_stop.store(true, .release);
-        signal.state = .cancelling;
-        signal.cancel_retry = false;
-        signal.rearm_pending = false;
-        signal.rearm_attempts = 0;
+        enter_cancelling(signal, false);
         return;
     }
     const completed = signal.state == .ready or signal.state == .delivering;
@@ -236,14 +243,17 @@ pub fn prepare_close(
     if (signal.state == .idle or signal.state == .cancelling) return;
     if (signal.plan == .executor) {
         signal.fallback_stop.store(true, .release);
-        signal.state = .cancelling;
-        signal.cancel_retry = false;
-        signal.rearm_pending = false;
-        signal.rearm_attempts = 0;
+        enter_cancelling(signal, false);
         return;
     }
     const completed = signal.state == .ready or signal.state == .delivering;
-    _ = try begin_stop(Loop, Backend, loop, signal, completed);
+    _ = begin_stop(Loop, Backend, loop, signal, completed) catch |err| {
+        if (signal.last_failure_value == null) {
+            signal.last_failure_value = .{ .kind = err };
+        }
+        enter_cancelling(signal, true);
+        return;
+    };
 }
 
 fn attempt_failure_stop(
@@ -252,7 +262,12 @@ fn attempt_failure_stop(
     loop: *Loop,
     signal: *Signal,
 ) StopOutcome {
-    return Backend.stop(loop, &signal.native, signal.token, true) catch StopOutcome.cancel_retry;
+    return Backend.stop(loop, &signal.native, signal.token, true) catch |err| {
+        if (signal.last_failure_value == null) {
+            signal.last_failure_value = .{ .kind = err };
+        }
+        return .cancel_retry;
+    };
 }
 
 fn retain_failure_teardown(
@@ -262,10 +277,7 @@ fn retain_failure_teardown(
 ) void {
     std.debug.assert(outcome != .stopped);
     signal.pending_failure = failure;
-    signal.rearm_pending = false;
-    signal.rearm_attempts = 0;
-    signal.cancel_retry = outcome == .cancel_retry;
-    signal.state = .cancelling;
+    enter_cancelling(signal, outcome == .cancel_retry);
 }
 
 fn schedule_failure(
@@ -281,10 +293,7 @@ fn schedule_failure(
         return;
     }
     signal.pending_failure = failure;
-    signal.rearm_pending = false;
-    signal.rearm_attempts = 0;
-    signal.cancel_retry = false;
-    signal.state = .ready;
+    ready_pending_failure(signal);
 }
 
 fn collect_pending_for(
@@ -334,24 +343,42 @@ pub fn retry_pending(
         const h = loop.handle_ptrs[index] orelse continue;
         const signal: *Signal = parent_signal(h);
         if (signal.state == .cancelling and signal.cancel_retry) {
-            const outcome = Backend.retry_cancel(loop, &signal.native, signal.token) catch {
-                signal.cancel_retry = true;
-                continue;
+            const outcome = Backend.retry_cancel(loop, &signal.native, signal.token) catch |err| blk: {
+                if (signal.last_failure_value == null) {
+                    signal.last_failure_value = .{ .kind = err };
+                }
+                break :blk .cancel_retry;
             };
             switch (outcome) {
                 .stopped => {
                     if (signal.pending_failure != null and hot_state == .active) {
-                        signal.cancel_retry = false;
-                        signal.rearm_pending = false;
-                        signal.rearm_attempts = 0;
-                        signal.state = .ready;
+                        ready_pending_failure(signal);
                     } else {
                         clear_state(signal);
                         try deactivate_if_active(Loop, loop, signal);
                     }
                 },
-                .cancelling => signal.cancel_retry = false,
-                .cancel_retry => signal.cancel_retry = true,
+                .cancelling => {
+                    signal.cancel_retry = false;
+                    signal.cancel_attempts = 0;
+                },
+                .cancel_retry => {
+                    signal.cancel_attempts +|= 1;
+                    if (signal.last_failure_value == null) {
+                        signal.last_failure_value = .{ .kind = error.Busy };
+                    }
+                    if (signal.cancel_attempts < max_cancel_attempts) {
+                        signal.cancel_retry = true;
+                        continue;
+                    }
+                    Backend.finish_stop(loop, &signal.native, signal.token);
+                    if (hot_state == .active and signal.pending_failure != null) {
+                        ready_pending_failure(signal);
+                    } else {
+                        clear_state(signal);
+                        try deactivate_if_active(Loop, loop, signal);
+                    }
+                },
             }
             continue;
         }
@@ -427,10 +454,7 @@ pub fn process_events(
             if (signal.state == .cancelling) {
                 Backend.finish_stop(loop, &signal.native, signal.token);
                 if (signal.pending_failure != null and hot.get_state() == .active) {
-                    signal.cancel_retry = false;
-                    signal.rearm_pending = false;
-                    signal.rearm_attempts = 0;
-                    signal.state = .ready;
+                    ready_pending_failure(signal);
                 } else {
                     clear_state(signal);
                     if (hot.get_state() == .active) try loop.handle_deactivate(&signal.handle);

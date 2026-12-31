@@ -290,6 +290,12 @@ pub fn decode_exit(
     return .{};
 }
 
+/// Classification for kqueue exit-registration attach misses; raw POSIX ESRCH only.
+pub fn is_registration_miss(failure_value: errors.Failure) bool {
+    if (comptime is_kqueue) return kqueue_native.is_registration_miss(failure_value);
+    return false;
+}
+
 /// Bounded WNOHANG cleanup when an exit-registration attach races child exit.
 pub fn reap_registration_miss(state: *State) bool {
     if (comptime is_posix) return posix_shared.reap_registration_miss(state);

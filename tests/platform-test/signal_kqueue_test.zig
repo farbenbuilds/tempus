@@ -126,6 +126,38 @@ test "Platform signal kqueue: add and remove fault rollback preserves registrati
     if (comptime is_kqueue_target) try kqueue_rollback();
 }
 
+fn kqueue_finish_stop_cleanup() !void {
+    const original_usr1 = get_action(.USR1);
+    defer set_action(.USR1, &original_usr1);
+    const dfl = default_action();
+    set_action(.USR1, &dfl);
+
+    var backend = try init_backend(2);
+    defer backend.deinit();
+    var state: platform.signal.State = .{};
+    const started = platform.signal.start(kqueue.KqueueBackend, &backend, &state, 0x23, .user1);
+    switch (started) {
+        .progress => {},
+        .failure => |value| return value.kind,
+    }
+    backend.config.test_fail_remove_bits = kqueue.types.signal_filter_bit;
+    try std.testing.expectError(
+        error.Os,
+        platform.signal.stop(kqueue.KqueueBackend, &backend, &state, 0x23, true),
+    );
+    try std.testing.expect(state.registration.is_valid());
+    try std.testing.expectEqual(@as(u32, 1), backend.active_count());
+    platform.signal.finish_stop(kqueue.KqueueBackend, &backend, &state, 0x23);
+    try std.testing.expect(!state.registration.is_valid());
+    try std.testing.expectEqual(@as(u32, 0), backend.active_count());
+    const current = get_action(.USR1);
+    try std.testing.expect(actions_match(&current, &dfl));
+}
+
+test "Platform signal kqueue: finish stop releases slot and guard after permanent remove fault" {
+    if (comptime is_kqueue_target) try kqueue_finish_stop_cleanup();
+}
+
 fn get_action(sig: c.SIG) c.Sigaction {
     var action: c.Sigaction = undefined;
     std.debug.assert(c.sigaction(sig, null, &action) == 0);

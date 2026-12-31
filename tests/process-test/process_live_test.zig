@@ -154,8 +154,19 @@ fn run_registration_miss_case() !void {
     }
     const Backend = @TypeOf(@as(Loop, undefined).backend);
     defer tempus.platform.process.discard(Backend, undefined, &raw, null);
-    const reaped = tempus.platform.process.reap_registration_miss(&raw);
-    if (!reaped and raw.pid > 0) {
+    var reaped = false;
+    var attempts: usize = 0;
+    while (attempts < 2000) : (attempts += 1) {
+        reaped = tempus.platform.process.reap_registration_miss(&raw);
+        if (reaped) break;
+        try std.testing.expect(!raw.reaped);
+        try std.testing.expect(!raw.early_exit);
+        const duration = std.Io.Duration.fromNanoseconds(std.time.ns_per_ms);
+        io.sleep(duration, .awake) catch |err| switch (err) {
+            error.Canceled => {},
+        };
+    }
+    if (!reaped and !raw.reaped and raw.pid > 0) {
         _ = std.c.kill(raw.pid, std.c.SIG.KILL);
         var status: c_int = 0;
         _ = std.c.waitpid(raw.pid, &status, 0);
@@ -402,4 +413,118 @@ test "Process live: linux epoll spawn exit" {
 
 test "Process live: linux io_uring spawn exit" {
     if (comptime builtin.os.tag == .linux) try run_exit_case(.force_io_uring);
+}
+
+fn init_arm_wait_loop(loop: *fx.ArmWaitLoop, clock: *support.Clock, tracker: *PhaseTracker) !void {
+    const backend = try fx.ArmWorkerWaitBackend.init(gpa);
+    try loop.init_in_place_with_backend(gpa, clock, backend, .{
+        .phase_hook = PhaseTracker.hook,
+        .phase_hook_context = @constCast(tracker),
+    });
+}
+
+test "Process: arm worker_wait progress routes spawn into executor wait" {
+    var clock: support.Clock = .{};
+    var tracker: PhaseTracker = .{};
+    var loop: fx.ArmWaitLoop = undefined;
+    try init_arm_wait_loop(&loop, &clock, &tracker);
+    defer loop.deinit(gpa);
+    var exec: fx.ArmWaitExecutor = undefined;
+    try exec.init_in_place(gpa, &loop, io, .{ .concurrent_limit_max = 1 });
+    defer {
+        exec.shutdown();
+        exec.deinit(gpa);
+    }
+    var driver: fx.ArmWaitProcess = undefined;
+    try driver.init_in_place(&loop, &exec);
+    var fake: support.FakeProcessState = .{ .use_worker_wait = false, .exit_code = 9 };
+    var probe: Probe = .{ .tracker = &tracker };
+    var process: Process = undefined;
+    process.init_in_place(Probe.callback, Probe.close, &probe);
+    process.seam_data = &fake;
+    try loop.register_handle(&process.handle, false);
+    var scratch: [4096]u8 align(16) = undefined;
+    try driver.spawn(&process, .{ .executable = "fake", .argv = &.{"fake"} }, &scratch);
+    try support.wait_for(fx.ArmWaitLoop, &loop, io, &probe, Probe.calls_reached, timeout_ns);
+    try fx.expect_progress(probe.result.?, 0);
+    try std.testing.expectEqual(@as(u32, 9), probe.exit.code);
+    try std.testing.expectEqual(@as(u32, 1), fake.arm_calls);
+    try std.testing.expectEqual(@as(u32, 1), fake.wait_calls);
+    try std.testing.expectEqual(@as(u32, 0), fake.active_registrations);
+    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
+    try loop.close_handle(&process.handle);
+    try support.wait_for(fx.ArmWaitLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
+}
+
+test "Process: arm worker_wait progress routes adopt into executor wait" {
+    var clock: support.Clock = .{};
+    var tracker: PhaseTracker = .{};
+    var loop: fx.ArmWaitLoop = undefined;
+    try init_arm_wait_loop(&loop, &clock, &tracker);
+    defer loop.deinit(gpa);
+    var exec: fx.ArmWaitExecutor = undefined;
+    try exec.init_in_place(gpa, &loop, io, .{ .concurrent_limit_max = 1 });
+    defer {
+        exec.shutdown();
+        exec.deinit(gpa);
+    }
+    var driver: fx.ArmWaitProcess = undefined;
+    try driver.init_in_place(&loop, &exec);
+    var fake: support.FakeProcessState = .{ .use_worker_wait = false, .exit_code = 4 };
+    var probe: Probe = .{ .tracker = &tracker };
+    var process: Process = undefined;
+    process.init_in_place(Probe.callback, Probe.close, &probe);
+    process.seam_data = &fake;
+    try loop.register_handle(&process.handle, false);
+    var scratch: [4096]u8 align(16) = undefined;
+    try driver.adopt(&process, .{ .pid = 6001 }, &scratch);
+    try support.wait_for(fx.ArmWaitLoop, &loop, io, &probe, Probe.calls_reached, timeout_ns);
+    try fx.expect_progress(probe.result.?, 0);
+    try std.testing.expectEqual(@as(u32, 4), probe.exit.code);
+    try std.testing.expectEqual(@as(u32, 1), fake.adopt_calls);
+    try std.testing.expectEqual(@as(u32, 1), fake.arm_calls);
+    try std.testing.expectEqual(@as(u32, 1), fake.wait_calls);
+    try std.testing.expectEqual(@as(u32, 0), fake.active_registrations);
+    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
+    try loop.close_handle(&process.handle);
+    try support.wait_for(fx.ArmWaitLoop, &loop, io, &probe, Probe.closes_reached, timeout_ns);
+}
+
+test "Process: adopt arm worker_wait rolls back when executor is saturated" {
+    var deferred = support.DeferredIo.init(gpa, io, .{});
+    defer deferred.deinit();
+    var clock: support.Clock = .{};
+    var tracker: PhaseTracker = .{};
+    var loop: fx.ArmWaitLoop = undefined;
+    try init_arm_wait_loop(&loop, &clock, &tracker);
+    defer loop.deinit(gpa);
+    var exec: fx.ArmWaitExecutor = undefined;
+    try exec.init_in_place(gpa, &loop, deferred.io(), .{ .concurrent_limit_max = 1 });
+    defer {
+        if (exec.lifecycle() != .stopped) exec.shutdown();
+        exec.deinit(gpa);
+    }
+    var driver: fx.ArmWaitSaturatingProcess = undefined;
+    try driver.init_in_place(&loop, &exec);
+    var context: fx.ArmWaitContext = .{ .executor = &exec };
+    var probe: Probe = .{ .tracker = &tracker };
+    var process: Process = undefined;
+    process.init_in_place(Probe.callback, Probe.close, &probe);
+    process.seam_data = &context;
+    try loop.register_handle(&process.handle, false);
+    var scratch: [4096]u8 align(16) = undefined;
+    try std.testing.expectError(error.ConcurrencyUnavailable, driver.adopt(&process, .{ .pid = 6002 }, &scratch));
+    try std.testing.expectEqual(tempus.ProcessStatus.idle, process.state);
+    try std.testing.expectEqual(@as(u32, 1), context.fake.adopt_calls);
+    try std.testing.expectEqual(@as(u32, 1), context.fake.arm_calls);
+    try std.testing.expectEqual(@as(u32, 1), context.fake.stop_calls);
+    try std.testing.expectEqual(@as(u32, 0), context.fake.active_registrations);
+    try std.testing.expectEqual(@as(u32, 1), context.fake.relinquish_calls);
+    try std.testing.expectEqual(@as(u32, 0), context.fake.wait_calls);
+    try std.testing.expectEqual(@as(usize, 1), deferred.pending_count());
+    try std.testing.expectEqual(@as(usize, 1), deferred.run_all());
+    try loop.run_now(io);
+    try loop.close_handle(&process.handle);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
 }
