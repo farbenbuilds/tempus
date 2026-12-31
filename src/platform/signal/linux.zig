@@ -291,6 +291,17 @@ pub fn retry_cancel(
     token: u64,
 ) errors.Error!StopOutcome {
     if (!state.fd.is_valid()) return .stopped;
+    if (state.persistent) {
+        if (state.registration.is_valid()) {
+            try backend.unregister_fd(state.registration);
+        }
+        try cleanup_state(state);
+        return .stopped;
+    }
+    if (!state.watching) {
+        try cleanup_state(state);
+        return .stopped;
+    }
     return begin_cancel(backend, state, token);
 }
 
@@ -313,6 +324,9 @@ pub fn rearm(
 ) errors.Result {
     if (!state.fd.is_valid()) return .{ .failure = .{ .kind = error.InvalidArgument } };
     if (state.persistent) return .{ .progress = .{ .amount = 0 } };
+    // A one-shot readiness completion consumes the previous arming; only a
+    // successful watch_fd submission leaves the watcher armed again.
+    state.watching = false;
     backend.watch_fd(state.fd, .{ .readable = true }, token) catch |err| {
         return .{ .failure = .{ .kind = err } };
     };
@@ -334,10 +348,10 @@ pub fn begin_delivery(
     pending_flags: u16,
 ) void {
     _ = backend;
-    _ = state;
     _ = token;
     _ = pending_result_code;
     _ = pending_flags;
+    if (!state.persistent) state.watching = false;
 }
 
 pub fn next_event(

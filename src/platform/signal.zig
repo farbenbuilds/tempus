@@ -30,7 +30,7 @@ const linux_native = if (is_linux) @import("signal/linux.zig") else struct {};
 const kqueue_native = if (is_kqueue) @import("signal/kqueue.zig") else struct {};
 const windows_native = if (is_windows) @import("signal/windows.zig") else struct {};
 const fallback_linux = if (is_linux) @import("signal/fallback.zig") else struct {};
-const linux_owner = if (is_linux) @import("signal/linux_owner.zig") else struct {};
+pub const linux_owner = if (is_linux) @import("signal/linux_owner.zig") else struct {};
 
 const facade = @This();
 

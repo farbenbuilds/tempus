@@ -80,6 +80,29 @@ fn linux_consume_pending(sig: linux.SIG) !void {
     if (linux.errno(raw) != .SUCCESS or raw != @sizeOf(linux.signalfd_siginfo)) return error.Os;
 }
 
+fn linux_owner_lanes() !void {
+    const owner = platform.signal.linux_owner;
+    try owner.claim_bit(31);
+    defer owner.release_bit(31);
+    try owner.claim_bit(32);
+    defer owner.release_bit(32);
+    try std.testing.expectError(error.AlreadyExists, owner.claim_bit(31));
+    try std.testing.expectError(error.AlreadyExists, owner.claim_bit(32));
+    owner.release_bit(31);
+    try owner.claim_bit(31);
+    try std.testing.expectError(error.AlreadyExists, owner.claim_bit(32));
+    owner.release_bit(31);
+    owner.release_bit(32);
+    try owner.claim_bit(31);
+    try owner.claim_bit(32);
+    owner.release_bit(31);
+    owner.release_bit(32);
+}
+
+test "Platform signal: linux owner 32-bit lanes keep signal claims disjoint" {
+    if (comptime is_linux) try linux_owner_lanes();
+}
+
 fn init_linux_backend(max_registrations: u32) !platform.linux.Backend {
     return platform.linux.Backend.init_with_config(gpa, .{
         .preference = .force_epoll,

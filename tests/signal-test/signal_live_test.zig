@@ -16,6 +16,116 @@ const LinuxLoop = if (platform.is_linux) tempus.LinuxLoop else void;
 const KqueueLoop = if (is_kqueue_target) tempus.KqueueLoop else void;
 const WindowsLoopType = if (platform.is_windows) tempus.WindowsLoop else void;
 
+/// One-shot readiness backend seam that exercises Linux signalfd rearm faults.
+const LinuxFakeBackend = if (platform.is_linux) struct {
+    pub const Event = tempus.ReadyEvent;
+    pub const Fd = platform.posix.Fd;
+    pub const Interest = tempus.Interest;
+
+    events: [4]Event = @splat(.{}),
+    event_len: usize = 0,
+    watch_calls: u32 = 0,
+    cancel_calls: u32 = 0,
+    fail_watch_queue_full: u32 = 0,
+    active_token: u64 = 0,
+
+    pub fn init(allocator: std.mem.Allocator) tempus.Error!@This() {
+        _ = allocator;
+        return .{};
+    }
+
+    pub fn deinit(_: *@This()) void {}
+
+    pub fn poll_event_limit(_: *const @This()) u32 {
+        return 4;
+    }
+
+    pub fn poll(self: *@This(), poll_timeout_ns: ?u64) tempus.Error![]const Event {
+        _ = poll_timeout_ns;
+        const result = self.events[0..self.event_len];
+        self.event_len = 0;
+        return result;
+    }
+
+    pub fn wake(_: *@This()) void {}
+
+    pub fn poll_observer_fd_supported(_: *const @This()) bool {
+        return false;
+    }
+
+    pub fn as_epoll(_: *@This()) ?*platform.epoll.EpollBackend {
+        return null;
+    }
+
+    pub fn submit_read(
+        self: *@This(),
+        fd: Fd,
+        buf: []u8,
+        offset: u64,
+        token: u64,
+    ) tempus.Error!void {
+        _ = self;
+        _ = fd;
+        _ = buf;
+        _ = offset;
+        _ = token;
+        return error.NotSupported;
+    }
+
+    pub fn finish_token(self: *@This(), token: u64) tempus.Error!void {
+        _ = self;
+        _ = token;
+    }
+
+    pub fn event_result(self: *const @This(), event: Event) tempus.Result {
+        _ = self;
+        _ = event;
+        return .{ .progress = .{ .amount = 0 } };
+    }
+
+    pub fn watch_fd(
+        self: *@This(),
+        fd: Fd,
+        interest: Interest,
+        token: u64,
+    ) tempus.Error!void {
+        _ = fd;
+        _ = interest;
+        self.watch_calls += 1;
+        if (self.fail_watch_queue_full > 0) {
+            self.fail_watch_queue_full -= 1;
+            return error.QueueFull;
+        }
+        self.active_token = token;
+    }
+
+    pub fn unregister_fd(
+        self: *@This(),
+        id: platform.contract.RegistrationId,
+    ) tempus.Error!void {
+        _ = self;
+        _ = id;
+    }
+
+    pub fn cancel_token(self: *@This(), token: u64) tempus.Error!void {
+        self.cancel_calls += 1;
+        if (self.active_token != token) return;
+        self.active_token = 0;
+        self.events[self.event_len] = .{ .token = token, .result_code = -5 };
+        self.event_len += 1;
+    }
+
+    pub fn trigger(self: *@This(), token: u64) tempus.Error!void {
+        if (self.active_token != token) return error.InvalidArgument;
+        self.active_token = 0;
+        self.events[self.event_len] = .{ .token = token, .result_code = 0 };
+        self.event_len += 1;
+    }
+} else struct {};
+
+const LinuxFakeLoop = if (platform.is_linux) tempus.LoopType(LinuxFakeBackend, *support.Clock) else void;
+const LinuxFakeSignals = if (platform.is_linux) tempus.SignalType(LinuxFakeLoop) else void;
+
 const PhaseTracker = struct {
     current: u8 = 255,
 
@@ -233,6 +343,79 @@ fn run_linux_cross_loop_duplicate() !void {
 
 test "Signal live: linux cross-loop duplicate rejects synchronously" {
     if (comptime platform.is_linux) try run_linux_cross_loop_duplicate();
+}
+
+const LinuxRearmMode = enum { stop_pending, close_pending, retry_then_stop };
+
+fn run_linux_rearm_fault(mode: LinuxRearmMode) !void {
+    var clock: support.Clock = .{};
+    var loop: LinuxFakeLoop = undefined;
+    try loop.init_in_place_with_backend(gpa, &clock, .{}, .{});
+    defer loop.deinit(gpa);
+    var exec: tempus.ExecutorType(LinuxFakeLoop) = undefined;
+    try exec.init_in_place(gpa, &loop, io, .{ .concurrent_limit_max = 1 });
+    defer {
+        exec.shutdown();
+        exec.deinit(gpa);
+    }
+    var signals: LinuxFakeSignals = undefined;
+    try signals.init_in_place(&loop, &exec);
+    var probe: Probe = .{};
+    var watcher: tempus.Signal = undefined;
+    watcher.init_in_place(Probe.callback, Probe.close, &probe);
+    try loop.register_handle(&watcher.handle, false);
+    try signals.start(&watcher, .user1);
+    const token = watcher.token;
+    try std.testing.expectEqual(@as(u32, 1), loop.backend.watch_calls);
+    try send_linux_self(.USR1);
+    try std.testing.expect(linux_signal_pending(.USR1));
+    loop.backend.fail_watch_queue_full = 1;
+    try loop.backend.trigger(token);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expect(watcher.rearm_pending);
+    try std.testing.expect(!watcher.native.watching);
+    try std.testing.expectEqual(@as(u32, 2), loop.backend.watch_calls);
+    switch (mode) {
+        .retry_then_stop => {
+            try loop.run_now(io);
+            try std.testing.expect(!watcher.rearm_pending);
+            try std.testing.expect(watcher.native.watching);
+            try std.testing.expectEqual(@as(u32, 3), loop.backend.watch_calls);
+            try signals.stop(&watcher);
+            try std.testing.expectEqual(tempus.SignalStatus.cancelling, watcher.state);
+            try std.testing.expectEqual(@as(u32, 1), loop.backend.cancel_calls);
+            try loop.run_now(io);
+        },
+        .close_pending => {
+            try loop.close_handle(&watcher.handle);
+            try loop.run_now(io);
+        },
+        .stop_pending => {
+            try signals.stop(&watcher);
+        },
+    }
+    try std.testing.expectEqual(tempus.SignalStatus.idle, watcher.state);
+    try std.testing.expect(!linux_signal_blocked(.USR1));
+    try std.testing.expect(!linux_signal_pending(.USR1));
+    if (mode == .close_pending) {
+        try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+        try std.testing.expect(!loop.alive());
+        return;
+    }
+    if (mode == .stop_pending) try std.testing.expectEqual(@as(u32, 0), loop.backend.cancel_calls);
+    try loop.close_handle(&watcher.handle);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+    try std.testing.expect(!loop.alive());
+}
+
+test "Signal live: linux one-shot rearm QueueFull retry and pending stop or close" {
+    if (comptime platform.is_linux) {
+        try run_linux_rearm_fault(.retry_then_stop);
+        try run_linux_rearm_fault(.stop_pending);
+        try run_linux_rearm_fault(.close_pending);
+    }
 }
 
 fn run_kqueue_live() !void {

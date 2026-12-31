@@ -60,6 +60,7 @@ fn SignalDriverHook(comptime Loop: type, comptime Backend: type) type {
     return struct {
         fn prepare_close_hook(h: *handle.Handle) errors.Error!void {
             const signal: *Signal = parent_signal(h);
+            signal.pending_failure = null;
             if (signal.state == .idle or signal.state == .cancelling) return;
             const raw = signal.loop_ptr orelse return;
             const loop: *Loop = @ptrCast(@alignCast(raw));
@@ -207,6 +208,7 @@ pub fn stop(
         if (hot.get_state() == .active) try loop.handle_deactivate(&signal.handle);
         return;
     }
+    signal.pending_failure = null;
     if (signal.state == .cancelling) return;
     if (signal.plan == .executor) {
         signal.fallback_stop.store(true, .release);
@@ -230,6 +232,7 @@ pub fn prepare_close(
     h: *handle.Handle,
 ) errors.Error!void {
     const signal: *Signal = parent_signal(h);
+    signal.pending_failure = null;
     if (signal.state == .idle or signal.state == .cancelling) return;
     if (signal.plan == .executor) {
         signal.fallback_stop.store(true, .release);
@@ -243,6 +246,28 @@ pub fn prepare_close(
     _ = try begin_stop(Loop, Backend, loop, signal, completed);
 }
 
+fn attempt_failure_stop(
+    comptime Loop: type,
+    comptime Backend: type,
+    loop: *Loop,
+    signal: *Signal,
+) StopOutcome {
+    return Backend.stop(loop, &signal.native, signal.token, true) catch StopOutcome.cancel_retry;
+}
+
+fn retain_failure_teardown(
+    signal: *Signal,
+    failure: errors.Failure,
+    outcome: StopOutcome,
+) void {
+    std.debug.assert(outcome != .stopped);
+    signal.pending_failure = failure;
+    signal.rearm_pending = false;
+    signal.rearm_attempts = 0;
+    signal.cancel_retry = outcome == .cancel_retry;
+    signal.state = .cancelling;
+}
+
 fn schedule_failure(
     comptime Loop: type,
     comptime Backend: type,
@@ -250,7 +275,11 @@ fn schedule_failure(
     signal: *Signal,
     failure: errors.Failure,
 ) void {
-    _ = Backend.stop(loop, &signal.native, signal.token, true) catch StopOutcome.stopped;
+    const outcome = attempt_failure_stop(Loop, Backend, loop, signal);
+    if (outcome != .stopped) {
+        retain_failure_teardown(signal, failure, outcome);
+        return;
+    }
     signal.pending_failure = failure;
     signal.rearm_pending = false;
     signal.rearm_attempts = 0;
@@ -305,17 +334,21 @@ pub fn retry_pending(
         const h = loop.handle_ptrs[index] orelse continue;
         const signal: *Signal = parent_signal(h);
         if (signal.state == .cancelling and signal.cancel_retry) {
-            const outcome = Backend.retry_cancel(loop, &signal.native, signal.token) catch |err| switch (err) {
-                error.QueueFull => {
-                    signal.cancel_retry = true;
-                    continue;
-                },
-                else => return err,
+            const outcome = Backend.retry_cancel(loop, &signal.native, signal.token) catch {
+                signal.cancel_retry = true;
+                continue;
             };
             switch (outcome) {
                 .stopped => {
-                    clear_state(signal);
-                    try deactivate_if_active(Loop, loop, signal);
+                    if (signal.pending_failure != null and hot_state == .active) {
+                        signal.cancel_retry = false;
+                        signal.rearm_pending = false;
+                        signal.rearm_attempts = 0;
+                        signal.state = .ready;
+                    } else {
+                        clear_state(signal);
+                        try deactivate_if_active(Loop, loop, signal);
+                    }
                 },
                 .cancelling => signal.cancel_retry = false,
                 .cancel_retry => signal.cancel_retry = true,
@@ -393,8 +426,15 @@ pub fn process_events(
             if (signal.token != event.token or signal.generation != info.generation) continue;
             if (signal.state == .cancelling) {
                 Backend.finish_stop(loop, &signal.native, signal.token);
-                clear_state(signal);
-                if (hot.get_state() == .active) try loop.handle_deactivate(&signal.handle);
+                if (signal.pending_failure != null and hot.get_state() == .active) {
+                    signal.cancel_retry = false;
+                    signal.rearm_pending = false;
+                    signal.rearm_attempts = 0;
+                    signal.state = .ready;
+                } else {
+                    clear_state(signal);
+                    if (hot.get_state() == .active) try loop.handle_deactivate(&signal.handle);
+                }
                 continue;
             }
             if (hot.get_state() != .active) continue;
@@ -416,7 +456,11 @@ fn deliver_failure_event(
     failure: errors.Failure,
 ) errors.Error!void {
     if (signal.generation != generation or signal.state != .delivering) return;
-    _ = Backend.stop(loop, &signal.native, signal.token, true) catch StopOutcome.stopped;
+    const outcome = attempt_failure_stop(Loop, Backend, loop, signal);
+    if (outcome != .stopped) {
+        retain_failure_teardown(signal, failure, outcome);
+        return;
+    }
     signal.last_event = .{ .kind = signal.kind, .result = .{ .failure = failure } };
     if (signal.callback) |callback| callback(signal);
     if (signal.generation != generation or signal.state != .delivering) return;
