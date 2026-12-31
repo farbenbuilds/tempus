@@ -290,10 +290,19 @@ pub const IoUringBackend = struct {
         self.counters.syscalls += @as(u64, attempts);
     }
 
+    /// Matches std IoUring.copy_cqes: ready CQEs are copied from userspace
+    /// without entering the kernel, even when wait_nr is nonzero.
+    fn copy_cqes_enters(self: *IoUringBackend, wait_nr: u32) bool {
+        if (self.ring.cq_ready() > 0) return false;
+        return self.ring.cq_ring_needs_flush() or wait_nr > 0;
+    }
+
     fn reap_internal(self: *IoUringBackend, wait_nr: u32) Err!u32 {
         const batch_max: usize = self.raw_cqes.len;
-        self.counters.reap_syscalls += 1;
-        self.counters.syscalls += 1;
+        if (self.copy_cqes_enters(wait_nr)) {
+            self.counters.reap_syscalls += 1;
+            self.counters.syscalls += 1;
+        }
         const reaped = self.ring.copy_cqes(self.raw_cqes[0..batch_max], wait_nr) catch |err| {
             if (err == error.SignalInterrupt) return 0;
             return sys.map_ring_error(err);
@@ -371,8 +380,10 @@ pub const IoUringBackend = struct {
         _ = try self.submit_pending(wait_nr);
 
         var reaped: u32 = 0;
-        self.counters.reap_syscalls += 1;
-        self.counters.syscalls += 1;
+        if (self.copy_cqes_enters(0)) {
+            self.counters.reap_syscalls += 1;
+            self.counters.syscalls += 1;
+        }
         if (self.ring.copy_cqes(self.raw_cqes[0..batch_max], 0)) |count| {
             reaped = count;
         } else |err| {

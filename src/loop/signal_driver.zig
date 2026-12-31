@@ -315,6 +315,7 @@ fn collect_pending_for(
 }
 
 fn collect_pending_all(comptime Loop: type, comptime Backend: type, loop: *Loop) void {
+    if (loop.active_kind_count(.signal) == 0) return;
     const capacity = loop.handle_hot.len;
     var index: usize = 0;
     while (index < capacity) : (index += 1) {
@@ -333,6 +334,7 @@ pub fn retry_pending(
     comptime Backend: type,
     loop: *Loop,
 ) errors.Error!void {
+    if (loop.active_kind_count(.signal) == 0 and loop.closing_kind_count(.signal) == 0) return;
     const capacity = loop.handle_hot.len;
     var index: usize = 0;
     while (index < capacity) : (index += 1) {
@@ -408,6 +410,7 @@ pub fn retry_pending(
 }
 
 pub fn has_pending_work(comptime Loop: type, loop: *const Loop) bool {
+    if (loop.active_kind_count(.signal) == 0 and loop.closing_kind_count(.signal) == 0) return false;
     for (loop.handle_hot, 0..) |hot, index| {
         if (!hot.is_registered() or hot.get_kind() != .signal) continue;
         const state = hot.get_state();
@@ -423,6 +426,7 @@ pub fn has_pending_work(comptime Loop: type, loop: *const Loop) bool {
 }
 
 pub fn close_pending_count(comptime Loop: type, loop: *const Loop) u32 {
+    if (loop.closing_kind_count(.signal) == 0) return 0;
     var count: u32 = 0;
     for (loop.handle_hot, 0..) |hot, index| {
         if (!hot.is_registered() or hot.get_kind() != .signal) continue;
@@ -581,6 +585,7 @@ pub fn deliver_ready(
     io: std.Io,
 ) errors.Error!void {
     _ = io;
+    if (loop.active_kind_count(.signal) == 0) return;
     const capacity = loop.handle_hot.len;
     var index: usize = 0;
     while (index < capacity) : (index += 1) {
