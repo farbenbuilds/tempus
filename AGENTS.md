@@ -10,16 +10,16 @@ transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`) plus nat
 `getnameinfo`, and `random.fill`) is implemented over the bounded caller executor
 with caller storage and deterministic seams. The M12 process and signal watcher
 slice (spawn, adoption, kill, exit notification, cancellation, close drain, and
-portable signal watcher handles) is implemented; verification status is tracked
-in TESTING.md. M9-M11 correctness work is verified on Linux, Windows, macOS
-Intel, and FreeBSD amd64, with M13/M17 parity and benchmark gates remaining
-deferred; examples, M14 hardening, the policy-gated M15 C facade, and M16
-candidates remain planned or future.
-Combined-tree verification at commit `9681053` passed the local WSL Linux Nix
-gate and 26/27 hosted GitHub Actions jobs; the `macos-15` ARM test job remained
-queued without a runner and is not claimed. See TESTING.md for per-run counts,
-coverage, and guard notes; earlier local runs are retained there as historical
-evidence. Linux Debug and ReleaseSafe runs cover the stream core, deterministic
+portable signal watcher handles) is implemented and verified at commit `2e9b0b1`
+on Linux, Windows, macOS Intel, and FreeBSD amd64; the `macos-15` ARM test job
+remained queued without a runner at observation and is not claimed. M9-M11
+correctness work is verified at `9681053`; earlier `72b3fd6`, `9681053`, and
+`eadaa93` runs are retained in TESTING.md as historical evidence. Combined-tree
+verification at `2e9b0b1` passed the local WSL Linux and Windows gates and 27/28
+hosted PR 65 checks at observation; see TESTING.md for per-run counts, run IDs,
+coverage, and guard notes. M13/M17 parity and benchmark gates remain deferred; examples,
+M14 hardening, the policy-gated M15 C facade, and M16 candidates remain planned
+or future. Linux Debug and ReleaseSafe runs cover the stream core, deterministic
 capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
 lifecycle, filesystem baseline operations and plans, tree/transfer plans and
 hardening, `FsPoll` readiness/update/stop/close drain, native `fs_event`
@@ -268,14 +268,26 @@ platform facades and backends `src/platform/process.zig`,
 `src/platform/kqueue/signal.zig`. `ProcessType`/`ProcessTypeWith` and
 `SignalType`/`SignalTypeWith` bind caller-owned loop and matching executor
 storage; `Process` and `Signal` are caller-owned handles whose callbacks run
-only on the loop thread in the completion phase. Spawned children are
-terminated and reaped on cancel or close; adopted children remain caller-owned
-(POSIX requires default `SIGCHLD` without `SA_NOCLDWAIT` for exclusive reaping;
-Windows duplicates a borrowed process `HANDLE` and closes only its duplicate).
-Linux uses pidfd readiness and signalfd with bounded executor fallback for waits
-and process-scope signals, kqueue uses `EVFILT_PROC`/`EVFILT.SIGNAL` filters with
-a disposition guard, and Windows uses bounded executor process waits and a
-bounded console control handler registry. Signal scope defaults to the platform
+only on the loop thread in the completion phase. Spawned children are Tempus-owned
+while active, but cancel/close cleanup is bounded and termination is not
+guaranteed: on exhaustion (including executor shutdown), Tempus retains the
+native PID or Windows `HANDLE` plus preserved typed failure for caller recovery
+through `cleanup_record()`, driver `retry_cleanup` (`CleanupOutcome` pending,
+reaped, or failure), or driver `take_cleanup` (transfers retained OS ownership
+to the caller), with root aliases `ProcessCleanup` and `ProcessCleanupOutcome`;
+keep `Process` storage alive until resolved or taken, including after a retained
+close; while exhausted `spawn`/`adopt` reject `Busy` on an open handle
+(`Closing` while closing, and `InvalidArgument` once close completes and
+unregisters the handle). Adopted children
+remain caller-owned (POSIX requires default `SIGCHLD` without `SA_NOCLDWAIT`
+for exclusive reaping; Windows duplicates a borrowed process `HANDLE` and closes
+only its duplicate). Linux uses pidfd readiness and signalfd with bounded
+executor fallback for waits and process-scope signals, kqueue uses
+`EVFILT_PROC`/`EVFILT.SIGNAL` filters with a disposition guard, sleep-free
+raw-`ESRCH` registration-miss recovery with `worker_wait` handoff, and bounded
+`max_cancel_attempts = 8` teardown with `force_unregister` slot release, and
+Windows uses bounded executor process waits
+and a bounded console control handler registry. Signal scope defaults to the platform
 default (`auto`: thread on Linux, process on kqueue and Windows; non-Linux
 explicit `thread` scope and executor plans return `NotSupported`). Linux
 thread-scope masks own only the watched bit, one process-wide Linux ownership
@@ -304,7 +316,10 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/platform-test/fs_event_windows_protocol_cases.zig`,
 `tests/dns-test/{dns_test,dns_platform_test,dns_lifecycle_test}.zig`,
 `tests/random-test/random_test.zig`,
-`tests/process-test/{process_test,process_live_test,process_signal_live_test,process_race_test,process_kqueue_test,process_fixture}.zig`,
+`tests/process-test/process_test.zig`, `process_lifecycle_test.zig`,
+`process_race_test.zig`, `process_live_test.zig`, `process_live_platform_test.zig`,
+`process_signal_live_test.zig`, `process_kqueue_test.zig`, and
+`process_fixture.zig`,
 `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
 `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`,
 `tests/support/{process_backend,fake_signal_backend}.zig`,
@@ -319,8 +334,9 @@ wake suites. Fixtures also include `fake_stream_backend.zig`, `stream_stubs.zig`
 (`support.UnsupportedStreamBackend`), and `socket_pair.zig` for TCP and UDP driver
 and readiness tests. Remaining planned paths
 are grouped under `src/c_api/`, with M16 adapters and experiments under
-`src/loop/` and examples; no empty stub files exist. Verification status for
-M12 is tracked in TESTING.md. M13 SIMD/parity benchmarks, M14 release
+`src/loop/` and examples; no empty stub files exist. M12 combined-tree
+verification at `2e9b0b1` is recorded in TESTING.md (`macos-15` ARM runtime
+unclaimed). M13 SIMD/parity benchmarks, M14 release
 hardening, and M17 downstream migration remain deferred or planned, and M15
 remains policy-gated. Do not claim unimplemented behavior, unverified results
 or CI counts, platform support, or commands that do not exist.

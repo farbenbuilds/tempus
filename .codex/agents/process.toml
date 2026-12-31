@@ -2,7 +2,8 @@ name = "process"
 description = "Process lifecycle and signal watcher handles."
 developer_instructions = """
 Own the child process lifecycle and signal watcher handles. The `src/process/process.zig` and
-`src/process/signal.zig` modules are implemented; verification status is tracked in TESTING.md.
+`src/process/signal.zig` modules are implemented and verified; combined-tree
+evidence at `2e9b0b1` is in TESTING.md (`macos-15` ARM runtime unclaimed).
 
 ## Scope
 
@@ -17,9 +18,15 @@ files.
 ## Rules
 
 Support spawn, exit notification, kill, explicit handle adoption, cancel and drain rules, typed
-errors, and loop-thread completion. Spawned children are owned and terminated/reaped on cancel or
-close; adopted children remain caller-owned (POSIX requires default SIGCHLD without SA_NOCLDWAIT
-for exclusive reaping; Windows duplicates a borrowed process HANDLE and closes only its duplicate).
+errors, and loop-thread completion. Spawned children are owned while active, but cancel and close
+cleanup is bounded and termination is not guaranteed: on exhaustion retain the native PID/HANDLE and
+preserved raw failure through CleanupRecord, expose cleanup_record, and recover with driver
+retry_cleanup (nonblocking pending/reaped/failure) or take_cleanup (transfer retained OS ownership to
+the caller); keep Process storage alive until resolved or taken, including after close; while
+exhausted spawn/adopt reject with Busy on an open handle (Closing while closing, InvalidArgument
+once close completes and unregisters the handle). Adopted children remain caller-owned (POSIX
+requires default SIGCHLD without SA_NOCLDWAIT for exclusive reaping; Windows duplicates a borrowed process
+HANDLE and closes only its duplicate).
 Use native watchers where available: pidfd and signalfd on Linux, EVFILT_PROC and EVFILT.SIGNAL
 filters on BSD/macOS, and Windows console control handlers; use bounded caller-supplied concurrency
 where no native watcher exists, keep exclusive per-signal ownership and sender quiescence across

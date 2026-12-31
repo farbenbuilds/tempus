@@ -5,19 +5,28 @@ M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree,
 transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`), and
 native `fs_event` are implemented. The M11 DNS and OS entropy slice is
 implemented over the bounded caller executor with caller storage and
-deterministic seams. The M12 process and signal watcher slice is implemented; combined integration
-verification is pending and no M12 runtime or CI counts are claimed (see
-[TESTING.md](TESTING.md)). M9-M11 correctness is verified on Linux,
-Windows, macOS Intel, and FreeBSD amd64 by combined-tree verification at commit
-`9681053`: local WSL Linux Nix checks passed (Debug and ReleaseSafe each 663
-passed, 1 skipped, 0 failed of 664), and hosted GitHub Actions run `52817360535`
-passed 26/27 jobs (the `macos-15` ARM test job remained queued without a runner
-and is not claimed). See [TESTING.md](TESTING.md) for the combined-tree counts
-and guard notes; earlier local evidence on commits d7e2e76, a4b1fbd, and
-e9dab433 is retained there as historical. Kqueue runtime suites run only on
-native kqueue targets. M13/M17 parity and benchmark gates remain deferred, and
-examples, M14 hardening, the policy-gated M15 C facade, M16 candidates, and the
-uWebZockets migration remain planned or future. No released API exists. See
+deterministic seams. The M12 process and signal watcher slice is implemented
+and verified on Linux, Windows, macOS Intel, and FreeBSD amd64 by combined-tree
+verification at commit `2e9b0b1`: local WSL Linux ext4 LF Nix shell checks
+(`zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
+`zig build test -j3 --summary all`, and `pre-commit run --all-files`) passed
+with each mode at 772 passed and 1 skipped (773 total; 1544/1546, 2 skipped);
+local Windows reported 732 passed and 41 skipped in each mode (773 total); PR 65
+hosted checks passed 27/28 checks at observation (lint run `52977681023`
+succeeded; test run `52977680992` included 20 successful cross-target checks
+and Locked Nix Checks, Ubuntu x86_64 and ARM each 772 passed and 1 skipped per
+mode, Windows 734 passed and 39 skipped per mode, macOS Intel and FreeBSD amd64
+each 763 passed and 10 skipped per mode), with the `macos-15` ARM test job
+queued without a runner at observation and not claimed. Code `2e9b0b1` hardens
+kqueue registration-miss recovery, termination-failure preservation, and
+bounded signal cancel teardown; `72b3fd6` resolved the `eadaa93` hosted
+regressions, and earlier `72b3fd6` and `eadaa93` local results plus `9681053`
+M9-M11 combined-tree results (local Debug and ReleaseSafe each 663 passed and
+1 skipped; hosted run `52817360535` 26/27 jobs, with `macos-15` ARM queued and
+not claimed) remain historical in [TESTING.md](TESTING.md). Kqueue runtime suites run only on native kqueue
+targets. M13/M17 parity and benchmark gates remain deferred, and examples, M14
+hardening, the policy-gated M15 C facade, M16 candidates, and the uWebZockets
+migration remain planned or future. No released API exists. See
 [CODEBASE.md](CODEBASE.md) for implemented paths.
 
 ## Milestone guide
@@ -30,9 +39,10 @@ exercise those rules across operating systems and measure the result against the
 is complete for the verified correctness scope, including filesystem requests,
 `FsPoll` descriptor readiness, update/stop/cancel/close-drain wiring, bounded
 capacity, and no per-request Tempus allocation. [M12](#m12-process-and-signal-watchers)
-process and signal watchers are implemented with combined integration
-verification pending in TESTING.md. M13 measured parity/benchmarks and
-M17 downstream migration remain deferred. M8 pipes and TTY reuse the stream
+process and signal watchers are implemented and verified at commit `2e9b0b1` by
+local and hosted combined-tree evidence in TESTING.md (`macos-15` ARM runtime
+unclaimed). M13 measured parity/benchmarks and M17 downstream migration remain
+deferred. M8 pipes and TTY reuse the stream
 core's write queue, shutdown ordering, cancellation, and close drain over POSIX
 descriptor readiness and Windows overlapped named pipe handles.
 
@@ -50,7 +60,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M9][m9-status] | File I/O | Complete (Linux/Windows verified, M13/M17 parity deferred) |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Verified; M13/M17 deferred |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Verified; M13/M17 deferred |
-| [M12](#m12-process-and-signal-watchers) | Processes and signals | Implemented (integration verification pending) |
+| [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M13/M17 deferred |
 | [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates) | Performance | Planned |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Planned |
 | [M15](#m15-future-c-facade-opaque-caller-storage-and-versioned-c11-abi) | C facade | Policy change required |
@@ -785,7 +795,7 @@ allocation retained at callback; DNS/random parity via M13/M17 where applicable.
   shutdown drain.
 - [x] tests/check-test/m11_surface_test.zig - root/platform M11 exports, aliases, request layout,
   and `EntropyUnavailable` error surface.
-- [x] Local standalone validation recorded in TESTING.md for tree e9dab433 (based on a4b1fbd):
+- [x] Local standalone validation recorded in TESTING.md for tree `e9dab433` (based on `a4b1fbd`):
   `zig build test --summary all` passed Debug and ReleaseSafe with zero failures, 583 passed and
   41 skipped per suite on Windows, and 623 passed and 1 skipped per suite of 624 on Linux Nix.
 - [x] Hosted and combined-tree validation recorded in TESTING.md for commit `9681053`: local WSL
@@ -800,24 +810,40 @@ allocation retained at callback; DNS/random parity via M13/M17 where applicable.
 amd64 by the combined-tree evidence at commit `9681053`; the M11 modules and deterministic/native-gated
 tests cover the bounded executor lifecycle, caller storage, cancellation and shutdown drain, resolver
 flags, native mapping/conversion, Linux/BSD/macOS/Windows native sources, and target linkage.
-Earlier local standalone Windows and Linux Nix evidence on e9dab433 is retained in TESTING.md as
+Earlier local standalone Windows and Linux Nix evidence on `e9dab433` is retained in TESTING.md as
 historical, and the `macos-15` ARM test job queued in `52817360535` is not claimed.
 
 ## M12: Process and Signal Watchers
 
 Deliver process exits and signals safely through the loop, including during shutdown.
 
-**Status:** Implemented (process lifecycle and signal watchers); combined
-integration verification is pending and no M12 runtime or CI counts are claimed.
-Verification evidence lives in [TESTING.md](TESTING.md).
+**Status:** Implemented and verified on Linux, Windows, macOS Intel, and FreeBSD
+amd64 by combined-tree verification at commit `2e9b0b1`: local WSL ext4 LF Nix
+shell `zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
+`zig build test -j3 --summary all` (each mode 772 passed, 1 skipped; 773 total),
+and `pre-commit run --all-files` passed; local Windows each mode reported 732
+passed and 41 skipped (773 total); PR 65 hosted checks at observation passed
+27/28 (lint run `52977681023` success; test run `52977680992` included 20
+cross-checks and Locked Nix Checks, Ubuntu x86_64 and ARM each 772 passed and 1
+skipped per mode, Windows 734 passed and 39 skipped per mode, macOS Intel and
+FreeBSD amd64 each 763 passed and 10 skipped per mode). The `macos-15` ARM test
+job remained queued without a runner at observation and is not claimed;
+M13/M17 parity and benchmark gates remain deferred. Code `2e9b0b1` hardens
+kqueue registration-miss recovery, termination-failure preservation, and
+bounded signal cancel teardown; `72b3fd6` resolved the `eadaa93` hosted
+regressions.
 
 **Depends on:** M4 concurrency fallback; M5 async/observers; M2/M3 platform event mechanisms.
 
-**Test paths:** `tests/process-test/{process_test,process_race_test,process_live_test,process_fixture}.zig`,
+**Test paths:** `tests/process-test/process_test.zig`, `process_lifecycle_test.zig`,
+`process_race_test.zig`, `process_live_test.zig`,
+`process_live_platform_test.zig`, `process_signal_live_test.zig`,
+`process_kqueue_test.zig`, and `process_fixture.zig`, and
 `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
 `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`, and
-`tests/support/{process_backend,fake_signal_backend}.zig`; M12 verification has not been run or
-recorded yet.
+`tests/support/{process_backend,fake_signal_backend}.zig`; combined-tree
+verification at `2e9b0b1` is recorded in [TESTING.md](TESTING.md), with earlier
+`72b3fd6` and `eadaa93` local results retained there as historical evidence.
 
 **Failure evidence:** signal callback executes from signal handler or worker, child exit notification
 is lost, or unsupported platform behavior is silently emulated.
@@ -834,47 +860,87 @@ NotSupported where absent.
 `src/loop/signal_driver/{token,fallback}.zig`, `src/platform/process*`,
 `src/platform/signal*`, and `src/platform/kqueue/signal.zig` implement caller-owned handles with
 completion-phase loop-thread callbacks, typed errors with raw OS codes, and cancel/close drain.
-Spawned children are terminated and reaped on cancel or close; adopted children remain caller-owned
-with POSIX exclusive-reaping preconditions and Windows duplicated borrowed process handles. Platform
-backends cover Linux pidfd/signalfd with bounded executor fallbacks, shared Linux per-signal
-ownership across native/executor plans, platform-default signal scope (`auto`), quiescent senders,
-watcher-signal pending drain, kqueue process/signal filters and disposition guard, Windows bounded
-process waits and console registry, and exclusive observer token markers for
-fs_event/process/signal. Full APIs, ownership rules, mask coordination, limits, and fallback
-behavior are in [CODEBASE.md](CODEBASE.md#processes-and-signals); combined M12
-verification remains pending in [TESTING.md](TESTING.md), and M13/M17 parity and benchmark gates
-remain deferred.
+Spawned children are Tempus-owned while active, but cancel/close cleanup is bounded and termination
+is not guaranteed: exhausted cleanup retains the native PID/HANDLE and preserved raw failure in
+`CleanupRecord` (`cleanup_record()`), recoverable through nonblocking driver `retry_cleanup`
+(`CleanupOutcome` pending/reaped/failure) or `take_cleanup` (caller takes retained OS ownership);
+`Process` storage must stay alive until resolved or taken, including after close; while exhausted
+`spawn`/`adopt` reject `Busy` on an open handle (`Closing` while closing, `InvalidArgument` once
+close completes and unregisters the handle), with root aliases
+`ProcessCleanup`/`ProcessCleanupOutcome`. Adopted
+children remain caller-owned with POSIX exclusive-reaping preconditions and Windows duplicated
+borrowed process handles. Platform backends cover Linux pidfd/signalfd with bounded executor
+fallbacks, shared Linux per-signal ownership across native/executor plans, platform-default signal
+scope (`auto`), quiescent senders, watcher-signal pending drain, kqueue process/signal filters with
+sleep-free raw-`ESRCH` registration-miss recovery and `worker_wait` handoff, disposition guard,
+termination-failure preservation into bounded cleanup when `terminate_sent` was not sent, Windows
+bounded process waits and console registry, and bounded `max_cancel_attempts = 8` signal teardown
+with kqueue `force_unregister` slot release and exclusive observer token markers for
+fs_event/process/signal. Full APIs, ownership
+rules, mask coordination, limits, and fallback behavior are in
+[CODEBASE.md](CODEBASE.md#processes-and-signals); combined-tree verification at `2e9b0b1` is
+recorded in [TESTING.md](TESTING.md) (earlier `72b3fd6` and `eadaa93` local results remain
+historical), and M13/M17 parity and benchmark gates remain deferred.
 
 **Gate:** bounded child/watcher structures, zero per-request Tempus allocation, no callback from
 handler/worker, no loop blocking; process/signal parity via M13/M17 where applicable (deferred).
-Combined M12 integration verification is pending.
+Combined-tree verification at `2e9b0b1` passed local and hosted gates recorded in TESTING.md;
+`macos-15` ARM runtime remains unclaimed.
 
 ### File tasks for M12
 
 - [x] src/process/{process,handle,driver,delivery}.zig - spawn, exit notice, kill, handle adoption,
-  cancel, close drain, typed errors, and caller-owned handle state.
+  cancel, close drain, typed errors, caller-owned handle state, bounded cleanup, `CleanupRecord`/
+  `CleanupOutcome`, `cleanup_record`, nonblocking `retry_cleanup`, and `take_cleanup` retained
+  PID/HANDLE ownership transfer.
 - [x] src/loop/process_driver.zig and src/loop/process_driver/token.zig - poll/completion routing,
   retry, close hooks, and exclusive observer token markers.
 - [x] src/platform/process.zig and src/platform/process/{types,posix,linux,kqueue,windows}.zig -
-  POSIX spawn/adopt/wait, Linux pidfd readiness/reap/signal, kqueue `EVFILT_PROC`, Windows
-  `CreateProcessW`/duplicate-handle adoption/bounded wait, and bounded wait fallback.
+  POSIX spawn/adopt/wait, Linux pidfd readiness/reap/signal, kqueue `EVFILT_PROC` with raw-POSIX-`ESRCH`
+  registration-miss classification, sleep-free `WNOHANG` recovery, `worker_wait` handoff, and
+  termination-failure preservation, Windows `CreateProcessW`/duplicate-handle adoption/bounded wait,
+  nonblocking cleanup reap/terminate paths, and bounded wait fallback.
 - [x] src/process/signal.zig, src/loop/signal_driver.zig, and
   src/loop/signal_driver/{token,fallback}.zig - signal watcher handles, delivery/rearm/stop/close
-  drain, Linux bounded executor fallback, and exclusive observer token markers.
+  drain, bounded `max_cancel_attempts = 8` teardown retries, Linux bounded executor fallback, and
+  exclusive observer token markers.
 - [x] src/platform/signal.zig, src/platform/signal/{types,linux,linux_owner,kqueue,windows,fallback}.zig, and
   src/platform/kqueue/signal.zig - portable kinds/scope/plan, Linux signalfd, shared per-signal
-  ownership and mask/pending-drain ownership, kqueue filters/disposition guard, Windows console
-  registry, and Linux `sigtimedwait` fallback.
-- [x] tests/process-test/{process_test,process_race_test,process_live_test,process_fixture}.zig and
-  tests/support/process_backend.zig - deterministic and live self-owned child spawn/adopt/kill/cancel/
-  close, ownership, mask reset, saturation, retry, raw error, and token cases.
+  ownership and mask/pending-drain ownership, kqueue filters/disposition guard with forced
+  `force_unregister` slot/guard release, Windows console registry, and Linux `sigtimedwait` fallback.
+- [x] tests/process-test/process_test.zig, process_lifecycle_test.zig, process_race_test.zig,
+  process_live_test.zig, process_live_platform_test.zig, process_signal_live_test.zig,
+  process_kqueue_test.zig, and process_fixture.zig, and tests/support/process_backend.zig -
+  deterministic and live self-owned child spawn/adopt/kill/cancel/close, ownership, saturation,
+  retry, raw error, token cases, cleanup exhaustion/recovery via `retry_cleanup`/`take_cleanup`,
+  retained PID/HANDLE records after close, raw-`ESRCH` registration-miss/PATH scratch, `worker_wait`
+  progress routing and adopt saturation rollback, termination-failure retention, platform-specific
+  lifecycle/borrowed-handle cases, shared process/signal live loop lifecycle, and kqueue
+  PID/descriptor duplicate-class checks.
 - [x] tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig,
   tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig, and
   tests/support/fake_signal_backend.zig -
-  deterministic and live self-owned signal arm/rearm/stop/order/cancel/drain, mask ownership/pending
-  preservation, fallback slices, kqueue/Windows cases, and no external signals.
-- [ ] Combined M12 integration verification gate - pending combined run, cross-target checks, and
-  hosted results; do not record counts until verified.
+  deterministic and live self-owned signal arm/rearm/stop/order/cancel/drain, bounded cancel retry
+  exhaustion, forced kqueue slot/guard release, mask ownership/pending preservation, fallback slices,
+  kqueue/Windows cases, and no external signals.
+- [x] Historical local combined verification recorded in TESTING.md for commit `eadaa93`:
+  WSL ext4 LF Nix shell `zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
+  `zig build test -j3 --summary all` (Debug and ReleaseSafe each 746 passed, 1 skipped), and
+  `pre-commit run --all-files` passed; Windows x86_64 each suite reported 706 passed, 41 skipped.
+  Hosted run `52965583350` failures for the `x86-linux-musl` atomic and `macos-15-intel` immediate
+  child exit cases were resolved by `72b3fd6`.
+- [x] Combined-tree verification recorded in TESTING.md for commit `2e9b0b1`: local WSL Linux ext4
+  LF pinned Nix shell `zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
+  `zig build test -j3 --summary all` (each mode 772 passed, 1 skipped; 773 total; 1544/1546, 2
+  skipped), and `pre-commit run --all-files` passed; local Windows each mode reported 732 passed, 41
+  skipped (773 total); PR 65 hosted checks passed 27/28 at observation (lint run `52977681023`
+  success; test run `52977680992` included 20 successful cross-checks and Locked Nix Checks; Ubuntu
+  x86_64 and ARM each 772 passed and 1 skipped per mode; Windows 734 passed and 39 skipped per mode;
+  macOS Intel and FreeBSD amd64 each 763 passed and 10 skipped per mode), with `macos-15` ARM queued
+  without a runner at observation and not claimed.
+- [x] Final M12 verification gate - verified at `2e9b0b1` on Linux, Windows, macOS Intel, and
+  FreeBSD amd64 by local and hosted evidence in TESTING.md; `macos-15` ARM runtime remains
+  unclaimed, and M13/M17 parity and benchmark gates remain deferred.
 
 ## M13: SIMD Differential Tests, Layout Proof, and Measured Parity Gates
 

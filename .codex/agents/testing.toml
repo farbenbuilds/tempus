@@ -59,12 +59,16 @@ sendfile chunks, worker cooperative cancel and tagged progress, path/tree prefix
 and record hardening, Windows junction fixtures and deterministic seams, Linux
 mapped-flag revoked delivery, token helper behavior, and Windows fs_event bounds
 and aligned record parsing. M12 adds
-`tests/process-test/{process_test,process_race_test,process_live_test,process_fixture}.zig`,
+`tests/process-test/process_test.zig`, `process_lifecycle_test.zig`,
+`process_race_test.zig`, `process_live_test.zig`,
+`process_live_platform_test.zig`, `process_signal_live_test.zig`,
+`process_kqueue_test.zig`, and `process_fixture.zig`,
 `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
 `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`, and
 `tests/support/{process_backend,fake_signal_backend}.zig`, covering deterministic
-process/signal seams and self-owned live cases with verification status tracked
-in TESTING.md.
+process/signal seams, cleanup exhaustion/recovery and retained PID/HANDLE cases,
+and self-owned live platform cases; combined-tree verification at `2e9b0b1` is
+recorded in TESTING.md (`macos-15` ARM runtime unclaimed).
 
 ## Scope
 

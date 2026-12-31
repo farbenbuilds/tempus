@@ -39,15 +39,23 @@ transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`), and
 native `fs_event` are implemented. The M11 DNS and OS entropy slice (`getaddrinfo`,
 `getnameinfo`, and `random.fill`) is implemented over the bounded caller executor
 with caller storage and deterministic seams. The M12 process and signal watcher
-slice is implemented; verification status is tracked in TESTING.md. M9-M11
-correctness is verified on Linux, Windows, macOS Intel, and FreeBSD amd64, with
-M13/M17 parity and benchmark gates remaining deferred. Combined-tree
-verification at commit `9681053` passed the local WSL Linux Nix gate (1326/1328
-tests, 2 skipped; Debug and ReleaseSafe each 663 passed, 1 skipped, 0 failed of
-664) and 26/27 hosted GitHub Actions jobs; the `macos-15` ARM test job remained
-queued without a runner and is not claimed. See
-[TESTING.md](TESTING.md#local-verification-evidence) for current verification
-status, per-run counts, coverage, and guard notes. Linux Debug and ReleaseSafe checks cover the
+slice is implemented and verified on Linux, Windows, macOS Intel, and FreeBSD
+amd64 by combined-tree verification at commit `2e9b0b1`; the `macos-15` ARM test
+job remained queued without a runner at observation and is not claimed. M9-M11
+correctness is verified at commit `9681053`; earlier combined-tree and local
+runs remain historical in TESTING.md. M13/M17 parity and benchmark gates remain
+deferred. Combined-tree verification at `2e9b0b1` passed the local WSL Linux
+ext4 LF Nix gate (`zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
+`zig build test -j3 --summary all` with 772 passed and 1 skipped in each mode,
+773 total; 1544/1546, 2 skipped; and `pre-commit run --all-files`), local Windows
+(732 passed and 41 skipped in each mode, 773 total), and 27/28 hosted PR 65
+checks at observation (lint run `52977681023` succeeded; test run `52977680992`
+included 20 successful cross-target checks and Locked Nix Checks, Ubuntu x86_64
+and ARM each 772 passed and 1 skipped per mode, Windows 734 passed and 39
+skipped per mode, macOS Intel and FreeBSD amd64 each 763 passed and 10 skipped
+per mode). See
+[TESTING.md](TESTING.md#local-verification-evidence) for per-run counts, run
+IDs, coverage, and guard notes. Linux Debug and ReleaseSafe checks cover the
 stream core, deterministic capability/fallback/token and teardown cases,
 loopback TCP and UDP, pipe/TTY lifecycle on io_uring and forced epoll,
 filesystem baseline requests and plans, tree/transfer plans and hardening,
@@ -232,13 +240,17 @@ and TTY/console transports:
   and entry copying, borrowed buffer lifetime, queued and active cancel,
   backpressure retry, admission rollback, shutdown drain, and root/platform
   exports with `EntropyUnavailable`. M12 tests in
-  `tests/process-test/{process_test,process_live_test,process_signal_live_test,process_race_test,process_kqueue_test,process_fixture}.zig`,
+  `tests/process-test/process_test.zig`, `process_lifecycle_test.zig`,
+  `process_race_test.zig`, `process_live_test.zig`,
+  `process_live_platform_test.zig`, `process_signal_live_test.zig`,
+  `process_kqueue_test.zig`, and `process_fixture.zig`,
   `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
   and `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig` cover
-  deterministic seams, child ownership/adoption, cancellation/close drain,
-  Linux masks, shared ownership and fallback slices, kqueue filters/guard,
-  Windows console registry behavior, and token isolation; see TESTING.md for
-  evidence and verification status.
+  deterministic seams, child ownership/adoption, bounded cleanup and retained
+  PID/HANDLE recovery, cancellation/close drain, platform lifecycle cases, Linux
+  masks, shared ownership and fallback slices, kqueue filters/guard, Windows
+  console registry behavior, and token isolation; combined-tree verification at
+  `2e9b0b1` is recorded in TESTING.md.
 
 The M9 filesystem baseline request layer, `fs_poll` descriptor readiness, and
 the M10 tree and transfer slice (`readlink`, `realpath`, `walk`, `copyfile`,
@@ -248,8 +260,9 @@ completion registration are implemented; the M11 DNS and OS entropy modules
 helpers) are implemented. M9-M11 correctness is verified on Linux, Windows,
 macOS Intel, and FreeBSD amd64 by combined-tree evidence at commit `9681053`;
 see [TESTING.md](TESTING.md#local-verification-evidence) for counts and guard
-notes. M12 process and signal watcher modules are implemented; verification
-status is tracked in TESTING.md. M13 SIMD/parity and benchmarks, M14 hardening,
+notes. M12 process and signal watcher modules are implemented and verified at
+`2e9b0b1`; see TESTING.md for evidence (`macos-15` ARM runtime unclaimed).
+M13 SIMD/parity and benchmarks, M14 hardening,
 the policy-gated M15 C facade, M16 experiments/adapters, and M17 downstream
 migration remain deferred or planned, and examples are still planned. There are
 no examples or released API yet.
@@ -263,11 +276,12 @@ VM hosted on a Linux runner, and compile-only cross build/check on 20 targets
 including macOS, FreeBSD, NetBSD, OpenBSD, Windows, and riscv64 Linux/BSD.
 Runtime test suites exist for Linux, Windows IOCP, and kqueue; NetBSD and
 OpenBSD remain compile-only, and DragonFly is not compile-checked because its
-libc is unavailable in the verified toolchain. Hosted run `52817360535` on
-`9681053` passed 26/27 jobs; the `macos-15` ARM test job remained queued without
-a runner and is not claimed. Local WSL Linux Nix checks passed with 1326/1328
-tests (2 skipped). See [TESTING.md](TESTING.md#local-verification-evidence) for
-coverage and guard limits. See [CONTRIBUTING.md](CONTRIBUTING.md) for check
+libc is unavailable in the verified toolchain. Combined-tree verification at
+`2e9b0b1` passed local WSL Linux and Windows gates and 27/28 hosted PR 65 checks
+at observation; the `macos-15` ARM test job remained queued without a runner and
+is not claimed. Earlier `9681053` evidence remains historical in TESTING.md. See
+[TESTING.md](TESTING.md#local-verification-evidence) for current counts,
+coverage, and guard limits. See [CONTRIBUTING.md](CONTRIBUTING.md) for check
 commands.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
@@ -328,8 +342,9 @@ The loop, lifecycle, timer, completion, observer, async, generic stream core,
 TCP, UDP, pipe/TTY, filesystem baseline and tree/transfer slice, `fs_poll`
 descriptor readiness, native `fs_event`, M11 DNS and OS entropy, M12 process and
 signal watcher modules, work request, executor, and platform modules exist
-today; verification status is tracked in TESTING.md. M9 correctness work is
-complete, with M13/M17 parity deferred. Filesystem requests select one
+today; combined-tree verification at `2e9b0b1` is recorded in TESTING.md
+(`macos-15` ARM runtime unclaimed). M9 correctness work is complete, with
+M13/M17 parity deferred. Filesystem requests select one
 pre-submit plan: direct Linux io_uring reads/writes where ring read/write is
 selected, otherwise bounded caller-supplied executor work for read/write,
 baseline open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink, and
@@ -357,9 +372,9 @@ descriptor. Windows IOCP rejects `fs_poll_start` with `NotSupported`. The M11 DN
 entropy modules add `DnsType`/`DnsTypeWith`, `RandomType`/`RandomTypeWith`,
 caller-owned `DnsRequest` and `RandomRequest` storage, bounded executor
 admission, deterministic seams, and `EntropyUnavailable`; M9-M11 verification
-at commit `9681053` covers Linux, Windows, macOS Intel, and FreeBSD amd64 as
-recorded in [TESTING.md](TESTING.md). See below for observer, poll, async, DNS,
-entropy, and stream usage rules.
+at commit `9681053` and M12 verification at commit `2e9b0b1` cover Linux,
+Windows, macOS Intel, and FreeBSD amd64 as recorded in [TESTING.md](TESTING.md).
+See below for observer, poll, async, DNS, entropy, and stream usage rules.
 
 Lean means no C ABI, no C callbacks, no libuv thread or synchronization
 wrappers, no buffer or queue containers, and no allocator helpers. Those
@@ -698,16 +713,31 @@ freshly through a new wrapper.
   scratch are borrowed until completion or close. Callbacks run once on the loop
   thread in the completions phase and expose `last_event.result`, `exit`, and
   `pid()`. `kill(&process, signal)` signals a watched child; `cancel` returns a
-  `CancelOutcome`; `close` drains asynchronously. Spawned children are owned and
-  terminated/reaped on cancel or close; adopted children stay caller-owned
-  (POSIX requires default `SIGCHLD` without `SA_NOCLDWAIT` for exclusive
-  reaping; Windows duplicates a borrowed process `HANDLE` and closes only its
-  duplicate; adopted cancel/close never kill or reap). Linux uses pidfd
-  readiness with bounded executor wait fallback, kqueue uses one-shot
-  `EVFILT_PROC`, Windows uses bounded executor wait slices, and other POSIX
-  targets use bounded waits. Limits include no stdio pipes, environment,
-  working directory, process groups/sessions, detached mode, shell lookup, or
-  public fork helper.
+  `CancelOutcome`; `close` drains asynchronously. Spawned children are owned
+  while active, but cancel/close cleanup is bounded and termination is not
+  guaranteed: on exhaustion, `cleanup_record()` returns the retained
+  `CleanupRecord{ .failure, .pid, .handle }` with preserved typed raw failure
+  and native POSIX PID or Windows process `HANDLE`. Driver `retry_cleanup`
+  nonblockingly retries termination/reap and returns `CleanupOutcome` as
+  `.pending`, `.reaped` (record cleared, open handle reusable), or `.failure`
+  (record retained); `take_cleanup` transfers the retained PID/HANDLE to the
+  caller and clears Tempus ownership. Keep `Process` storage alive until the
+  record is resolved or taken, including after a close callback with retained
+  cleanup; while exhausted `spawn`/`adopt` reject `Busy` on an open handle
+  (`Closing` while closing, and `InvalidArgument` once close completes and
+  unregisters the handle). Root aliases
+  `ProcessCleanup` and `ProcessCleanupOutcome` expose the record and outcome.
+  Adopted children stay caller-owned (POSIX requires default `SIGCHLD` without
+  `SA_NOCLDWAIT` for exclusive reaping; Windows duplicates a borrowed process
+  `HANDLE` and closes only its duplicate; adopted cancel/close never kill or
+  reap). Linux uses pidfd readiness with bounded executor wait fallback, kqueue
+  uses one-shot `EVFILT_PROC` with raw-POSIX-`ESRCH` registration-miss
+  classification, sleep-free `WNOHANG` recovery, and `worker_wait` handoff;
+  termination failures are preserved into bounded cleanup without falsely
+  setting `terminate_sent`; Windows uses bounded executor wait slices, and other
+  POSIX targets use bounded waits.
+  Limits include no stdio pipes, environment, working directory, process
+  groups/sessions, detached mode, shell lookup, or public fork helper.
 - `src/process/signal.zig` exposes `SignalType(Loop)` and
   `SignalTypeWith(Loop, Backend)`. A caller-owned `Signal` handle is initialized
   with `init_in_place`, registered on the loop, and armed with `start(watcher,
@@ -748,11 +778,11 @@ freshly through a new wrapper.
 Toolchain targets are x86_64, ARM (aarch64, with 32-bit arm as a compile goal),
 and RISC-V (riscv64). Test suites exist for Linux io_uring/epoll,
 Windows IOCP, and kqueue; kqueue runtime tests run only on native kqueue
-targets. Combined-tree verification at commit `9681053` covers the local WSL
-Linux Nix gate and hosted run `52817360535` with Windows, Linux x86_64/arm64,
-macOS Intel, and FreeBSD amd64 runtime tests, locked Nix checks, and all 20
-compile-only cross-target checks; the `macos-15` ARM test job remained queued
-without a runner and is not claimed. See
+targets. Combined-tree verification at commit `2e9b0b1` covers local WSL Linux
+and Windows runs and hosted PR 65 checks including 20 cross-target checks,
+Locked Nix Checks, and Linux, Windows, macOS Intel, and FreeBSD amd64 runtime
+tests; the `macos-15` ARM test job remained queued without a runner and is not
+claimed. Earlier `9681053` evidence is historical. See
 [TESTING.md](TESTING.md#local-verification-evidence) for counts and guard notes.
 DragonFly is recognized by the kqueue selector but is not compile-checked
 because its libc is unavailable in the verified toolchain. Kqueue uses
@@ -785,8 +815,8 @@ executor wait slices, and the bounded console control handler registry; other
 POSIX targets use spawn plus bounded executor wait with no native signal
 watcher. Platform aliases exist for Linux, kqueue targets, and Windows
 (`LinuxProcess`/`KqueueProcess`/`WindowsProcess`,
-`LinuxSignal`/`KqueueSignal`/`WindowsSignal`). M12 verification status is
-tracked in TESTING.md.
+`LinuxSignal`/`KqueueSignal`/`WindowsSignal`). M12 combined-tree verification
+at `2e9b0b1` is recorded in TESTING.md (`macos-15` ARM runtime unclaimed).
 
 ## Compatibility and Limits
 
@@ -811,11 +841,13 @@ canonname, resolver configuration, DNS record APIs, and IDNA/punycode
 conversion. Entropy fills caller buffers directly from native OS sources and
 reports failures as `EntropyUnavailable` with raw OS codes preserved. M12
 process and signal watchers add caller-owned `Process` and `Signal` handles:
-spawned children are owned and terminated/reaped on cancel or close, adopted
-children stay caller-owned (Windows duplicates the borrowed handle only), POSIX
-adoption requires exclusive reaping preconditions, Linux signal masks own only
-the watched bit in thread scope with caller-blocked process scope, and
-unsupported kinds/plans return `NotSupported`. Only the
+spawned children are owned while active, cancel/close cleanup is bounded and
+retains a `CleanupRecord` (native PID/HANDLE and failure) when exhausted for
+`retry_cleanup` or `take_cleanup` recovery, adopted children stay caller-owned
+(Windows duplicates the borrowed handle only), POSIX adoption requires
+exclusive reaping preconditions, Linux signal masks own only the watched bit in
+thread scope with caller-blocked process scope, and unsupported kinds/plans
+return `NotSupported`. Only the
 Zig standard library and native OS interfaces are used, including in tests and
 examples.
 
@@ -842,12 +874,12 @@ pre-commit run --all-files         # run every hook on the tree
 
 Cross-target checks use `zig build check -Dtarget=<target>`; CI also runs
 `zig build -Dtarget=<target>` plus the check. Linux, Windows IOCP, and BSD/macOS
-kqueue backends are implemented. Combined-tree verification at commit `9681053`
-passed the local WSL Linux Nix gate and 26/27 hosted GitHub Actions jobs; the
-`macos-15` ARM test job remained queued without a runner and is not claimed.
-See [TESTING.md](TESTING.md#local-verification-evidence) for current
-verification status and per-run counts; kqueue runtime tests run only on native
-kqueue targets. DragonFly is not
+kqueue backends are implemented. Combined-tree verification at commit `2e9b0b1`
+passed local WSL Linux and Windows gates and 27/28 hosted PR 65 checks at
+observation; the `macos-15` ARM test job remained queued without a runner and is
+not claimed. See [TESTING.md](TESTING.md#local-verification-evidence) for
+verification evidence and per-run counts; kqueue runtime tests run only on
+native kqueue targets. DragonFly is not
 compile-checked because its libc is unavailable in the verified toolchain.
 
 The hooks check staged whitespace and conflict markers, the 600-line cap on non-documentation

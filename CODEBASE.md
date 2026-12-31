@@ -23,16 +23,16 @@ M10 tree/transfer slice plus native `fs_event` are implemented. The M11 DNS and
 OS entropy slice (`getaddrinfo`, `getnameinfo`, and `random.fill`) is implemented
 over the bounded caller executor with caller storage and deterministic seams.
 The M12 process and signal watcher slice (spawn, adoption, kill, exit
-notification, signal watchers, cancellation and close drain) is implemented;
-verification status is tracked in TESTING.md. M9-M11 correctness work is
-verified on Linux, Windows, macOS Intel, and FreeBSD amd64, with M13/M17 parity
-and benchmark gates remaining deferred. Combined-tree
-verification at commit `9681053` passed the local WSL Linux Nix gate and 26/27
-hosted GitHub Actions jobs; the `macos-15` ARM test job remained queued without
-a runner and is not claimed. See
-[TESTING.md](TESTING.md#local-verification-evidence) for per-run counts,
-coverage, and guard notes; earlier local runs there are historical. The
-repository contains the build graph, public error surface,
+notification, signal watchers, cancellation and close drain) is implemented and
+verified at commit `2e9b0b1` on Linux, Windows, macOS Intel, and FreeBSD amd64;
+the `macos-15` ARM test job remained queued without a runner at observation and
+is not claimed. M9-M11 correctness work is verified at commit `9681053`;
+earlier combined-tree and local runs are historical in TESTING.md. Combined-tree
+verification at `2e9b0b1` passed local WSL Linux and Windows gates and 27/28
+hosted PR 65 checks at observation. M13/M17 parity and benchmark gates remain
+deferred. See [TESTING.md](TESTING.md#local-verification-evidence) for per-run
+counts, run IDs, coverage, and guard notes. The repository contains the build
+graph, public error surface,
 M1 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work, M5
 observer/async modules, the transport-agnostic stream core, TCP
 streams/listeners, UDP datagrams, pipe/Unix-socket streams, TTY/console streams,
@@ -50,8 +50,9 @@ failure codes, async path preparation, backpressure and race handling, close
 drain, and rejection cases. Hosted Windows, Linux x86_64/arm64, macOS Intel,
 and FreeBSD amd64 runs at `9681053` cover the same slices on their native
 targets; kqueue stream, UDP, pipe/TTY, and watcher runtime suites run only on
-native kqueue targets. M12 verification status is tracked in TESTING.md.
-Remaining planned or deferred work includes M13 SIMD/benchmarks, M14 hardening,
+native kqueue targets. M12 combined-tree verification at `2e9b0b1` is recorded
+in TESTING.md (`macos-15` ARM runtime unclaimed). Remaining planned or deferred
+work includes M13 SIMD/benchmarks, M14 hardening,
 the policy-gated M15 C facade, M16
 experiments/adapters, M17 downstream migration, and examples. CI workflows are
 configured for hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
@@ -496,7 +497,8 @@ facade/backends in `src/platform/signal.zig`,
 `src/platform/kqueue/signal.zig`. Root re-exports the modules and aliases
 `ProcessType`, `ProcessTypeWith`, `Process`, `ProcessCallback`, `ProcessOptions`,
 `ProcessEvent`, `ProcessExitStatus`, `ProcessStatus`, `ProcessNativeId`,
-`ProcessCancelOutcome`, `LinuxProcess`, `KqueueProcess`, `WindowsProcess`,
+`ProcessCancelOutcome`, `ProcessCleanup`, `ProcessCleanupOutcome`,
+`LinuxProcess`, `KqueueProcess`, `WindowsProcess`,
 `SignalType`, `SignalTypeWith`, `Signal`, `SignalCallback`, `SignalEvent`,
 `SignalKind`, `SignalScope`, `SignalPlan`, `SignalOptions`, `SignalCapabilities`,
 `SignalStatus`, `signal_executor_fallback_supported`, `LinuxSignal`,
@@ -512,15 +514,20 @@ scratch)` runs on the caller-supplied bounded executor; `adopt(process,
 NativeId{pid, handle}, scratch)` accepts a caller-owned child; `kill(process,
 signal: ?u32)` signals a watched child; `cancel(process)` returns a
 `CancelOutcome`; `is_active()`, `result()`, `exit_status()`, and `pid()` expose
-current state. Execution inputs, `argv`, and aligned `scratch` are borrowed until
-completion or close. Validation bounds executable to 4096 bytes, `argv` to 128
-entries of at most 32768 bytes each, rejects interior NULs (and invalid UTF-8 on
-Windows), requires aligned scratch of sufficient size (`BufferTooSmall`), and
-rejects invalid argument layouts before acceptance. POSIX scratch holds an
-aligned pointer array plus NUL-terminated executable and argument strings; POSIX
-resolves slash-free executables through `PATH`, forks, resets the child's signal
-mask to empty before `execve`, and reports child `execve` errno through a CLOEXEC
-pipe while leaving the parent worker mask untouched. Windows scratch holds a
+current state. `cleanup_record()` returns a retained `CleanupRecord` after
+bounded cleanup exhaustion; driver `retry_cleanup(process)` returns a
+`CleanupOutcome` and `take_cleanup(process)` returns the retained record to
+transfer native ownership. Execution inputs, `argv`, and aligned `scratch` are
+borrowed until completion or close. Validation bounds executable to 4096 bytes,
+`argv` to 128 entries of at most 32768 bytes each, rejects interior NULs (and
+invalid UTF-8 on Windows), requires aligned scratch of sufficient size
+(`BufferTooSmall`), and rejects invalid argument layouts before acceptance. POSIX
+scratch holds an aligned pointer array plus NUL-terminated argument strings
+(using the executable as argv[0] when argv is empty); slash-free executables
+resolve through `PATH` into a bounded path buffer outside scratch, and spawn
+forks, resets the child's signal mask to empty before `execve`, and reports
+child `execve` errno through a CLOEXEC pipe while leaving the parent worker mask
+untouched. Windows scratch holds a
 quoted UTF-16 command line and application path derived from UTF-8 input;
 `SearchPathW` resolves bare executables, `CreateProcessW` runs without handle
 inheritance (`CREATE_NO_WINDOW`) and closes the thread handle, and `executable`
@@ -529,12 +536,39 @@ may differ from `argv[0]`.
 Process callbacks (spawn failure, exit notification, and accepted cancel) run
 once on the loop thread in the completions phase and never inline. `Event`
 carries `result` (progress 0 or typed failure with raw OS code), `exit`
-(`ExitStatus{code, signal}`), and `spawned`, and the process returns to idle with
-cleared pid after delivery; handles remain registered and reusable with a new
-token generation. Spawn-owned children are terminated and reaped on close and
-cancel: cancel settles once as `Canceled` with `OsDomain.none` value 0 after
-the child is reaped, and close terminates and reaps silently during close drain
-without invoking the exit or cancel callback. POSIX spawn and adopt reject
+(`ExitStatus{code, signal}`), and `spawned`; normal exit or cancellation returns
+the process to idle with cleared pid and permits reuse with a new token
+generation. Spawned children remain Tempus-owned while active, but cancel and
+close cleanup is bounded and does not guarantee termination: cancel normally
+settles once as `Canceled` with `OsDomain.none` value 0 after the child is
+reaped, and close normally drains and reaps silently without invoking the exit
+or cancel callback. If bounded terminate/reap retries are exhausted (for example
+repeated `WouldBlock`, termination failure, or cleanup driven during executor
+shutdown), Tempus retains the native child PID or Windows `HANDLE` and the
+preserved typed failure instead of discarding them: before close it delivers one
+failure callback with the preserved raw failure, and close drain completes
+without dropping the retained cleanup record. Termination failures other than
+`NotFound` are preserved in pending and cleanup failure state with
+`terminate_sent` left false so bounded cleanup retries termination instead of
+assuming it was sent; `NotFound` skips failure recording and continues reap
+checking, and `retry_cleanup` clears `terminate_sent` on a failed termination
+while still attempting nonblocking reap. `Process.cleanup_record()` returns
+`?CleanupRecord{ failure, pid, handle }` (typed failure with raw OS code and
+nullable native PID and Windows process `HANDLE`) while cleanup is retained,
+including after the close callback. Driver `retry_cleanup(process)` provides
+nonblocking recovery for an exhausted process: it retries termination when not
+yet sent, polls reap, and returns `CleanupOutcome` `.pending` (`WouldBlock`,
+record retained), `.reaped` with `ExitStatus` (native cleanup state discarded and
+an open handle reusable), or `.failure` (typed raw failure, record retained);
+it returns `InvalidArgument` when cleanup is not exhausted. Driver
+`take_cleanup(process)` returns `?CleanupRecord`, clearing Tempus native cleanup
+state and transferring retained PID/HANDLE ownership to the caller, which
+becomes responsible for the retained OS resource. While cleanup is exhausted,
+`spawn` and `adopt` reject with `Busy` on an open handle (`Closing` while
+closing, and `InvalidArgument` once close completes and unregisters the handle
+per `src/loop/loop.zig`) until recovery reaps the child or ownership is taken;
+callers keep `Process` storage stable until the retained record is resolved or
+taken, including after a close callback. POSIX spawn and adopt reject
 non-default `SIGCHLD` dispositions and `SA_NOCLDWAIT` with `InvalidArgument`
 because successful adoption takes exclusive normal-exit reaping; the pure
 `sigchld_allows_exclusive_reap` guard is tested. Adopted children stay
@@ -554,13 +588,23 @@ value as exit code (or 1). Linux watches pidfd readiness through epoll
 persistent registration or io_uring one-shot poll and reaps with nonblocking
 `WNOHANG`, falling back to bounded executor wait slices when pidfd is
 unavailable; kqueue targets register one-shot `EVFILT_PROC` `NOTE_EXIT` in
-bounded slots and reject duplicate tokens or pids with `AlreadyExists` and slot
-exhaustion with `QueueFull`; Windows uses a stoppable bounded executor wait with
-10 ms `WaitForSingleObject` slices and `TerminateProcess`; other POSIX targets
-use spawn plus bounded executor wait. Executor saturation returns
-`ConcurrencyUnavailable` before acceptance (or retries a pending wait without a
-callback), executor shutdown terminates spawned children and drains waits, and
-stop waits are bounded to 128 slices before a terminal `Timeout`. Limits: no
+bounded slots, reject duplicate tokens or pids with `AlreadyExists`, and report
+slot exhaustion as `QueueFull`. Only a raw POSIX `ESRCH` attach failure is
+classified as a registration miss (`is_registration_miss`); other attach errors
+such as `NotFound`/`ENOENT` propagate unchanged. Miss recovery is sleep-free:
+`reap_registration_miss` performs a nonblocking `WNOHANG` check with bounded
+`EINTR` retries only, preserves the real exit status when it reaps an exited
+child, and otherwise sets `worker_wait` and returns progress so spawn/adopt
+complete into the bounded executor wait path (adopt rolls back if the executor
+is saturated) instead of sleeping on the loop thread or reporting the attach
+error; Windows uses a stoppable bounded executor wait with 10 ms
+`WaitForSingleObject` slices and `TerminateProcess`; other POSIX targets use
+spawn plus bounded executor wait.
+Executor saturation returns `ConcurrencyUnavailable` before acceptance (or
+retries a pending wait without a callback), executor shutdown drives
+spawned-child cleanup without requiring a wait worker and drains waits, and
+stop waits are bounded to 128 slices before a terminal `Timeout`; exhausted
+cleanup is retained for caller recovery rather than silently dropped. Limits: no
 stdio pipes, environment, working directory, process group/session, detached
 mode, shell lookup, or public fork helper; kqueue process filters require 64-bit
 user data and return `NotSupported` on 32-bit targets; Windows waits use the
@@ -589,10 +633,17 @@ for full bounded registries. Start failures roll back state and
 preserve the raw failure through `last_failure()`. Callbacks run only on the
 loop thread in the completions phase, never from a signal handler or worker,
 may repeat, deliver at most 16 events per turn, and expose `SignalEvent{kind,
-count, result}` with typed raw failures. Rearm retries are bounded to eight
-attempts (terminal `Busy` failure with no OS code), and stop/close drain native
-cancellation before close callbacks. Callers must quiesce signal senders across
-start and teardown. Linux uses a nonblocking CLOEXEC signalfd over epoll
+count, result}` with typed raw failures. Rearm retries and cancel teardown
+retries are bounded to eight attempts (`max_rearm_attempts = 8` and
+`max_cancel_attempts = 8`); rearm exhaustion delivers a terminal `Busy` failure
+with no OS code, and stop/close drain native cancellation before close callbacks.
+Cancel teardown errors are retained in `last_failure`; retry attempts increment
+the cancel counter, and exhaustion calls backend `finish_stop` (kqueue
+`force_unregister` releases the slot and best-effort disposition guard even when
+filter removal keeps failing) before settling pending failure or
+clearing/deactivating the watcher; close enters cancel-retry state on stop-begin
+failure instead of failing close drain. Callers must quiesce signal senders
+across start and teardown. Linux uses a nonblocking CLOEXEC signalfd over epoll
 persistent registration or io_uring one-shot poll, owns only the watched signal
 bit on the loop thread while armed, restores only that bit on teardown, and
 never changes unrelated mask bits including SIGPIPE. A pre-existing blocked bit
@@ -647,8 +698,9 @@ status is tracked in TESTING.md.
 | Read or write buffer | Caller | Borrowed until callback, including after cancellation; do not mutate or free earlier |
 | Paths, addresses, result storage | Caller | Borrowed until callback; enough storage is validated before submission |
 | Descriptor | Handle after adoption | Closed once pending work settles; duplicate first to keep a reference |
-| Process handle/scratch | Caller | Stable until close; spawn/adopt inputs and scratch borrowed until callback |
-| Spawned child | Tempus | Terminated/reaped on cancel/close; adopted caller-owned; Windows handle duplicated |
+| Process handle/scratch | Caller | Stable until close and retained cleanup resolves; inputs/scratch borrowed |
+| Spawned child | Tempus/caller | Bounded cleanup; exhaustion retains PID/HANDLE/failure for retry/take recovery |
+| Adopted child | Caller | Watch only; cancel/close relinquish; Windows borrowed process HANDLE duplicated |
 | Signal handle | Caller | Stable until close callback; armed mask/filter ownership drained on stop/close |
 
 A handle that is closing rejects new operations with a closing error. Pending
@@ -847,7 +899,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/process*` | Process facade, POSIX/Linux/kqueue/Windows backends | uv unix/process.c, win/process.c |
 | `src/process/signal.zig`, `src/loop/signal_driver*` | Signal watchers/fallback | uv unix/signal.c; zio signal.zig |
 | `src/platform/signal*`, `kqueue/signal.zig` | Signal backends/guard/console | uv unix/signal.c, win/signal.c |
-| `tests/process-test/*` | Process deterministic/live/race cases | uv test/process; zio process_wait |
+| `tests/process-test/*` | Process lifecycle/cleanup, race, and live cases | uv test/process; zio process_wait |
 | `tests/signal-test/*` | Signal lifecycle/live/fallback cases | uv test/signal; zio signal |
 | `tests/platform-test/signal_*_test.zig` | Signal platform mask/registry/kqueue cases | tempus signal tests |
 | `tests/support/{process_backend,fake_signal_backend}.zig` | Process/signal fixtures | tempus tests |
@@ -939,7 +991,7 @@ mapping a documented platform difference.
 | Filesystem I/O | open, close, read, write, stat, access, chmod, chown, utime, link, mkdir, rename, unlink, fs_poll |
 | Filesystem tree and links | readlink, realpath, walk, copyfile, sendfile; native fs_event |
 | Name resolution and entropy | getaddrinfo, getnameinfo, OS random (M11) |
-| Process and signals | spawn/adopt/exit/kill, cancel/close drain; signal watchers with Linux fallback (M12) |
+| Process and signals | spawn/adopt/exit/kill, bounded cleanup recovery (M12); signal watchers with Linux fallback |
 | Work requests | generic blocking work request over supplied `std.Io`; bounded, cancellable, completed |
 | Lifecycle | request cancel, handle close callback, per-operation result with raw OS code |
 
@@ -1081,7 +1133,10 @@ entropy targets return `NotSupported`.
 Process exit notification uses pidfd readiness through epoll persistent
 registration or io_uring one-shot poll with nonblocking `WNOHANG` reap, plus
 `pidfd_send_signal` for kill; kernels or sandboxes without pidfd fall back to
-bounded executor wait slices. Signal watchers default to platform scope (`auto`:
+bounded executor wait slices. Spawned-child cleanup retries are bounded and
+loop-driven after executor shutdown; exhaustion retains the native PID and
+failure in Process cleanup state for `retry_cleanup` (`WNOHANG` reap) or
+`take_cleanup` ownership transfer. Signal watchers default to platform scope (`auto`:
 thread on Linux, process on kqueue and Windows), use nonblocking CLOEXEC
 signalfd over epoll or io_uring, own only the watched signal bit on the loop
 thread in thread scope and restore it on teardown, and share a process-wide
@@ -1093,8 +1148,8 @@ shutdown. Linux auto selection with process scope probes signalfd availability
 without consuming pending signals and falls back to bounded `sigtimedwait`
 executor slices with stop and shutdown drain; unsupported kinds/plans/scopes
 return `NotSupported`. Observer index markers isolate fs_event (bit 31), process
-(bit 30), and signal (bit 29) tokens. M12 verification status is tracked in
-TESTING.md.
+(bit 30), and signal (bit 29) tokens. M12 combined-tree verification at
+`2e9b0b1` is recorded in TESTING.md (`macos-15` ARM runtime unclaimed).
 
 ### BSD and macOS
 
@@ -1104,11 +1159,15 @@ rearm after would-block, and check `SO_ERROR` for connect. Pipe, Unix socket,
 and TTY descriptors reuse the same one-shot waiter through `watch_fd` with
 nonblocking reads/writes and EAGAIN rearm. EVFILT_USER provides a
 persistent wake path without an extra pipe. M12 adds one-shot `EVFILT_PROC`
-`NOTE_EXIT` process registration with bounded slots and `WNOHANG` reap, and
+`NOTE_EXIT` process registration with bounded slots, `WNOHANG` reap, and
+sleep-free raw-`ESRCH` registration-miss recovery preserving an early exit
+status with `worker_wait` handoff, and
 persistent `EVFILT.SIGNAL` watchers in bounded kqueue slots with coalesced
 counts; kqueue signal watchers use process scope (`auto` resolves to process,
-explicit thread scope and executor plans return `NotSupported`), and a
-refcounted process-wide disposition guard protects terminating `SIG_DFL`
+explicit thread scope and executor plans return `NotSupported`), bound cancel
+teardown retries to `max_cancel_attempts = 8`, release slots and the guard via
+`force_unregister` on exhaustion, and use a
+refcounted process-wide disposition guard that protects terminating `SIG_DFL`
 signals with a temporary `SIG_IGN` restored after the last watcher, preserves
 custom handlers, and rejects `SIG_IGN` for `SIGCHLD` with `NotSupported`. kqueue
 is reached through the system
@@ -1181,8 +1240,10 @@ lookup and UTF-8/UTF-16 conversion, while entropy uses `BCryptGenRandom` with th
 system-preferred RNG (`ws2_32` and `bcrypt` linked). M12 process support uses
 `CreateProcessW` with quoted UTF-16 command lines and detached/no-inheritance
 launch, duplicates an adopted caller-borrowed process `HANDLE` with
-`DuplicateHandle` while closing only Tempus's duplicate, and waits in bounded
-executor slices using `WaitForSingleObject`/`TerminateProcess`. Signal support
+`DuplicateHandle` while closing only Tempus's duplicate, waits in bounded
+executor slices using `WaitForSingleObject`/`TerminateProcess`, and supports
+nonblocking wait/reap checks for `retry_cleanup` with retained spawned process
+`HANDLE` ownership until reaped or transferred by `take_cleanup`. Signal support
 uses a bounded process-global console control registry (16 atomic slots) that
 installs one `SetConsoleCtrlHandler` on first watcher, posts
 `PostQueuedCompletionStatus` wakes without invoking callbacks in the handler,
@@ -1190,7 +1251,8 @@ supports console control kinds only, uses process scope (`auto`/`process`;
 explicit thread scope and executor plans return `NotSupported`), and withdraws
 slots while waiting for in-flight handler invocation; unsupported kinds and
 plans return `NotSupported`. Windows has no executor signal fallback. M12
-verification status is tracked in TESTING.md.
+combined-tree verification at `2e9b0b1` is recorded in TESTING.md (`macos-15`
+ARM runtime unclaimed).
 
 ## Target Matrix and Architecture Goals
 
@@ -1212,13 +1274,14 @@ compile-only cross build/check on 20 targets including macOS, FreeBSD, NetBSD,
 OpenBSD, Windows, and riscv64 Linux/BSD. Runtime test suites exist for Linux,
 Windows IOCP, and kqueue; NetBSD and OpenBSD remain compile-only, and DragonFly
 is not compile-checked because its libc is unavailable in the verified
-toolchain. Combined-tree evidence at commit `9681053` covers the local WSL Linux
-Nix gate and hosted GitHub Actions run `52817360535` (26/27 jobs passed; the
-`macos-15` ARM test job remained queued without a runner and is not claimed):
-Windows, Linux x86_64/arm64, macOS Intel, and FreeBSD amd64 runtime suites,
-locked Nix checks, and all 20 compile-only cross-target checks. See
-[TESTING.md](TESTING.md#local-verification-evidence) for counts, coverage, and
-guard limits; earlier local runs are retained there as historical evidence.
+toolchain. Combined-tree verification at commit `2e9b0b1` covers local WSL Linux
+and Windows gates and hosted PR 65 checks at observation (27/28 checks passed,
+including Linux, Windows, macOS Intel, and FreeBSD amd64 runtime suites,
+Locked Nix Checks, and all 20 compile-only cross-target checks; the `macos-15`
+ARM test job remained queued without a runner and is not claimed). Earlier
+`9681053` evidence covers the M9-M11 slices historically. See
+[TESTING.md](TESTING.md#local-verification-evidence) for counts, run IDs,
+coverage, and guard limits.
 Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
@@ -1238,7 +1301,7 @@ types avoid assumptions about word size or endianness.
 | Platform features vary directly by OS | Same contract; unavailable platform features return `NotSupported` |
 | Threadpool DNS/random work | Bounded caller executor, caller storage, seams, cancel, shutdown drain |
 | Contract DNS resolver | Native OS resolver flags only; no records, canonname, config, or IDNA |
-| Process lifecycle | Caller-owned; spawned children reaped on cancel/close; adopted children caller-owned |
+| Process lifecycle | Caller-owned; bounded cleanup; retained CleanupRecord on exhaustion |
 | Signal watchers | Loop-thread callbacks; Linux signalfd/pidfd, kqueue filters, Windows console registry |
 
 ## Verification Plan
@@ -1277,20 +1340,28 @@ layers:
   worker/direct plan selection, cooperative transfer cancellation, coherent
   64-bit progress, prefix/reparse/dirent validation, junction handling, and
   watcher terminal revocation.
-  M12 process and signal tests in `tests/process-test/{process_test,
-  process_race_test,process_live_test,process_signal_live_test,process_kqueue_test,
-  process_fixture}.zig`,
+  M12 process and signal tests in `tests/process-test/process_test.zig`,
+  `process_lifecycle_test.zig`, `process_race_test.zig`, `process_live_test.zig`,
+  `process_live_platform_test.zig`, `process_signal_live_test.zig`,
+  `process_kqueue_test.zig`, and `process_fixture.zig`,
   `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,
   signal_fallback_test}.zig`, and
   `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig` with
   `tests/support/{process_backend,fake_signal_backend}.zig` use only self-owned
   child processes and self-owned signals; they cover deterministic completion,
   adoption and Windows duplicate-handle ownership, spawn/adopt/kill/cancel/close
-  drain, Linux pidfd/epoll/io_uring cases, Linux mask ownership, process-wide
-  signal ownership and pending preservation/drain, process-scope fallback slices
-  and shutdown drain, kqueue filter/guard faults and disposition behavior,
-  Windows console registry bounds/quiescence/stress, and token isolation. M12
-  verification status is tracked in TESTING.md.
+  drain, pending cleanup across shutdown, cleanup exhaustion retaining raw
+  failure and PID/HANDLE for `retry_cleanup` reap or `take_cleanup` transfer,
+  closed-handle retained records, PATH scratch, raw-`ESRCH` kqueue
+  registration-miss recovery with `worker_wait` handoff and adopt rollback,
+  termination-failure retention and bounded cleanup retry, Linux
+  pidfd/epoll/io_uring and signal-mask cases, kqueue filter/guard faults,
+  disposition behavior, and forced slot release on cancel exhaustion, Windows
+  borrowed-handle survival and console
+  registry bounds/quiescence/stress, process-wide signal ownership and
+  pending-signal drain, and observer token isolation. M12 combined-tree
+  verification at `2e9b0b1` is recorded in TESTING.md (earlier `72b3fd6` and
+  `eadaa93` local results remain historical; `macos-15` ARM runtime unclaimed).
   `tests/support/fake_stream_backend.zig` and `socket_pair.zig` provide the
   deterministic stream backend and loopback pair. `tests/pipe-test/pipe_test.zig`,
   `tests/pipe-test/readiness_test.zig`, and `tests/pipe-test/sigpipe_test.zig`
@@ -1361,9 +1432,10 @@ for each planned slice in [TODO.md](TODO.md).
    `ws2_32`/`bcrypt` linkage, and Linux native kernel termios controls. M12 adds
    process spawn/adopt/kill/exit/cancel/close watches and portable signal
    watchers over Linux signalfd/pidfd, kqueue filters, Windows console handlers,
-   and Linux process-scope executor fallback; verification status is tracked in
-   TESTING.md. M13/M17 parity and benchmark gates remain deferred, and M14-M16
-   plus the policy-gated C facade remain planned or future.
+   and Linux process-scope executor fallback; combined-tree verification at
+   `2e9b0b1` is recorded in TESTING.md (`macos-15` ARM runtime unclaimed).
+   M13/M17 parity and benchmark gates remain deferred, and M14-M16 plus the
+   policy-gated C facade remain planned or future.
 5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
    close ordering, and documentation updates tied to verified behavior.
 6. M15 remains policy-gated. M16 evaluates changes in existing completion, executor and lifecycle modules

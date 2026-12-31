@@ -36,8 +36,8 @@ M12 process/signal types. The M9
 filesystem baseline and descriptor `FsPoll` readiness share the M5 poll
 registry/driver via comptime specialization; M9, M10, and M11 correctness work is
 complete with M13/M17 parity deferred; M12 process and signal watchers are
-implemented with verification status tracked in TESTING.md, and later work
-stays planned.
+implemented and verified (evidence in TESTING.md; `macos-15` ARM runtime
+unclaimed), and later work stays planned.
 
 ## Scope
 

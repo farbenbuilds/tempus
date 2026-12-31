@@ -131,16 +131,17 @@ inotify flags (no spurious empty-flag events from unmapped bits such as
 `tests/fs-test/{copy_fixture,direct_cases,live_cases,fs_event_live_cases}.zig`,
 and `tests/platform-test/{fs_event_kqueue_cases,fs_event_windows_cases,fs_event_windows_protocol_cases}.zig`.
 The M11 DNS and OS entropy slice is implemented. The M12 process and signal
-watcher slice is implemented; verification status is tracked in TESTING.md.
-M9-M11 correctness is verified on Linux, Windows, macOS Intel, and FreeBSD amd64
-by combined-tree evidence at commit `9681053` (local WSL Linux Nix gate plus
-26/27 hosted GitHub Actions jobs; the `macos-15` ARM test job remained queued
-without a runner and is not claimed). See
-[TESTING.md](TESTING.md#local-verification-evidence) for counts, coverage, and
-guard notes; earlier local runs are historical. Kqueue runtime suites run only on
-native kqueue targets. M13/M17 parity and benchmark gates remain deferred, and
-M14-M16 plus examples remain planned or future. Policy-gated M15 C facade paths
-are documented below without changing the current no-C-ABI policy.
+watcher slice is implemented and verified at commit `2e9b0b1` on Linux, Windows,
+macOS Intel, and FreeBSD amd64; the `macos-15` ARM test job remained queued
+without a runner at observation and is not claimed. M9-M11 correctness is
+verified at commit `9681053`; earlier combined-tree and local runs are
+historical in TESTING.md. Combined-tree verification at `2e9b0b1` passed local
+WSL Linux and Windows gates and 27/28 hosted PR 65 checks at observation; see
+[TESTING.md](TESTING.md#local-verification-evidence) for counts, run IDs,
+coverage, and guard notes. Kqueue runtime suites run only on native kqueue
+targets. M13/M17 parity and benchmark gates remain deferred, and M14-M16 plus
+examples remain planned or future. Policy-gated M15 C facade paths are
+documented below without changing the current no-C-ABI policy.
 
 ### Build, public surface, and errors
 
@@ -167,7 +168,8 @@ are documented below without changing the current no-C-ABI policy.
   `RandomRequest`, `platform.dns`/`platform.random`, and platform aliases), and
   M12 process/signal re-exports (`ProcessType`, `ProcessTypeWith`, `Process`,
   `ProcessOptions`, `ProcessEvent`, `ProcessExitStatus`, `ProcessNativeId`,
-  `ProcessCancelOutcome`, `LinuxProcess`/`KqueueProcess`/`WindowsProcess`,
+  `ProcessCancelOutcome`, `ProcessCleanup`, `ProcessCleanupOutcome`,
+  `LinuxProcess`/`KqueueProcess`/`WindowsProcess`,
   `SignalType`, `SignalTypeWith`, `Signal`, `SignalEvent`, `SignalKind`,
   `SignalScope`, `SignalPlan`, `SignalOptions`, `SignalCapabilities`,
   `platform.process`/`platform.signal`, and `LinuxSignal`/`KqueueSignal`/
@@ -506,14 +508,24 @@ are documented below without changing the current no-C-ABI policy.
   argv, and aligned scratch; POSIX resets the child signal mask and requires
   default `SIGCHLD` for exclusive adoption reaping; Windows launches
   `CreateProcessW` without handle inheritance and duplicates a borrowed adopted
-  process `HANDLE` while closing only its duplicate. Spawned children are
-  terminated and reaped on cancel/close; adopted children stay caller-owned and
-  are never killed or reaped implicitly. Linux uses pidfd readiness with
-  `WNOHANG` reap and bounded executor wait fallback, kqueue uses one-shot
-  `EVFILT_PROC`, and Windows uses bounded executor wait slices. Limits include
-  no stdio pipes, environment, working directory, process groups/sessions,
-  detached mode, shell lookup, or public fork helper; verification status is in
-  TESTING.md.
+  process `HANDLE` while closing only its duplicate. Spawned children are owned
+  while active, but cancel/close cleanup is bounded and not guaranteed to
+  terminate: exhausted cleanup retains the native PID/HANDLE and preserved raw
+  failure in `CleanupRecord` through `cleanup_record()`, recoverable via
+  nonblocking `retry_cleanup` (`CleanupOutcome` pending/reaped/failure) or
+  `take_cleanup` (caller assumes retained OS ownership); `Process` storage must
+  outlive retained cleanup including after close, and while exhausted
+  `spawn`/`adopt` reject `Busy` on an open handle (`Closing` while closing, and
+  `InvalidArgument` once close completes and unregisters the handle) until
+  resolved or taken. Adopted children stay caller-owned and are never
+  killed or reaped implicitly. Linux uses pidfd readiness with `WNOHANG` reap
+  and bounded executor wait fallback, kqueue uses one-shot `EVFILT_PROC` with
+  sleep-free raw-`ESRCH` registration-miss recovery and `worker_wait` handoff,
+  and Windows uses bounded executor wait slices; termination failures are
+  preserved into bounded cleanup without falsely setting `terminate_sent`.
+  Limits include no stdio pipes, environment, working directory, process
+  groups/sessions, detached mode, shell lookup, or public fork helper; verified
+  at `2e9b0b1` (evidence in TESTING.md; `macos-15` ARM runtime unclaimed).
 - `src/process/signal.zig` (with `src/loop/signal_driver.zig`,
   `src/loop/signal_driver/{token,fallback}.zig`, `src/platform/signal.zig`,
   `src/platform/signal/*.zig`, and `src/platform/kqueue/signal.zig`)
@@ -531,7 +543,9 @@ are documented below without changing the current no-C-ABI policy.
   without mask changes, quiescent senders across start/teardown, and pending
   watcher-signal drain, falling back to bounded executor `sigtimedwait` slices
   where selected or signalfd is unavailable. kqueue uses persistent
-  `EVFILT.SIGNAL` filters with a disposition guard, and Windows uses a bounded
+  `EVFILT.SIGNAL` filters with a disposition guard and bounded
+  `max_cancel_attempts = 8` teardown with `force_unregister` slot/guard release
+  on exhaustion, and Windows uses a bounded
   console control handler registry that posts IOCP wakes without handler
   callbacks. Unsupported kinds/plans/scopes return `NotSupported`; verification
   status is in TESTING.md.
@@ -727,9 +741,11 @@ are documented below without changing the current no-C-ABI policy.
   listed above plus
   `tests/fs-test/{copy_test,copy_hardening_test,fs_tree_test,tree_hardening_test}.zig`
   and `tests/fs-test/{fs_event_test,fs_event_hardening_test}.zig`;
-  combined-tree verification at commit `9681053` covers the local WSL Linux Nix
-  gate and 26/27 hosted GitHub Actions jobs, with per-run counts and guard notes
-  in [TESTING.md](TESTING.md#local-verification-evidence). M11 adds
+  combined-tree verification at commit `2e9b0b1` covers local WSL Linux and
+  Windows gates and 27/28 hosted PR 65 checks at observation (`macos-15` ARM
+  queued and unclaimed), with per-run counts, run IDs, and guard notes in
+  [TESTING.md](TESTING.md#local-verification-evidence); earlier `9681053`
+  evidence is historical. M11 adds
   `tests/dns-test/{dns_test,dns_platform_test,dns_lifecycle_test}.zig`,
   `tests/random-test/random_test.zig`, and `tests/check-test/m11_surface_test.zig`;
   M13/M17 parity remains deferred.
@@ -746,10 +762,13 @@ are documented below without changing the current no-C-ABI policy.
   loopbacks/pipes/self-owned children and self-owned signals only,
   boundary/error/cancel/close coverage, and no wall-clock or external network
   dependence. M12 adds `tests/support/{process_backend,fake_signal_backend}.zig`,
-  `tests/process-test/{process_test,process_live_test,process_signal_live_test,process_race_test,process_kqueue_test,process_fixture}.zig`,
+  `tests/process-test/process_test.zig`, `process_lifecycle_test.zig`,
+  `process_race_test.zig`, `process_live_test.zig`,
+  `process_live_platform_test.zig`, `process_signal_live_test.zig`,
+  `process_kqueue_test.zig`, and `process_fixture.zig`,
   `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
   and `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`;
-  verification status is tracked in TESTING.md.
+  combined-tree verification at `2e9b0b1` is recorded in TESTING.md.
 
 ## Behavioral Comparisons
 
@@ -885,9 +904,11 @@ are documented below without changing the current no-C-ABI policy.
   (with Linux process-scope executor fallback), kqueue `EVFILT.SIGNAL` with a
   disposition guard, and Windows console control handlers. Callbacks run only
   on the loop thread in the completion phase; spawned children are owned while
-  adopted children remain caller-owned (Windows duplicates a borrowed handle);
-  unsupported kinds/plans return `NotSupported`. Verification status is tracked
-  in TESTING.md.
+  active with bounded cancel/close cleanup that retains a CleanupRecord
+  (PID/HANDLE/failure) when exhausted for retry_cleanup or take_cleanup
+  recovery; adopted children remain caller-owned (Windows duplicates a borrowed
+  handle); unsupported kinds/plans return `NotSupported`. Verified at `2e9b0b1`
+  (evidence in TESTING.md; `macos-15` ARM runtime unclaimed).
 
 ### Cancellation, close, buffers, and errors
 
@@ -912,13 +933,16 @@ are documented below without changing the current no-C-ABI policy.
   preserve raw codes such as `ECANCELED` or 995; M11 DNS/entropy queued cancel
   settles as `Canceled` with `OsDomain.none` without running the worker, active
   blocking work returns `Busy` and completes normally, and executor shutdown
-  drains accepted requests to a once-only `Canceled` callback; M12 process cancel
-  terminates and reaps spawned children asynchronously to one `Canceled` callback
-  without a raw code while adopted cancel/close only relinquishes the watch, and
-  signal stop/close drains native cancellation (and executor fallback workers)
-  before close callbacks without invoking callbacks from handlers or workers;
-  errors are typed with raw OS codes preserved separately; capacities are
-  validated before acceptance.
+  drains accepted requests to a once-only `Canceled` callback; M12 process
+  cancel and close use bounded terminate/reap cleanup rather than guaranteed
+  termination: normal cancel settles once as `Canceled` with no raw code after
+  reap and adopted cancel/close only relinquishes the watch, while exhausted
+  cleanup retains the native PID/HANDLE and preserved failure for
+  `cleanup_record`, `retry_cleanup`, or `take_cleanup` recovery; signal stop/close
+  drains native cancellation (and executor fallback workers) before close
+  callbacks without invoking callbacks from handlers or workers; errors are typed
+  with raw OS codes preserved separately; capacities are validated before
+  acceptance.
 
 ### Data layout, allocation, and performance
 

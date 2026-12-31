@@ -15,9 +15,9 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 The repository has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP,
 M8 pipes/TTY, the M9 filesystem baseline plus `fs_poll` descriptor readiness,
 the M10 tree/transfer slice plus native `fs_event`, the M11 DNS and OS entropy
-modules, and the M12 process and signal watcher modules implemented. M12
-verification status is tracked in TESTING.md. M9
-correctness work is complete; M13/M17 parity and benchmark gates remain
+modules, and the M12 process and signal watcher modules implemented and verified
+at commit `2e9b0b1` (evidence in TESTING.md; `macos-15` ARM runtime unclaimed).
+M9 correctness work is complete; M13/M17 parity and benchmark gates remain
 deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
 pipe/TTY lifecycle on io_uring and forced epoll, filesystem baseline requests,
@@ -114,9 +114,9 @@ and `ws2_32`/`bcrypt` linkage, and Linux native termios controls; M11 verificati
 status is tracked in TESTING.md. The M12 process and signal watcher modules
 (`src/process/{process,handle,driver,delivery,signal}.zig`, loop process/signal
 drivers, and platform process/signal backends) and their deterministic, race,
-fallback, and native-gated tests are implemented; verification status is
-tracked in TESTING.md. M13/M17 deferred parity and benchmarks, M14-M16, and
-examples remain planned or
+fallback, and native-gated tests are implemented and verified at `2e9b0b1`
+(evidence in TESTING.md; `macos-15` ARM runtime unclaimed). M13/M17 deferred
+parity and benchmarks, M14-M16, and examples remain planned or
 future. Remaining source paths and extensions are grouped under `src/c_api/`,
 with M16 loop adapters and experiments under `src/loop/`; no stub files exist
 yet. CI workflows are configured for
