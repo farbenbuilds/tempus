@@ -9,6 +9,7 @@ test {
     _ = @import("async-test/async_test.zig");
     _ = @import("check-test/layout_test.zig");
     _ = @import("check-test/m11_surface_test.zig");
+    _ = @import("check-test/m13_surface_test.zig");
     _ = @import("check-test/root_surface_test.zig");
     _ = @import("check-test/style_test.zig");
     _ = @import("check-test/support_test.zig");
@@ -90,6 +91,7 @@ test {
     _ = @import("signal-test/signal_lifecycle_test.zig");
     _ = @import("signal-test/signal_live_test.zig");
     _ = @import("signal-test/signal_test.zig");
+    _ = @import("simd-test/differential_test.zig");
     _ = @import("stream-test/cancel_race_test.zig");
     _ = @import("stream-test/stream_test.zig");
     _ = @import("stream-test/write_progress_test.zig");
