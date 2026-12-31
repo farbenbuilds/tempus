@@ -14,7 +14,9 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 The repository has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP,
 M8 pipes/TTY, the M9 filesystem baseline plus `fs_poll` descriptor readiness,
-and the M10 tree/transfer slice plus native `fs_event` implemented. M9
+the M10 tree/transfer slice plus native `fs_event`, the M11 DNS and OS entropy
+modules, and the M12 process and signal watcher modules implemented. M12
+verification status is tracked in TESTING.md. M9
 correctness work is complete; M13/M17 parity and benchmark gates remain
 deferred. Local Linux Debug and ReleaseSafe checks cover the stream core,
 deterministic capability/fallback/token and teardown cases, loopback TCP and UDP,
@@ -63,19 +65,27 @@ race-aware admission in `src/stream/admission.zig`, the loop socket driver in
 `src/network/udp/udp.zig` with request wrappers in `src/network/udp/requests.zig`,
 and M8 pipes/TTY in `src/stream/{pipe,tty}.zig` with
 `src/platform/{pipe,tty}.zig`, `src/platform/windows/{pipe,stream}.zig`, and
-`src/loop/stream_driver/{pipe,attach}.zig`.
+`src/loop/stream_driver/{pipe,attach}.zig`, the M11 DNS/OS entropy modules in
+`src/network/dns.zig`, `src/random/random.zig`, and `src/platform/{dns*,random.zig}`,
+and the M12 process and signal watcher modules in
+`src/process/{process,handle,driver,delivery,signal}.zig`,
+`src/loop/{process_driver,signal_driver}*.zig`, and
+`src/platform/{process,signal}*.zig`.
 Tests live under `tests/`
 (`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
 `tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
 `tests/loop-test/`, `tests/observers-test/`, `tests/async-test/`,
 `tests/stream-test/`, `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`,
-`tests/tty-test/`, `tests/dns-test/`, `tests/random-test/`, `tests/work-test/`,
+`tests/tty-test/`, `tests/dns-test/`, `tests/random-test/`,
+`tests/process-test/`, `tests/signal-test/`, `tests/work-test/`,
 `tests/executor-test/`,
 `tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`)
 with `tests/main.zig`, `tests/support.zig`, and
 `DeferredIo`/`GatedIo`/`FakeObserverBackend`/`BlockingWakeBackend`/
-`FakeStreamTransportState`/`FakeStreamBackend` plus `stream_stubs.zig`
-(`support.UnsupportedStreamBackend`) and `socket_pair.zig` fixtures under
+`FakeStreamTransportState`/`FakeStreamBackend`/`FakeProcessBackend`/
+`FakeProcessSeam`/`FakeProcessState`/`FakeSignalBackend` plus `stream_stubs.zig`
+(`support.UnsupportedStreamBackend`), `socket_pair.zig`, `process_backend.zig`,
+and `fake_signal_backend.zig` fixtures under
 `tests/support/`. TCP tests include loopback lifecycle, per-kind ring
 capability and pre-acceptance fallback without replay, token namespace
 isolation, readiness teardown rollback, late partial cancellation progress,
@@ -101,11 +111,15 @@ and OS entropy modules (`src/network/dns.zig`, `src/random/random.zig`, and
 `src/platform/dns*`/`random.zig`) are implemented over the bounded caller
 executor with caller storage, deterministic seams, cancel/shutdown drain, libc
 and `ws2_32`/`bcrypt` linkage, and Linux native termios controls; M11 verification
-status is tracked in TESTING.md. Process and signal layers, M13/M17 deferred
-parity and benchmarks, and examples remain planned. Remaining source paths and
-extensions are grouped under `src/process/` and `src/c_api/`, with M16 loop
-adapters under `src/loop/` and no stub files yet.
-Signal and process watchers are not implemented. CI workflows are configured for
+status is tracked in TESTING.md. The M12 process and signal watcher modules
+(`src/process/{process,handle,driver,delivery,signal}.zig`, loop process/signal
+drivers, and platform process/signal backends) and their deterministic, race,
+fallback, and native-gated tests are implemented; verification status is
+tracked in TESTING.md. M13/M17 deferred parity and benchmarks, M14-M16, and
+examples remain planned or
+future. Remaining source paths and extensions are grouped under `src/c_api/`,
+with M16 loop adapters and experiments under `src/loop/`; no stub files exist
+yet. CI workflows are configured for
 native build/check/test on hosted Linux (x86_64 and arm64), macOS (Intel and
 arm64), Windows, and a FreeBSD x86_64 VM, locked Nix checks, and compile-only
 cross build/check on 20 targets including riscv64 Linux and BSD triples;

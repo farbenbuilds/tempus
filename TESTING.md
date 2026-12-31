@@ -156,6 +156,13 @@ tooling stays separate from the library.
   `EntropyUnavailable`. Local standalone M11 evidence is retained below as
   historical; the combined-tree run at `9681053` records hosted and combined
   validation below.
+  M12 adds `tests/process-test/{process_test,process_race_test,process_live_test,process_fixture}.zig`,
+  `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
+  `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`, and
+  `tests/support/{process_backend,fake_signal_backend}.zig`; these files exist
+  with deterministic fake backends/seams and native-gated live cases, but M12
+  combined integration verification is pending and no M12 counts or CI claims
+  are recorded here.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
   scans `build.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
@@ -172,9 +179,11 @@ tooling stays separate from the library.
   comment without validating the stated bound or other loop forms.
   `tests/check-test/layout_test.zig` keeps the grouped source layout
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
-  `src/network/`, `src/random/`), removed flattened paths, and the listed
-  stream/TCP/UDP/pipe/TTY/platform and M11 DNS/random test, source, and support
-  helper paths, including `tests/tcp-test/accept_queue_test.zig`, verified. It and
+  `src/network/`, `src/random/`, `src/process/`), removed flattened paths, and
+  the listed stream/TCP/UDP/pipe/TTY/platform, M11 DNS/random, and M12
+  process/signal test, source, and support helper paths, including
+  `tests/tcp-test/accept_queue_test.zig`, verified. Combined M12 verification
+  is pending. It and
   `tests/check-test/root_surface_test.zig` read repository paths from the
   process working directory; `build.zig` pins test runs to the repository root
   with `setCwd`, so direct runs must match.
@@ -196,6 +205,11 @@ tooling stays separate from the library.
   claimed.
 
 ## Local verification evidence
+
+M12 process and signal combined integration verification is pending. No M12
+runtime, cross-target, or hosted CI count is recorded in this document; the
+entries below predate M12 and cover the M9-M11 combined tree at `9681053` and
+earlier historical commits.
 
 Combined-tree verification with Zig 0.17.1 at commit `9681053` (the entries
 below it are retained as historical evidence from earlier commits):
@@ -664,6 +678,11 @@ and rerun. Steps:
   struct ABI assertions live in `src/platform/windows/pipe.zig`.
 - Pipe and TTY tests print no host-dependent output, bound every wait, and keep
   callback storage caller-owned through cancellation and close drain.
+- M12 process and signal tests print no host-dependent output, bound every wait,
+  use only self-owned children and loop-targeted self signals, restore any test
+  signal mask or pending signal in cleanup, and keep callback storage
+  caller-owned through cancellation and close drain. Combined M12 verification
+  is pending.
 
 ## DNS and OS entropy scenarios
 
@@ -706,6 +725,74 @@ there as historical evidence.
   `DnsType`/`RandomType` and deterministic seam aliases, request `Work` field
   offset 0, `platform.dns`/`platform.random` exports, and the
   `EntropyUnavailable` error surface.
+
+## Process and signal scenarios
+
+M12 test files and fixtures are wired into the tree; integration verification is
+pending, so no M12 run counts are claimed. Tests use
+only self-owned child processes and self-owned signals, bounded waits, and no
+external or destructive operations.
+
+- `tests/process-test/process_test.zig` with `process_fixture.zig` and
+  `tests/support/process_backend.zig` covers root/platform exports and handle
+  kind, deterministic spawn exit in the completions phase, readiness delivery and
+  stale-token rejection, disjoint fs_event/process/signal observer tokens,
+  spawn validation bounds/NULs/scratch/`NotSupported`, spawn failure raw error
+  preservation, executor saturation before acceptance and retry, kill/cancel
+  ownership and `Canceled` settlement, close drain without exit callback, arm
+  failure termination and reap before the failure callback, the `SIGCHLD`
+  auto-reap guard, callback-triggered close deferral, pending-failure cleanup,
+  and cleanup-registration failure delivery.
+- `tests/process-test/process_race_test.zig` covers adopted close and cancel
+  never killing or reaping implicitly, adopted early exit without arming,
+  bounded stop timeout cleanup ownership, close draining queued spawn and
+  spawned races, adopted cancel retry before callback, kill failure raw OS
+  error preservation, executor shutdown draining queued waits, adopted
+  async-stop close/cancel interactions, adopt saturation/closing rejection before
+  native side effects, pid reporting, duplicate readiness delivery once,
+  backend readiness failure raw codes, timeout exhaustion terminal `Timeout`,
+  and arm-failure cleanup under closing executor.
+- `tests/process-test/process_live_test.zig` exercises native-gated self-owned
+  child spawn/exit, kill, cancel, close-running-child drain, spawn failure raw
+  domain/code, adopted immediate exit, Linux forced epoll/io_uring cases,
+  POSIX child signal-mask reset with parent preservation, Windows executor
+  shutdown child termination and executable/argv[0] mismatch, and Linux
+  adopted close/cancel preserving a running child (including io_uring).
+- `tests/signal-test/signal_test.zig` and `signal_lifecycle_test.zig` with
+  `tests/support/fake_signal_backend.zig` cover root/platform exports and handle
+  kind, validation of unsupported kinds/plans and bad inputs, fake delivery/
+  rearm ordering and raw failures, stale-token and forged-marker rejection,
+  cancel retry and close-drain callback ordering, start-failure rollback,
+  duplicate ownership, reentrant stop/close callbacks, bounded 16-event turn
+  coalescing, rearm retry exhaustion and hard-failure settlement once, and
+  signal/process/fs_event token isolation.
+- `tests/signal-test/signal_live_test.zig` covers Linux epoll/io_uring self
+  signal rearm, mask restoration, pending drain, close drain, and cross-loop
+  duplicate ownership rejection, kqueue `EVFILT_SIGNAL` self signal rearm/close,
+  and Windows console handler body coalescing, rearm, stop withdrawal, and close
+  drain with no host console event.
+- `tests/signal-test/signal_fallback_test.zig` covers Linux process-scope
+  `.executor` plan rejection for incompatible options, caller-blocked process
+  signal delivery with callback completion phase, saturation rejection before
+  acceptance and close drain, executor shutdown delivering one terminal
+  `Canceled`, stop-before-delivery draining owned pending signals, mask
+  preservation, and no accidental signal consumption.
+- `tests/platform-test/signal_platform_test.zig` covers Linux capacity rejection
+  restoring the mask, pre-existing pending-signal rejection preserving pending
+  and mask state, unrelated mask bit and SIGPIPE ownership, duplicate ownership,
+  process-scope stop-before-delivery drain and shared native/executor ownership,
+  stop/close self-signal pending drain, and Windows console registry validation,
+  bounded 16-slot capacity, handler publish/collect/drain, stop withdrawal, and
+  concurrent handler stress drain.
+- `tests/platform-test/signal_kqueue_test.zig` covers kqueue signal duplicate
+  token rejection, capacity bounds and slot release, add/remove fault rollback
+  preserving registration state, and the disposition guard ignoring defaults,
+  restoring saved actions, preserving custom handlers, and rejecting `SIG_IGN`
+  for `SIGCHLD`.
+- `tests/check-test/layout_test.zig` lists the M12 process/signal source, loop
+  driver, platform backend (including `linux_owner.zig`), test, and fixture
+  paths. Signal tests document and preserve sender quiescence across start and
+  teardown, platform-default scope, and pending-signal drain.
 
 ## Planned M16 scenarios
 

@@ -66,7 +66,13 @@ drain and Windows IOCP `NotSupported` rejection. M10 adds
 sendfile chunks, worker cooperative cancel and tagged progress, path/tree prefix
 and record hardening, Windows junction fixtures and deterministic seams, Linux
 mapped-flag revoked delivery, token helper behavior, and Windows fs_event bounds
-and aligned record parsing.
+and aligned record parsing. M12 adds
+`tests/process-test/{process_test,process_race_test,process_live_test,process_fixture}.zig`,
+`tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
+`tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`, and
+`tests/support/{process_backend,fake_signal_backend}.zig`, covering deterministic
+process/signal seams and self-owned live cases with verification status tracked
+in TESTING.md.
 
 ## Scope
 

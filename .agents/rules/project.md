@@ -83,7 +83,13 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   M9-M11 correctness is verified on Linux, Windows, macOS Intel, and FreeBSD
   amd64; see TESTING.md for counts and guard notes. Kqueue runtime suites run
   only on native kqueue targets. M13/M17 parity and benchmark gates remain
-  deferred; process, signal, and remaining runtime layers remain planned.
+  deferred; M12 process and signal watcher modules (`src/process/{process,handle,driver,delivery,signal}.zig`,
+  loop process/signal drivers, and platform process/signal backends) are implemented with
+  verification status tracked in TESTING.md; other remaining runtime layers remain planned.
+  M12 adds spawned-child ownership with adopted-child preservation (Windows borrowed HANDLE
+  duplicated), Linux pidfd/signalfd mask ownership with shared per-signal ownership, quiescent
+  senders, platform-default scope, and bounded executor fallback, kqueue process/signal filters,
+  and a bounded Windows console registry.
 Descriptor poll supports Linux epoll/kqueue persistent registration and Linux
 io_uring one-shot rearm; Windows IOCP returns `error.NotSupported`.
 - Tests FIRST; caller-supplied `std.Io.Threaded`; data-oriented design;

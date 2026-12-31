@@ -17,8 +17,9 @@ entropy slice is implemented over the bounded caller executor with caller
 storage, deterministic seams, resolver flags, exact cancel/shutdown drain, and
 Linux termios under libc linkage; M11 verification status is tracked in
 TESTING.md. M9, M10, and M11 correctness work is complete, with M13/M17 parity and benchmark
-gates deferred; process, signal, later layers, and the policy-gated C facade
-remain planned.
+gates deferred; M12 process and signal watchers are implemented with
+verification status tracked in TESTING.md, while later layers and the
+policy-gated C facade remain planned.
 Local Linux Debug and ReleaseSafe checks cover the stream core, TCP, UDP,
 filesystem baseline, `FsPoll` readiness/close drain, and `fs_event` delivery,
 async path preparation, backpressure/races, raw failures, and close drain;

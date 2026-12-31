@@ -5,17 +5,20 @@ M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree,
 transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`), and
 native `fs_event` are implemented. The M11 DNS and OS entropy slice is
 implemented over the bounded caller executor with caller storage and
-deterministic seams. M9-M11 correctness is verified on Linux, Windows, macOS
-Intel, and FreeBSD amd64 by combined-tree verification at commit `9681053`:
-local WSL Linux Nix checks passed (Debug and ReleaseSafe each 663 passed, 1
-skipped, 0 failed of 664), and hosted GitHub Actions run `52817360535` passed
-26/27 jobs (the `macos-15` ARM test job remained queued without a runner and is
-not claimed). See [TESTING.md](TESTING.md) for the combined-tree counts and
-guard notes; earlier local evidence on commits d7e2e76, a4b1fbd, and e9dab433 is
-retained there as historical. Kqueue runtime suites run only on native kqueue
-targets. M13/M17 parity and benchmark gates remain deferred, and process,
-signal, examples, and the uWebZockets migration remain planned. No released API
-exists. See [CODEBASE.md](CODEBASE.md) for implemented paths.
+deterministic seams. The M12 process and signal watcher slice is implemented; combined integration
+verification is pending and no M12 runtime or CI counts are claimed (see
+[TESTING.md](TESTING.md)). M9-M11 correctness is verified on Linux,
+Windows, macOS Intel, and FreeBSD amd64 by combined-tree verification at commit
+`9681053`: local WSL Linux Nix checks passed (Debug and ReleaseSafe each 663
+passed, 1 skipped, 0 failed of 664), and hosted GitHub Actions run `52817360535`
+passed 26/27 jobs (the `macos-15` ARM test job remained queued without a runner
+and is not claimed). See [TESTING.md](TESTING.md) for the combined-tree counts
+and guard notes; earlier local evidence on commits d7e2e76, a4b1fbd, and
+e9dab433 is retained there as historical. Kqueue runtime suites run only on
+native kqueue targets. M13/M17 parity and benchmark gates remain deferred, and
+examples, M14 hardening, the policy-gated M15 C facade, M16 candidates, and the
+uWebZockets migration remain planned or future. No released API exists. See
+[CODEBASE.md](CODEBASE.md) for implemented paths.
 
 ## Milestone guide
 
@@ -26,8 +29,10 @@ exercise those rules across operating systems and measure the result against the
 **Completed slice:** [M9](#m9-filesystem-baseline-fs_poll-and-bounded-blocking-work)
 is complete for the verified correctness scope, including filesystem requests,
 `FsPoll` descriptor readiness, update/stop/cancel/close-drain wiring, bounded
-capacity, and no per-request Tempus allocation. M13 measured parity/benchmarks
-and M17 downstream migration remain deferred. M8 pipes and TTY reuse the stream
+capacity, and no per-request Tempus allocation. [M12](#m12-process-and-signal-watchers)
+process and signal watchers are implemented with combined integration
+verification pending in TESTING.md. M13 measured parity/benchmarks and
+M17 downstream migration remain deferred. M8 pipes and TTY reuse the stream
 core's write queue, shutdown ordering, cancellation, and close drain over POSIX
 descriptor readiness and Windows overlapped named pipe handles.
 
@@ -45,7 +50,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M9][m9-status] | File I/O | Complete (Linux/Windows verified, M13/M17 parity deferred) |
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Verified; M13/M17 deferred |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Verified; M13/M17 deferred |
-| [M12](#m12-process-and-signal-watchers) | Processes and signals | Planned |
+| [M12](#m12-process-and-signal-watchers) | Processes and signals | Implemented (integration verification pending) |
 | [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates) | Performance | Planned |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Planned |
 | [M15](#m15-future-c-facade-opaque-caller-storage-and-versioned-c11-abi) | C facade | Policy change required |
@@ -802,10 +807,17 @@ historical, and the `macos-15` ARM test job queued in `52817360535` is not claim
 
 Deliver process exits and signals safely through the loop, including during shutdown.
 
+**Status:** Implemented (process lifecycle and signal watchers); combined
+integration verification is pending and no M12 runtime or CI counts are claimed.
+Verification evidence lives in [TESTING.md](TESTING.md).
+
 **Depends on:** M4 concurrency fallback; M5 async/observers; M2/M3 platform event mechanisms.
 
-**Test first (red):** `tests/process-test/process_test.zig` and `tests/signal-test/signal_test.zig`
-fail because process lifecycle and signal watchers are absent.
+**Test paths:** `tests/process-test/{process_test,process_race_test,process_live_test,process_fixture}.zig`,
+`tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
+`tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`, and
+`tests/support/{process_backend,fake_signal_backend}.zig`; M12 verification has not been run or
+recorded yet.
 
 **Failure evidence:** signal callback executes from signal handler or worker, child exit notification
 is lost, or unsupported platform behavior is silently emulated.
@@ -816,15 +828,53 @@ exists; callbacks only on loop thread in completion phase; close/stop drains wat
 only self-owned child processes and signal self-owned watchers; no external or destructive operations;
 NotSupported where absent.
 
+**Implementation notes:** process lifecycle modules in
+`src/process/{process,handle,driver,delivery}.zig` and signal watcher modules in
+`src/process/signal.zig`, `src/loop/signal_driver.zig`,
+`src/loop/signal_driver/{token,fallback}.zig`, `src/platform/process*`,
+`src/platform/signal*`, and `src/platform/kqueue/signal.zig` implement caller-owned handles with
+completion-phase loop-thread callbacks, typed errors with raw OS codes, and cancel/close drain.
+Spawned children are terminated and reaped on cancel or close; adopted children remain caller-owned
+with POSIX exclusive-reaping preconditions and Windows duplicated borrowed process handles. Platform
+backends cover Linux pidfd/signalfd with bounded executor fallbacks, shared Linux per-signal
+ownership across native/executor plans, platform-default signal scope (`auto`), quiescent senders,
+watcher-signal pending drain, kqueue process/signal filters and disposition guard, Windows bounded
+process waits and console registry, and exclusive observer token markers for
+fs_event/process/signal. Full APIs, ownership rules, mask coordination, limits, and fallback
+behavior are in [CODEBASE.md](CODEBASE.md#processes-and-signals); combined M12
+verification remains pending in [TESTING.md](TESTING.md), and M13/M17 parity and benchmark gates
+remain deferred.
+
 **Gate:** bounded child/watcher structures, zero per-request Tempus allocation, no callback from
-handler/worker, no loop blocking; process/signal parity via M13/M17 where applicable.
+handler/worker, no loop blocking; process/signal parity via M13/M17 where applicable (deferred).
+Combined M12 integration verification is pending.
 
 ### File tasks for M12
 
-- [ ] src/process/process.zig - spawn, exit notice, kill, handle adoption, cancel, drain, typed errors.
-- [ ] src/process/signal.zig - POSIX watchers, console equivalents, fallback, stop/cancel drain, delivery.
-- [ ] tests/process-test/process_test.zig - self-owned spawn, exit, kill, cancel, close, mapping.
-- [ ] tests/signal-test/signal_test.zig - arm/rearm/stop/order/cancel/drain, no external signals.
+- [x] src/process/{process,handle,driver,delivery}.zig - spawn, exit notice, kill, handle adoption,
+  cancel, close drain, typed errors, and caller-owned handle state.
+- [x] src/loop/process_driver.zig and src/loop/process_driver/token.zig - poll/completion routing,
+  retry, close hooks, and exclusive observer token markers.
+- [x] src/platform/process.zig and src/platform/process/{types,posix,linux,kqueue,windows}.zig -
+  POSIX spawn/adopt/wait, Linux pidfd readiness/reap/signal, kqueue `EVFILT_PROC`, Windows
+  `CreateProcessW`/duplicate-handle adoption/bounded wait, and bounded wait fallback.
+- [x] src/process/signal.zig, src/loop/signal_driver.zig, and
+  src/loop/signal_driver/{token,fallback}.zig - signal watcher handles, delivery/rearm/stop/close
+  drain, Linux bounded executor fallback, and exclusive observer token markers.
+- [x] src/platform/signal.zig, src/platform/signal/{types,linux,linux_owner,kqueue,windows,fallback}.zig, and
+  src/platform/kqueue/signal.zig - portable kinds/scope/plan, Linux signalfd, shared per-signal
+  ownership and mask/pending-drain ownership, kqueue filters/disposition guard, Windows console
+  registry, and Linux `sigtimedwait` fallback.
+- [x] tests/process-test/{process_test,process_race_test,process_live_test,process_fixture}.zig and
+  tests/support/process_backend.zig - deterministic and live self-owned child spawn/adopt/kill/cancel/
+  close, ownership, mask reset, saturation, retry, raw error, and token cases.
+- [x] tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig,
+  tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig, and
+  tests/support/fake_signal_backend.zig -
+  deterministic and live self-owned signal arm/rearm/stop/order/cancel/drain, mask ownership/pending
+  preservation, fallback slices, kqueue/Windows cases, and no external signals.
+- [ ] Combined M12 integration verification gate - pending combined run, cross-target checks, and
+  hosted results; do not record counts until verified.
 
 ## M13: SIMD Differential Tests, Layout Proof, and Measured Parity Gates
 

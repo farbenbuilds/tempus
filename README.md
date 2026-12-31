@@ -38,14 +38,16 @@ the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree
 transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`), and
 native `fs_event` are implemented. The M11 DNS and OS entropy slice (`getaddrinfo`,
 `getnameinfo`, and `random.fill`) is implemented over the bounded caller executor
-with caller storage and deterministic seams. M9-M11 correctness is verified on
-Linux, Windows, macOS Intel, and FreeBSD amd64, with M13/M17 parity and
-benchmark gates deferred. Combined-tree verification at commit `9681053` passed
-the local WSL Linux Nix gate (1326/1328 tests, 2 skipped; Debug and ReleaseSafe
-each 663 passed, 1 skipped, 0 failed of 664) and 26/27 hosted GitHub Actions
-jobs; the `macos-15` ARM test job remained queued without a runner and is not
-claimed. See [TESTING.md](TESTING.md#local-verification-evidence) for per-run
-counts, coverage, and guard notes. Linux Debug and ReleaseSafe checks cover the
+with caller storage and deterministic seams. The M12 process and signal watcher
+slice is implemented; verification status is tracked in TESTING.md. M9-M11
+correctness is verified on Linux, Windows, macOS Intel, and FreeBSD amd64, with
+M13/M17 parity and benchmark gates remaining deferred. Combined-tree
+verification at commit `9681053` passed the local WSL Linux Nix gate (1326/1328
+tests, 2 skipped; Debug and ReleaseSafe each 663 passed, 1 skipped, 0 failed of
+664) and 26/27 hosted GitHub Actions jobs; the `macos-15` ARM test job remained
+queued without a runner and is not claimed. See
+[TESTING.md](TESTING.md#local-verification-evidence) for current verification
+status, per-run counts, coverage, and guard notes. Linux Debug and ReleaseSafe checks cover the
 stream core, deterministic capability/fallback/token and teardown cases,
 loopback TCP and UDP, pipe/TTY lifecycle on io_uring and forced epoll,
 filesystem baseline requests and plans, tree/transfer plans and hardening,
@@ -179,18 +181,30 @@ and TTY/console transports:
   `getrandom`/BSD `getentropy`/Windows `BCryptGenRandom` entropy, libc and
   `ws2_32`/`bcrypt` linkage, and Linux native kernel termios controls under
   libc linkage,
+- M12 process and signal watchers: `src/process/{process,handle,driver,delivery,signal}.zig`,
+  loop drivers `src/loop/{process_driver,signal_driver}*.zig`, platform
+  facades/backends `src/platform/{process,signal}*.zig` and
+  `src/platform/kqueue/signal.zig`; `ProcessType`/`ProcessTypeWith` and
+  `SignalType`/`SignalTypeWith`, caller-owned `Process` and `Signal` handles,
+  the root `Process*`/`Signal*` aliases and `LinuxProcess`/`KqueueProcess`/
+  `WindowsProcess`, `LinuxSignal`/`KqueueSignal`/`WindowsSignal` aliases, and
+  the ownership, mask, callback, and platform rules summarized under Process
+  and signal API below,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
   `tests/async-test/`, `tests/stream-test/`, `tests/work-test/`,
   `tests/executor-test/`, `tests/concurrency-test/`, `tests/platform-test/`,
   `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`,
-  `tests/fs-test/`, `tests/dns-test/`, `tests/random-test/`, and
+  `tests/fs-test/`, `tests/dns-test/`, `tests/random-test/`,
+  `tests/process-test/`, `tests/signal-test/`, and
   `tests/contract-test/`) with `tests/main.zig`, `tests/support.zig`,
   `DeferredIo`/`GatedIo`, `FakeObserverBackend`, `BlockingWakeBackend`,
-  `FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
+  `FakeStreamTransportState`, `FakeStreamBackend`, `FakeProcessBackend`,
+  `FakeProcessSeam`, `FakeProcessState`, `FakeSignalBackend`, `stream_stubs.zig`
   (`support.UnsupportedStreamBackend`), `fs_tree_fixture.zig`,
-  `fs_tree_seams.zig`, and `socket_pair.zig` fixtures under
+  `fs_tree_seams.zig`, `process_backend.zig`, `fake_signal_backend.zig`, and
+  `socket_pair.zig` fixtures under
   `tests/support/`, plus M10 case helpers `tests/fs-test/{copy_fixture,direct_cases,live_cases,fs_event_live_cases}.zig`
   and platform watcher cases
   `tests/platform-test/{fs_event_kqueue_cases,fs_event_windows_cases,fs_event_windows_protocol_cases}.zig`,
@@ -217,7 +231,14 @@ and TTY/console transports:
   round trips, EAI/WSA typed mapping with raw codes, native conversion capacity
   and entry copying, borrowed buffer lifetime, queued and active cancel,
   backpressure retry, admission rollback, shutdown drain, and root/platform
-  exports with `EntropyUnavailable`.
+  exports with `EntropyUnavailable`. M12 tests in
+  `tests/process-test/{process_test,process_live_test,process_race_test,process_fixture}.zig`,
+  `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
+  and `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig` cover
+  deterministic seams, child ownership/adoption, cancellation/close drain,
+  Linux masks, shared ownership and fallback slices, kqueue filters/guard,
+  Windows console registry behavior, and token isolation; see TESTING.md for
+  evidence and verification status.
 
 The M9 filesystem baseline request layer, `fs_poll` descriptor readiness, and
 the M10 tree and transfer slice (`readlink`, `realpath`, `walk`, `copyfile`,
@@ -227,12 +248,14 @@ completion registration are implemented; the M11 DNS and OS entropy modules
 helpers) are implemented. M9-M11 correctness is verified on Linux, Windows,
 macOS Intel, and FreeBSD amd64 by combined-tree evidence at commit `9681053`;
 see [TESTING.md](TESTING.md#local-verification-evidence) for counts and guard
-notes. Process and signal runtime layers, M13/M17 parity and benchmarks, and
-examples are still planned or deferred. There are no examples or released API
-yet. Remaining planned source paths and extensions are grouped under
-`src/process/` and `src/c_api/`, with M16 loop adapters under `src/loop/`; no
-stub files exist yet. Signal and process watchers are not implemented.
-GitHub Actions workflows in `.github/workflows/` are configured for formatting,
+notes. M12 process and signal watcher modules are implemented; verification
+status is tracked in TESTING.md. M13 SIMD/parity and benchmarks, M14 hardening,
+the policy-gated M15 C facade, M16 experiments/adapters, and M17 downstream
+migration remain deferred or planned, and examples are still planned. There are
+no examples or released API yet.
+Remaining planned source paths and extensions are grouped under `src/c_api/`,
+with M16 loop adapters and experiments under `src/loop/` and examples; no stub
+files exist yet. GitHub Actions workflows in `.github/workflows/` are configured for formatting,
 native build/check/test on hosted Linux, macOS, and Windows runners
 (`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`, `macos-15`, and
 `windows-latest`), locked Nix checks, FreeBSD 15.1 x86_64 tests in an isolated
@@ -303,10 +326,10 @@ are omitted.
 
 The loop, lifecycle, timer, completion, observer, async, generic stream core,
 TCP, UDP, pipe/TTY, filesystem baseline and tree/transfer slice, `fs_poll`
-descriptor readiness, native `fs_event`, M11 DNS and OS entropy, work request,
-executor, and platform modules exist today; process and signal remain planned.
-M9 correctness work
-is complete, with M13/M17 parity deferred. Filesystem requests select one
+descriptor readiness, native `fs_event`, M11 DNS and OS entropy, M12 process and
+signal watcher modules, work request, executor, and platform modules exist
+today; verification status is tracked in TESTING.md. M9 correctness work is
+complete, with M13/M17 parity deferred. Filesystem requests select one
 pre-submit plan: direct Linux io_uring reads/writes where ring read/write is
 selected, otherwise bounded caller-supplied executor work for read/write,
 baseline open/close/stat/access/chmod/chown/utime/link/mkdir/rename/unlink, and
@@ -663,6 +686,57 @@ freshly through a new wrapper.
   because linking libc for DNS/entropy can change that layout; `ENOTTY` maps to
   `NotSupported` and other failures to `Os`.
 
+### Process and signal API
+
+- `src/process/process.zig` exposes `ProcessType(Loop)` and deterministic
+  `ProcessTypeWith(Loop, Seam)`. `init_in_place(loop, executor)` binds
+  caller-owned loop and matching executor storage without allocation. A
+  caller-owned `Process` handle is initialized with `init_in_place(callback,
+  close_callback, userdata)`, registered on the loop, and started with
+  `spawn(&process, Options{ .executable, .argv }, scratch)` or
+  `adopt(&process, NativeId{ .pid, .handle }, scratch)`. Inputs and aligned
+  scratch are borrowed until completion or close. Callbacks run once on the loop
+  thread in the completions phase and expose `last_event.result`, `exit`, and
+  `pid()`. `kill(&process, signal)` signals a watched child; `cancel` returns a
+  `CancelOutcome`; `close` drains asynchronously. Spawned children are owned and
+  terminated/reaped on cancel or close; adopted children stay caller-owned
+  (POSIX requires default `SIGCHLD` without `SA_NOCLDWAIT` for exclusive
+  reaping; Windows duplicates a borrowed process `HANDLE` and closes only its
+  duplicate; adopted cancel/close never kill or reap). Linux uses pidfd
+  readiness with bounded executor wait fallback, kqueue uses one-shot
+  `EVFILT_PROC`, Windows uses bounded executor wait slices, and other POSIX
+  targets use bounded waits. Limits include no stdio pipes, environment,
+  working directory, process groups/sessions, detached mode, shell lookup, or
+  public fork helper.
+- `src/process/signal.zig` exposes `SignalType(Loop)` and
+  `SignalTypeWith(Loop, Backend)`. A caller-owned `Signal` handle is initialized
+  with `init_in_place`, registered on the loop, and armed with `start(watcher,
+  kind)` or `start_with_options(watcher, kind, SignalOptions{ .scope, .plan })`;
+  `stop` drains. Kinds cover POSIX signals and Windows console events; `scope`
+  is `auto` (default), `thread`, or `process` (`auto` resolves to thread scope
+  on Linux and process scope on kqueue and Windows; non-Linux explicit `thread`
+  scope and executor plans are `NotSupported`), and `plan` is `auto`,
+  `native`, or `executor`, with `capabilities()` and
+  `executor_fallback_supported()` reporting per-target support. Callbacks run
+  only on the loop thread in the completions phase, may repeat, deliver
+  boundedly, and expose `SignalEvent{ .kind, .count, .result }`; stop and close
+  drain before the close callback. Unsupported kinds and plans return
+  `NotSupported`. Callers must quiesce signal senders across start and teardown.
+  Linux allows one process-wide watcher per signal across native and executor
+  plans (duplicates return `AlreadyExists`) and uses CLOEXEC signalfd over epoll
+  or io_uring: thread scope owns only the watched loop-thread mask bit, restores
+  only that bit, preserves unrelated bits including SIGPIPE, and drains
+  watcher-generated pending signals on stop, close, rollback, and shutdown;
+  process scope requires caller preblocking on every thread, never changes
+  masks, and probes signalfd availability before selecting a bounded executor
+  `sigtimedwait` fallback. kqueue uses persistent `EVFILT.SIGNAL` filters with a
+  disposition guard; Windows uses a bounded process-global console registry that
+  posts IOCP wakes without handler callbacks. Limits include no POSIX signal
+  handler installation API, no arbitrary/real-time signal numbers, and no POSIX
+  signal emulation on Windows. See
+  [CODEBASE.md](CODEBASE.md#processes-and-signals) for complete contracts,
+  limits, token markers, and error rules.
+
 ## Platform Targets
 
 | Platform | Backend | Wake mechanism |
@@ -699,6 +773,21 @@ on Linux, Windows, macOS Intel, and FreeBSD amd64 by the combined-tree evidence
 at commit `9681053` in [TESTING.md](TESTING.md#local-verification-evidence);
 the `macos-15` ARM runner queued in `52817360535` is not claimed.
 
+M12 target support: Linux uses pidfd readiness (epoll or io_uring poll) with
+bounded executor wait and `pidfd_send_signal` fallback, and Linux signal
+watchers use signalfd with the bounded executor `sigtimedwait` fallback only for
+process scope; kqueue targets use one-shot `EVFILT_PROC` and persistent
+`EVFILT.SIGNAL` filters (64-bit user data required), and signal scope defaults
+to thread on Linux and process on kqueue and Windows with non-Linux explicit
+thread scope and executor plans rejected; Windows uses
+`CreateProcessW` with duplicated borrowed process `HANDLE` adoption, bounded
+executor wait slices, and the bounded console control handler registry; other
+POSIX targets use spawn plus bounded executor wait with no native signal
+watcher. Platform aliases exist for Linux, kqueue targets, and Windows
+(`LinuxProcess`/`KqueueProcess`/`WindowsProcess`,
+`LinuxSignal`/`KqueueSignal`/`WindowsSignal`). M12 verification status is
+tracked in TESTING.md.
+
 ## Compatibility and Limits
 
 libuv is a semantics guide only for handle and request lifecycle, loop iteration,
@@ -720,7 +809,13 @@ the native OS resolver only, exposes options for family, socket type, protocol,
 numeric, passive, no-FQDN, name-required, and dgram behavior, and omits
 canonname, resolver configuration, DNS record APIs, and IDNA/punycode
 conversion. Entropy fills caller buffers directly from native OS sources and
-reports failures as `EntropyUnavailable` with raw OS codes preserved. Only the
+reports failures as `EntropyUnavailable` with raw OS codes preserved. M12
+process and signal watchers add caller-owned `Process` and `Signal` handles:
+spawned children are owned and terminated/reaped on cancel or close, adopted
+children stay caller-owned (Windows duplicates the borrowed handle only), POSIX
+adoption requires exclusive reaping preconditions, Linux signal masks own only
+the watched bit in thread scope with caller-blocked process scope, and
+unsupported kinds/plans return `NotSupported`. Only the
 Zig standard library and native OS interfaces are used, including in tests and
 examples.
 
@@ -750,8 +845,9 @@ Cross-target checks use `zig build check -Dtarget=<target>`; CI also runs
 kqueue backends are implemented. Combined-tree verification at commit `9681053`
 passed the local WSL Linux Nix gate and 26/27 hosted GitHub Actions jobs; the
 `macos-15` ARM test job remained queued without a runner and is not claimed.
-See [TESTING.md](TESTING.md#local-verification-evidence) for per-run counts;
-kqueue runtime tests run only on native kqueue targets. DragonFly is not
+See [TESTING.md](TESTING.md#local-verification-evidence) for current
+verification status and per-run counts; kqueue runtime tests run only on native
+kqueue targets. DragonFly is not
 compile-checked because its libc is unavailable in the verified toolchain.
 
 The hooks check staged whitespace and conflict markers, the 600-line cap on non-documentation

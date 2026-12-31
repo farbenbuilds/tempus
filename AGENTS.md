@@ -8,9 +8,13 @@ the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree
 transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`) plus native
 `fs_event` are implemented. The M11 DNS and OS entropy slice (`getaddrinfo`,
 `getnameinfo`, and `random.fill`) is implemented over the bounded caller executor
-with caller storage and deterministic seams. M9-M11 correctness work is verified
-on Linux, Windows, macOS Intel, and FreeBSD amd64, with M13/M17 parity and
-benchmark gates deferred; process and signal runtime layers remain planned.
+with caller storage and deterministic seams. The M12 process and signal watcher
+slice (spawn, adoption, kill, exit notification, cancellation, close drain, and
+portable signal watcher handles) is implemented; verification status is tracked
+in TESTING.md. M9-M11 correctness work is verified on Linux, Windows, macOS
+Intel, and FreeBSD amd64, with M13/M17 parity and benchmark gates remaining
+deferred; examples, M14 hardening, the policy-gated M15 C facade, and M16
+candidates remain planned or future.
 Combined-tree verification at commit `9681053` passed the local WSL Linux Nix
 gate and 26/27 hosted GitHub Actions jobs; the `macos-15` ARM test job remained
 queued without a runner and is not claimed. See TESTING.md for per-run counts,
@@ -254,6 +258,37 @@ links `ws2_32` and `bcrypt` on Windows. Verification status lives in
 TESTING.md; combined-tree evidence at `9681053` covers M10 and M11, while
 earlier verification entries there are historical.
 
+Process and signal watchers are implemented in `src/process/{process,handle,driver,delivery,signal}.zig`,
+loop drivers `src/loop/process_driver.zig`, `src/loop/process_driver/token.zig`,
+`src/loop/signal_driver.zig`, `src/loop/signal_driver/{token,fallback}.zig`,
+platform facades and backends `src/platform/process.zig`,
+`src/platform/process/{types,posix,linux,kqueue,windows}.zig`,
+`src/platform/signal.zig`,
+`src/platform/signal/{types,linux,linux_owner,kqueue,windows,fallback}.zig`, and
+`src/platform/kqueue/signal.zig`. `ProcessType`/`ProcessTypeWith` and
+`SignalType`/`SignalTypeWith` bind caller-owned loop and matching executor
+storage; `Process` and `Signal` are caller-owned handles whose callbacks run
+only on the loop thread in the completion phase. Spawned children are
+terminated and reaped on cancel or close; adopted children remain caller-owned
+(POSIX requires default `SIGCHLD` without `SA_NOCLDWAIT` for exclusive reaping;
+Windows duplicates a borrowed process `HANDLE` and closes only its duplicate).
+Linux uses pidfd readiness and signalfd with bounded executor fallback for waits
+and process-scope signals, kqueue uses `EVFILT_PROC`/`EVFILT.SIGNAL` filters with
+a disposition guard, and Windows uses bounded executor process waits and a
+bounded console control handler registry. Signal scope defaults to the platform
+default (`auto`: thread on Linux, process on kqueue and Windows; non-Linux
+explicit `thread` scope and executor plans return `NotSupported`). Linux
+thread-scope masks own only the watched bit, one process-wide Linux ownership
+registry rejects duplicate native or executor watchers for a signal before
+acceptance, and callers quiesce senders across start and teardown while process
+scope requires caller preblocking on every thread. Observer tokens reserve
+exclusive markers for fs_event (bit 31), process
+(bit 30), and signal (bit 29). Limits include no stdio pipes, environment,
+working directory, process groups/sessions, detached mode, shell lookup, or
+public fork helper, no POSIX signal handler installation API or arbitrary
+signal numbers, 32-bit kqueue `NotSupported`, and no Windows executor signal
+fallback. See CODEBASE.md for contracts and TESTING.md for verification status.
+
 Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/check-test/style_test.zig`, `tests/observers-test/`, `tests/async-test/`,
 `tests/stream-test/{stream,cancel_race,write_progress}_test.zig`,
@@ -269,6 +304,10 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/platform-test/fs_event_windows_protocol_cases.zig`,
 `tests/dns-test/{dns_test,dns_platform_test,dns_lifecycle_test}.zig`,
 `tests/random-test/random_test.zig`,
+`tests/process-test/{process_test,process_live_test,process_race_test,process_fixture}.zig`,
+`tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
+`tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`,
+`tests/support/{process_backend,fake_signal_backend}.zig`,
 `tests/check-test/m11_surface_test.zig`, `tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`,
 `tests/loop-test/{ops_admission,ops_write,standalone_ops}_test.zig`, fixtures
@@ -279,15 +318,12 @@ contract, and live OS-backend
 wake suites. Fixtures also include `fake_stream_backend.zig`, `stream_stubs.zig`
 (`support.UnsupportedStreamBackend`), and `socket_pair.zig` for TCP and UDP driver
 and readiness tests. Remaining planned paths
-are grouped under `src/process/` and `src/c_api/`, with M16
-adapters under `src/loop/`; no empty stub files exist. NetBSD and OpenBSD remain
-compile-only, and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain.
-Process and signal layers remain planned; M13 SIMD/parity benchmarks and M17
-downstream migration remain deferred; signal and process watchers are not
-implemented. Do not claim
-unimplemented behavior, unverified CI results, platform support, or commands
-that do not exist.
+are grouped under `src/c_api/`, with M16 adapters and experiments under
+`src/loop/` and examples; no empty stub files exist. Verification status for
+M12 is tracked in TESTING.md. M13 SIMD/parity benchmarks, M14 release
+hardening, and M17 downstream migration remain deferred or planned, and M15
+remains policy-gated. Do not claim unimplemented behavior, unverified results
+or CI counts, platform support, or commands that do not exist.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
 caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.

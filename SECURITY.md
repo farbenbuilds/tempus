@@ -58,9 +58,10 @@ guard limits); M8/M9 Windows/macOS/BSD cross-target compile checks pass locally,
 while macOS/BSD runtime suites remain gated and CI results are not asserted
 here. M9 correctness work is complete; M13/M17 parity and benchmark
 gates remain deferred. M11 DNS and OS entropy modules are implemented (see
-TESTING.md for verification status); process and signal runtime layers,
-examples, packaging, and release do not exist yet. This policy applies to the
-library and tooling as they are added.
+TESTING.md for verification status). M12 process and signal watcher modules are
+implemented; verification status is tracked in TESTING.md. Examples, packaging,
+and release do not exist yet. This policy applies
+to the library and tooling as they are added.
 
 ## Scope
 
@@ -114,6 +115,21 @@ Security-relevant areas include:
   overflow reporting, completion-phase callback delivery, stale-token rejection,
   asynchronous cancel/close drain, temporary OS allocation release, entropy
   source correctness, and bounded work admission and cancellation.
+- Process lifecycle and signal watchers (M12):
+  spawn/adopt scratch bounds and alignment, NUL/UTF-8 validation, POSIX child
+  signal-mask reset with untouched parent mask, SIGCHLD default/no-`SA_NOCLDWAIT`
+  adoption precondition, spawned-child terminate/reap on cancel/close, adopted
+  child never killed or reaped implicitly, Windows borrowed process `HANDLE`
+  duplication with only the duplicate closed, pidfd/epoll/io_uring and kqueue
+  filter token isolation and stale-token rejection, Linux signalfd mask
+  ownership/restoration of only the watched bit with pending-signal preservation,
+  caller-preblocked process scope verification without mask changes, shared
+  Linux per-signal ownership across native and executor plans with quiescent
+  senders and pending drain, Linux executor fallback saturation/stop/shutdown
+  drain, platform-default signal scope, kqueue disposition guard
+  restoration preserving custom handlers and SIGCHLD default, Windows console
+  registry bounds/quiescence and handler wake-only publication, and no callbacks
+  from signal handlers or executor workers.
 - DNS and entropy: bounded executor admission and `ConcurrencyUnavailable`
   backpressure before acceptance, caller-owned request/buffer lifetime through
   queued cancel and shutdown drain, typed capacity validation and no retained OS
