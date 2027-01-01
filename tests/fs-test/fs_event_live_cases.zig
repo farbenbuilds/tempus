@@ -122,6 +122,48 @@ fn drain_loop(loop: *tempus.LinuxLoop) !void {
     try std.testing.expect(!loop.alive());
 }
 
+fn EventStartRetry(comptime Loop: type, comptime Executor: type) type {
+    return struct {
+        const Self = @This();
+
+        loop: *Loop,
+        event: *FsEvent,
+        executor: *Executor,
+        path: []const u8,
+        buffer: []u8,
+
+        pub fn attempt(self: *Self) anyerror!void {
+            self.loop.fs_event_start(self.event, self.executor, self.path, self.buffer, .{}) catch |err| {
+                if (err == error.ConcurrencyUnavailable) {
+                    try std.testing.expectEqual(tempus.fs_event.Status.idle, self.event.state);
+                    try std.testing.expectEqual(@as(u32, 0), self.loop.pending_requests);
+                }
+                return err;
+            };
+        }
+    };
+}
+
+pub fn start_event_with_retry(
+    comptime Loop: type,
+    comptime Executor: type,
+    loop: *Loop,
+    event: *FsEvent,
+    executor: *Executor,
+    path: []const u8,
+    buffer: []u8,
+    wait_timeout_ns: u64,
+) !void {
+    var retry: EventStartRetry(Loop, Executor) = .{
+        .loop = loop,
+        .event = event,
+        .executor = executor,
+        .path = path,
+        .buffer = buffer,
+    };
+    try support.retry_backpressure(io, wait_timeout_ns, &retry, @TypeOf(retry).attempt);
+}
+
 fn expect_completion_phase(probe: *const LiveProbe) !void {
     try std.testing.expectEqual(@as(u8, @backingInt(tempus.LoopPhase.completions)), probe.phase);
 }

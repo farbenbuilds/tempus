@@ -368,7 +368,16 @@ test "Filesystem event hardening: rearm hard failure and retry exhaustion settle
     try std.testing.expectEqual(@as(u32, 0), loop.backend.active_count());
     try std.testing.expect(!loop.alive());
 
-    try loop.fs_event_start(&event, &exec, "watched", &buffer, .{});
+    try audit_cases.start_event_with_retry(
+        FakeLoop,
+        FakeExecutor,
+        &loop,
+        &event,
+        &exec,
+        "watched",
+        &buffer,
+        timeout_ns,
+    );
     try wait_started(&loop, &event);
     const retry_token = event.token;
     probe.target_calls = 4;

@@ -77,6 +77,50 @@ pub const Both = struct {
     }
 };
 
+/// Retry context that proves rejected sendfile submissions stay idle with no
+/// callback and unchanged loop accounting before retrying backpressure.
+pub fn SendfileRetry(comptime LoopType: type, comptime FsType: type) type {
+    return struct {
+        const Self = @This();
+
+        fs: *FsType,
+        req: *tempus.FsRequest,
+        probe: *Probe,
+        loop: *LoopType,
+        input: tempus.FsFile,
+        output: tempus.FsFile,
+        input_offset: u64,
+        output_offset: u64,
+        count: u64,
+        scratch: []u8,
+        pending_before: u32 = 0,
+
+        pub fn attempt(self: *Self) anyerror!void {
+            const generation = self.req.work.request.hot.generation;
+            self.fs.sendfile(
+                self.req,
+                self.input,
+                self.output,
+                self.input_offset,
+                self.output_offset,
+                self.count,
+                self.scratch,
+            ) catch |err| {
+                if (err == error.ConcurrencyUnavailable) {
+                    try std.testing.expectEqual(@as(usize, 0), self.probe.calls);
+                    try std.testing.expectEqual(
+                        tempus.RequestState.idle,
+                        self.req.work.request.load_control_atomic().state,
+                    );
+                    try std.testing.expectEqual(self.pending_before, self.loop.pending_requests);
+                    try std.testing.expectEqual(generation, self.req.work.request.hot.generation);
+                }
+                return err;
+            };
+        }
+    };
+}
+
 pub const CancelProbe = struct {
     calls: usize = 0,
     result: ?tempus.Result = null,

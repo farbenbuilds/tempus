@@ -204,20 +204,12 @@ test "Filesystem copy: sendfile preserves output offset and concurrent offsets" 
         var probe: Probe = .{};
         var req: FsRequest = undefined;
         var scratch: [8]u8 = @splat(0);
-        try std.testing.expectEqual(@as(u64, 0), try current_offset(out_file));
-        begin(&probe, &req);
-        try fs.sendfile(&req, a_file, out_file, 0, 4, 4, &scratch);
-        try wait_request(&loop, &probe);
-        try expect_progress(&probe, 4);
-        try std.testing.expectEqual(@as(u64, 0), try current_offset(out_file));
-
-        begin(&probe, &req);
-        try fs.sendfile(&req, a_file, out_file, 0, 0, 4, &scratch);
-        try wait_request(&loop, &probe);
-        try expect_progress(&probe, 4);
         var second_probe: Probe = .{};
         var second_req: FsRequest = undefined;
         var second_scratch: [8]u8 = @splat(0);
+        try std.testing.expectEqual(@as(u64, 0), try current_offset(out_file));
+        begin(&probe, &req);
+        try fs.sendfile(&req, a_file, out_file, 0, 4, 4, &scratch);
         begin(&second_probe, &second_req);
         try fs.sendfile(&second_req, b_file, out_file, 0, 16, 4, &second_scratch);
         const both: Both = .{ .first = &probe, .second = &second_probe };
@@ -226,10 +218,29 @@ test "Filesystem copy: sendfile preserves output offset and concurrent offsets" 
         try expect_progress(&second_probe, 4);
         try std.testing.expectEqual(@as(u64, 0), try current_offset(out_file));
 
+        begin(&probe, &req);
+        var retry: fixture.SendfileRetry(Loop, Fs) = .{
+            .fs = &fs,
+            .req = &req,
+            .probe = &probe,
+            .loop = &loop,
+            .input = a_file,
+            .output = out_file,
+            .input_offset = 0,
+            .output_offset = 0,
+            .count = 4,
+            .scratch = &scratch,
+        };
+        try support.retry_backpressure(io, timeout_ns, &retry, @TypeOf(retry).attempt);
+        try wait_request(&loop, &probe);
+        try expect_progress(&probe, 4);
+        try std.testing.expectEqual(@as(u64, 0), try current_offset(out_file));
+
         var check: [32]u8 = @splat(0);
         const written = try tmp.dir.readFile(io, "offset/out.bin", &check);
         try std.testing.expectEqual(@as(usize, 20), written.len);
         try std.testing.expectEqualStrings("AAAA", written[0..4]);
+        try std.testing.expectEqualStrings("AAAA", written[4..8]);
         try std.testing.expectEqualStrings("BBBB", written[16..20]);
     }
 }
@@ -423,6 +434,99 @@ test "Filesystem copy: transfer decoding handles zero partial EOF and errors" {
             try std.testing.expectEqual(@as(u32, 5), failure.os.value);
         },
         .progress => return error.ExpectedFailure,
+    }
+}
+
+const GatedLoop = tempus.LoopType(support.GatedWakeBackend, *support.Clock);
+const GatedExecutor = tempus.ExecutorType(GatedLoop);
+const GatedFs = tempus.FsType(GatedLoop);
+
+test "Filesystem copy: sendfile retries backpressure after a completed callback" {
+    if (comptime platform.is_posix or platform.is_windows) {
+        var threaded = std.Io.Threaded.init(gpa, .{ .concurrent_limit = .limited(1) });
+        defer threaded.deinit();
+        var entered: support.FutexGate = .{};
+        var release: support.ManualGate = .{};
+        var clock: support.Clock = .{};
+        var loop: GatedLoop = undefined;
+        try loop.init_in_place_with_backend(gpa, &clock, .{
+            .wake_entered = &entered,
+            .wake_release = &release,
+            .wake_io = threaded.io(),
+        }, .{});
+        defer loop.deinit(gpa);
+        var exec: GatedExecutor = undefined;
+        try exec.init_in_place(gpa, &loop, threaded.io(), .{ .concurrent_limit_max = 2 });
+        defer {
+            exec.shutdown();
+            exec.deinit(gpa);
+        }
+        defer release.open();
+        var fs: GatedFs = undefined;
+        try fs.init_in_place(&loop, &exec);
+
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.createDir(io, "lag", .default_dir);
+        try tmp.dir.writeFile(io, .{ .sub_path = "lag/src.bin", .data = "LAG!" });
+        const src_path = try temp_path(&tmp, "lag/src.bin");
+        defer gpa.free(src_path);
+        const out_path = try temp_path(&tmp, "lag/out.bin");
+        defer gpa.free(out_path);
+        var in_file: FsFile = FsFile.invalid;
+        var out_file: FsFile = FsFile.invalid;
+        try open_native(src_path, .{ .read = true }, &in_file);
+        defer close_native(in_file) catch {}; // Best-effort: test teardown.
+        try open_native(out_path, .{ .write = true, .create = true, .truncate = true }, &out_file);
+        defer close_native(out_file) catch {}; // Best-effort: test teardown.
+
+        var first_probe: Probe = .{};
+        var first_req: FsRequest = undefined;
+        var first_scratch: [4]u8 = @splat(0);
+        begin(&first_probe, &first_req);
+        try fs.sendfile(&first_req, in_file, out_file, 0, 0, 4, &first_scratch);
+        try std.testing.expect(entered.wait(io, timeout_ns));
+        try loop.run_now(threaded.io());
+        try std.testing.expectEqual(@as(usize, 1), first_probe.calls);
+        try expect_progress(&first_probe, 4);
+        try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
+        try std.testing.expectEqual(@as(u32, 1), exec.active_count());
+
+        var second_probe: Probe = .{};
+        var second_req: FsRequest = undefined;
+        var second_scratch: [4]u8 = @splat(0);
+        begin(&second_probe, &second_req);
+        try std.testing.expectError(
+            error.ConcurrencyUnavailable,
+            fs.sendfile(&second_req, in_file, out_file, 0, 4, 4, &second_scratch),
+        );
+        try std.testing.expectEqual(@as(usize, 0), second_probe.calls);
+        try std.testing.expectEqual(
+            tempus.RequestState.idle,
+            second_req.work.request.load_control_atomic().state,
+        );
+        try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
+
+        release.open();
+        var retry: fixture.SendfileRetry(GatedLoop, GatedFs) = .{
+            .fs = &fs,
+            .req = &second_req,
+            .probe = &second_probe,
+            .loop = &loop,
+            .input = in_file,
+            .output = out_file,
+            .input_offset = 0,
+            .output_offset = 4,
+            .count = 4,
+            .scratch = &second_scratch,
+        };
+        try support.retry_backpressure(io, timeout_ns, &retry, @TypeOf(retry).attempt);
+        try support.wait_for(GatedLoop, &loop, threaded.io(), &second_probe, Probe.done, timeout_ns);
+        try expect_progress(&second_probe, 4);
+        try std.testing.expectEqual(@as(u64, 0), try current_offset(out_file));
+        var check: [8]u8 = @splat(0);
+        const written = try tmp.dir.readFile(io, "lag/out.bin", &check);
+        try std.testing.expectEqualStrings("LAG!LAG!", written);
     }
 }
 
