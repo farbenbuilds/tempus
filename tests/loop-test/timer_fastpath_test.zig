@@ -132,12 +132,106 @@ test "Timer loop: immediate pending timers merge with heap by deadline and seque
 
     try loop.run_now(io);
     try std.testing.expectEqual(@as(usize, 3), log.len);
-    // Timer 1 fires at 15 sequence 2, timer 2 at 15 sequence 3, timer 3 at 15 sequence 4? Wait.
+    // Timer 2 is due first at deadline 10; timers 1 and 3 share deadline 15
+    // and keep sequence order 1 before 3.
     try std.testing.expect(std.mem.eql(u64, log.order[0..3], &.{ 2, 1, 3 }));
 
     for (&timers) |*timer| try loop.close_handle(&timer.handle);
     try loop.run_now(io);
     try std.testing.expect(!loop.alive());
+}
+
+test "Timer heap: immediate FIFO stays O(1) across repeated pending rearms" {
+    var heap: tempus.TimerHeap = .{};
+    try heap.init_in_place(gpa, 4);
+    defer heap.deinit(gpa);
+    var timers: [2]Timer = undefined;
+    for (&timers, 0..) |*timer, index| {
+        timer.init_in_place(TimerProbe.on_timer, TimerProbe.on_close, null);
+        timer.handle.slot = .{ .index = @intCast(index + 1), .generation = 1 };
+    }
+    try heap.arm_at_now(&timers[0], 10, 0, 10);
+    try heap.arm_at_now(&timers[1], 10, 0, 10);
+    var rearm_index: usize = 0;
+    while (rearm_index < 16) : (rearm_index += 1) {
+        try heap.arm_at_now(&timers[0], 10, 0, 10);
+    }
+    try std.testing.expectEqual(@as(u64, 18), heap.counters.immediate_arms);
+    try std.testing.expectEqual(@as(u64, 0), heap.counters.sift_up_steps);
+    try std.testing.expectEqual(@as(u64, 0), heap.counters.sift_down_steps);
+    try std.testing.expectEqual(@as(u32, 0), heap.len);
+    try std.testing.expectEqual(@as(u32, 2), heap.count());
+    const first = heap.pop_due(10) orelse return error.ExpectedTimer;
+    try std.testing.expect(first == &timers[1]);
+    const second = heap.pop_due(10) orelse return error.ExpectedTimer;
+    try std.testing.expect(second == &timers[0]);
+    try std.testing.expect(heap.is_empty());
+}
+
+test "Timer heap: pending detach unlinks middle and tail entries without holes" {
+    var heap: tempus.TimerHeap = .{};
+    try heap.init_in_place(gpa, 4);
+    defer heap.deinit(gpa);
+    var timers: [4]Timer = undefined;
+    for (&timers, 0..) |*timer, index| {
+        timer.init_in_place(TimerProbe.on_timer, TimerProbe.on_close, null);
+        timer.handle.slot = .{ .index = @intCast(index + 1), .generation = 1 };
+        try heap.arm_at_now(timer, 10, 0, 10);
+    }
+    try std.testing.expectEqual(@as(u64, 4), heap.counters.immediate_arms);
+    try std.testing.expect(heap.disarm_handle(&timers[1].handle));
+    try std.testing.expect(heap.disarm_handle(&timers[3].handle));
+    try std.testing.expectEqual(@as(u32, 2), heap.count());
+    try std.testing.expectEqual(@as(u32, 2), heap.counters.disarms);
+
+    try heap.arm_at_now(&timers[0], 10, 0, 10);
+    try heap.arm_at_now(&timers[3], 10, 0, 10);
+    try std.testing.expectEqual(@as(u64, 6), heap.counters.immediate_arms);
+    try std.testing.expectEqual(@as(u32, 0), heap.len);
+    const expected = [_]*Timer{ &timers[2], &timers[0], &timers[3] };
+    for (expected) |want| {
+        const got = heap.pop_due(10) orelse return error.ExpectedTimer;
+        try std.testing.expect(got == want);
+    }
+    try std.testing.expect(heap.is_empty());
+}
+
+test "Timer heap: immediate FIFO keeps chronological order across a half-range spread" {
+    var heap: tempus.TimerHeap = .{};
+    try heap.init_in_place(gpa, 2);
+    defer heap.deinit(gpa);
+    var older: Timer = undefined;
+    var newer: Timer = undefined;
+    older.init_in_place(TimerProbe.on_timer, TimerProbe.on_close, null);
+    newer.init_in_place(TimerProbe.on_timer, TimerProbe.on_close, null);
+    older.handle.slot = .{ .index = 1, .generation = 1 };
+    newer.handle.slot = .{ .index = 2, .generation = 1 };
+
+    heap.sequence_next = 0;
+    try heap.arm_at_now(&older, 10, 0, 10);
+    try std.testing.expectEqual(@as(u64, 0), older.sequence);
+    heap.sequence_next = @as(u64, 1) << 63;
+    try heap.arm_at_now(&newer, 10, 0, 10);
+    try std.testing.expectEqual(@as(u64, 1) << 63, newer.sequence);
+    try std.testing.expectEqual(@as(u64, 2), heap.counters.immediate_arms);
+    try std.testing.expectEqual(@as(u32, 0), heap.len);
+
+    const first = heap.pop_due(10) orelse return error.ExpectedTimer;
+    try std.testing.expect(first == &older);
+    const second = heap.pop_due(10) orelse return error.ExpectedTimer;
+    try std.testing.expect(second == &newer);
+    try std.testing.expect(heap.is_empty());
+
+    heap.sequence_next = 0;
+    try heap.arm_at_now(&older, 20, 0, 0);
+    heap.sequence_next = @as(u64, 1) << 63;
+    try heap.arm_at_now(&newer, 20, 0, 0);
+    try std.testing.expectEqual(@as(u32, 2), heap.len);
+    const heap_first = heap.pop_due(20) orelse return error.ExpectedTimer;
+    try std.testing.expect(heap_first == &older);
+    const heap_second = heap.pop_due(20) orelse return error.ExpectedTimer;
+    try std.testing.expect(heap_second == &newer);
+    try std.testing.expect(heap.is_empty());
 }
 
 test "Timer heap: pending rearm moves to the heap and sequence wrap stays FIFO" {
