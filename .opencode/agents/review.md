@@ -15,7 +15,7 @@ Act as the independent read-only review gate. Review any changed file; never edi
 Check status accuracy: no claimed unimplemented runtime behavior, platform
 support, CI, or unverified commands; keep historical evidence distinct as recorded in TESTING.md; verify
 status claims against TESTING.md (merged PRs, historical `/bench` runs,
-current working-tree additions, local checks, and historical records); never
+current branch additions, local checks, and historical records); never
 claim the open Global Parity Gate passed or cancelled/queued historical jobs
 passed; verify `0.1.0` unreleased status, Python 3 standard-library release
 scripts and unittest discovery under `scripts/` (developer-only, excluded from

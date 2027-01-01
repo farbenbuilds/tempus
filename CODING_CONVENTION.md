@@ -297,7 +297,7 @@ scenarios.
 ## 11. Verification
 
 The M0-M13 tree provides the verified Zig baseline, and the M14 hardening tree
-adds merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark
+adds merged PR #72/#73/#74/#75/#77 plus Python release/benchmark
 scripts, unittest tests, and package validation. Per-run counts, merged PR
 results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md#local-verification-evidence). `0.1.0` is unreleased.
@@ -318,7 +318,10 @@ keep Tempus-authored files within 120 columns and non-documentation files at
 600 lines or fewer. Developer-only Python 3 standard-library scripts and
 unittest tests under `scripts/` are excluded from package fetch and not needed
 to build the library or run `zig build test`; `zig build verify-release` runs
-`scripts/verify_release.py`. The repository includes
+`scripts/verify_release.py`. Merged PR #77 adds bounded sparse scans and
+pending stream/completion liveness tracking in
+`src/loop/stream_driver/liveness.zig` and `tests/loop-test/` with layout
+entries in `tests/check-test/layout_test.zig`. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`

@@ -34,7 +34,7 @@ references for backend organization and completion-oriented design.
 ## Status
 
 M0-M13 are implemented and verified, and the M14 hardening tree is present
-(merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark scripts,
+(merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
 unittest tests, and package validation). See [TESTING.md](TESTING.md) for
 per-run verification evidence, merged PR results, and historical `/bench` runs
 and records,
@@ -199,7 +199,7 @@ and TTY/console transports:
   `tests/support/tcp_session.zig`,
   `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`,
   `.github/workflows/bench.yml`, and aligned embedded `handle.Handle` fields with
-  offset-0 parent recovery; the current working tree adds developer-only Python
+  offset-0 parent recovery; the current branch adds developer-only Python
   3 standard-library scripts `scripts/verify_release.py`,
   `scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest
   tests under `scripts/`, package metadata installation, and
@@ -209,6 +209,10 @@ and TTY/console transports:
   artifact results are historical in TESTING.md; the refactored workflow needs
   a new run. Zig style scanning covers `build.zig`, `bench/`, `src/`, and
   `tests/`. Version `0.1.0` is unreleased and release parity is not claimed,
+- merged PR #77 adds bounded sparse loop scans and pending stream/completion
+  liveness tracking in `src/loop/stream_driver/liveness.zig` and
+  `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+  with layout entries in `tests/check-test/layout_test.zig`,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,

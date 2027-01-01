@@ -4,7 +4,7 @@
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 0.17.1. M0-M13 are implemented and verified, and the M14 hardening tree is
-present (merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark
+present (merged PR #72/#73/#74/#75/#77 plus Python release/benchmark
 scripts and package validation). Per-run verification evidence, merged PR
 results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
@@ -55,8 +55,9 @@ and `src/platform/linux.zig`, the M3 backends in `src/platform/kqueue.zig`,
 `src/platform/windows/sys.zig`, `src/platform/windows/net.zig`,
 `src/platform/windows/winsock_startup.zig`, and
 `src/platform/windows/datagram.zig`, the M6 loop
-socket driver in `src/loop/stream_driver.zig` and
-`src/loop/stream_driver/types.zig`, the M4 executor in `src/executor/work.zig`,
+socket driver in `src/loop/stream_driver.zig`,
+`src/loop/stream_driver/types.zig`, and `src/loop/stream_driver/liveness.zig`,
+the M4 executor in `src/executor/work.zig`,
 `src/executor/executor.zig`, and `src/executor/state.zig` with loop ops
 rollback/cancel helpers and `LinuxExecutor`/`KqueueExecutor`/`WindowsExecutor`
 aliases, the M9 filesystem baseline and M10 transfer modules in
@@ -327,6 +328,7 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/check-test/m11_surface_test.zig`, `tests/work-test/`,
 `tests/executor-test/`, `tests/concurrency-test/`,
 `tests/loop-test/{ops_admission,ops_write,standalone_ops,kind_count}_test.zig`,
+`tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
 `tests/simd-test/{differential_test,simd_cases}.zig`,
 `tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
 `tests/perf-test/{workloads,workload_core_helpers,workload_helpers}.zig`,
@@ -348,7 +350,11 @@ are grouped under `src/c_api/`, with M16 adapters and experiments under
 developer-only Python 3 standard-library scripts `scripts/verify_release.py`,
 `scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest tests
 under `scripts/`; those scripts and tests are excluded from package fetch and
-not needed to build the library or run `zig build test`. Zig style scanning
+not needed to build the library or run `zig build test`. Merged PR #77 adds
+bounded sparse scans and pending stream/completion liveness tracking in
+`src/loop/stream_driver/liveness.zig` and
+`tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+with `tests/check-test/layout_test.zig` entries. Zig style scanning
 covers `build.zig`, `bench/`, `src/`, and `tests/`, not `scripts/`. Verification
 evidence, merged PR results, and historical `/bench` runs live in TESTING.md;
 measured results and open parity gaps live in PERFORMANCE.md. `0.1.0` is

@@ -4,7 +4,7 @@ M0-M13 are implemented and verified; per-run evidence, merged PR results, and
 historical `/bench` runs and baselines live in [TESTING.md](TESTING.md), measured
 results and open parity gaps in [PERFORMANCE.md](PERFORMANCE.md), and ownership
 in [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md). The M14 hardening tree is present
-(merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark scripts,
+(merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
 unittest tests, and package validation). `0.1.0` is unreleased. The Global Parity Gate
 remains open before M17: historical M13 throughput/latency/RSS and external
 syscall-count gaps remain, and the M14 native Linux diagnostic rerun recorded
@@ -31,7 +31,7 @@ SIMD/layout/metrics, Linux backend parity tests, and the zero-dependency
 benchmark suite are implemented and verified; evidence and historical records
 live in TESTING.md, with measured results in PERFORMANCE.md and open external
 parity gaps carried before M17 downstream migration. The M14 hardening tree adds
-merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark scripts,
+merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
 unittest tests, and package validation; original `/bench` runs remain historical
 in TESTING.md and the refactored workflow needs a new run. M8 pipes and
 TTY reuse the stream
@@ -1021,7 +1021,7 @@ Distinguish tested runtime support from compile coverage before making release c
 and PR #75 (`57e8f9a` as merge `3a14e4b`) cover the stress/parity fixtures,
 fixture setup regression tests, Linux backend parity, validator-backed
 benchmark validation, manual/`/bench` workflow, and 32-bit ARM embedded handle
-alignment. The current working tree adds developer-only Python 3
+alignment. The current branch adds developer-only Python 3
 standard-library scripts `scripts/verify_release.py`,
 `scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest tests
 under `scripts/` (excluded from `build.zig.zon` package paths and not needed to
@@ -1035,9 +1035,13 @@ tag verification (`v0.1.0` and `0.1.0` accepted; a mismatch rejected),
 Debug/ReleaseSafe, `zig build bench`, and `pre-commit run --all-files` results
 remain historical in TESTING.md, along with original PR #74 `/bench` workflow
 runs and 18 backend/parity artifact records with zero failures. Hosted check
-details for merged PR #72/#73/#74/#75 are also recorded in TESTING.md.
+details for merged PR #72/#73/#74/#75 are also recorded in TESTING.md; merged
+PR #77 adds bounded sparse loop scans and pending stream/completion liveness
+tracking in `src/loop/stream_driver/liveness.zig` and
+`tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+with entries in `tests/check-test/layout_test.zig`.
 **Open gates:** the M13 Global Parity Gate remains open (the M14 diagnostic
-rerun does not close it); hosted CI results for the uncommitted working-tree
+rerun does not close it); hosted CI results for the current branch
 additions and a new `/bench` run for the refactored workflow are not claimed;
 `0.1.0` remains unreleased. Release readiness and matching tag verification are
 tracked, while release publication is not a gate.
@@ -1065,7 +1069,7 @@ tag, documentation, and changelog; development tooling remains outside the libra
 **Gate (OPEN):** all suite, cross-target, stress, and M13 parity gates pass; no platform support
 claim beyond actual runtime evidence; no unverified command documented. Release readiness and
 matching tag verification are part of the gate; release publication is not. The gate remains open
-for the M13 Global Parity Gate, hosted verification of the current working-tree additions, and a
+for the M13 Global Parity Gate, hosted verification of the current branch additions, and a
 new run of the refactored `/bench` workflow, while merged PR #75 and original PR #74 `/bench` runs
 are recorded as historical in TESTING.md.
 
@@ -1107,7 +1111,11 @@ are recorded as historical in TESTING.md.
 - [x] PR #75 hosted CI and configured platform checks - PR #75 (`57e8f9a`) merged as `3a14e4b`;
   merged PR #72/#74/#73/#75 hosted checks and original PR #74 live `/bench` runs are recorded as
   historical in TESTING.md; the refactored `/bench` workflow needs a new run.
-- [ ] Current working-tree hosted checks - observe and record hosted CI for the uncommitted M14
+- [x] PR #77 sparse scans and pending liveness - merged `bfb7a17` adds
+  `src/loop/stream_driver/liveness.zig`,
+  `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+  and `tests/check-test/layout_test.zig` entries.
+- [ ] Current-branch hosted checks - observe and record hosted CI for the M14 branch
   Python release/benchmark tooling and package-validation additions before claiming M14
   verification, and run the refactored `/bench` workflow once; the M13 Global Parity Gate remains
   open before M17.

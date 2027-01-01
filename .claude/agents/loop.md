@@ -17,7 +17,8 @@ The M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY are implemented in
 `src/stream/stream.zig`, `src/network/tcp/tcp.zig`, `src/network/udp/udp.zig`,
 and `src/stream/{pipe,tty}.zig`, driven by loop-owned
 `src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
-`src/loop/stream_driver/pipe.zig`, and `src/loop/stream_driver/attach.zig`. UDP
+`src/loop/stream_driver/pipe.zig`, `src/loop/stream_driver/attach.zig`, and
+`src/loop/stream_driver/liveness.zig`. UDP
 reuses driver slots, tokens, budgets, shared one-shot waiters, cancel/close drain,
 and distinct sendmsg/recvmsg kinds; pipes and TTY share the same waiter and token
 driver for one-shot POSIX descriptor readiness and Windows IOCP named pipe slots.
@@ -32,7 +33,7 @@ PERFORMANCE.md. Later work stays planned or deferred.
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`,
 `src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
 `src/loop/stream_driver/pipe.zig`, `src/loop/stream_driver/attach.zig`,
-`src/loop/fs_event_driver/token.zig`,
+`src/loop/stream_driver/liveness.zig`, `src/loop/fs_event_driver/token.zig`,
 `src/core/handle.zig`, `src/core/request.zig`, `src/core/error.zig`, `src/core/completion.zig`,
 `src/core/simd.zig`, `src/core/layout.zig`, `src/loop/metrics.zig`,
 `src/loop/lifecycle.zig`, `src/loop/timer.zig`, `src/loop/observers.zig`, and
@@ -40,6 +41,8 @@ PERFORMANCE.md. Later work stays planned or deferred.
 `tempus.layout` ABI/offset/cache-line proofs, zero-allocation `tempus.metrics`
 counters, O(1) active/closing per-kind handle counts, empty-kind phase fast
 paths, and loop-thread completion posting without redundant wake syscalls.
+Merged PR #77 adds bounded sparse scans and pending stream/completion liveness
+tracking through `src/loop/stream_driver/liveness.zig`.
 Tests belong to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit
 platform modules, streams, filesystem, executor, process/signal, build, or CI files.
 

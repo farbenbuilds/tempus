@@ -3,7 +3,7 @@
 Ownership map and review workflow for coding agents. `AGENTS.md` is the canonical
 rule set; ownership scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 M0-M13 are implemented and verified, and the M14 hardening tree is present
-(merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark scripts,
+(merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
 unittest tests, and package validation). Verification evidence, merged PR
 results, and historical `/bench` runs live in [TESTING.md](TESTING.md); measured
 performance and open parity gaps live in [PERFORMANCE.md](PERFORMANCE.md);
@@ -112,8 +112,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `src/loop/fs_event_driver/token.zig`,
   `src/loop/process_driver.zig`, `src/loop/process_driver/token.zig`,
   `src/loop/signal_driver.zig`, `src/loop/signal_driver/{token,fallback}.zig`,
-  `src/loop/stream_driver.zig`, and `src/loop/stream_driver/types.zig`. It
-  enforces the single loop thread,
+  `src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`, and
+  `src/loop/stream_driver/liveness.zig`. It enforces the single loop thread,
   eight-phase order, pure transitions plus explicit effects, bounded fair
   snapshots, caller-owned stable storage, borrowed buffers, async close ordering,
   typed async send outcomes, disjoint observer/operation/stream token namespaces
@@ -123,7 +123,9 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   counters (`src/loop/metrics.zig`), loop storage extraction
   (`src/loop/lifecycle.zig`), O(1) active/closing per-kind handle counts,
   empty-kind phase fast paths, and loop-thread completion posting without
-  redundant wake syscalls.
+  redundant wake syscalls. Merged PR #77 adds bounded sparse scans and pending
+  stream/completion liveness tracking through `stream_driver/liveness.zig` and
+  the `tests/loop-test/` sparse-scan/liveness tests.
 - `executor` owns the caller-supplied `std.Io` binding and generic work
   requests in `src/executor/executor.zig`, `src/executor/state.zig`, and
   `src/executor/work.zig`. The platform executor aliases `LinuxExecutor`,
@@ -317,6 +319,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   catch/unreachable and literal `while (true)` only (syntactic, not bounds or
   type analysis), M13 SIMD/perf tests in `tests/simd-test/` and `tests/perf-test/`,
   `tests/loop-test/kind_count_test.zig`,
+  `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
   `tests/check-test/{m13_surface,m13_perf_surface}_test.zig`,
   `tests/support/{counting_allocator,fake_backends}.zig`, benchmark
   harness/workload sources in `bench/{main,harness,simd_bench,parity}.zig`, M14
@@ -324,7 +327,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `tests/stress-test/cancellation_close_stress_test.zig`,
   `tests/contract-test/platform_parity_test.zig`,
   `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`, and
-  `tests/support/tcp_session.zig`, and
+  `tests/support/tcp_session.zig`, plus PR #77 sparse-scan/liveness files and
+  layout entries, and
   `tests/platform-test/winsock_startup_test.zig` deterministic Winsock startup
   state checks, and
   stream core, TCP loopback, capability/fallback/no-replay, token isolation,
@@ -392,13 +396,14 @@ planned until the corresponding approval and files land.
 ## Required Checks
 
 The M0-M13 build graph and implementation paths exist, plus the current M14
-slice (merged PR #72/#73/#74/#75 and the working-tree Python release/benchmark
+slice (merged PR #72/#73/#74/#75/#77 and the Python release/benchmark
 scripts and package validation), including the generic stream core, TCP, UDP, pipes/TTY,
 M9 filesystem baseline and `fs_poll` descriptor readiness, M10 tree/transfer and
 native `fs_event`, M11 DNS/OS entropy, M12 process/signal watchers, M13
 SIMD/layout/metrics modules, benchmark suite, and parity tests, M14
 stress/parity fixtures, measurement validator, aligned embedded handles and
-offset-0 parent recovery, package metadata/verify-release tooling, 21-target
+offset-0 parent recovery, PR #77 sparse-scan/liveness sources, tests, and
+layout entries, package metadata/verify-release tooling, 21-target
 compile-only CI coverage including `arm-linux-musleabihf`, and manual/`/bench`
 workflow configuration with 7-day artifact retention and a validated artifact
 link comment. Verification evidence, merged PR results, local M14 checks, and

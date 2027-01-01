@@ -30,8 +30,9 @@ platform backends, stream core, TCP, UDP, pipe/TTY, filesystem baseline, tree an
 transfer operations, native `fs_event`, DNS and OS entropy, process and signal
 watchers, and SIMD/layout/metrics modules. The current M14 hardening tree adds
 stress and parity fixtures, benchmark measurement validation, developer-only
-Python release/benchmark scripts and package verification, and merged PR #75
-embedded handle alignment. Per-run verification evidence, merged PR results,
+Python release/benchmark scripts and package verification, merged PR #75
+embedded handle alignment, and merged PR #77 sparse-scan/liveness files with
+layout entries. Per-run verification evidence, merged PR results,
 historical `/bench` runs, historical records, and guard limits live in
 [TESTING.md](TESTING.md); measured
 results and the open Global Parity Gate live in [PERFORMANCE.md](PERFORMANCE.md).

@@ -2,8 +2,11 @@
 
 This is a targeted design guide for performance work in tempus. M0-M13 are
 implemented and verified on combined `main` `2f7ff24` (PR #70), and the M14
-hardening tree is present (merged PR #72/#73/#74/#75 plus working-tree Python
-release/benchmark scripts, unittest tests, and package validation). Per-run
+hardening tree is present (merged PR #72/#73/#74/#75/#77 plus Python
+release/benchmark scripts, unittest tests, and package validation). Merged PR
+#77 adds bounded sparse loop scans and pending stream/completion liveness
+tracking in `src/loop/stream_driver/liveness.zig` and `tests/loop-test/`, with
+layout entries in `tests/check-test/layout_test.zig`. Per-run
 verification evidence, merged PR results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md). The M13 measurements below are the recorded basis for
 performance claims; the Global Parity Gate remains partially open for external

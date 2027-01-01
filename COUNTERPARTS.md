@@ -82,7 +82,8 @@ pipes/TTY: `src/stream/stream.zig`, request types in `src/stream/requests.zig`,
 admission helpers in `src/stream/admission.zig`, `src/stream/pipe.zig`,
 `src/stream/tty.zig`, loop socket driver `src/loop/stream_driver.zig`,
 `src/loop/stream_driver/types.zig`, `src/loop/stream_driver/pipe.zig`,
-`src/loop/stream_driver/attach.zig`, `src/platform/pipe.zig`,
+`src/loop/stream_driver/attach.zig`, `src/loop/stream_driver/liveness.zig`,
+`src/platform/pipe.zig`,
 `src/platform/tty.zig`, `src/platform/windows/pipe.zig`,
 `src/platform/windows/stream.zig`, `src/platform/datagram.zig`,
 `src/network/tcp/*.zig`, and `src/network/udp/udp.zig` with
@@ -141,9 +142,12 @@ M17 (historical throughput/latency/RSS gaps and missing external syscall
 counts). The M14 native Linux diagnostic rerun recorded separate whole-process
 `strace` counts and failed at least one threshold on every
 Tempus-versus-reference row on that host; it is diagnostic only and does not
-replace the M13 record. The M14 hardening tree adds merged PR #72/#73/#74/#75
-plus working-tree Python release/benchmark scripts, unittest tests, package
-validation, and clean package-subset tests; original `/bench` runs remain
+replace the M13 record. The M14 hardening tree adds merged PR #72/#73/#74/#75/#77
+plus Python release/benchmark scripts, unittest tests, package
+validation, and clean package-subset tests; merged PR #77 adds bounded sparse
+loop scans and pending stream/completion liveness tracking with
+`src/loop/stream_driver/liveness.zig`, `tests/loop-test/` files, and
+`tests/check-test/layout_test.zig` entries; original `/bench` runs remain
 historical in TESTING.md and the refactored workflow needs a new run.
 `0.1.0` is unreleased; M15 is policy-gated and M16 plus examples remain planned
 or future. Policy-gated M15 C facade paths are documented below without changing
@@ -763,6 +767,7 @@ targets.
   `tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
   `tests/perf-test/{workloads,workload_*_helpers}.zig`,
   `tests/loop-test/kind_count_test.zig`,
+  `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
   `tests/check-test/{m13_surface_test,m13_perf_surface_test}.zig`, and
   `tests/support/{counting_allocator,fake_backends}.zig`, with benchmark harness
   and workload counterparts in `bench/{main,harness,simd_bench,parity}.zig`

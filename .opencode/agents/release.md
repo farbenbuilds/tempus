@@ -13,8 +13,8 @@ the development-only `zig build verify-release` step; developer-only Python 3 st
 tests under `scripts/` cover release verification, clean package-subset builds, and benchmark workflow
 validation for unreleased `0.1.0`. The scripts and tests are excluded from `build.zig.zon` package fetch
 and not needed to build the library or run `zig build test`; Zig style scanning covers `build.zig`,
-`bench/`, `src/`, and `tests/`, not `scripts/`. The M14 hardening tree adds merged PR #72/#73/#74/#75
-plus working-tree Python tooling and package validation; release readiness and matching tag verification
+`bench/`, `src/`, and `tests/`, not `scripts/`. The M14 hardening tree adds merged PR #72/#73/#74/#75/#77
+plus Python tooling and package validation; release readiness and matching tag verification
 are recorded in TESTING.md, `0.1.0` is unreleased, and publication is not a gate.
 `.github/workflows/bench.yml` keeps the main-only, trusted-checkout manual/exact `/bench` workflow with
 workflow-level `permissions: {}`, Python authorization/report scripts, current admin/write permission

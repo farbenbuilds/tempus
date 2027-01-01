@@ -18,7 +18,7 @@ architecture baseline for that work.
 ## Current State
 
 M0-M13 are implemented and verified, and the M14 hardening tree is present
-(merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark scripts,
+(merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
 unittest tests, and package validation). Per-run evidence, merged PR results,
 and historical `/bench` runs, counts, run IDs, and baselines live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
@@ -779,7 +779,7 @@ read per stream unless a documented API states otherwise.
 ## Source Layout
 
 `build.zig`, `build.zig.zon`, the M14 scripts and fixtures (merged PR #72-#74
-pieces and working-tree Python release/benchmark scripts and tests), and the implemented paths in
+pieces and Python release/benchmark scripts and tests), and the implemented paths in
 the tables below exist through M13 plus M14, organized into subsystem directories
 (`core/`, `loop/`, `executor/`, `platform/`, `stream/`, `network/`, `random/`,
 `process/`) while `src/root.zig` stays the stable public
@@ -819,6 +819,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/loop/fs_event_driver.zig` | Watch prep/registration/delivery | uv unix/fs.c, win/fs-event.c; zio fs.zig |
 | `src/loop/stream_driver.zig` | Socket ops, waiters | uv unix/stream.c; xev backend ops; zio net.zig |
 | `src/loop/stream_driver/types.zig` | Socket slot/token types, ready syscalls | xev backend ops; zio net.zig |
+| `src/loop/stream_driver/liveness.zig` | Pending stream/completion liveness counters | tempus loop driver |
 | `src/platform/platform.zig` | Platform export/select/alias | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/contract.zig` | Shared events, selection policy | uv uv.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
@@ -893,6 +894,8 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/contract-test/platform_parity_test.zig` | Native and Linux backend parity invariants | tempus tests |
 | `tests/support/tcp_session.zig` | Shared connected loopback TCP session fixture | tempus tests |
 | `tests/loop-test/kind_count_test.zig` | O(1) active/closing kind counts | tempus tests |
+| `tests/loop-test/scan_{boundary,fastpath}_test.zig` | Bounded sparse scan tests | tempus tests |
+| `tests/loop-test/{async_wake_hint,stream_liveness}_test.zig` | Pending liveness and wake tests | tempus tests |
 | `tests/check-test/{m13_surface,m13_perf_surface}_test.zig` | M13 public/counter surface checks | tempus layout |
 | `scripts/test_*.py` | Developer-only unittest release/workflow tests (excluded from fetch) | tempus release tooling |
 | `tests/support/{counting_allocator,fake_backends}.zig` | Allocation/backend fixtures | tempus tests |
@@ -973,7 +976,10 @@ zero-allocation `BackendCounters` (`poll_syscalls`, `submit_syscalls`,
 (`iterations`, `polls`, `ready_events`, batch maxima, timer sift maxima), and
 `Snapshot`/`delta`. Loop phases use O(1) active/closing per-kind handle counts
 and skip empty-kind scans; loop-thread completion posting does not issue
-redundant wake syscalls; Linux io_uring accounts userspace CQ reaping so
+redundant wake syscalls; merged PR #77 adds bounded sparse scans and pending
+stream/completion liveness tracking in `src/loop/stream_driver/liveness.zig`
+and `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+listed in `tests/check-test/layout_test.zig`; Linux io_uring accounts userspace CQ reaping so
 `reap_syscalls` is 0 when ready CQEs are reaped without an extra syscall.
 `src/stream/stream_dispatch.zig`, `src/loop/lifecycle.zig`,
 `src/platform/io_uring/ops.zig`, and `src/platform/linux/stream_ops.zig` are
@@ -995,11 +1001,14 @@ reason comment only for literal `while (true)` without checking the stated bound
 or other loop forms. `tests/check-test/layout_test.zig` verifies grouped source
 directories, removed flat paths, and listed test/helper paths including
 `tests/tcp-test/accept_queue_test.zig`, M13 SIMD/perf/check paths, M14
-stress/parity/validator paths, `scripts/verify_release.py`,
-`scripts/test_verify_release.py`, and `bench/` sources. Merged PR
-#72/`413dbf7`, PR #74/`5115013`, PR #73/`5addf75`, and PR #75
-(`57e8f9a` as merge `3a14e4b`) are recorded in TESTING.md, along with observed
-manual and issue-comment `/bench` runs. M14 contracts:
+stress/parity/validator paths, PR #77 paths
+`src/loop/stream_driver/liveness.zig` and
+`tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+`scripts/verify_release.py`, `scripts/test_verify_release.py`, and `bench/`
+sources. Merged PR #72/`413dbf7`, PR #74/`5115013`, PR #73/`5addf75`, PR #75
+(`57e8f9a` as merge `3a14e4b`), and PR #77 (`bfb7a17`) are recorded in
+TESTING.md, along with historical PR #74 manual and issue-comment `/bench`
+runs. M14 contracts:
 `tests/stress-test/cancellation_close_stress_test.zig` runs bounded fixed-seed
 native cancellation/close variants, deterministic timer/boundary cases, and
 three fixture setup regression tests;
@@ -1355,7 +1364,8 @@ authorization/report scripts, a `contents: read` benchmark job running read-only
 a `contents: read`/`pull-requests: write` comment job that validates the
 artifact URL and posts a link rather than escaped output. Original PR #74 live
 `/bench` runs remain historical in TESTING.md with PR #72/#74/#73/#75 hosted
-check results; the refactored workflow needs a new run. Runtime test suites exist for Linux,
+check results and merged PR #77 sparse-scan/liveness layout entries; the
+refactored workflow needs a new run. Runtime test suites exist for Linux,
 Windows IOCP, and kqueue; NetBSD, OpenBSD, and `arm-linux-musleabihf` remain
 compile-only, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain. Verification evidence, counts, run IDs,
@@ -1538,7 +1548,7 @@ for each planned slice in [TODO.md](TODO.md).
    and Linux process-scope executor fallback; M12 verification and historical
    records live in TESTING.md. M13 verification, merged PR checks, and `/bench`
    runs live in TESTING.md, and its Global Parity Gate remains open. The M14
-   hardening tree adds merged PR #72/#73/#74/#75 plus working-tree Python
+   hardening tree adds merged PR #72/#73/#74/#75/#77 plus Python
    release/benchmark scripts, unittest tests, package validation, and
    package-subset tests; `0.1.0` is unreleased. M15-M16 plus the policy-gated C facade remain planned
    or future, and M17 downstream parity remains deferred with the open external

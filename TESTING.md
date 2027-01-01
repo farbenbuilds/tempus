@@ -188,7 +188,11 @@ tooling stays separate from the library.
   setup regression tests. PR #72 (`413dbf7`), PR #74 (`5115013`), and PR #73
   (`5addf75`) are merged with 28/28 hosted checks each; PR #75 (`57e8f9a`,
   32-bit ARM embedded handle alignment) is merged as `3a14e4b` with 29/29 hosted
-  checks. The working-tree Python scripts and tests cover manifest
+  checks. Merged PR #77 adds bounded sparse loop scans and pending
+  stream/completion liveness tracking in `src/loop/stream_driver/liveness.zig`
+  and `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+  with entries in `tests/check-test/layout_test.zig`. The Python scripts and
+  tests cover manifest
   dependency/path and semver/README/tag/archive/library/installed-metadata
   validation, clean-source package-subset builds without scripts or Python, and
   benchmark authorization/report validation; they are excluded from
@@ -227,6 +231,8 @@ tooling stays separate from the library.
   `tests/tcp-test/accept_queue_test.zig`,
   `tests/contract-test/platform_parity_test.zig`,
   `tests/stress-test/cancellation_close_stress_test.zig`,
+  `src/loop/stream_driver/liveness.zig`,
+  `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
   `scripts/verify_release.py`, `scripts/test_verify_release.py`, and
   `tests/support/tcp_session.zig`, verified. M13 verification at `2f7ff24` and
   M12 verification at `2e9b0b1` are recorded under Local verification evidence. It and
@@ -253,8 +259,8 @@ tooling stays separate from the library.
 
 ## Local verification evidence
 
-M14 current working tree verification (branch `feature/m14-hardening` based on
-`3a14e4b`, not hosted CI for the uncommitted working-tree additions; PR #72
+M14 current branch verification (branch `feature/m14-hardening` based on
+`3a14e4b`, not hosted CI for the current branch additions; PR #72
 `413dbf7`, PR #74 `5115013`, and PR #73 `5addf75` are merged with 28/28 hosted
 checks each, and PR #75 `57e8f9a` is merged as `3a14e4b` with 29/29 hosted
 checks):
@@ -293,8 +299,8 @@ checks):
   claimed; the M13 parity gaps and diagnostic rerun remain open. Release
   readiness and pre-refactor matching tag verification are recorded above;
   version `0.1.0` remains `Unreleased` in `CHANGELOG.md` and no release exists.
-  Hosted checks were observed for merged PRs, not for the uncommitted
-  working-tree additions; these local results are not CI evidence.
+  Hosted checks were observed for merged PRs, not for the current branch
+  additions; these local results are not CI evidence.
 
 Combined-tree verification at commit `2f7ff24` (PR #70) covers M13 SIMD
 differential tests, comptime layout proofs, hot-path counters, Linux backend

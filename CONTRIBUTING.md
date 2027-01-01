@@ -14,7 +14,7 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 tempus is a pure Zig 0.17.1 library using only the standard library and native
 OS interfaces. M0-M13 are implemented and verified, and the M14 hardening tree
-is present (merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark
+is present (merged PR #72/#73/#74/#75/#77 plus Python release/benchmark
 scripts, unittest tests, and package validation). See
 [CODEBASE.md](CODEBASE.md#source-layout) for module boundaries and paths,
 [TESTING.md](TESTING.md#local-verification-evidence) for central verification
@@ -33,6 +33,10 @@ backends (`src/platform/`), stream core, TCP, UDP, pipes, and TTY
 `bench/`, and M14 stress/parity/validator tests plus developer-only Python 3
 standard-library scripts under `scripts/` (`verify_release.py`,
 `bench_authorize.py`, `bench_report.py`) with unittest tests (`test_*.py`).
+Merged PR #77 adds bounded sparse loop scans and pending stream/completion
+liveness tracking in `src/loop/stream_driver/liveness.zig` and
+`tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+with layout entries in `tests/check-test/layout_test.zig`.
 Tests live under `tests/` with `tests/main.zig`, `tests/support.zig`,
 deterministic fixtures under `tests/support/`, and M14 stress, contract, and
 performance suites. CI workflows are configured for native build/check/test,

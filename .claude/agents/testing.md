@@ -90,8 +90,8 @@ performance parity, or release results. Zig style scanning covers `build.zig`,
 `bench/`, `src/`, and `tests/`, not `scripts/`. Library sources contain no test blocks.
 Never weaken or delete assertions. Run
 Debug and ReleaseSafe via `zig build test`, and keep the source plus TCP, UDP,
-pipe, TTY, M13, and M14 test/helper and `bench/` layout checked in
-`tests/check-test/layout_test.zig`.
+pipe, TTY, M13, M14, and PR #77 sparse-scan/liveness test/helper and `bench/`
+layout checked in `tests/check-test/layout_test.zig`.
 
 ## Workflow
 
