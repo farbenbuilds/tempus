@@ -78,10 +78,12 @@ test {
     _ = @import("platform-test/iocp_stream_test.zig");
     _ = @import("platform-test/iocp_test.zig");
     _ = @import("platform-test/iocp_udp_test.zig");
+    _ = @import("platform-test/iocp_wake_gate_test.zig");
     _ = @import("platform-test/io_uring_optional_test.zig");
     _ = @import("platform-test/kqueue_fs_event_test.zig");
     _ = @import("platform-test/kqueue_ops_test.zig");
     _ = @import("platform-test/kqueue_test.zig");
+    _ = @import("platform-test/kqueue_wake_gate_test.zig");
     _ = @import("platform-test/io_uring_ops_test.zig");
     _ = @import("platform-test/io_uring_state_extra_test.zig");
     _ = @import("platform-test/io_uring_state_test.zig");

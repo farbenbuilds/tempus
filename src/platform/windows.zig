@@ -10,6 +10,10 @@ const contract = @import("contract.zig");
 pub const sys = @import("windows/sys.zig");
 const socket_mod = @import("socket.zig");
 const datagram = @import("windows/datagram.zig");
+const wake_gate_mod = @import("wake_gate.zig");
+const metrics_mod = @import("../loop/metrics.zig");
+const wake_ops = @import("windows/wake.zig");
+const readiness_ops = @import("windows/readiness.zig");
 
 pub const net = @import("windows/net.zig");
 
@@ -28,7 +32,6 @@ pub const AcceptState = socket_mod.AcceptState;
 
 const max_ops_limit: u32 = 1 << 20;
 const max_batch_limit: u32 = 1 << 20;
-const error_operation_aborted = sys.error_operation_aborted;
 pub const test_extension_accept_bit: u8 = 1 << 0;
 pub const test_extension_connect_bit: u8 = 1 << 1;
 const test_extension_mask: u8 = test_extension_accept_bit | test_extension_connect_bit;
@@ -126,6 +129,9 @@ pub const IocpBackend = struct {
     ready_events: []Event,
     active_ops: u32,
     pending_cancels: u32,
+    counters: metrics_mod.BackendCounters = .{},
+    wake_gate: wake_gate_mod.WakeGate = .{},
+    wake_metrics: wake_gate_mod.WakeMetrics = .{},
 
     pub fn init(gpa: std.mem.Allocator) errors.Error!IocpBackend {
         return init_with_config(gpa, .{});
@@ -164,6 +170,7 @@ pub const IocpBackend = struct {
     pub fn deinit(self: *IocpBackend) void {
         std.debug.assert(self.active_ops == 0);
         std.debug.assert(self.pending_cancels == 0);
+        std.debug.assert(self.wake_gate.current_state() != .sleeping);
         sys.windows.CloseHandle(self.port);
         self.gpa.free(self.ready_events);
         self.gpa.free(self.raw_entries);
@@ -367,15 +374,19 @@ pub const IocpBackend = struct {
     }
 
     pub fn wake(self: *IocpBackend) void {
+        self.wake_metrics.record_call();
+        if (!self.wake_gate.notify()) return;
         sys.post_wake(self.port);
+        self.wake_metrics.record_syscalls(1);
     }
 
     /// Ready events borrow internal backend storage and stay valid only until the next poll() or deinit().
     pub fn poll(self: *IocpBackend, timeout_ns: ?u64) errors.Error![]const Event {
+        self.counters.poll_calls += 1;
         var out_len: usize = 0;
         for (self.slots) |*slot| {
             if (slot.state != @backingInt(OpState.immediate)) continue;
-            if (out_len >= self.ready_events.len) return self.ready_events[0..out_len];
+            if (out_len >= self.ready_events.len) break;
             slot.state = @backingInt(OpState.completed);
             self.ready_events[out_len] = .{
                 .token = slot.token,
@@ -383,64 +394,20 @@ pub const IocpBackend = struct {
             };
             out_len += 1;
         }
-        if (out_len > 0) return self.ready_events[0..out_len];
-
-        const removed = try sys.poll_entries(self.port, self.raw_entries, timeout_ns);
-        for (self.raw_entries[0..removed]) |entry| {
-            const overlapped = entry.overlapped orelse continue;
-            const base = @intFromPtr(self.slots.ptr);
-            const address = @intFromPtr(overlapped);
-            if (address < base) continue;
-            const offset = address - base;
-            if (offset % @sizeOf(OpSlot) != 0) continue;
-            const index = offset / @sizeOf(OpSlot);
-            if (index >= self.slots.len) continue;
-            const slot = &self.slots[index];
-            const state = slot_state(slot.*);
-            if (state != .active and state != .cancel_requested) continue;
-            if (entry.completion_key != slot.handle_value) continue;
-
-            var datagram_truncated = false;
-            const result_code: i32 = switch (slot_kind(slot.*)) {
-                .handle_read, .handle_write, .fs_event => blk: {
-                    const raw_handle: sys.windows.HANDLE = @ptrFromInt(slot.handle_value);
-                    break :blk sys.handle_result(raw_handle, &slot.overlapped);
-                },
-                .socket_recv, .socket_send, .socket_accept, .socket_connect => blk: {
-                    const socket = Socket.from_raw(slot.handle_value);
-                    break :blk sys.socket_result(socket, &slot.overlapped);
-                },
-                .socket_send_to => blk: {
-                    const socket = Socket.from_raw(slot.handle_value);
-                    break :blk sys.socket_result(socket, &slot.overlapped);
-                },
-                .socket_recv_from => blk: {
-                    const socket = Socket.from_raw(slot.handle_value);
-                    const completion = sys.socket_result_datagram_recv(
-                        socket,
-                        &slot.overlapped,
-                        slot.datagram_len,
-                    );
-                    datagram_truncated = completion.truncated;
-                    break :blk completion.value;
-                },
-            };
-            const was_canceled = state == .cancel_requested;
-            slot.state = @backingInt(OpState.completed);
-            if (was_canceled) {
-                std.debug.assert(self.pending_cancels > 0);
-                self.pending_cancels -= 1;
-            }
-            var event: Event = .{ .token = slot.token, .result_code = result_code };
-            if (result_code == -@as(i32, @intCast(error_operation_aborted))) {
-                event.set_flags(.{ .canceled = true });
-            }
-            if (datagram_truncated) event.set_flags(.{ .datagram_truncated = true });
-            std.debug.assert(out_len < self.ready_events.len);
-            self.ready_events[out_len] = event;
-            out_len += 1;
+        if (out_len > 0) {
+            self.counters.ready_events += @as(u64, @intCast(out_len));
+            return self.ready_events[0..out_len];
         }
+
+        const removed = try wake_ops.wait(self, timeout_ns);
+        out_len = wake_ops.translate(self, removed);
+        self.counters.ready_events += @as(u64, @intCast(out_len));
         return self.ready_events[0..out_len];
+    }
+
+    /// Returns loop-thread counters merged with cross-thread wake post atomics.
+    pub fn metrics(self: *const IocpBackend) metrics_mod.BackendCounters {
+        return wake_ops.metrics(self);
     }
 
     pub fn active_count(self: *const IocpBackend) u32 {
@@ -465,52 +432,12 @@ pub const IocpBackend = struct {
         return self.config.event_batch_max;
     }
 
-    pub fn watch_fd(self: *IocpBackend, fd: Fd, interest: contract.Interest, token: u64) errors.Error!void {
-        _ = self;
-        if (!fd.is_valid()) return error.InvalidArgument;
-        _ = interest;
-        _ = token;
-        return error.NotSupported;
-    }
-
-    pub fn register_fd(
-        self: *IocpBackend,
-        fd: Fd,
-        interest: contract.Interest,
-        token: u64,
-    ) errors.Error!RegistrationId {
-        _ = self;
-        if (!fd.is_valid()) return error.InvalidArgument;
-        _ = interest;
-        _ = token;
-        return error.NotSupported;
-    }
-
-    pub fn update_fd(self: *IocpBackend, id: RegistrationId, interest: contract.Interest) errors.Error!void {
-        _ = self;
-        _ = id;
-        _ = interest;
-        return error.NotSupported;
-    }
-
-    pub fn unregister_fd(self: *IocpBackend, id: RegistrationId) errors.Error!void {
-        _ = self;
-        _ = id;
-        return error.NotSupported;
-    }
-
-    pub fn cancel(self: *IocpBackend, id: RegistrationId) errors.Error!void {
-        _ = self;
-        _ = id;
-        return error.NotSupported;
-    }
-
-    pub fn close_fd_after_unregister(self: *IocpBackend, id: RegistrationId, fd: Fd) errors.Error!void {
-        _ = self;
-        _ = id;
-        _ = fd;
-        return error.NotSupported;
-    }
+    pub const watch_fd = readiness_ops.watch_fd;
+    pub const register_fd = readiness_ops.register_fd;
+    pub const update_fd = readiness_ops.update_fd;
+    pub const unregister_fd = readiness_ops.unregister_fd;
+    pub const cancel = readiness_ops.cancel;
+    pub const close_fd_after_unregister = readiness_ops.close_fd_after_unregister;
 
     pub fn event_result(self: *const IocpBackend, event: Event) errors.Result {
         const slot = self.find_slot_const(event.token) orelse {
