@@ -51,6 +51,10 @@ test {
     _ = @import("loop-test/ops_write_test.zig");
     _ = @import("loop-test/standalone_ops_test.zig");
     _ = @import("loop-test/phase_order_test.zig");
+    _ = @import("loop-test/async_wake_hint_test.zig");
+    _ = @import("loop-test/scan_boundary_test.zig");
+    _ = @import("loop-test/scan_fastpath_test.zig");
+    _ = @import("loop-test/stream_liveness_test.zig");
     _ = @import("loop-test/timer_order_test.zig");
     _ = @import("observers-test/observers_oneshot_test.zig");
     _ = @import("observers-test/observers_platform_test.zig");

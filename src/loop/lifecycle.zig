@@ -31,6 +31,13 @@ pub fn init_storage_owned(
     self.handle_ptrs = try gpa.alloc(?*handle.Handle, hot_capacity);
     errdefer gpa.free(self.handle_ptrs);
     @memset(self.handle_ptrs, null);
+    const active_words = ((@as(usize, config.handle_capacity_max) - 1) / 64) + 1;
+    self.active_bits = try gpa.alloc(u64, active_words * handle.kind_count);
+    errdefer gpa.free(self.active_bits);
+    @memset(self.active_bits, 0);
+    self.closing_bits = try gpa.alloc(u64, active_words * handle.kind_count);
+    errdefer gpa.free(self.closing_bits);
+    @memset(self.closing_bits, 0);
     try self.poll_registry.init_in_place(gpa, config.handle_capacity_max);
     errdefer self.poll_registry.deinit(gpa);
     const observer_batch_len = @max(
@@ -81,6 +88,8 @@ pub fn deinit(comptime Self: type, self: *Self, gpa: std.mem.Allocator) void {
     gpa.free(self.observer_batch);
     self.poll_registry.deinit(gpa);
     gpa.free(self.handle_ptrs);
+    gpa.free(self.closing_bits);
+    gpa.free(self.active_bits);
     gpa.free(self.handle_hot);
     self.backend.deinit();
 }

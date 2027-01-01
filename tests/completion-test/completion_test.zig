@@ -337,6 +337,55 @@ test "Completion: popping a batch clears request state for finish callback" {
     try std.testing.expectEqual(@as(usize, 0), probe.calls);
 }
 
+test "Completion: pending hint tracks queued state across splice and drain" {
+    const io = std.testing.io;
+    var probe: CallbackProbe = .{};
+    var requests: [2]Request = undefined;
+    init_requests(requests[0..], &probe);
+    var queue: CompletionQueue = undefined;
+    try queue.init_in_place(2);
+    try std.testing.expect(!queue.has_pending());
+
+    try queue.push(io, &requests[0]);
+    try std.testing.expect(queue.has_pending());
+    try queue.push(io, &requests[1]);
+    try std.testing.expect(queue.has_pending());
+    try std.testing.expectError(error.QueueFull, queue.push(io, &requests[1]));
+    try std.testing.expect(queue.has_pending());
+
+    var first = queue.splice_batch(io, 1);
+    try std.testing.expect(queue.has_pending());
+    _ = first.pop() orelse return error.MissingBatchRequest;
+    var second = queue.splice_batch(io, 1);
+    try std.testing.expect(!queue.has_pending());
+    _ = second.pop() orelse return error.MissingBatchRequest;
+    var empty = queue.splice_batch(io, 1);
+    try std.testing.expect(empty.is_empty());
+    try std.testing.expect(!queue.has_pending());
+}
+
+test "Completion: layout proof models pending hint in the queue-state cache line" {
+    const cache_line = tempus.layout.cache_line;
+    const layout = tempus.layout.completion_layout;
+    const queue_name = "completion.CompletionQueue";
+    try std.testing.expectEqual(@offsetOf(CompletionQueue, "pending"), layout.pending_offset);
+    try std.testing.expectEqual(cache_line, layout.queue_align);
+    try std.testing.expectEqual(cache_line * 3, layout.queue_size);
+    try std.testing.expect(layout.pending_offset > layout.head_offset);
+    try std.testing.expectEqual(
+        layout.pending_offset / cache_line,
+        layout.drained_total_offset / cache_line,
+    );
+    var found = false;
+    for (tempus.layout.offsets) |entry| {
+        if (!std.mem.eql(u8, entry.type_name, queue_name)) continue;
+        if (!std.mem.eql(u8, entry.field, "pending")) continue;
+        found = true;
+        try std.testing.expectEqual(layout.pending_offset, entry.offset);
+    }
+    try std.testing.expect(found);
+}
+
 test "Completion: queue separates lock, head, and drained counter cache lines" {
     const cache_line = std.atomic.cache_line;
     try std.testing.expect(@alignOf(CompletionQueue) >= cache_line);

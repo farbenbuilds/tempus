@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const handle = @import("../core/handle.zig");
+const snapshot = @import("snapshot.zig");
 
 /// Links a newly registered handle at the head of the loop walk list.
 pub fn link(walk_head: *?*handle.Handle, h: *handle.Handle) void {
@@ -73,22 +74,27 @@ fn apply_kind_counts(
     loop: *Loop,
     previous: handle.HotRecord,
     next: handle.HotRecord,
+    slot_index: usize,
 ) void {
     const previous_active = previous.get_state() == .active;
     const next_active = next.get_state() == .active;
     if (previous_active and (!next_active or previous.get_kind() != next.get_kind())) {
         adjust_kind_count(&loop.active_kind_counts, previous.get_kind(), -1);
+        snapshot.set_active_kind(Loop, loop, previous.get_kind(), slot_index, false);
     }
     if (next_active and (!previous_active or previous.get_kind() != next.get_kind())) {
         adjust_kind_count(&loop.active_kind_counts, next.get_kind(), 1);
+        snapshot.set_active_kind(Loop, loop, next.get_kind(), slot_index, true);
     }
     const previous_closing = previous.get_state() == .closing;
     const next_closing = next.get_state() == .closing;
     if (previous_closing and (!next_closing or previous.get_kind() != next.get_kind())) {
         adjust_kind_count(&loop.closing_kind_counts, previous.get_kind(), -1);
+        snapshot.set_closing_kind(Loop, loop, previous.get_kind(), slot_index, false);
     }
     if (next_closing and (!previous_closing or previous.get_kind() != next.get_kind())) {
         adjust_kind_count(&loop.closing_kind_counts, next.get_kind(), 1);
+        snapshot.set_closing_kind(Loop, loop, next.get_kind(), slot_index, true);
     }
 }
 
@@ -106,7 +112,7 @@ pub fn apply_transition(
     }
     const previous = loop.handle_hot[index];
     loop.handle_hot[index] = tr.hot;
-    apply_kind_counts(Loop, loop, previous, tr.hot);
+    apply_kind_counts(Loop, loop, previous, tr.hot, index);
     apply_alive_delta(Loop, loop, tr.alive_delta);
     if (tr.effects.has(.enqueue_close)) loop.close.enqueue(h, loop.config.handle_capacity_max);
 }

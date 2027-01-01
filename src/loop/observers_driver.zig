@@ -506,6 +506,7 @@ pub fn retry_cancels(
 ) errors.Error!void {
     const Backend = @TypeOf(loop.backend);
     if (comptime !poll_rearm.has_one_shot_methods(Backend)) return;
+    if (loop.poll_registry.live_slots == 0) return;
     for (loop.poll_registry.slots) |*slot| {
         if (!slot.pending_cancel or !slot.cancel_retry or slot.cancel_token == 0) continue;
         const token = slot.cancel_token;
@@ -525,7 +526,6 @@ pub fn retry_cancels(
         slot.cancel_retry = false;
     }
 }
-
 pub fn events_supported(comptime Backend: type) bool {
     return @hasDecl(Backend.Event, "get_flags") and @hasDecl(Backend.Event, "get_interest");
 }
@@ -536,6 +536,7 @@ pub fn process_events(
     events: []const @TypeOf(loop.backend).Event,
 ) errors.Error!void {
     if (comptime !events_supported(@TypeOf(loop.backend))) return;
+    if (loop.poll_registry.live_slots == 0) return;
     const Backend = @TypeOf(loop.backend);
     const persistent = poll_rearm.uses_persistent(Backend, &loop.backend);
     var first_error: ?errors.Error = null;

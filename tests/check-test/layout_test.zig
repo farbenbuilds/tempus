@@ -31,6 +31,7 @@ const implemented_paths = [_][]const u8{
     "src/loop/stream_driver/types.zig",
     "src/loop/stream_driver/pipe.zig",
     "src/loop/stream_driver/attach.zig",
+    "src/loop/stream_driver/liveness.zig",
     "src/loop/timer.zig",
     "src/loop/observers.zig",
     "src/loop/async.zig",
@@ -220,6 +221,10 @@ const implemented_test_paths = [_][]const u8{
     "tests/signal-test/signal_fallback_test.zig",
     "tests/platform-test/signal_platform_test.zig",
     "tests/platform-test/signal_kqueue_test.zig",
+    "tests/loop-test/scan_fastpath_test.zig",
+    "tests/loop-test/scan_boundary_test.zig",
+    "tests/loop-test/async_wake_hint_test.zig",
+    "tests/loop-test/stream_liveness_test.zig",
 };
 
 const removed_paths = [_][]const u8{

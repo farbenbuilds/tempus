@@ -153,6 +153,10 @@ const completion_auto = AutoLayout(&.{
     .{ .size = u32_size, .alignment = u32_align },
     .{ .size = u32_size, .alignment = u32_align },
     .{ .size = u32_size, .alignment = u32_align },
+    .{
+        .size = @sizeOf(std.atomic.Value(bool)),
+        .alignment = @alignOf(std.atomic.Value(bool)),
+    },
     .{ .size = u64_size, .alignment = cache_line },
 });
 
@@ -161,7 +165,8 @@ pub const completion_layout = struct {
     pub const queue_align: usize = completion_auto.alignment;
     pub const lock_offset: usize = completion_auto.field_offsets[0];
     pub const head_offset: usize = completion_auto.field_offsets[1];
-    pub const drained_total_offset: usize = completion_auto.field_offsets[6];
+    pub const pending_offset: usize = completion_auto.field_offsets[6];
+    pub const drained_total_offset: usize = completion_auto.field_offsets[7];
 };
 
 const executor_slot_auto = AutoLayout(&.{
@@ -347,6 +352,11 @@ pub const offsets = [_]Offset{
     },
     .{
         .type_name = "completion.CompletionQueue",
+        .field = "pending",
+        .offset = completion_layout.pending_offset,
+    },
+    .{
+        .type_name = "completion.CompletionQueue",
         .field = "drained_total",
         .offset = completion_layout.drained_total_offset,
     },
@@ -482,11 +492,18 @@ comptime {
     std.debug.assert(@offsetOf(CompletionQueue, "head") == completion_layout.head_offset);
     std.debug.assert(completion_layout.head_offset > 0);
     std.debug.assert(completion_layout.head_offset % cache_line == 0);
+    std.debug.assert(@offsetOf(CompletionQueue, "pending") == completion_layout.pending_offset);
+    std.debug.assert(completion_layout.pending_offset > completion_layout.head_offset);
+    std.debug.assert(
+        completion_layout.pending_offset / cache_line ==
+            completion_layout.drained_total_offset / cache_line,
+    );
     std.debug.assert(
         @offsetOf(CompletionQueue, "drained_total") == completion_layout.drained_total_offset,
     );
     std.debug.assert(completion_layout.drained_total_offset % cache_line == 0);
     std.debug.assert(completion_layout.drained_total_offset > completion_layout.head_offset);
+    std.debug.assert(completion_layout.pending_offset > completion_layout.drained_total_offset);
     std.debug.assert(completion_layout.drained_total_offset != completion_layout.head_offset);
     std.debug.assert(completion_layout.drained_total_offset != completion_layout.lock_offset);
 
