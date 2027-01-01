@@ -99,12 +99,21 @@ pub fn current_rss_bytes(io: std.Io) u64 {
     return read_status_kib(io, "VmRSS:");
 }
 
+pub fn optimize_mode_name() []const u8 {
+    return switch (builtin.mode) {
+        .debug => "Debug",
+        .safe => "ReleaseSafe",
+        .fast => "ReleaseFast",
+        .small => "ReleaseSmall",
+    };
+}
+
 pub fn host_meta() HostMeta {
     return .{
         .os = @tagName(builtin.os.tag),
         .arch = @tagName(builtin.cpu.arch),
         .zig_version = builtin.zig_version_string,
-        .optimize_mode = @tagName(builtin.mode),
+        .optimize_mode = optimize_mode_name(),
         .active_isa = @tagName(tempus.simd.active_isa),
         .active_width = tempus.simd.active_width,
     };

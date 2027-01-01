@@ -1,4 +1,4 @@
-//! ReleaseSafe backend parity and native-loop benchmark records.
+//! Backend parity and native-loop benchmark records (ReleaseSafe or ReleaseFast).
 
 const std = @import("std");
 const builtin = @import("builtin");

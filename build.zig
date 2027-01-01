@@ -19,6 +19,15 @@ fn link_platform(module: *std.Build.Module, target: std.Build.ResolvedTarget) vo
     }
 }
 
+fn parse_bench_optimize(value: []const u8) std.lang.Optimize {
+    return if (std.mem.eql(u8, value, "safe"))
+        .safe
+    else if (std.mem.eql(u8, value, "fast"))
+        .fast
+    else
+        @panic("invalid -Dbench-optimize: expected safe or fast");
+}
+
 fn test_root_module(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -111,21 +120,28 @@ pub fn build(b: *std.Build) void {
     const test_debug_step = b.step("test-debug", "Run only the Debug test suite");
     test_debug_step.dependOn(&run_test_debug.step);
 
+    const bench_optimize_opt = b.option(
+        []const u8,
+        "bench-optimize",
+        "Benchmark optimize mode: safe (default) or fast",
+    ) orelse "safe";
+    const bench_optimize = parse_bench_optimize(bench_optimize_opt);
+
     const bench_tempus = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
-        .optimize = .safe,
+        .optimize = bench_optimize,
     });
     link_platform(bench_tempus, target);
     const bench_counting = b.createModule(.{
         .root_source_file = b.path("tests/support/counting_allocator.zig"),
         .target = target,
-        .optimize = .safe,
+        .optimize = bench_optimize,
     });
     const bench_workloads = b.createModule(.{
         .root_source_file = b.path("tests/perf-test/workloads.zig"),
         .target = target,
-        .optimize = .safe,
+        .optimize = bench_optimize,
         .imports = &.{
             .{ .name = "tempus", .module = bench_tempus },
         },
@@ -133,7 +149,7 @@ pub fn build(b: *std.Build) void {
     const bench_root = b.createModule(.{
         .root_source_file = b.path("bench/main.zig"),
         .target = target,
-        .optimize = .safe,
+        .optimize = bench_optimize,
         .imports = &.{
             .{ .name = "tempus", .module = bench_tempus },
             .{ .name = "perf_workloads", .module = bench_workloads },
@@ -155,8 +171,18 @@ pub fn build(b: *std.Build) void {
     if (bench_workload) |value| bench_run.addArg(b.fmt("--workload={s}", .{value}));
     if (bench_backend) |value| bench_run.addArg(b.fmt("--backend={s}", .{value}));
 
-    const bench_step = b.step("bench", "Run ReleaseSafe SIMD and backend benchmarks");
+    const bench_step = b.step(
+        "bench",
+        "Run SIMD and backend benchmarks (ReleaseSafe by default; -Dbench-optimize=fast selects ReleaseFast)",
+    );
     bench_step.dependOn(&bench_run.step);
+
+    const bench_install_artifact = b.addInstallArtifact(bench_exe, .{});
+    const bench_install_step = b.step(
+        "bench-install",
+        "Build and install the tempus-bench executable without altering package metadata",
+    );
+    bench_install_step.dependOn(&bench_install_artifact.step);
 
     const check_step = b.step("check", "Type-check the library and tests");
     check_step.dependOn(&lib.step);
