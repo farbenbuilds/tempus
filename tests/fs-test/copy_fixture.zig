@@ -77,6 +77,58 @@ pub const Both = struct {
     }
 };
 
+/// Retry context that proves rejected sendfile submissions stay idle with no
+/// callback, unchanged request hot fields, and unchanged loop accounting before
+/// retrying backpressure. Pending and callback counts are captured immediately
+/// before each submission.
+pub fn SendfileRetry(comptime LoopType: type, comptime FsType: type) type {
+    return struct {
+        const Self = @This();
+
+        fs: *FsType,
+        req: *tempus.FsRequest,
+        probe: *Probe,
+        loop: *LoopType,
+        input: tempus.FsFile,
+        output: tempus.FsFile,
+        input_offset: u64,
+        output_offset: u64,
+        count: u64,
+        scratch: []u8,
+
+        pub fn attempt(self: *Self) anyerror!void {
+            const request = &self.req.work.request;
+            const generation = request.hot.generation;
+            const sequence = request.hot.sequence;
+            const owner_loop = request.owner_loop;
+            const callback_calls = self.probe.calls;
+            const pending_before = self.loop.pending_requests;
+            self.fs.sendfile(
+                self.req,
+                self.input,
+                self.output,
+                self.input_offset,
+                self.output_offset,
+                self.count,
+                self.scratch,
+            ) catch |err| {
+                if (err == error.ConcurrencyUnavailable) {
+                    try std.testing.expectEqual(callback_calls, self.probe.calls);
+                    try std.testing.expectEqual(
+                        tempus.RequestState.idle,
+                        request.load_control_atomic().state,
+                    );
+                    try std.testing.expectEqual(pending_before, self.loop.pending_requests);
+                    try std.testing.expectEqual(generation, request.hot.generation);
+                    try std.testing.expectEqual(sequence, request.hot.sequence);
+                    try std.testing.expectEqual(owner_loop, request.owner_loop);
+                }
+                return err;
+            };
+        }
+    };
+}
+
 pub const CancelProbe = struct {
     calls: usize = 0,
     result: ?tempus.Result = null,

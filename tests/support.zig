@@ -261,6 +261,33 @@ pub fn wait_until(
     }
 }
 
+/// Retries an operation rejected before acceptance with ConcurrencyUnavailable.
+/// Each attempt validates rejected state before returning that error; other
+/// errors propagate immediately. The wait is bounded by the caller timeout.
+pub fn retry_backpressure(
+    io: std.Io,
+    timeout_ns: u64,
+    context: anytype,
+    comptime attempt: fn (@TypeOf(context)) anyerror!void,
+) !void {
+    const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds + @as(i96, @intCast(timeout_ns));
+    var tries: usize = 0;
+    // Bounded by the monotonic deadline check below.
+    while (true) : (tries += 1) {
+        attempt(context) catch |err| switch (err) {
+            error.ConcurrencyUnavailable => {
+                if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) {
+                    return error.BackpressureTimeout;
+                }
+                wait_pause(io, tries);
+                continue;
+            },
+            else => return err,
+        };
+        return;
+    }
+}
+
 /// Bounded phase sequence captured by a test observation hook.
 ///
 /// Phases are stored as their backing byte so support stays independent of the
