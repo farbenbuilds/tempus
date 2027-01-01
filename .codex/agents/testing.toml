@@ -33,47 +33,10 @@ retention/truncation coverage in `tests/platform-test/iocp_udp_test.zig`. M8 add
 `tests/platform-test/iocp_pipe_test.zig` with named-pipe adoption/synchronous
 rejection coverage in `iocp_binding_test.zig`, proving EOF, QueueFull, cancel,
 close drain, Unix half-close, SIGPIPE-safe raw errors, descriptor adoption,
-hermetic PTY controls, and explicit NotSupported paths. Local WSL Linux Debug
-and ReleaseSafe runs on combined main `2f7ff24` passed `zig fmt --check .`,
-`zig build -j3`, `zig build check -j3`, and `zig build test -j3 --summary all`
-with 809 passed and 1 skipped per mode (1618/1620); local Windows passed
-1538/1620 (82 skipped). PR #70 hosted checks passed 28/28 including `macos-15`
-Apple Silicon ARM64, with Ubuntu x86_64/ARM each 1618/1620, macOS/FreeBSD each
-1600/1620, Windows 1542/1620, all 20 cross-checks, and Locked Nix Checks.
-M12 verification at `2e9b0b1` and M9-M11 at `9681053` remain historical in
-TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event tests remain gated to
-native targets;
-`tests/fs-test/fs_poll_test.zig` also covers native-gated kqueue readiness/close
-drain and Windows IOCP `NotSupported` rejection. M10 adds
-`tests/fs-test/fs_event_live_cases.zig`,
-`tests/platform-test/fs_event_{kqueue,windows,windows_protocol}_cases.zig`,
-`tests/fs-test/{copy_fixture,direct_cases,live_cases}.zig`, and
-`tests/support/{fs_tree_fixture,fs_tree_seams}.zig`, covering direct io_uring
-sendfile chunks, worker cooperative cancel and tagged progress, path/tree prefix
-and record hardening, Windows junction fixtures and deterministic seams, Linux
-mapped-flag revoked delivery, token helper behavior, and Windows fs_event bounds
-and aligned record parsing. M12 adds
-`tests/process-test/process_test.zig`, `process_lifecycle_test.zig`,
-`process_race_test.zig`, `process_live_test.zig`,
-`process_live_platform_test.zig`, `process_signal_live_test.zig`,
-`process_kqueue_test.zig`, and `process_fixture.zig`,
-`tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
-`tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`, and
-`tests/support/{process_backend,fake_signal_backend}.zig`, covering deterministic
-process/signal seams, cleanup exhaustion/recovery and retained PID/HANDLE cases,
-and self-owned live platform cases; combined-tree verification at `2e9b0b1` is
-recorded in TESTING.md (`macos-15` ARM runtime unclaimed at that run). M13 adds
-`tests/simd-test/{differential_test,simd_cases}.zig`,
-`tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
-`tests/perf-test/{workloads,workload_core_helpers,workload_helpers}.zig`,
-`tests/perf-test/{workload_lifecycle_helpers,workload_tcp_helpers,workload_udp_helpers}.zig`,
-`tests/loop-test/kind_count_test.zig`,
-`tests/check-test/{m13_surface_test,m13_perf_surface_test}.zig`, and
-`tests/support/{counting_allocator,fake_backends}.zig`, plus the
-zero-dependency benchmark harness and workloads in
-`bench/{main,harness,simd_bench,parity}.zig` (owned by `testing`, wired in
-`build.zig` by `release`); M13 verification at `2f7ff24` is recorded in
-TESTING.md with measured results in PERFORMANCE.md.
+hermetic PTY controls, and explicit NotSupported paths.
+Current M14 test status, merged PR and `/bench` evidence, local checks, and
+historical M13/earlier baselines live in TESTING.md; measured results and open
+parity gaps live in PERFORMANCE.md.
 
 ## Scope
 
@@ -105,9 +68,17 @@ and Windows named-pipe adoption/synchronous rejection, and boundary arithmetic.
 For M13, add deterministic scalar-versus-vector differential cases over fixed
 seeds, empty/tail/unaligned/boundary lengths and no over-read before benchmark
 claims, and keep measured M13 results and open external parity gaps accurate in
-PERFORMANCE.md. Library sources contain no test blocks. Never weaken or delete
-assertions. Run Debug and ReleaseSafe via `zig build test`, and keep the source
-plus TCP, UDP, pipe, TTY, and M13 test/helper and `bench/` layout checked in
+PERFORMANCE.md. For M14, add fixed-seed cancellation/close stress cases, native/backend parity
+fixtures with shared `tcp_session.zig`, pure validator cases with explicit
+rejection coverage, release validation/clean package-subset tests in
+`tests/check-test/release_test.zig`, and fixture setup regressions;
+`tests/perf-test/validator.zig` validates every benchmark record via
+`bench/parity.zig`; keep new paths in `tests/main.zig` and
+`tests/check-test/layout_test.zig`, and do not claim unobserved CI, `/bench`,
+performance parity, or release results. `scripts/` joins the style scan.
+Library sources contain no test blocks. Never weaken or delete assertions. Run
+Debug and ReleaseSafe via `zig build test`, and keep the source plus TCP, UDP,
+pipe, TTY, M13, and M14 test/helper and `bench/` layout checked in
 `tests/check-test/layout_test.zig`.
 
 ## Workflow

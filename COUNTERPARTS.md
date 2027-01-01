@@ -130,24 +130,23 @@ inotify flags (no spurious empty-flag events from unmapped bits such as
 `tests/support/{fs_tree_fixture,fs_tree_seams}.zig`,
 `tests/fs-test/{copy_fixture,direct_cases,live_cases,fs_event_live_cases}.zig`,
 and `tests/platform-test/{fs_event_kqueue_cases,fs_event_windows_cases,fs_event_windows_protocol_cases}.zig`.
-The M11 DNS and OS entropy slice is implemented. The M12 process and signal
-watcher slice is implemented and verified at commit `2e9b0b1` on Linux, Windows,
-macOS Intel, and FreeBSD amd64; the `macos-15` ARM test job remained queued
-without a runner at that observation and is not claimed. M9-M11 correctness is
-verified at commit `9681053`; earlier combined-tree and local runs are
-historical in TESTING.md. M13 SIMD differential kernels, comptime layout
-proofs, hot-path counters, Linux backend parity tests, and the zero-dependency
-benchmark suite are implemented and verified at combined `main` `2f7ff24`
-(PR #70: 28/28 hosted checks passed including `macos-15` Apple Silicon ARM64;
-local WSL Linux 1618/1620 and Windows 1538/1620). M13 measured SIMD, forced
-epoll-versus-io_uring, and strictly external pinned libxev/zio.ev harness
-results in PERFORMANCE.md; the Global Parity Gate remains partially open
-(external throughput/latency gaps on `async_wake`, `udp_exchange`,
-`cancellation`, `tcp_echo` vs libxev, and `timer_churn`/`close_drain` vs zio.ev,
-~1.07-1.12x peak RSS, and unavailable external `strace` syscall counts) and
-those are open targets before M17. M17 downstream parity remains deferred, and
-M14-M16 plus examples remain planned or future. Policy-gated M15 C facade
-paths are documented below without changing the current no-C-ABI policy. See
+The M11 DNS and OS entropy slice and M12 process and signal watcher slice are
+implemented and verified; M9-M13 verification evidence and historical records
+live in TESTING.md. M13 SIMD differential kernels, comptime layout proofs,
+hot-path counters, Linux backend parity tests, and the zero-dependency benchmark
+suite are implemented and verified at combined `main` `2f7ff24`; measured SIMD,
+forced epoll-versus-io_uring, and strictly external pinned libxev/zio.ev harness
+results are in PERFORMANCE.md, and the Global Parity Gate remains open before
+M17 (historical throughput/latency/RSS gaps and missing external syscall
+counts). The M14 native Linux diagnostic rerun recorded separate whole-process
+`strace` counts and failed at least one threshold on every
+Tempus-versus-reference row on that host; it is diagnostic only and does not
+replace the M13 record. The M14 hardening tree adds merged PR #72/#73/#74/#75
+plus current working-tree release validation, clean package-subset tests, and
+`scripts/` style scanning; observed `/bench` runs are recorded in TESTING.md.
+`0.1.0` is unreleased; M15 is policy-gated and M16 plus examples remain planned
+or future. Policy-gated M15 C facade paths are documented below without changing
+the current no-C-ABI policy. See
 [TESTING.md](TESTING.md#local-verification-evidence) for counts, run IDs,
 coverage, and guard notes. Kqueue runtime suites run only on native kqueue
 targets.
@@ -157,10 +156,12 @@ targets.
 - `build.zig`, `build.zig.zon`
   libuv: `CMakeLists.txt`, `Makefile.am`, `configure.ac`; libxev: `build.zig`,
   `build.zig.zon`; zio: `build.zig`, `build.zig.zon`, `check.sh`.
-  Tempus: Zig 0.17.1 module/library with check, test, and target override steps,
-  zero third-party dependencies, and no C header, pkg-config, or man-page
-  surface; M11 links the platform C library on POSIX targets for DNS/entropy and
-  `ws2_32`/`bcrypt` on Windows, without a Tempus C ABI.
+  Tempus: Zig 0.17.1 module/library with check, test, package, and target
+  override steps, zero third-party dependencies, and no C header, pkg-config,
+  or man-page surface; M11 links the platform C library on POSIX targets for
+  DNS/entropy and `ws2_32`/`bcrypt` on Windows, without a Tempus C ABI. M14
+  adds `scripts/verify_release.zig`, `tests/check-test/release_test.zig`,
+  package metadata installation, and `zig build package`/`verify-release`.
 - `include/tempus.h`, `src/c_api/c_api.zig`
   Future M15 only and policy-gated: no C ABI, header, or shim exists now or is
   authorized until an explicit policy change amends the no-C-ABI rule. Counterparts:
@@ -743,18 +744,16 @@ targets.
   macOS/BSD M8 runtime suites run only on native kqueue targets. Kqueue stream,
   UDP, and pipe/TTY tests also run only on native kqueue targets. CI workflows are
   configured for native Linux, macOS, Windows, and FreeBSD x86_64 VM tests,
-  locked Nix checks, and compile-only cross build/check targets; NetBSD and
-  OpenBSD remain compile-only and DragonFly is not compile-checked because its
-  libc is unavailable in the verified toolchain. The M9 filesystem baseline
+  locked Nix checks, and compile-only cross build/check targets including
+  `arm-linux-musleabihf`; NetBSD, OpenBSD, and `arm-linux-musleabihf` remain
+  compile-only and DragonFly is not compile-checked because its libc is
+  unavailable in the verified toolchain. The M9 filesystem baseline
   and descriptor `fs_poll` are implemented; M10 adds the tree/transfer cases
   listed above plus
   `tests/fs-test/{copy_test,copy_hardening_test,fs_tree_test,tree_hardening_test}.zig`
   and `tests/fs-test/{fs_event_test,fs_event_hardening_test}.zig`;
-  combined-tree verification at commit `2e9b0b1` covers local WSL Linux and
-  Windows gates and 27/28 hosted PR 65 checks at observation (`macos-15` ARM
-  queued and unclaimed), with per-run counts, run IDs, and guard notes in
-  [TESTING.md](TESTING.md#local-verification-evidence); earlier `9681053`
-  evidence is historical. M11 adds
+  verification evidence, per-run counts, run IDs, and historical records live in
+  [TESTING.md](TESTING.md#local-verification-evidence). M11 adds
   `tests/dns-test/{dns_test,dns_platform_test,dns_lifecycle_test}.zig`,
   `tests/random-test/random_test.zig`, and `tests/check-test/m11_surface_test.zig`;
   M13 adds `tests/simd-test/{differential_test,simd_cases}.zig`,
@@ -788,7 +787,7 @@ targets.
   `process_kqueue_test.zig`, and `process_fixture.zig`,
   `tests/signal-test/{signal_test,signal_lifecycle_test,signal_live_test,signal_fallback_test}.zig`,
   and `tests/platform-test/{signal_platform_test,signal_kqueue_test}.zig`;
-  combined-tree verification at `2e9b0b1` is recorded in TESTING.md.
+  verification evidence and historical records live in TESTING.md.
 
 ## Behavioral Comparisons
 
@@ -983,11 +982,13 @@ targets.
   `src/stream/{simd,stream_dispatch}.zig`, `src/network/udp/simd.zig`,
   `src/loop/{metrics,lifecycle}.zig`, and `bench/*.zig` (zero-dependency
   ReleaseSafe suite via `zig build bench`), and records measured results with
-  zero post-init Tempus allocations plus open external throughput/latency/RSS
-  and unavailable `strace` syscall-count gaps in PERFORMANCE.md. Competitor
-  harnesses (`libxev` `a8090ddf`, `lalinsky/zio` `732606d7`) are strictly
-  external and never vendored or linked; pinned libxev epoll timed out on
-  canceled fd completions, and `zio.ev` `close_drain` uses completion
+  zero post-init Tempus allocations plus the open Global Parity Gate in
+  PERFORMANCE.md. The M14 diagnostic rerun recorded separate whole-process
+  `strace` counts but failed at least one threshold on every
+  Tempus-versus-reference row on that host and does not replace M13 evidence.
+  Competitor harnesses (`libxev` `a8090ddf`, `lalinsky/zio` `732606d7`) are
+  strictly external and never vendored or linked; pinned libxev epoll timed out
+  on canceled fd completions, and `zio.ev` `close_drain` uses completion
   cancellation without handle-close callbacks.
 
 ### Public surface, utility boundary, and non-goals

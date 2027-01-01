@@ -3,35 +3,18 @@
 ## Project
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
-0.17.1. M0-M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY,
-the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree and
-transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`) plus native
-`fs_event` are implemented. The M11 DNS and OS entropy slice (`getaddrinfo`,
-`getnameinfo`, and `random.fill`) is implemented over the bounded caller executor
-with caller storage and deterministic seams. The M12 process and signal watcher
-slice (spawn, adoption, kill, exit notification, cancellation, close drain, and
-portable signal watcher handles) is implemented and verified at commit `2e9b0b1`
-on Linux, Windows, macOS Intel, and FreeBSD amd64; the `macos-15` ARM test job
-remained queued without a runner at that observation and is not claimed. The M13
-SIMD differential kernels, comptime layout proofs, hot-path counters, Linux
-backend parity tests, and zero-dependency ReleaseSafe benchmark suite are
-implemented on combined `main` `2f7ff24` (PRs #66-#70) and verified by PR #70
-hosted checks passing 28/28, including `macos-15` Apple Silicon ARM64: Linux
-x86_64/ARM 1618/1620 passed (2 skipped), macOS/FreeBSD 1600/1620 passed (20
-skipped), Windows 1542/1620 passed (78 skipped), all 20 cross-target checks
-including `bench/`, and Locked Nix Checks; local PR #70 WSL Linux passed
-1618/1620 and Windows 1538/1620 with 2 extra skips per mode (4 total) versus
-CI from host symlink privileges. M13 measured SIMD,
-Linux forced epoll-vs-io_uring, and external libxev/zio.ev results in
-PERFORMANCE.md; the Global Parity Gate remains partially open (external
-throughput/latency gaps on `async_wake`, `udp_exchange`, `cancellation`,
-`tcp_echo` vs libxev, and `timer_churn`/`close_drain` vs zio.ev, ~1.07-1.12x
-peak RSS, and unavailable external `strace` syscall counts) and those gaps are
-documented open targets before M17. Earlier `2e9b0b1` (PR 65, 27/28 hosted at
-observation), `9681053`, `72b3fd6`, and `eadaa93` runs remain historical in
-TESTING.md; see TESTING.md for per-run counts, run IDs, coverage, and guard
-notes. M14 hardening, the policy-gated M15 C facade, M16 candidates, M17
-downstream migration, and examples remain planned or future. Linux Debug and
+0.17.1. M0-M13 are implemented and verified, and the M14 hardening tree is
+present (merged PR #72/#73/#74/#75 plus current working-tree release/package
+validation and `scripts/` style scanning). Per-run verification evidence,
+merged PR and `/bench` results, and historical records live in
+[TESTING.md](TESTING.md); measured results and open parity gaps live in
+[PERFORMANCE.md](PERFORMANCE.md); gates live in [TODO.md](TODO.md). `0.1.0` is
+unreleased. The Global Parity Gate remains open before M17; the M14 native Linux
+diagnostic rerun recorded separate whole-process `strace` counts and failed at
+least one threshold on every Tempus-versus-reference row on that host, but is
+diagnostic only and does not replace the M13 record. M15 is policy-gated; M16,
+examples, and M17 downstream migration remain planned or deferred.
+Linux Debug and
 ReleaseSafe runs cover the stream core, deterministic capability/fallback/token
 and teardown cases, loopback TCP and UDP, pipe/TTY lifecycle, filesystem
 baseline operations and plans, tree/transfer plans and hardening, `FsPoll`
@@ -40,8 +23,8 @@ delivery/rearm/stop/cancellation/revocation/close drain, M11 DNS/entropy seams
 and native paths, and M13 SIMD/layout/metrics/backend-parity cases. Kqueue
 stream, UDP, and pipe/TTY tests run only on native kqueue targets. CI workflows
 are configured for hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
-Windows, a FreeBSD x86_64 VM, locked Nix checks, and 20 compile-only cross
-build/check targets.
+Windows, a FreeBSD x86_64 VM, locked Nix checks, and 21 compile-only cross
+build/check targets including `arm-linux-musleabihf`.
 Implemented paths include `build.zig`, `build.zig.zon`, the `tempus` module and
 static library, the public error surface in `src/root.zig` and `src/core/error.zig`, the M1
 loop and lifecycle modules in `src/loop/loop.zig`, `src/loop/config.zig`,
@@ -273,9 +256,8 @@ or active-lookup cancellation. Entropy uses Linux `getrandom`, BSD/macOS
 without running the worker, reports `Busy` for active blocking work, and
 executor shutdown drains accepted requests to a once-only `Canceled` callback
 without raw OS code. `build.zig` links libc on POSIX targets for DNS/entropy and
-links `ws2_32` and `bcrypt` on Windows. Verification status lives in
-TESTING.md; combined-tree evidence at `9681053` covers M10 and M11, while
-earlier verification entries there are historical.
+links `ws2_32` and `bcrypt` on Windows. Verification evidence and historical records
+live in TESTING.md.
 
 Process and signal watchers are implemented in `src/process/{process,handle,driver,delivery,signal}.zig`,
 loop drivers `src/loop/process_driver.zig`, `src/loop/process_driver/token.zig`,
@@ -359,14 +341,17 @@ wake suites. Fixtures also include `fake_stream_backend.zig`, `stream_stubs.zig`
 (`support.UnsupportedStreamBackend`), and `socket_pair.zig` for TCP and UDP driver
 and readiness tests. Remaining planned paths
 are grouped under `src/c_api/`, with M16 adapters and experiments under
-`src/loop/` and examples; no empty stub files exist. M13 combined-tree
-verification at `2f7ff24` is recorded in TESTING.md (28/28 hosted checks
-including `macos-15` Apple Silicon ARM64; local Linux 1618/1620, Windows
-1538/1620), and M12 verification at `2e9b0b1` remains historical there
-(`macos-15` ARM runtime unclaimed at that run). M14 release hardening, M17
-downstream migration, and examples remain planned or future, and M15 remains
-policy-gated. Do not claim unimplemented behavior, unverified results or CI
-counts, platform support, or commands that do not exist.
+`src/loop/` and examples; no empty stub files exist. M14 adds
+`tests/stress-test/cancellation_close_stress_test.zig`,
+`tests/contract-test/platform_parity_test.zig`, `tests/support/tcp_session.zig`,
+`tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`,
+`tests/check-test/release_test.zig`, and `scripts/verify_release.zig`;
+`scripts/` joins the style scan. Verification evidence, merged PR and `/bench`
+results, and historical records live in TESTING.md; measured results and open
+parity gaps live in PERFORMANCE.md. `0.1.0` is unreleased. M15 remains
+policy-gated, and M16, examples, and M17 downstream migration remain planned or
+deferred. Do not claim unimplemented behavior, unverified results or CI counts,
+release status, platform support, or commands that do not exist.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
 caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.
@@ -565,12 +550,30 @@ zig build                       # module and static library
 zig build check                 # type-check library, tests, and bench/
 zig build test --summary all    # Debug and ReleaseSafe suites
 zig build bench                 # ReleaseSafe SIMD/backend/external suite
+zig build package               # static library and package metadata
+zig build verify-release        # semver and artifact verification
 ```
 
 `zig build bench` accepts `-Dbench-section=all|simd|backends|parity`,
 `-Dbench-workload=<name>`, and `-Dbench-backend=auto|force_epoll|force_io_uring`.
-Cross-target checks use `zig build check -Dtarget=<target>`. Documentation and
-agent tooling changes use:
+Each benchmark measurement is validated through `tests/perf-test/validator.zig`.
+Cross-target checks use `zig build check -Dtarget=<target>`.
+
+`zig build package` installs `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`
+beside the static library. `zig build verify-release` checks semantic version
+consistency between `build.zig.zon` and `CHANGELOG.md` and verifies the installed
+library archive and metadata; use
+`zig run scripts/verify_release.zig -- --tag <tag>` to also check a candidate
+tag. Version `0.1.0` is unreleased and no tag or release has been created. The
+manual/`/bench` workflow in `.github/workflows/bench.yml` sets workflow-level
+`permissions: {}` and accepts an exact `/bench` pull request comment from a
+user with current admin/write permission on an open pull request, or manual
+`workflow_dispatch` with a `pr` input; it pins the full head SHA, runs
+read-only `zig build bench` with `contents: read`, uploads
+`bench-results-<pr>-<sha>` with 7-day retention, and a `pull-requests: write`
+comment job validates the artifact URL and posts a link to the artifact rather
+than escaped benchmark output. Do not claim CI, performance parity, or release
+results that were not observed. Documentation and agent tooling changes use:
 
 ```sh
 git diff --check

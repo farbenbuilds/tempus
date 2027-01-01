@@ -59,6 +59,9 @@ jobs:
       - name: Run Zig tests
         run: zig build test --summary all
 
+      - name: Verify package and release artifacts
+        run: zig build verify-release
+
   # Compile-only cross-target gate: foreign binaries cannot run on the runner.
   cross-check:
     name: Cross-check ${{ matrix.target }}
@@ -133,14 +136,11 @@ jobs:
           test "$(nix develop --no-update-lock-file -c zig version)" = "0.17.1"
           test "$(nix develop --no-update-lock-file .#musl -c zig version)" = "0.17.1"
 
-      - name: Run pre-commit hooks
-        run: nix develop --no-update-lock-file -c pre-commit run --all-files
-
       - name: Build with locked development shell
         run: nix develop --no-update-lock-file -c zig build
 
-      - name: Verify static library artifact
-        run: test -s zig-out/lib/libtempus.a
+      - name: Verify package and release artifacts
+        run: nix develop --no-update-lock-file -c zig build verify-release
 
       - name: Type-check with locked development shell
         run: nix develop --no-update-lock-file -c zig build check
@@ -189,3 +189,4 @@ jobs:
             zig build
             zig build check
             zig build test --summary all
+            zig build verify-release

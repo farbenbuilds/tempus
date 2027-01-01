@@ -38,21 +38,9 @@ half-close while anonymous ends reject it; SIGPIPE is suppressed per thread or p
 changes; Windows adopts only overlapped named pipes through BoundHandle/IOCP and
 rejects synchronous handles; TTY/console controls are capability-gated with
 explicit `NotSupported` for unsupported async consoles and non-terminal
-descriptors. Local WSL Linux Debug and ReleaseSafe checks on combined main `2f7ff24` cover
-the stream core, loopback TCP and UDP, and Linux pipe/TTY lifecycle, passing
-`zig fmt --check .`, `zig build -j3`, `zig build check -j3`, and `zig build test
--j3 --summary all` with 809 passed and 1 skipped per mode (1618/1620); local
-Windows passed 1538/1620 (82 skipped). PR #70 hosted checks passed 28/28
-including `macos-15` Apple Silicon ARM64, all 20 cross-checks, and Locked Nix
-Checks. M12 verification at `2e9b0b1` and M9-M11 at `9681053` remain historical
-in TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event suites remain gated
-to native targets. M13 adds scalar-oracle, comptime-ISA-gated stream and UDP
-SIMD kernels in `src/stream/simd.zig` and `src/network/udp/simd.zig` with
-explicit tails, no over-read, and no assembly; `src/stream/stream.zig`
-re-exports `src/stream/simd.zig`, `src/network/udp/udp.zig` re-exports
-`src/network/udp/simd.zig`, and `src/stream/stream_dispatch.zig` keeps
-`stream.zig` within 600 lines. Measured SIMD and Linux backend results and open
-external parity gaps are in PERFORMANCE.md before M17.
+descriptors. Verification evidence, historical baselines, and `/bench` results live in
+TESTING.md; measured results and the open Global Parity Gate live in
+PERFORMANCE.md. Later work stays planned or deferred.
 
 ## Scope
 

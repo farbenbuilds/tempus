@@ -17,59 +17,25 @@ architecture baseline for that work.
 
 ## Current State
 
-M0 through M5 are complete and the M6 generic stream core, TCP, M7 UDP, M8
-pipes/TTY, the M9 filesystem baseline plus `fs_poll` descriptor readiness, and the
-M10 tree/transfer slice plus native `fs_event` are implemented. The M11 DNS and
-OS entropy slice (`getaddrinfo`, `getnameinfo`, and `random.fill`) is implemented
-over the bounded caller executor with caller storage and deterministic seams.
-The M12 process and signal watcher slice (spawn, adoption, kill, exit
-notification, signal watchers, cancellation and close drain) is implemented and
-verified at commit `2e9b0b1` on Linux, Windows, macOS Intel, and FreeBSD amd64;
-the `macos-15` ARM test job remained queued without a runner at that observation
-and is not claimed. The M13 SIMD differential kernels, comptime layout proofs,
-hot-path counters, Linux backend parity tests, and zero-dependency benchmark
-suite are implemented and verified on combined `main` `2f7ff24` (PR #70):
-hosted CI passed 28/28 checks including `macos-15` Apple Silicon ARM64, with
-Linux x86_64/ARM at 1618/1620 (2 skipped), macOS/FreeBSD at 1600/1620 (20
-skipped), Windows at 1542/1620 (78 skipped), all 20 cross-target checks, and
-Locked Nix Checks; local PR #70 WSL Linux passed 1618/1620 and Windows
-1538/1620 with 2 extra skips per mode (4 total) versus CI from host symlink
-privileges. M13 recorded SIMD scalar-vs-AVX2, Linux
-forced-epoll-vs-io_uring, and external libxev/zio.ev measurements in
-[PERFORMANCE.md](PERFORMANCE.md); the Global Parity Gate remains partially open
-(external throughput/latency gaps on `async_wake`, `udp_exchange`,
-`cancellation`, `tcp_echo` vs libxev, and `timer_churn`/`close_drain` vs
-zio.ev, ~1.07-1.12x peak RSS, and unavailable external `strace` syscall counts)
-and those gaps are documented open targets before M17. Earlier combined-tree
-and local runs (`2e9b0b1`, `9681053`, and earlier) are historical in TESTING.md.
-See [TESTING.md](TESTING.md#local-verification-evidence) for per-run counts, run
-IDs, coverage, and guard notes. The repository contains the build graph, public
-error surface,
-M1 loop/lifecycle, M2 platform, M3 kqueue/IOCP, M4 executor/work, M5
-observer/async modules, the transport-agnostic stream core, TCP
-streams/listeners, UDP datagrams, pipe/Unix-socket streams, TTY/console streams,
-filesystem baseline requests and `FsPoll` readiness, M10 tree/transfer and
-watcher modules, M11 DNS and OS entropy modules, M12 process and signal modules,
-M13 SIMD/layout/metrics modules, the `bench/` suite, loop socket driver, loop
-phase drivers, poll rearm helpers, tests, and fixtures listed in the tables
-below. Linux Debug and ReleaseSafe runs cover the stream core, deterministic
-capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
-lifecycle on io_uring and forced epoll, filesystem baseline operations and
-plans, tree/transfer plans and hardening, `fs_poll` readiness, update, stop, and
-close drain on forced epoll and io_uring, native `fs_event` deterministic plus
-live epoll/io_uring delivery, rearm, stop, cancellation, revocation, raw failure
-codes, async path preparation, backpressure and race handling, close drain, and
-rejection cases, and M13 SIMD differential, layout/counter, kind-count, and
-backend parity tests. Hosted Windows, Linux x86_64/arm64, macOS Intel/ARM, and
-FreeBSD amd64 PR #70 runs cover the same slices on their native targets; kqueue
-stream, UDP, pipe/TTY, and watcher runtime suites run only on native kqueue
-targets. Remaining planned or future work includes M14 hardening, the
-policy-gated M15 C facade, M16 experiments/adapters, M17 downstream migration
-with its open external parity targets, and examples. CI workflows are configured
-for hosted Linux (x86_64 and arm64), macOS (Intel and arm64), Windows, a FreeBSD
-x86_64 VM, locked Nix checks, and compile-only cross build/check targets
-(including `bench/`); NetBSD and OpenBSD remain compile-only and DragonFly is
-not compile-checked because its libc is unavailable.
+M0-M13 are implemented and verified, and the M14 hardening tree is present
+(merged PR #72/#73/#74/#75 plus current working-tree release/package validation
+and `scripts/` style scanning). Per-run evidence, merged PR and `/bench`
+results, counts, run IDs, and historical baselines live in
+[TESTING.md](TESTING.md); measured results and open parity gaps live in
+[PERFORMANCE.md](PERFORMANCE.md); current gates live in [TODO.md](TODO.md).
+`0.1.0` is unreleased. The Global Parity Gate remains open before M17; the M14
+native Linux diagnostic rerun recorded separate whole-process `strace` counts
+while failing at least one threshold on every Tempus-versus-reference row on
+that host without replacing the M13 record. M15 is policy-gated; M16, examples,
+and M17 downstream migration remain planned or future. The repository contains
+the build graph, public error surface, loop, platform, executor, stream, TCP,
+UDP, pipe/TTY, filesystem, DNS/entropy, process/signal, and M13
+SIMD/layout/metrics modules, the `bench/` suite, loop drivers, tests, and
+fixtures listed in the tables below. Kqueue runtime suites run only on native
+kqueue targets. CI workflows cover hosted Linux (x86_64 and arm64), macOS (Intel
+and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, and 21 compile-only
+cross build/check targets including `arm-linux-musleabihf`; NetBSD, OpenBSD, and
+`arm-linux-musleabihf` remain compile-only and DragonFly is not compile-checked.
 
 ## Reference Model
 
@@ -341,14 +307,9 @@ TCP and UDP limits are IPv4 endpoints only, no IPv6/hostnames, fixed capacity
 bounds returning `QueueFull`, no live backend switch or request replay, no
 Windows readiness stream fallback (`NotSupported`), no 32-bit kqueue generation
 user data (`NotSupported`), and opt-in multishot/registered buffers disabled by
-default. Kqueue runtime suites run only on native kqueue targets. Combined-tree
-verification at commit `9681053` in
-[TESTING.md](TESTING.md#local-verification-evidence) covers Windows, Linux
-x86_64/arm64, macOS Intel, and FreeBSD amd64 runtime suites, locked Nix checks,
-and all 20 compile-only cross-target checks; the `macos-15` ARM test job
-remained queued without a runner and is not claimed. Earlier local runs, such as
-the Windows x86_64 528/567 suite at `d7e2e76`, are retained there as explicitly
-historical evidence.
+default. Kqueue runtime suites run only on native kqueue targets. Verification
+evidence, historical records, and earlier local runs live in
+[TESTING.md](TESTING.md#local-verification-evidence).
 
 ### Pipes and TTY
 
@@ -817,8 +778,9 @@ read per stream unless a documented API states otherwise.
 
 ## Source Layout
 
-`build.zig`, `build.zig.zon`, and the implemented paths in the tables below
-exist through M13, organized into subsystem directories
+`build.zig`, `build.zig.zon`, the M14 scripts and fixtures (merged PR #72-#74
+pieces and current working-tree release tests), and the implemented paths in
+the tables below exist through M13 plus M14, organized into subsystem directories
 (`core/`, `loop/`, `executor/`, `platform/`, `stream/`, `network/`, `random/`,
 `process/`) while `src/root.zig` stays the stable public
 entry. The planned paths define ownership and dependency direction for the
@@ -830,11 +792,12 @@ read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
 paths, behavioral contrasts, and deliberate differences for every row. Short
 aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-### Implemented (M0-M13)
+### Implemented (M0-M13 and current M14 slice)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
-| `build.zig`, `build.zig.zon` | Module, checks, tests; no deps | uv CMakeLists.txt; xev/zio build.zig |
+| `build.zig`, `build.zig.zon` | Module, checks, tests, package steps; no deps | uv CMake; xev/zio build.zig |
+| `scripts/verify_release.zig` | Semver manifest/changelog/tag and artifact verification | tempus release tooling |
 | `src/root.zig` | Public entry, re-exports, executor aliases | uv include/uv.h; xev main.zig; zio ev/root.zig |
 | `src/core/error.zig` | Errors, raw OS code, mapping | uv uv/errno.h; xev backend; zio os/posix.zig |
 | `src/loop/loop.zig` | Lifecycle, phase, time, alive, retained events | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
@@ -925,8 +888,13 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/perf-test/perf_live_fixtures.zig` | Live backend workload fixtures | tempus tests |
 | `tests/perf-test/linux_backend_test.zig` | Forced epoll/io_uring workloads | tempus tests |
 | `tests/perf-test/{workloads,workload_*_helpers}.zig` | Backend workload bodies and helpers | tempus tests |
+| `tests/perf-test/{validator*,perf_gate_helpers}.zig` | Validator and shared perf-gate assertions | tempus tests |
+| `tests/stress-test/cancellation_close_stress_test.zig` | Fixed-seed cancel/close and boundary stress | tempus tests |
+| `tests/contract-test/platform_parity_test.zig` | Native and Linux backend parity invariants | tempus tests |
+| `tests/support/tcp_session.zig` | Shared connected loopback TCP session fixture | tempus tests |
 | `tests/loop-test/kind_count_test.zig` | O(1) active/closing kind counts | tempus tests |
 | `tests/check-test/{m13_surface,m13_perf_surface}_test.zig` | M13 public/counter surface checks | tempus layout |
+| `tests/check-test/release_test.zig` | Release validation and clean package-subset tests | tempus release tooling |
 | `tests/support/{counting_allocator,fake_backends}.zig` | Allocation/backend fixtures | tempus tests |
 | `tests/process-test/*` | Process lifecycle/cleanup, race, and live cases | uv test/process; zio process_wait |
 | `tests/signal-test/*` | Signal lifecycle/live/fallback cases | uv test/signal; zio signal |
@@ -1012,10 +980,12 @@ redundant wake syscalls; Linux io_uring accounts userspace CQ reaping so
 line-budget extractions; `zig build bench` runs the ReleaseSafe
 `bench/{main,harness,simd_bench,parity}.zig` suite with `-Dbench-section`,
 `-Dbench-workload`, and `-Dbench-backend` options, and `zig build check`
-compiles it on all 20 cross targets. The syntactic style scanner in
+compiles it on all 21 cross targets including compile-only
+`arm-linux-musleabihf`. The syntactic style scanner in
 `tests/check-test/style_test.zig` with helpers `style_core.zig`,
 `style_naming.zig`, `style_rules.zig`, and `style_tree.zig` scans `build.zig`,
-`bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig` for snake_case file
+`bench/**/*.zig`, `scripts/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig` for
+snake_case file
 names, 120-column lines, 600-line files, naming, type-valued constants, named
 test strings `<Area>: <behavior>`, markers, builtins, catch reasons, literal
 `while (true)` reasons, and direct `tests/main.zig` aggregation. It is
@@ -1024,8 +994,39 @@ calls only from declared or repository `type`-returning names, and requires a
 reason comment only for literal `while (true)` without checking the stated bound
 or other loop forms. `tests/check-test/layout_test.zig` verifies grouped source
 directories, removed flat paths, and listed test/helper paths including
-`tests/tcp-test/accept_queue_test.zig`, M13 SIMD/perf/check paths, and
-`bench/` sources.
+`tests/tcp-test/accept_queue_test.zig`, M13 SIMD/perf/check paths, M14
+stress/parity/validator/release paths, `scripts/verify_release.zig`, and
+`bench/` sources. Merged PR #72/`413dbf7`, PR #74/`5115013`, PR #73/`5addf75`, and PR #75
+(`57e8f9a` as merge `3a14e4b`) are recorded in TESTING.md, along with observed
+manual and issue-comment `/bench` runs. M14 contracts:
+`tests/stress-test/cancellation_close_stress_test.zig` runs bounded fixed-seed
+native cancellation/close variants, deterministic timer/boundary cases, and
+three fixture setup regression tests;
+`tests/contract-test/platform_parity_test.zig` with
+`tests/support/tcp_session.zig` compares native close/cancel/EOF/handle-release
+invariants and Linux forced epoll/io_uring summaries;
+`tests/perf-test/validator.zig` rejects workload failures, incomplete
+operations, unexpected bytes, post-init allocations, leaked bytes, and
+timer/completion/ready/close batch overruns, and `bench/parity.zig` validates
+every emitted measurement record. Embedded `handle.Handle` fields in `Stream`,
+`Listener`, `FsEvent`, and poll handles are pinned at offset 0 with `align(16)`;
+parent recovery uses `@alignCast` and offset-0 helpers (`Stream.from_handle`,
+listener parent casts) instead of unchecked `@fieldParentPtr` (merged in PR
+#75). `build.zig` installs `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`
+and wires `zig build package` and `zig build verify-release`;
+`scripts/verify_release.zig` checks manifest/changelog version consistency
+(`0.1.0`, `Unreleased`), optional tag `v<version>`/`<version>` matching, archive
+magic, and metadata byte equality; `tests/check-test/release_test.zig` covers
+validation and a clean package-subset build. `.github/workflows/bench.yml`
+configures the workflow-level `permissions: {}` manual/`/bench` benchmark flow
+with current admin/write permission checks, open-PR and pinned-SHA requirements,
+a `contents: read` benchmark job running `zig build bench` and uploading a 7-day
+artifact, and a `pull-requests: write` comment job that validates the artifact
+URL and posts a link rather than escaped output. Both observed `/bench` runs
+succeeded with 18 backend/parity artifact records and zero failures, recorded in
+TESTING.md. Local package/verify-release/test checks are recorded in TESTING.md;
+`0.1.0` is unreleased and release readiness and matching tag verification are
+recorded there without a publication gate.
 
 ### Planned (remaining slices; M15 C facade is policy-gated only)
 
@@ -1214,10 +1215,8 @@ loop counters in `tempus.metrics` (`poll_syscalls`, `submit_syscalls`,
 `reap_syscalls`, `wake_syscalls`, `syscalls`), records userspace CQ reaping so
 `reap_syscalls` is 0 for ready CQEs, skips empty handle-kind phase scans via O(1)
 active/closing counts, and avoids redundant loop-thread wake syscalls; measured
-forced-epoll versus forced-io_uring results are in PERFORMANCE.md. M12
-combined-tree verification at `2e9b0b1` remains historical in TESTING.md
-(`macos-15` ARM runtime unclaimed); M13 verification at `2f7ff24` is recorded
-there (28/28 hosted checks including `macos-15` ARM).
+forced-epoll versus forced-io_uring results are in PERFORMANCE.md. M12 and M13
+verification and historical records live in TESTING.md.
 
 ### BSD and macOS
 
@@ -1319,8 +1318,7 @@ supports console control kinds only, uses process scope (`auto`/`process`;
 explicit thread scope and executor plans return `NotSupported`), and withdraws
 slots while waiting for in-flight handler invocation; unsupported kinds and
 plans return `NotSupported`. Windows has no executor signal fallback. M12
-combined-tree verification at `2e9b0b1` is recorded in TESTING.md (`macos-15`
-ARM runtime unclaimed).
+verification and historical records live in TESTING.md.
 
 ## Target Matrix and Architecture Goals
 
@@ -1335,22 +1333,26 @@ The target support matrix covers:
   target and libc support are stable.
 - RISC-V is compile-first and gains runtime gates when CI runners are available.
 
-CI workflows in `.github/workflows/` are configured for formatting, native
-build/check/test on `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`,
-`macos-15`, and `windows-latest`, locked Nix checks, a FreeBSD x86_64 VM, and
-compile-only cross build/check on 20 targets including macOS, FreeBSD, NetBSD,
-OpenBSD, Windows, and riscv64 Linux/BSD. Runtime test suites exist for Linux,
-Windows IOCP, and kqueue; NetBSD and OpenBSD remain compile-only, and DragonFly
-is not compile-checked because its libc is unavailable in the verified
-toolchain. Combined-tree verification at commit `2f7ff24` (PR #70) covers local
-WSL Linux (1618/1620, 2 skipped) and Windows (1538/1620, 82 skipped) gates and
-28/28 hosted checks including Linux x86_64/ARM, Windows, macOS Intel and Apple
-Silicon ARM64, FreeBSD amd64 runtime suites, Locked Nix Checks, and all 20
-compile-only cross-target checks including `bench/`. Earlier `2e9b0b1` (M12,
-27/28 hosted checks at observation with `macos-15` ARM queued and unclaimed) and
-`9681053` (M9-M11) evidence is historical. See
-[TESTING.md](TESTING.md#local-verification-evidence) for counts, run IDs,
-coverage, and guard limits.
+CI workflows in `.github/workflows/` are configured for formatting and a
+Nix-backed pre-commit job, native build/check/test plus `zig build
+verify-release` on `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`,
+`macos-15`, and `windows-latest`, locked Nix checks including
+`verify-release`, a FreeBSD x86_64 VM, and compile-only cross build/check on 21
+targets including `arm-linux-musleabihf`, macOS, FreeBSD, NetBSD, OpenBSD,
+Windows, and riscv64 Linux/BSD. The manual/`/bench` workflow is configured in
+`.github/workflows/bench.yml` with workflow-level `permissions: {}`, current
+admin/write permission checks for exact `/bench` comments or manual dispatch
+with a `pr` input, open-PR and pinned full-SHA checks, a `contents: read`
+benchmark job running read-only `zig build bench` with artifact upload
+(`bench-results-<pr>-<sha>`, 7 days), and a `pull-requests: write` comment job
+that validates the artifact URL and posts a link rather than escaped output.
+Both observed `/bench` workflow paths succeeded, recorded in TESTING.md with
+PR #72/#74/#73/#75 hosted check results. Runtime test suites exist for Linux,
+Windows IOCP, and kqueue; NetBSD, OpenBSD, and `arm-linux-musleabihf` remain
+compile-only, and DragonFly is not compile-checked because its libc is
+unavailable in the verified toolchain. Verification evidence, counts, run IDs,
+and historical baselines live in
+[TESTING.md](TESTING.md#local-verification-evidence).
 Architecture-specific assembly is out of scope
 for the baseline: portable atomics, explicit integer widths, alignment checks,
 and compile-time layout assertions cover the target set. Public header-like
@@ -1435,12 +1437,11 @@ layers:
   scalar-vs-vector differential cases, no over-read on tails and unaligned
   boundaries, comptime layout and metrics surfaces, O(1) active/closing kind
   counts, zero-allocation and batch/syscall invariants, and Linux forced-epoll
-  versus io_uring workloads; `bench/` is compiled on all 20 cross targets and
-  `zig build bench` runs the ReleaseSafe suite. M13 verification at `2f7ff24`
-  is recorded in TESTING.md (28/28 hosted checks including `macos-15` Apple
-  Silicon ARM64; local WSL Linux 1618/1620; local Windows 1538/1620); M12
-  verification at `2e9b0b1` (and earlier `72b3fd6`/`eadaa93` local results)
-  remains historical. Open external parity gaps are recorded in PERFORMANCE.md.
+  versus io_uring workloads; `bench/` is compiled on all 21 cross targets,
+  including compile-only `arm-linux-musleabihf`, and `zig build bench` runs the
+  ReleaseSafe suite. M13 and M12 verification and earlier historical results
+  are recorded in TESTING.md. Open external parity gaps are recorded in
+  PERFORMANCE.md.
   `tests/support/fake_stream_backend.zig` and `socket_pair.zig` provide the
   deterministic stream backend and loopback pair. `tests/pipe-test/pipe_test.zig`,
   `tests/pipe-test/readiness_test.zig`, and `tests/pipe-test/sigpipe_test.zig`
@@ -1455,7 +1456,19 @@ layers:
   `iocp_binding_test.zig`.
 - Contract tests compare handle close, request cancellation, buffer borrowing,
   and error mapping across Linux, BSD, macOS, and Windows backends where runners
-  exist.
+  exist. M14 adds `tests/contract-test/platform_parity_test.zig` with
+  `tests/support/tcp_session.zig` for native invariants and Linux forced
+  epoll/io_uring parity, `tests/stress-test/cancellation_close_stress_test.zig`
+  for fixed-seed cancellation/close, timer-order, boundary, and fixture setup
+  regression coverage, and `tests/check-test/release_test.zig` for verification
+  validation and clean package-subset tests. `scripts/` is included in the style
+  scan.
+- `tests/perf-test/validator.zig` with `validator_cases.zig` and
+  `perf_gate_helpers.zig` validates benchmark records; `bench/parity.zig`
+  validates every emitted measurement. `zig build package` and
+  `zig build verify-release` verify `0.1.0` (unreleased) package metadata and
+  installed artifacts; optional tag checks use
+  `zig run scripts/verify_release.zig -- --tag <tag>`.
 - Cross-target compile checks cover the target matrix before runtime claims are
   made for a platform.
 - Tests live under `tests/<area>-test/`, are aggregated by `tests/main.zig`, and
@@ -1514,14 +1527,17 @@ for each planned slice in [TODO.md](TODO.md).
    `ws2_32`/`bcrypt` linkage, and Linux native kernel termios controls. M12 adds
    process spawn/adopt/kill/exit/cancel/close watches and portable signal
    watchers over Linux signalfd/pidfd, kqueue filters, Windows console handlers,
-   and Linux process-scope executor fallback; combined-tree verification at
-   `2e9b0b1` is recorded in TESTING.md (`macos-15` ARM runtime unclaimed).
-   M13 verification at `2f7ff24` is recorded in TESTING.md (28/28 hosted checks
-   including `macos-15` ARM). M14-M16 plus the policy-gated C facade remain
-   planned or future, and M17 downstream parity remains deferred with the open
-   external gaps recorded in PERFORMANCE.md.
-5. Cross-target compile matrix, runtime gates, stress tests for cancellation and
-   close ordering, and documentation updates tied to verified behavior.
+   and Linux process-scope executor fallback; M12 verification and historical
+   records live in TESTING.md. M13 verification, merged PR checks, and `/bench`
+   runs live in TESTING.md, and its Global Parity Gate remains open. The M14
+   hardening tree adds merged PR #72/#73/#74/#75 plus current working-tree
+   release validation, package-subset tests, and `scripts/` style scanning;
+   `0.1.0` is unreleased. M15-M16 plus the policy-gated C facade remain planned
+   or future, and M17 downstream parity remains deferred with the open external
+   gaps recorded in PERFORMANCE.md.
+5. Cross-target compile matrix, runtime gates, M14 stress tests for cancellation
+   and close ordering, packaging/release verification, and documentation
+   updates tied to verified behavior.
 6. M15 remains policy-gated. M16 evaluates changes in existing completion, executor and lifecycle modules
    plus optional adapters and a sharding example. Keep the eight phases and one owner thread per loop.
 7. M17 replaces libxev externally in farbenbuilds/uWebZockets after the roadmap gates pass.

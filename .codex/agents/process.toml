@@ -3,7 +3,7 @@ description = "Process lifecycle and signal watcher handles."
 developer_instructions = """
 Own the child process lifecycle and signal watcher handles. The `src/process/process.zig` and
 `src/process/signal.zig` modules are implemented and verified; combined-tree
-evidence at `2e9b0b1` is in TESTING.md (`macos-15` ARM runtime unclaimed).
+verification evidence and historical records live in TESTING.md.
 
 ## Scope
 

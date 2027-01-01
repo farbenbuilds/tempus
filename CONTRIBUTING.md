@@ -12,139 +12,33 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 ## Repository Scope
 
-The repository has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP,
-M8 pipes/TTY, the M9 filesystem baseline plus `fs_poll` descriptor readiness,
-the M10 tree/transfer slice plus native `fs_event`, the M11 DNS and OS entropy
-modules, and the M12 process and signal watcher modules implemented; M12
-verification at `2e9b0b1` remains historical in TESTING.md (`macos-15` ARM
-runtime unclaimed at that run). M13 SIMD differential kernels, comptime layout
-proofs, hot-path counters, Linux backend parity tests, and the zero-dependency
-ReleaseSafe benchmark suite are implemented and verified on combined `main`
-`2f7ff24`: PR #70 hosted checks passed 28/28 including `macos-15` Apple
-Silicon ARM64 (Ubuntu x86_64/ARM each 1618/1620 passed with 2 skipped, macOS
-and FreeBSD each 1600/1620 with 20 skipped, Windows 1542/1620 with 78 skipped,
-all 20 compile-only cross checks including `bench/`, and Locked Nix Checks);
-local PR #70 WSL Linux passed 1618/1620 and Windows 1538/1620 with 2 extra
-skips per mode (4 total) versus CI from host symlink privileges. M13 measured
-SIMD, forced-epoll-versus-io_uring, and external
-libxev/zio.ev results in PERFORMANCE.md; the Global Parity Gate remains
-partially open (external throughput/latency gaps on `async_wake`,
-`udp_exchange`, `cancellation`, `tcp_echo` vs libxev, and
-`timer_churn`/`close_drain` vs zio.ev, ~1.07-1.12x peak RSS, and unavailable
-external `strace` syscall counts) as open targets before M17. Local Linux
-Debug and ReleaseSafe checks cover the stream core, deterministic
-capability/fallback/token and teardown cases, loopback TCP and UDP, pipe/TTY
-lifecycle on io_uring and forced epoll, filesystem baseline requests, `fs_poll`
-readiness, update, stop, and close drain on forced epoll and io_uring, native
-`fs_event` deterministic plus live epoll/io_uring delivery, rearm, cancellation,
-raw failure codes, async path-preparation backpressure and race handling, close
-drain, rejection cases, and M13 SIMD/layout/metrics/backend-parity cases. See
-[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
-guard notes; historical Windows x86_64 records on earlier commits remain there.
-M8/M9 Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream,
-UDP, and pipe/TTY tests remain gated to native targets. It contains the license,
-architecture and policy documents, Nix development shells pinned to Zig 0.17.1,
-`.envrc`, repository attributes and ignores, `.pre-commit-config.yaml`,
-`.github/FUNDING.yml`, `.github/workflows/lint.yml`,
-`.github/workflows/test.yml`, `build.zig`, `build.zig.zon`, `src/root.zig`,
-`src/core/error.zig`, the M1 modules (`src/loop/loop.zig`, `src/loop/config.zig`,
-`src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
-`src/core/handle.zig`, `src/core/request.zig`, `src/core/completion.zig`, `src/loop/timer.zig`), the
-M2 platform layer (`src/platform/platform.zig`, `src/platform/contract.zig`,
-`src/platform/posix.zig`, `src/platform/epoll.zig`,
-`src/platform/io_uring.zig`, `src/platform/io_uring/sys.zig`,
-`src/platform/io_uring/state.zig`, `src/platform/io_uring/types.zig`,
-`src/platform/io_uring/optional.zig`, `src/platform/linux.zig`,
-`src/platform/socket.zig`, `src/platform/datagram.zig`,
-`src/platform/posix/net.zig`), the M3 backends
-(`src/platform/kqueue.zig`, `src/platform/kqueue/types.zig`,
-`src/platform/windows.zig`, `src/platform/windows/sys.zig`,
-`src/platform/windows/net.zig`), the M4 executor
-(`src/executor/work.zig`, `src/executor/executor.zig`, `src/executor/state.zig`) with platform
-executor aliases in `src/platform/platform.zig` and `src/root.zig`, and the M5
-observer/async modules (`src/loop/observers.zig`, `src/loop/async.zig`) with loop phase
-drivers `src/loop/drive.zig`, `src/loop/snapshot.zig`,
-`src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
-`src/loop/async_driver.zig`, and `src/loop/fs_event_driver.zig`, the M9
-filesystem baseline and native `fs_event` in `src/filesystem/{fs,fs_event}.zig`
-with `src/platform/fs_event.zig` and `src/platform/fs_event/*.zig`, and the M6
-generic stream core
-`src/stream/stream.zig` with request types in `src/stream/requests.zig` and
-race-aware admission in `src/stream/admission.zig`, the loop socket driver in
-`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`, TCP in
-`src/network/tcp/{tcp,listener,transport,requests}.zig`, UDP in
-`src/network/udp/udp.zig` with request wrappers in `src/network/udp/requests.zig`,
-and M8 pipes/TTY in `src/stream/{pipe,tty}.zig` with
-`src/platform/{pipe,tty}.zig`, `src/platform/windows/{pipe,stream}.zig`, and
-`src/loop/stream_driver/{pipe,attach}.zig`, the M11 DNS/OS entropy modules in
-`src/network/dns.zig`, `src/random/random.zig`, and `src/platform/{dns*,random.zig}`,
-and the M12 process and signal watcher modules in
-`src/process/{process,handle,driver,delivery,signal}.zig`,
-`src/loop/{process_driver,signal_driver}*.zig`, and
-`src/platform/{process,signal}*.zig`, the M13 modules
-`src/core/{simd,layout}.zig`, `src/stream/{simd,stream_dispatch}.zig`,
-`src/network/udp/simd.zig`, `src/loop/{metrics,lifecycle}.zig`,
-`src/platform/io_uring/ops.zig`, and `src/platform/linux/stream_ops.zig`, and the
-zero-dependency benchmark suite `bench/{main,harness,simd_bench,parity}.zig`.
-Tests live under `tests/`
-(`tests/check-test/`, `tests/error-test/`, `tests/handle-test/`,
-`tests/request-test/`, `tests/completion-test/`, `tests/timer-test/`,
-`tests/loop-test/`, `tests/observers-test/`, `tests/async-test/`,
-`tests/stream-test/`, `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`,
-`tests/tty-test/`, `tests/dns-test/`, `tests/random-test/`,
-`tests/process-test/`, `tests/signal-test/`, `tests/work-test/`,
-`tests/executor-test/`,
-`tests/concurrency-test/`, `tests/platform-test/`, `tests/contract-test/`,
-`tests/simd-test/`, and `tests/perf-test/`)
-with `tests/main.zig`, `tests/support.zig`, and
-`DeferredIo`/`GatedIo`/`FakeObserverBackend`/`BlockingWakeBackend`/
-`FakeStreamTransportState`/`FakeStreamBackend`/`FakeProcessBackend`/
-`FakeProcessSeam`/`FakeProcessState`/`FakeSignalBackend` plus `stream_stubs.zig`
-(`support.UnsupportedStreamBackend`), `socket_pair.zig`, `process_backend.zig`,
-`counting_allocator.zig`, `fake_backends.zig`, and `fake_signal_backend.zig`
-fixtures under
-`tests/support/`. TCP tests include loopback lifecycle, per-kind ring
-capability and pre-acceptance fallback without replay, token namespace
-isolation, readiness teardown rollback, late partial cancellation progress,
-accepted-socket SIGPIPE safety, and Windows pre-bind validation. UDP tests cover
-loopback exchange, empty/exact/oversized truncation bounds, active send and
-receive cancellation with close drain, deterministic cancellation/finish retry,
-simultaneous sends, capability/fallback selection, Windows IOCP slot retention,
-and Linux direct and readiness per-kind probes. Pipe/TTY tests cover descriptor
-adoption, EOF, QueueFull, cancellation, close drain, partial-write readiness
-resumption, shutdown ordering, active-write close drain, Linux pending-SIGPIPE
-preservation/mask restoration, pipe-only hook rejection, Unix half-close and raw
-SIGPIPE-safe errors, hermetic POSIX PTY controls, split window capabilities,
-Windows named-pipe broken writes/active cancellation/close drain, and
-synchronous-handle rejection with host-console-free checks. M11 DNS/entropy tests
-cover native numeric/loopback lookups, deterministic seams, capacity and raw
-failures, borrowed storage, gated loop-thread completions, queued/active cancel,
-backpressure, admission rollback, shutdown drain, chunked fill, and Linux termios
-controls under libc linkage. The M9 filesystem
-baseline request layer, `fs_poll` descriptor readiness, and native `fs_event`
-with executor path preparation, loop-completion registration, raw failure
-preservation, and pending-start stop/close drain are implemented. The M11 DNS
-and OS entropy modules (`src/network/dns.zig`, `src/random/random.zig`, and
-`src/platform/dns*`/`random.zig`) are implemented over the bounded caller
-executor with caller storage, deterministic seams, cancel/shutdown drain, libc
-and `ws2_32`/`bcrypt` linkage, and Linux native termios controls; M11 verification
-status is tracked in TESTING.md. The M12 process and signal watcher modules
-(`src/process/{process,handle,driver,delivery,signal}.zig`, loop process/signal
-drivers, and platform process/signal backends) and their deterministic, race,
-fallback, and native-gated tests are implemented and verified at `2e9b0b1`
-(evidence in TESTING.md; `macos-15` ARM runtime unclaimed at that run). M13
-SIMD differential kernels, comptime layout proofs, hot-path counters, Linux
-backend parity tests, and the zero-dependency benchmark suite are implemented
-and verified at `2f7ff24` with recorded results and open external parity gaps in
-PERFORMANCE.md. M17 downstream parity, M14-M16, and examples remain planned or
-future. Remaining source paths and extensions are grouped under `src/c_api/`,
-with M16 loop adapters and experiments under `src/loop/`; no stub files exist
-yet. CI workflows are configured for
-native build/check/test on hosted Linux (x86_64 and arm64), macOS (Intel and
-arm64), Windows, and a FreeBSD x86_64 VM, locked Nix checks, and compile-only
-cross build/check on 20 targets including riscv64 Linux and BSD triples;
-NetBSD and OpenBSD remain compile-only and DragonFly is not compile-checked
-because its libc is unavailable in the verified toolchain.
+tempus is a pure Zig 0.17.1 library using only the standard library and native
+OS interfaces. M0-M13 are implemented and verified, and the M14 hardening tree
+is present (merged PR #72/#73/#74/#75 plus current working-tree release/package
+validation and `scripts/` style scanning). See
+[CODEBASE.md](CODEBASE.md#source-layout) for module boundaries and paths,
+[TESTING.md](TESTING.md#local-verification-evidence) for central verification
+evidence including merged PR and `/bench` runs, and
+[PERFORMANCE.md](PERFORMANCE.md) for measured results and open parity gaps.
+`0.1.0` is unreleased. The Global Parity Gate remains open before M17; M15 is
+policy-gated and M16, examples, and M17 downstream migration remain planned or
+future.
+
+Implemented source groups include the loop and core modules (`src/root.zig`,
+`src/core/`, `src/loop/`), caller-supplied executor (`src/executor/`), platform
+backends (`src/platform/`), stream core, TCP, UDP, pipes, and TTY
+(`src/stream/`, `src/network/`), filesystem, DNS, and entropy (`src/filesystem/`,
+`src/network/dns.zig`, `src/random/`, platform wrappers), process/signal
+(`src/process/`, loop drivers, platform wrappers), M13 SIMD/layout/metrics and
+`bench/`, and M14 stress/parity/validator/release tests and scripts. Tests live
+under `tests/` with `tests/main.zig`, `tests/support.zig`, deterministic
+fixtures under `tests/support/`, and M14 stress, contract, release, and
+performance suites. CI workflows are configured for native build/check/test plus
+`verify-release` on hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
+Windows, a FreeBSD x86_64 VM, locked Nix checks, a lint pre-commit job, and 21
+compile-only cross build/check targets including `arm-linux-musleabihf`;
+NetBSD, OpenBSD, and `arm-linux-musleabihf` remain compile-only and DragonFly is
+not compile-checked because its libc is unavailable in the verified toolchain.
 
 ## Local Setup
 
@@ -202,25 +96,43 @@ zig build          # module and static library build
 zig build test     # Debug and ReleaseSafe suites over tests/main.zig
 zig build check    # type-check library, tests, and bench/
 zig build bench    # ReleaseSafe SIMD/backend/external benchmark suite
+zig build package  # static library and package metadata
+zig build verify-release  # semver and installed artifact verification
 zig fmt --check .  # formatting gate
 zig fmt .          # apply formatting
 ```
 
 `zig build bench` was verified at `2f7ff24` and accepts
 `-Dbench-section=all|simd|backends|parity`, `-Dbench-workload=<name>`, and
-`-Dbench-backend=auto|force_epoll|force_io_uring`. `zig build check` compiles
-`bench/` on all 20 cross targets.
+`-Dbench-backend=auto|force_epoll|force_io_uring`; each measurement record is
+now validated through `tests/perf-test/validator.zig` before output. `zig build
+check` compiles `bench/` on all 21 cross targets, including compile-only
+`arm-linux-musleabihf`. `zig build package` installs
+the static library plus `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`.
+`zig build verify-release` checks semantic version consistency between
+`build.zig.zon` and `CHANGELOG.md` and verifies the installed library archive
+and metadata; version `0.1.0` is unreleased. To check a candidate tag as well,
+run `zig run scripts/verify_release.zig -- --tag <tag>` after `zig build
+package`; `--tag v0.1.0` and `--tag 0.1.0` match the current version and a
+mismatched tag fails. The build step does not forward a tag argument; use the
+direct script invocation for tag checking.
 
 Build rules:
 
-- `build.zig` builds the `tempus` module and library with Zig 0.17.1.
+- `build.zig` builds the `tempus` module and library with Zig 0.17.1, installs
+  package metadata, and wires `package` and `verify-release` steps;
+  `scripts/verify_release.zig` is owned by `release`.
 - `bench/` holds the zero-dependency ReleaseSafe benchmark suite; harness and
   workload sources are owned by `testing` and `build.zig` wiring by `release`.
-- `tests/main.zig` aggregates category tests under `tests/<area>-test/`.
+  `bench/parity.zig` validates measurement records through
+  `tests/perf-test/validator.zig`.
+- `tests/main.zig` aggregates category tests under `tests/<area>-test/`,
+  including `tests/stress-test/` and `tests/contract-test/`.
 - `tests/check-test/layout_test.zig` checks the grouped source layout, the
-  implemented TCP/M13 test and helper paths, and `bench/` sources;
-  `tests/check-test/style_test.zig` scans `build.zig`, `bench/`, `src/`, and
-  `tests/` for style rules.
+  implemented TCP/M13/M14 test and helper paths, and `bench/` sources;
+  `tests/check-test/style_test.zig` scans `build.zig`, `bench/`, `scripts/`,
+  `src/`, and `tests/` for style rules. `tests/check-test/release_test.zig`
+  covers release verification validation and clean package-subset builds.
 - Library sources contain no test blocks; tests and fixtures live under
   `tests/`.
 - Every implementation, feature, or bug fix specifies a deterministic failing
@@ -236,7 +148,8 @@ Build rules:
   `zig build check -Dtarget=x86_64-freebsd`,
   `zig build check -Dtarget=x86_64-netbsd`, or
   `zig build check -Dtarget=x86_64-openbsd`. CI runs `zig build` and
-  `zig build check` for each of 20 cross targets and runs native build, check,
+  `zig build check` for each of 21 cross targets including compile-only
+  `arm-linux-musleabihf`, and runs native build, check,
   and test on `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`,
   `macos-15`, and `windows-latest`, locked Nix checks, and a FreeBSD 15.1
   x86_64 VM.
@@ -244,6 +157,37 @@ Build rules:
   verified toolchain. The native macOS jobs allow up to 60 minutes for runner
   queue capacity; the Linux and Windows native jobs keep 15-minute timeouts.
 - No project uses a different Zig version globally for repository work.
+
+## Benchmark Workflow
+
+The manual benchmark workflow lives in `.github/workflows/bench.yml` and is
+configured with workflow-level `permissions: {}` and least-privilege job
+permissions:
+
+- Comment `/bench` (exactly, after outer whitespace trimming) on an open pull
+  request as a user with current `admin` or `write` repository permission. The
+  authorization job uses `contents: read` and `pull-requests: read`, resolves
+  the pull request head to a full 40-character commit SHA, and ignores
+  non-commands, unauthorized users, and non-open pull requests.
+- Alternatively dispatch the workflow manually with the required `pr` input;
+  the same current-permission and open-pull-request checks apply.
+- The benchmark job has `contents: read` only, checks out the pinned pull
+  request revision, verifies the checked-out SHA matches the authorized SHA,
+  runs read-only `zig build bench > bench-results.txt`, requires nonempty output,
+  and uploads the `bench-results-<pr>-<sha>` artifact with 7-day retention.
+- The comment job has `pull-requests: write` only, validates the artifact URL
+  returned by the benchmark job against the same run URL and a numeric artifact
+  id, and posts one pull request comment with the PR number, revision, run URL,
+  and a validated artifact link; it does not download or post escaped benchmark
+  output.
+
+Both benchmark workflow paths have succeeded: manual `workflow_dispatch` and
+issue-comment `/bench`. Run IDs, artifact record results, and the SIMD record
+note live in [TESTING.md](TESTING.md#local-verification-evidence). A passing
+workflow run is not a parity pass. Do not claim benchmark or permission-check
+results that were not observed. The benchmark command itself is `zig build
+bench`, and every measurement record is validated through
+`tests/perf-test/validator.zig`.
 
 ## Pre-commit Hooks
 
@@ -292,6 +236,8 @@ For the current documentation tree:
 - [ ] relative links resolve and code fences are balanced
 - [ ] documentation describes only behavior and commands present today, or
       clearly labels planned behavior as planned
+- [ ] release, package, or benchmark-workflow changes document unreleased
+      status, incomplete gates, and unobserved CI or `/bench` runs accurately
 - [ ] 120 columns throughout Tempus-authored files, 600 lines maximum outside documentation,
       imported tachyon skills unchanged, no emoji
 - [ ] no unrelated files changed and no generated output or secrets added
@@ -303,6 +249,8 @@ Code pull requests must also:
 - [ ] pass `pre-commit run --all-files`
 - [ ] include deterministic failing tests specified first for the intended
       reason, including failure and cancellation paths where applicable
+- [ ] for package or release changes, pass `zig build package` and
+      `zig build verify-release` and document any tag verification
 - [ ] update user-visible documentation for API or contract changes
 - [ ] record verification commands and results in the pull request
 
@@ -363,12 +311,25 @@ scenarios. These rules apply as tests and implementation are added:
   Windows/macOS/BSD cross-target compile checks pass locally. Kqueue stream, UDP,
   and pipe/TTY tests remain gated to native targets. M17 downstream parity
   remains deferred; M13 results and open external gaps are in PERFORMANCE.md.
-  Do not claim CI results that were not observed.
+  M14 tests include `tests/stress-test/cancellation_close_stress_test.zig`
+  (fixed-seed cancellation/close, deterministic timer/boundary cases, and
+  fixture setup regressions), `tests/contract-test/platform_parity_test.zig`
+  with `tests/support/tcp_session.zig`, `tests/perf-test/validator.zig` with
+  `validator_cases.zig` and `perf_gate_helpers.zig`, and
+  `tests/check-test/release_test.zig` for validation and clean package-subset
+  builds; `bench/parity.zig` validates every emitted measurement record.
+  Package changes also use `zig build package` and `zig build verify-release`.
+  Do not claim CI, `/bench`, performance parity, or release results that were
+  not observed.
 - Run both Debug and ReleaseSafe suites before review.
 - For SIMD and performance changes, add deterministic scalar-versus-vector
   differential tests before benchmarks and record measured results and open
   gaps in [PERFORMANCE.md](PERFORMANCE.md); run `zig build bench` where
   applicable and never weaken assertions or hidden bounds to pass a gate.
+- For package or release changes, keep the manifest version, `CHANGELOG.md`
+  heading, documentation, and optional tag aligned; verify locally with
+  `zig build package`, `zig build verify-release`, and
+  `zig run scripts/verify_release.zig -- --tag <tag>` when checking a tag.
 - Never weaken an assertion, bound, or test to make a change pass.
 
 For M16 slices, link the relevant [roadmap task](TODO.md), identify the owner in
@@ -398,13 +359,37 @@ in farbenbuilds/uWebZockets.
 
 ## Release Process
 
-No release process exists yet and no package is published from this tree. Do not
-create tags or releases as part of a documentation change.
+No release has been published and version `0.1.0` is unreleased in
+`build.zig.zon` and under `## [0.1.0] - Unreleased` in `CHANGELOG.md`. Do not
+create tags or releases as part of a documentation change, and do not present
+the current tree as a published release.
 
-When releases begin, they use semantic versioning. A release change must align
-the package manifest version, release tag, documentation, and changelog entry,
-and must pass the verified build and test gates before publication. Update this
-section with the exact process when release tooling exists.
+Release verification tooling exists:
+
+- `zig build package` installs the static library plus
+  `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`.
+- `zig build verify-release` verifies that `build.zig.zon` has a semantic
+  version, that `CHANGELOG.md` has a matching latest semantic version heading
+  (skipping `## [Unreleased]` headings), that the installed static library is a
+  nonempty archive with a valid header, and that installed package metadata
+  matches the source files.
+- `zig run scripts/verify_release.zig -- --tag <tag>` additionally checks an
+  optional candidate tag accepts either `<version>` or `v<version>` and rejects
+  mismatches. Use this direct invocation for tag checks; `zig build
+  verify-release` does not forward tag arguments.
+
+Release changes use semantic versioning and must align the package manifest
+version, `CHANGELOG.md` heading, documentation, optional release tag, and any
+`CHANGELOG.md` `Unreleased` status before publication. `tests/check-test/release_test.zig`
+covers verification option/manifest/semver/archive/library/package-metadata
+validation and clean-source package-subset builds. Before any publication, run
+the complete local gates (`zig fmt --check .`, `zig build`, `zig build check`,
+`zig build test --summary all`, `zig build package`, and `zig build
+verify-release`) and record actual results. Native, locked Nix, and FreeBSD VM
+test jobs are configured to run `zig build verify-release`, and the lint
+workflow runs pre-commit hooks, but hosted results are not claimed unless
+observed. Publication automation and any tag creation remain outside this
+documentation change.
 
 ## License
 

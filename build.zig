@@ -49,6 +49,12 @@ fn test_root_module(
         },
     });
 
+    const verify_release = b.createModule(.{
+        .root_source_file = b.path("scripts/verify_release.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     const root = b.createModule(.{
         .root_source_file = b.path("tests/main.zig"),
         .target = target,
@@ -57,6 +63,7 @@ fn test_root_module(
             .{ .name = "tempus", .module = tempus },
             .{ .name = "support", .module = support },
             .{ .name = "perf_workloads", .module = perf_workloads },
+            .{ .name = "verify_release", .module = verify_release },
         },
     });
     const tempus_import = root.import_table.get("tempus") orelse @panic("missing tempus import");
@@ -65,6 +72,8 @@ fn test_root_module(
     std.debug.assert(support_import.optimize == root.optimize);
     const workloads_import = root.import_table.get("perf_workloads") orelse @panic("missing perf_workloads import");
     std.debug.assert(workloads_import.optimize == root.optimize);
+    const verify_import = root.import_table.get("verify_release") orelse @panic("missing verify_release import");
+    std.debug.assert(verify_import.optimize == root.optimize);
     return root;
 }
 
@@ -85,6 +94,10 @@ pub fn build(b: *std.Build) void {
         .root_module = mod,
     });
     b.installArtifact(lib);
+    b.installFile("build.zig.zon", "share/tempus/build.zig.zon");
+    b.installFile("CHANGELOG.md", "share/tempus/CHANGELOG.md");
+    b.installFile("LICENSE", "share/tempus/LICENSE");
+    b.installFile("README.md", "share/tempus/README.md");
 
     const test_debug = b.addTest(.{
         .name = "tempus-test-debug",
@@ -159,4 +172,40 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&test_debug.step);
     check_step.dependOn(&test_safe.step);
     check_step.dependOn(&bench_exe.step);
+
+    const package_step = b.step("package", "Build the library and install package metadata");
+    package_step.dependOn(b.getInstallStep());
+
+    const verify_module = b.createModule(.{
+        .root_source_file = b.path("scripts/verify_release.zig"),
+        .target = b.graph.host,
+        .optimize = .safe,
+    });
+    const verify_exe = b.addExecutable(.{
+        .name = "tempus-verify-release",
+        .root_module = verify_module,
+    });
+    const verify_failure_run = b.addRunArtifact(verify_exe);
+    verify_failure_run.setName("verify-release failure diagnostics");
+    verify_failure_run.setCwd(b.path("."));
+    verify_failure_run.addArg("--prefix");
+    verify_failure_run.expectExitCode(1);
+    verify_failure_run.expectStdOutEqual("");
+    verify_failure_run.expectStdErrEqual("error: verify-release: missing value for --prefix\n");
+    test_step.dependOn(&verify_failure_run.step);
+    check_step.dependOn(&verify_exe.step);
+    const verify_run = b.addRunArtifact(verify_exe);
+    verify_run.setCwd(b.path("."));
+    const install_prefix: std.Build.LazyPath = .{
+        .relative = .{ .base = .install_prefix },
+    };
+    verify_run.addDirectoryArg2(install_prefix, .{ .prefix = "--prefix=" });
+    const library_name = if (target.result.os.tag == .windows) "tempus.lib" else "libtempus.a";
+    verify_run.addArg(b.fmt("--library-name={s}", .{library_name}));
+    verify_run.step.dependOn(package_step);
+    const verify_step = b.step(
+        "verify-release",
+        "Verify semantic version consistency and installed release artifacts",
+    );
+    verify_step.dependOn(&verify_run.step);
 }

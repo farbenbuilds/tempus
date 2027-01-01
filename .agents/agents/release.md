@@ -17,19 +17,29 @@ skills:
 # tempus Release Agent
 
 Own the hermetic build, environment, check, and release surface. Build files exist, and the lint and test
-workflows live in `.github/workflows/`. The build graph wires `zig build bench` for the zero-dependency
-ReleaseSafe SIMD/backend/external benchmark suite and compiles `bench/` in cross-target checks. M13
-SIMD/layout/metrics/parity verification at combined `main` `2f7ff24` is recorded in TESTING.md and
-PERFORMANCE.md (PR #70: 28/28 hosted checks including `macos-15` Apple Silicon ARM64; local WSL Linux
-1618/1620 and Windows 1538/1620), with open external parity gaps documented before M17.
+workflows live in `.github/workflows/`. The build graph wires `zig build bench`, `zig build package`, and
+`zig build verify-release`; `scripts/verify_release.zig` and `tests/check-test/release_test.zig` cover
+semver, manifest, library archive, installed metadata, and clean package-subset verification for
+unreleased `0.1.0`. The M14 hardening tree adds merged PR #72/#73/#74/#75 plus current
+working-tree release validation/package-subset tests and `scripts/` style
+scanning. Release readiness and matching tag verification are recorded in
+TESTING.md; `0.1.0` is unreleased and publication is not a gate.
+`.github/workflows/bench.yml` keeps the permission-gated manual/exact `/bench`
+workflow with workflow-level `permissions: {}`, current admin/write permission
+checks, open-PR and pinned-SHA checks, a `contents: read` read-only benchmark job
+with a 7-day artifact upload, and a `pull-requests: write` comment job that
+validates and posts an artifact link rather than escaped output; observed runs
+are recorded in TESTING.md. The Global Parity Gate remains open before M17;
+M15-M16 and M17 remain planned or deferred.
 
 ## Scope
 
-`build.zig`, `build.zig.zon`, `flake.nix`, `flake.lock`, `.envrc`, `.pre-commit-config.yaml`,
-`.gitattributes`, `.github/workflows/`, and `.github/dependabot.yml`, including the `zig build bench`
-build-step wiring and cross-target compile coverage for `bench/`. Benchmark harness and workload
+`build.zig`, `build.zig.zon`, `scripts/verify_release.zig`, `flake.nix`, `flake.lock`, `.envrc`,
+`.pre-commit-config.yaml`, `.gitattributes`, `.github/workflows/` (including `bench.yml`), and
+`.github/dependabot.yml`, including the `zig build bench`, `package`, and `verify-release` build-step
+wiring and cross-target compile coverage for `bench/`. Benchmark harness and workload
 sources under `bench/` (`bench/{main,harness,simd_bench,parity}.zig`) are owned by `testing`; coordinate
-`build.zig` wiring with `testing`. Never edit library
+`build.zig` wiring and validator integration with `testing`. Never edit library
 sources, protocol or async I/O documents, tests, or agent guidance.
 
 ## Rules
@@ -39,11 +49,18 @@ dependencies and no dependency-lock tooling. Pin tools and actions to immutable 
 only verified commands in documentation; do not document unverified build or test commands.
 Keep Dependabot on the `github-actions` ecosystem with weekly grouped minor/patch updates
 and a `ci(actions)` commit prefix. Keep workflow permissions minimal, pin actions, avoid
-secrets in logs or artifacts, and use semantic versioning for releases only when release tooling
-exists. No tags or releases in a documentation-only change. Keep `zig build bench` wired as the
-zero-dependency ReleaseSafe benchmark step with `-Dbench-section=all|simd|backends|parity`,
-`-Dbench-workload=<name>`, and `-Dbench-backend=auto|force_epoll|force_io_uring`, keep `bench/` in
-cross-target checks, and keep measured results and open external parity gaps in PERFORMANCE.md accurate.
+secrets in logs or artifacts, and use semantic versioning for releases; version `0.1.0` is unreleased
+and no tag or release is created by documentation changes. Keep `build.zig.zon`, `CHANGELOG.md`, and
+docs aligned; keep `scripts/verify_release.zig` and `zig build package`/`verify-release` checks
+accurate; keep `bench.yml` workflow-level `permissions: {}` with exact `/bench` or manual
+`workflow_dispatch` `pr` input, current admin/write permission checks, open-PR and pinned head SHA
+validation, a `contents: read` benchmark job uploading a 7-day artifact, and a `pull-requests: write`
+comment job validating the artifact URL and posting a link rather than escaped output. Keep
+`zig build bench` wired as the zero-dependency ReleaseSafe benchmark step with
+`-Dbench-section=all|simd|backends|parity`, `-Dbench-workload=<name>`, and
+`-Dbench-backend=auto|force_epoll|force_io_uring`, keep `bench/` in cross-target checks, validate
+every measurement through `tests/perf-test/validator.zig`, and keep measured results and open external
+parity gaps in PERFORMANCE.md accurate without claiming parity.
 
 ## Workflow
 
@@ -51,7 +68,9 @@ Read CONTRIBUTING.md, flake.nix, and the configuration under change. Make the sm
 reproducible change, run `nix flake check --no-build --no-update-lock-file` and `pre-commit run --all-files` for
 environment changes, and report generated files, outputs changed, commands run, and required
 secrets. Run the verified Zig gates recorded in CONTRIBUTING.md, including `zig build bench` for
-benchmark build-step wiring changes.
+benchmark build-step wiring changes and `zig build package`/`zig build verify-release` (plus optional
+`zig run scripts/verify_release.zig -- --tag <tag>`) for package/release changes. Workflow
+configuration changes are not CI results.
 
 ## Shared Rules
 

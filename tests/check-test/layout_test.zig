@@ -128,6 +128,11 @@ const implemented_paths = [_][]const u8{
     "src/network/udp/requests.zig",
     "src/network/dns.zig",
     "src/random/random.zig",
+    "scripts/verify_release.zig",
+};
+
+const implemented_root_paths = [_][]const u8{
+    "CHANGELOG.md",
 };
 
 const implemented_test_paths = [_][]const u8{
@@ -182,8 +187,12 @@ const implemented_test_paths = [_][]const u8{
     "tests/perf-test/workload_tcp_helpers.zig",
     "tests/perf-test/workload_udp_helpers.zig",
     "tests/perf-test/perf_gate_test.zig",
+    "tests/perf-test/perf_gate_helpers.zig",
     "tests/perf-test/perf_fixtures.zig",
     "tests/perf-test/perf_live_fixtures.zig",
+    "tests/perf-test/validator.zig",
+    "tests/perf-test/validator_cases.zig",
+    "tests/check-test/release_test.zig",
     "bench/main.zig",
     "bench/harness.zig",
     "bench/simd_bench.zig",
@@ -275,6 +284,13 @@ test "Layout: implemented sources use subsystem directories" {
         if (path_exists(io, path)) {
             std.debug.print("removed source path still exists: {s}\n", .{path});
             return error.RemovedSourceStillExists;
+        }
+    }
+
+    for (implemented_root_paths) |path| {
+        if (!path_exists(io, path)) {
+            std.debug.print("missing implemented root path: {s}\n", .{path});
+            return error.MissingImplementedRootPath;
         }
     }
 }
