@@ -21,6 +21,7 @@ const async_mod = @import("async.zig");
 const lifecycle = @import("lifecycle.zig");
 const metrics_mod = @import("metrics.zig");
 const contract = @import("../platform/contract.zig");
+const wake_gate = @import("../platform/wake_gate.zig");
 pub const ops = @import("ops.zig");
 pub const stream_driver = @import("stream_driver.zig");
 pub const Phase = loop_config.Phase;
@@ -93,7 +94,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         closing_kind_counts: [handle.kind_count]u32 = @splat(0),
         active_bits: []u64 = &.{},
         closing_bits: []u64 = &.{},
-        async_wake_hint: std.atomic.Value(bool) = .init(false),
+        async_wake_hint: wake_gate.WakeHint = .{},
         pending_requests: u32 = 0,
         loop_ref_count: u32 = 0,
         walk_head: ?*handle.Handle = null,

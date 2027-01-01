@@ -10,7 +10,7 @@ fn Wake(comptime Loop: type) type {
     return struct {
         fn wake(context: ?*anyopaque) void {
             const loop: *Loop = @ptrCast(@alignCast(context.?));
-            loop.async_wake_hint.store(true, .release);
+            loop.async_wake_hint.set();
             loop.wake();
         }
     };
@@ -140,7 +140,7 @@ pub fn run_phase(
     const budget = loop.config.async_batch_max;
     std.debug.assert(budget > 0);
     if (loop.active_kind_count(.async) == 0) return;
-    loop.async_wake_hint.store(false, .release);
+    loop.async_wake_hint.clear();
     const batch = loop.observer_batch[0..budget];
     const count = snapshot.take_handles(
         Loop,
@@ -151,7 +151,7 @@ pub fn run_phase(
         budget,
         true,
     );
-    if (count == budget) loop.async_wake_hint.store(true, .release);
+    if (count == budget) loop.async_wake_hint.set();
     var index: u32 = 0;
     while (index < count) : (index += 1) {
         const h = snapshot.resolve_active(Loop, loop, batch[index], .async) orelse continue;

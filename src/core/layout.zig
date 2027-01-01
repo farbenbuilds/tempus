@@ -13,6 +13,7 @@ const completion_mod = @import("completion.zig");
 const executor_mod = @import("../executor/executor.zig");
 const observers_mod = @import("../loop/observers.zig");
 const async_mod = @import("../loop/async.zig");
+const wake_gate_mod = @import("../platform/wake_gate.zig");
 
 /// One pinned record size and alignment proof.
 pub const Proof = struct {
@@ -108,7 +109,6 @@ pub const handle_layout = struct {
     pub const hot_reserved_offset: usize = 2 * u32_size + 3;
     pub const hot_pending_ops_offset: usize = 3 * u32_size;
 };
-
 pub const request_layout = struct {
     pub const control_size: usize = u32_size;
     pub const control_align: usize = u32_align;
@@ -119,7 +119,6 @@ pub const request_layout = struct {
     pub const hot_size: usize = align_up(hot_sequence_offset + u64_size, hot_align);
     pub const hot_align: usize = @max(u32_align, u64_align);
 };
-
 pub const timer_layout = struct {
     pub const deadline_offset: usize = 0;
     pub const sequence_offset: usize = align_up(u64_size, u64_align);
@@ -131,7 +130,6 @@ pub const timer_layout = struct {
     );
     pub const hot_entry_align: usize = @max(u64_align, u32_align);
 };
-
 pub const contract_layout = struct {
     pub const interest_size: usize = 1;
     pub const interest_align: usize = 1;
@@ -145,7 +143,6 @@ pub const contract_layout = struct {
     pub const ready_event_reserved_offset: usize = 10;
     pub const ready_event_result_code_offset: usize = 12;
 };
-
 const completion_auto = AutoLayout(&.{
     .{ .size = @sizeOf(std.Io.Mutex), .alignment = cache_line },
     .{ .size = pointer_size, .alignment = cache_line },
@@ -252,7 +249,25 @@ pub const async_layout = struct {
     pub const wake_fn_offset: usize = async_auto.field_offsets[6];
     pub const close_op_held_offset: usize = async_auto.field_offsets[7];
 };
-
+pub const wake_gate_layout = struct {
+    pub const size: usize = cache_line;
+    pub const align_value: usize = cache_line;
+    pub const state_offset: usize = 0;
+    pub const padding_offset: usize = @sizeOf(std.atomic.Value(u32));
+};
+pub const wake_metrics_layout = struct {
+    pub const size: usize = cache_line;
+    pub const align_value: usize = cache_line;
+    pub const wake_calls_offset: usize = 0;
+    pub const wake_syscalls_offset: usize = @sizeOf(std.atomic.Value(wake_gate_mod.AtomicCounter));
+    pub const padding_offset: usize = 2 * wake_syscalls_offset;
+};
+pub const wake_hint_layout = struct {
+    pub const size: usize = cache_line;
+    pub const align_value: usize = cache_line;
+    pub const pending_offset: usize = 0;
+    pub const padding_offset: usize = @sizeOf(std.atomic.Value(bool));
+};
 /// Every verified hot or synchronization record with its pinned size/alignment.
 pub const proofs = [_]Proof{
     .{ .name = "handle.SlotId", .size = handle_layout.slot_id_size, .alignment = handle_layout.slot_id_align },
@@ -287,7 +302,16 @@ pub const proofs = [_]Proof{
         .alignment = observers_layout.poll_slot_align,
     },
     .{ .name = "async.Async", .size = async_layout.size, .alignment = async_layout.align_value },
+    .{ .name = "wake_gate.WakeGate", .size = wake_gate_layout.size, .alignment = wake_gate_layout.align_value },
+    .{
+        .name = "wake_gate.WakeMetrics",
+        .size = wake_metrics_layout.size,
+        .alignment = wake_metrics_layout.align_value,
+    },
+    .{ .name = "wake_gate.WakeHint", .size = wake_hint_layout.size, .alignment = wake_hint_layout.align_value },
 };
+
+const poll_slot_type = "observers.PollRegistry(u32).Slot";
 
 /// Every verified field offset for the records in `proofs`.
 pub const offsets = [_]Offset{
@@ -363,71 +387,19 @@ pub const offsets = [_]Offset{
     .{ .type_name = "executor.Slot", .field = "state", .offset = executor_layout.state_offset },
     .{ .type_name = "executor.Slot", .field = "generation", .offset = executor_layout.generation_offset },
     .{ .type_name = "executor.Slot", .field = "work", .offset = executor_layout.work_offset },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "handle",
-        .offset = observers_layout.handle_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "fd",
-        .offset = observers_layout.fd_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "generation",
-        .offset = observers_layout.generation_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "token",
-        .offset = observers_layout.token_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "registration",
-        .offset = observers_layout.registration_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "interest",
-        .offset = observers_layout.interest_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "state",
-        .offset = observers_layout.state_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "cancel_token",
-        .offset = observers_layout.cancel_token_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "pending_cancel",
-        .offset = observers_layout.pending_cancel_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "cancel_retry",
-        .offset = observers_layout.cancel_retry_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "close_op_held",
-        .offset = observers_layout.close_op_held_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "last_iteration",
-        .offset = observers_layout.last_iteration_offset,
-    },
-    .{
-        .type_name = "observers.PollRegistry(u32).Slot",
-        .field = "rearm_attempts",
-        .offset = observers_layout.rearm_attempts_offset,
-    },
+    .{ .type_name = poll_slot_type, .field = "handle", .offset = observers_layout.handle_offset },
+    .{ .type_name = poll_slot_type, .field = "fd", .offset = observers_layout.fd_offset },
+    .{ .type_name = poll_slot_type, .field = "generation", .offset = observers_layout.generation_offset },
+    .{ .type_name = poll_slot_type, .field = "token", .offset = observers_layout.token_offset },
+    .{ .type_name = poll_slot_type, .field = "registration", .offset = observers_layout.registration_offset },
+    .{ .type_name = poll_slot_type, .field = "interest", .offset = observers_layout.interest_offset },
+    .{ .type_name = poll_slot_type, .field = "state", .offset = observers_layout.state_offset },
+    .{ .type_name = poll_slot_type, .field = "cancel_token", .offset = observers_layout.cancel_token_offset },
+    .{ .type_name = poll_slot_type, .field = "pending_cancel", .offset = observers_layout.pending_cancel_offset },
+    .{ .type_name = poll_slot_type, .field = "cancel_retry", .offset = observers_layout.cancel_retry_offset },
+    .{ .type_name = poll_slot_type, .field = "close_op_held", .offset = observers_layout.close_op_held_offset },
+    .{ .type_name = poll_slot_type, .field = "last_iteration", .offset = observers_layout.last_iteration_offset },
+    .{ .type_name = poll_slot_type, .field = "rearm_attempts", .offset = observers_layout.rearm_attempts_offset },
     .{ .type_name = "async.Async", .field = "handle", .offset = async_layout.handle_offset },
     .{ .type_name = "async.Async", .field = "callback", .offset = async_layout.callback_offset },
     .{ .type_name = "async.Async", .field = "userdata", .offset = async_layout.userdata_offset },
@@ -436,6 +408,17 @@ pub const offsets = [_]Offset{
     .{ .type_name = "async.Async", .field = "wake_context", .offset = async_layout.wake_context_offset },
     .{ .type_name = "async.Async", .field = "wake_fn", .offset = async_layout.wake_fn_offset },
     .{ .type_name = "async.Async", .field = "close_op_held", .offset = async_layout.close_op_held_offset },
+    .{ .type_name = "wake_gate.WakeGate", .field = "state", .offset = wake_gate_layout.state_offset },
+    .{ .type_name = "wake_gate.WakeGate", .field = "padding", .offset = wake_gate_layout.padding_offset },
+    .{ .type_name = "wake_gate.WakeMetrics", .field = "wake_calls", .offset = wake_metrics_layout.wake_calls_offset },
+    .{
+        .type_name = "wake_gate.WakeMetrics",
+        .field = "wake_syscalls",
+        .offset = wake_metrics_layout.wake_syscalls_offset,
+    },
+    .{ .type_name = "wake_gate.WakeMetrics", .field = "padding", .offset = wake_metrics_layout.padding_offset },
+    .{ .type_name = "wake_gate.WakeHint", .field = "pending", .offset = wake_hint_layout.pending_offset },
+    .{ .type_name = "wake_gate.WakeHint", .field = "padding", .offset = wake_hint_layout.padding_offset },
 };
 
 comptime {
@@ -550,4 +533,18 @@ comptime {
     // In-flight sender count and finishing bit live inside state_word.
     std.debug.assert(async_layout.state_word_offset != async_layout.pending_offset);
     std.debug.assert(async_layout.pending_offset != async_layout.close_op_held_offset);
+
+    const WakeGate = wake_gate_mod.WakeGate;
+    const WakeMetrics = wake_gate_mod.WakeMetrics;
+    const WakeHint = wake_gate_mod.WakeHint;
+    std.debug.assert(@sizeOf(WakeGate) == cache_line and @alignOf(WakeGate) == cache_line);
+    std.debug.assert(@offsetOf(WakeGate, "state") == wake_gate_layout.state_offset);
+    std.debug.assert(@offsetOf(WakeGate, "padding") == wake_gate_layout.padding_offset);
+    std.debug.assert(@sizeOf(WakeMetrics) == cache_line and @alignOf(WakeMetrics) == cache_line);
+    std.debug.assert(@offsetOf(WakeMetrics, "wake_calls") == wake_metrics_layout.wake_calls_offset);
+    std.debug.assert(@offsetOf(WakeMetrics, "wake_syscalls") == wake_metrics_layout.wake_syscalls_offset);
+    std.debug.assert(@offsetOf(WakeMetrics, "padding") == wake_metrics_layout.padding_offset);
+    std.debug.assert(@sizeOf(WakeHint) == cache_line and @alignOf(WakeHint) == cache_line);
+    std.debug.assert(@offsetOf(WakeHint, "pending") == wake_hint_layout.pending_offset);
+    std.debug.assert(@offsetOf(WakeHint, "padding") == wake_hint_layout.padding_offset);
 }
