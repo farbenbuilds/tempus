@@ -2,9 +2,9 @@
 
 This is a targeted design guide for performance work in tempus. M0-M13 are
 implemented and verified on combined `main` `2f7ff24` (PR #70), and the M14
-hardening tree is present (merged PR #72/#73/#74/#75 plus current working-tree
-release/package validation and `scripts/` style scanning). Per-run verification
-evidence, merged PR and `/bench` results, and historical records live in
+hardening tree is present (merged PR #72/#73/#74/#75 plus working-tree Python
+release/benchmark scripts, unittest tests, and package validation). Per-run
+verification evidence, merged PR results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md). The M13 measurements below are the recorded basis for
 performance claims; the Global Parity Gate remains partially open for external
 throughput, latency, RSS, and kernel syscall-count gaps before M17 migration.
@@ -171,22 +171,29 @@ Both `zig build bench` and `zig build check` compile the validator-backed
 benchmark path; local runs exited 0 with validation enabled.
 
 The manual/`/bench` workflow in `.github/workflows/bench.yml` is configured with
-workflow-level `permissions: {}`: an exact `/bench` pull request comment from a
-user with current `admin` or `write` permission on an open pull request, or a
-manual `workflow_dispatch` with a `pr` input, resolves and pins a full 40-char
-head SHA. The authorization job has `contents: read` and `pull-requests: read`;
-the benchmark job has `contents: read` only, checks out the pinned revision,
-verifies the SHA, runs `zig build bench > bench-results.txt`, requires nonempty
-output, and uploads `bench-results-<pr>-<sha>` with 7-day retention. The
-comment job has `pull-requests: write` only, validates the artifact URL from
-the benchmark job, and posts a link to the artifact rather than escaped
-benchmark output. Both manual `workflow_dispatch` and issue-comment `/bench`
-runs have succeeded; run IDs, artifact record results, and the SIMD record note
-live in [TESTING.md](TESTING.md). A passing workflow run is not a parity pass.
-Packaging and release checks (`zig build package`, `zig build verify-release`,
-and optional matching tag verification) are documented in
-[CONTRIBUTING.md](CONTRIBUTING.md), with validation and clean package-subset
-tests in `tests/check-test/release_test.zig`; version `0.1.0` is unreleased.
+workflow-level `permissions: {}` and runs only on `main` with trusted checkout
+at `github.sha`: an exact `/bench` pull request comment from a user with current
+`admin` or `write` permission on an open pull request, or a manual
+`workflow_dispatch` with a `pr` input, resolves and pins a full 40-char head
+SHA using `scripts/bench_authorize.py`. The authorization job has `contents:
+read` and `pull-requests: read`; the benchmark job has `contents: read` only,
+checks out the pinned revision, verifies the SHA, runs `zig build bench >
+bench-results.txt`, requires nonempty output, and uploads
+`bench-results-<pr>-<sha>` with 7-day retention. The comment job has
+`contents: read` and `pull-requests: write`, checks out trusted code at
+`github.sha`, and uses `scripts/bench_report.py` to validate the PR number,
+revision, and artifact URL and post a link rather than escaped benchmark
+output. The original live PR #74 `workflow_dispatch` and issue-comment `/bench`
+runs remain historical in [TESTING.md](TESTING.md), and the refactored workflow
+needs a new run; run IDs, artifact record results, and the SIMD record note
+live there. A passing workflow run is not a parity pass. Packaging and release
+checks (`zig build package`, `zig build verify-release`, and optional matching
+tag verification) are documented in [CONTRIBUTING.md](CONTRIBUTING.md), with
+developer-only Python unittest validation and clean package-subset tests in
+`scripts/test_verify_release.py` and benchmark script tests in
+`scripts/test_bench_authorize.py`/`scripts/test_bench_report.py`; the scripts
+and tests are excluded from fetch and not needed to build the library or run
+`zig build test`; version `0.1.0` is unreleased.
 
 ## M13 Measured Results (main `2f7ff24`)
 

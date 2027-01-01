@@ -6,15 +6,16 @@ workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
 map remains in `AGENT_DIRECTORY.md`. tempus' M0-M13 implementation and verification status lives in `TESTING.md`,
 measured results and open parity gaps in `PERFORMANCE.md`, and gates in
 `TODO.md`; the M14 hardening tree is present (merged PR #72/#73/#74/#75 plus
-current working-tree release/package validation and `scripts/` style scanning).
-Observed `/bench` runs are recorded in TESTING.md. `0.1.0` is unreleased. The
+working-tree Python release/benchmark scripts, unittest tests, and package
+validation). Historical `/bench` runs are recorded in TESTING.md and the
+refactored workflow needs a new run. `0.1.0` is unreleased. The
 Global Parity Gate remains open before M17; the M14 native Linux diagnostic
 rerun recorded separate whole-process `strace` counts and failed at least one
 threshold on every Tempus-versus-reference row on that host without replacing
 the M13 record. M15 is policy-gated; M16, examples, and M17 migration remain
 planned or future. CI workflows cover hosted Linux, macOS, Windows, a FreeBSD
-x86_64 VM, locked Nix checks, a lint pre-commit job, and 21 compile-only cross
-targets including `arm-linux-musleabihf`; treat role scopes as ownership from
+x86_64 VM, locked Nix checks, Python release tests, a lint pre-commit job, and
+21 compile-only cross targets including `arm-linux-musleabihf`; treat role scopes as ownership from
 `CODEBASE.md`, mark unimplemented or policy-gated work as planned, and never
 claim unverified CI, `/bench`, performance parity, release results, or
 unimplemented behavior.

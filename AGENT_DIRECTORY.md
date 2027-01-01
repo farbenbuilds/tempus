@@ -3,9 +3,9 @@
 Ownership map and review workflow for coding agents. `AGENTS.md` is the canonical
 rule set; ownership scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 M0-M13 are implemented and verified, and the M14 hardening tree is present
-(merged PR #72/#73/#74/#75 plus current working-tree release/package validation
-and `scripts/` style scanning). Verification evidence, merged PR and `/bench`
-results, and historical records live in [TESTING.md](TESTING.md); measured
+(merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark scripts,
+unittest tests, and package validation). Verification evidence, merged PR
+results, and historical `/bench` runs live in [TESTING.md](TESTING.md); measured
 performance and open parity gaps live in [PERFORMANCE.md](PERFORMANCE.md);
 gates live in [TODO.md](TODO.md). `0.1.0` is unreleased; M15 is policy-gated and
 M16, examples, and M17 downstream migration remain planned or deferred. CI
@@ -71,11 +71,12 @@ tools only.
 | `reviewer` | Read-only quality gate | any changed file |
 | `integrator` | Findings, final diff, verification | affected paths through owners |
 
-`release` owns `build.zig`, `build.zig.zon`, `scripts/verify_release.zig`,
+`release` owns `build.zig`, `build.zig.zon`, `scripts/` (developer-only Python
+3 standard-library release and benchmark scripts plus unittest tests),
 `flake.nix`, `flake.lock`, `.envrc`, `.pre-commit-config.yaml`, `.gitattributes`,
 `.github/workflows/` (including `bench.yml`), and `.github/dependabot.yml`,
-including the `zig build bench`, `package`, and `verify-release` build-step
-wiring and cross-target compile coverage. Benchmark harness and workload
+including the `zig build bench`, `package`, and development-only
+`verify-release` build-step wiring and cross-target compile coverage. Benchmark harness and workload
 sources under `bench/` are owned by `testing` (`bench/main.zig`,
 `bench/harness.zig`, `bench/simd_bench.zig`, and `bench/parity.zig`); coordinate
 `build.zig` wiring and validator integration with `release`.
@@ -93,9 +94,9 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `examples/shards.zig`. Coordinate worker publication with `executor`, which owns slot return and Work.
 - `testing` owns deterministic adapter and lifetime cases and bounded concurrency stress under `tests/`,
   including the M14 `tests/stress-test/` and `tests/contract-test/platform_parity_test.zig`
-  fixtures, `tests/support/tcp_session.zig`,
-  `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`, and
-  `tests/check-test/release_test.zig`.
+  fixtures, `tests/support/tcp_session.zig`, and
+  `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`. Python
+  release/benchmark scripts and tests live under `scripts/` owned by `release`.
   Review M13 evidence before replacing existing paths. M17 changes belong in farbenbuilds/uWebZockets.
 
 ## Specialization Notes
@@ -310,8 +311,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   and signal ownership, bounded cleanup/retained PID/HANDLE recovery, masks, fallback, live platform
   paths, and M12 token isolation,
   the `tests/check-test/style_test.zig` scan with helpers
-  `style_{core,naming,rules,tree}.zig` over `build.zig`, `bench/`, `scripts/`,
-  `src/`, and `tests/` for naming, size, `<Area>: <behavior>` test strings, anonymous
+  `style_{core,naming,rules,tree}.zig` over `build.zig`, `bench/`, `src/`, and
+  `tests/` for naming, size, `<Area>: <behavior>` test strings, anonymous
   aggregation, comments/markers/builtins, and reason comments on empty
   catch/unreachable and literal `while (true)` only (syntactic, not bounds or
   type analysis), M13 SIMD/perf tests in `tests/simd-test/` and `tests/perf-test/`,
@@ -319,10 +320,9 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `tests/check-test/{m13_surface,m13_perf_surface}_test.zig`,
   `tests/support/{counting_allocator,fake_backends}.zig`, benchmark
   harness/workload sources in `bench/{main,harness,simd_bench,parity}.zig`, M14
-  stress/parity/validator/release sources
+  stress/parity/validator sources
   `tests/stress-test/cancellation_close_stress_test.zig`,
   `tests/contract-test/platform_parity_test.zig`,
-  `tests/check-test/release_test.zig`,
   `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`, and
   `tests/support/tcp_session.zig`, and
   `tests/platform-test/winsock_startup_test.zig` deterministic Winsock startup
@@ -341,22 +341,28 @@ documentation change; imported upstream skills stay byte-for-byte identical.
 - `review` is an independent read-only gate over async I/O contracts, status
   accuracy, security, tests, formatting, documentation, and ownership.
 - `release` owns build, Nix, checks, package/release verification, CI
-  workflows, and Dependabot. The current M14 worktree adds
-  `scripts/verify_release.zig`, `tests/check-test/release_test.zig`, the
-  `zig build package` metadata install and `zig build verify-release` step,
+  workflows, and Dependabot. The current M14 worktree adds developer-only
+  Python 3 standard-library scripts `scripts/verify_release.py`,
+  `scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest
+  tests under `scripts/` (excluded from `build.zig.zon` package paths and not
+  needed to build the library or run `zig build test`), the `zig build package`
+  metadata install and development-only `zig build verify-release` Python step,
   version `0.1.0` (unreleased) in `build.zig.zon` aligned with `CHANGELOG.md`,
-  a 21-target compile-only cross matrix including `arm-linux-musleabihf`, the
-  lint workflow pre-commit job, `verify-release` steps in native/Nix/FreeBSD
-  test jobs, and `.github/workflows/bench.yml` for the permission-gated manual
-  and exact `/bench` pull request comment workflow with workflow-level
-  `permissions: {}`, 7-day artifact retention, and a validated artifact link
-  comment. Keep commands verified and never document unverified commands, CI
+  a 21-target compile-only cross matrix including `arm-linux-musleabihf`,
+  Python release test jobs in lint and native/Nix/FreeBSD workflows,
+  `verify-release` steps, and `.github/workflows/bench.yml` for the main-only
+  trusted-checkout manual and exact `/bench` pull request comment workflow with
+  workflow-level `permissions: {}`, Python authorization/report scripts, 7-day
+  artifact retention, and a validated artifact link comment. Zig style scanning
+  covers `build.zig`, `bench/`, `src/`, and `tests/`, not `scripts/`. Original
+  PR #74 live `/bench` runs remain historical; the refactored workflow needs a
+  new run. Keep commands verified and never document unverified commands, CI
   runs, releases, or performance parity.
 - `docs` owns human and agent documentation, GitHub templates, the roster, and
   client agent configuration. It keeps planned behavior labeled as planned,
   keeps `TESTING.md` as the central evidence record (including merged PRs and
-  observed `/bench` runs), keeps open parity and unreleased status accurate, and
-  never edits skill contents, production sources, workflows, or Dependabot.
+  historical `/bench` runs), keeps open parity and unreleased status accurate,
+  and never edits skill contents, production sources, workflows, or Dependabot.
 - `architect`, `developer`, `reviewer`, and `integrator` are the workflow
   roles. `architect`, `reviewer`, and `review` never edit files.
 
@@ -386,8 +392,8 @@ planned until the corresponding approval and files land.
 ## Required Checks
 
 The M0-M13 build graph and implementation paths exist, plus the current M14
-slice (merged PR #72/#73/#74/#75 and the working-tree package/release tests and
-`scripts/` style scan), including the generic stream core, TCP, UDP, pipes/TTY,
+slice (merged PR #72/#73/#74/#75 and the working-tree Python release/benchmark
+scripts and package validation), including the generic stream core, TCP, UDP, pipes/TTY,
 M9 filesystem baseline and `fs_poll` descriptor readiness, M10 tree/transfer and
 native `fs_event`, M11 DNS/OS entropy, M12 process/signal watchers, M13
 SIMD/layout/metrics modules, benchmark suite, and parity tests, M14
@@ -395,8 +401,8 @@ stress/parity fixtures, measurement validator, aligned embedded handles and
 offset-0 parent recovery, package metadata/verify-release tooling, 21-target
 compile-only CI coverage including `arm-linux-musleabihf`, and manual/`/bench`
 workflow configuration with 7-day artifact retention and a validated artifact
-link comment. Verification evidence, merged PR and `/bench` results, local M14
-checks, and historical baselines live in TESTING.md; measured results and the
+link comment. Verification evidence, merged PR results, local M14 checks, and
+historical `/bench` runs and baselines live in TESTING.md; measured results and the
 open Global Parity Gate live in PERFORMANCE.md. Kqueue stream, UDP, pipe/TTY,
 and fs_event tests remain gated to native targets. M17 downstream parity remains
 deferred, and M15-M16 plus examples remain planned or future. Code changes use
@@ -404,8 +410,9 @@ the verified Zig commands recorded in [CONTRIBUTING.md](CONTRIBUTING.md),
 including cross-target checks through `zig build check -Dtarget=<target>`,
 package/release checks through `zig build package` and `zig build verify-release`,
 and optional matching tag checks through
-`zig run scripts/verify_release.zig -- --tag <tag>`. Do not assert CI, `/bench`,
-performance parity, or release results that were not observed.
+`python3 scripts/verify_release.py --tag <tag>` after `zig build package`.
+Do not assert CI, `/bench`, performance parity, or release results that were
+not observed.
 
 Documentation and agent tooling changes use:
 
@@ -415,14 +422,16 @@ pre-commit run --all-files
 git status --short
 ```
 
-Package and workflow changes also run `zig build package` and `zig build
-verify-release`; the `/bench` workflow in `.github/workflows/bench.yml` sets
-workflow-level `permissions: {}` and accepts an exact `/bench` comment from a
-user with current admin/write permission on an open pull request or manual
-`workflow_dispatch` with a `pr` input, pins the full head SHA, runs read-only
-`zig build bench` with `contents: read`, uploads a 7-day artifact, and posts a
-validated artifact link from a `pull-requests: write` comment job. Observed
-manual and issue-comment runs are recorded in TESTING.md.
+Package and workflow changes also run `zig build package`, `zig build
+verify-release` (Python 3 development step), and
+`python3 -m unittest discover -s scripts`; the `/bench` workflow in
+`.github/workflows/bench.yml` sets workflow-level `permissions: {}`, runs only
+on `main`, checks out trusted code at `github.sha`, and uses Python scripts for
+exact `/bench` comments or manual `workflow_dispatch` with a `pr` input,
+current admin/write permission checks, open pull requests, a pinned full head
+SHA, read-only `zig build bench` with `contents: read`, 7-day artifact upload,
+and a validated artifact link comment. Original PR #74 live `/bench` runs are
+historical in TESTING.md; the refactored workflow needs a new run.
 
 Also review relative links, balanced code fences, the 120-column limit,
 the 600-line cap for non-documentation files, no emoji, JSON and TOML syntax,

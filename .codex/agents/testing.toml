@@ -70,13 +70,17 @@ seeds, empty/tail/unaligned/boundary lengths and no over-read before benchmark
 claims, and keep measured M13 results and open external parity gaps accurate in
 PERFORMANCE.md. For M14, add fixed-seed cancellation/close stress cases, native/backend parity
 fixtures with shared `tcp_session.zig`, pure validator cases with explicit
-rejection coverage, release validation/clean package-subset tests in
-`tests/check-test/release_test.zig`, and fixture setup regressions;
+rejection coverage, fixture setup regressions, and layout coverage for
+`tests/...` and script paths as needed; Python release/clean package-subset
+tests live in `scripts/test_verify_release.py` and benchmark workflow tests in
+`scripts/test_bench_authorize.py`/`scripts/test_bench_report.py` (owned by
+`release`, excluded from fetch, and run via unittest discovery);
 `tests/perf-test/validator.zig` validates every benchmark record via
-`bench/parity.zig`; keep new paths in `tests/main.zig` and
+`bench/parity.zig`; keep new test paths in `tests/main.zig` and
 `tests/check-test/layout_test.zig`, and do not claim unobserved CI, `/bench`,
-performance parity, or release results. `scripts/` joins the style scan.
-Library sources contain no test blocks. Never weaken or delete assertions. Run
+performance parity, or release results. Zig style scanning covers `build.zig`,
+`bench/`, `src/`, and `tests/`, not `scripts/`. Library sources contain no test blocks.
+Never weaken or delete assertions. Run
 Debug and ReleaseSafe via `zig build test`, and keep the source plus TCP, UDP,
 pipe, TTY, M13, and M14 test/helper and `bench/` layout checked in
 `tests/check-test/layout_test.zig`.

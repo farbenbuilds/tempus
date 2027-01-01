@@ -34,9 +34,10 @@ references for backend organization and completion-oriented design.
 ## Status
 
 M0-M13 are implemented and verified, and the M14 hardening tree is present
-(merged PR #72/#73/#74/#75 plus current working-tree release/package validation
-and `scripts/` style scanning). See [TESTING.md](TESTING.md) for per-run
-verification evidence, merged PR and `/bench` results, and historical records,
+(merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark scripts,
+unittest tests, and package validation). See [TESTING.md](TESTING.md) for
+per-run verification evidence, merged PR results, and historical `/bench` runs
+and records,
 and [PERFORMANCE.md](PERFORMANCE.md) for measured results and open parity gaps.
 `0.1.0` is unreleased. The Global Parity Gate remains open before M17: M13
 throughput/latency/RSS and syscall-accounting gaps remain, and the M14 diagnostic
@@ -191,19 +192,23 @@ and TTY/console transports:
   `-Dbench-workload=<name>`, `-Dbench-backend=auto|force_epoll|force_io_uring`),
   with every measurement record validated through
   `tests/perf-test/validator.zig`,
-- M14 hardening: merged PR #72/#73/#74 add
+- M14 hardening: merged PR #72/#73/#74/#75 add
   `tests/stress-test/cancellation_close_stress_test.zig` (including three
   fixture setup regression tests),
   `tests/contract-test/platform_parity_test.zig`,
   `tests/support/tcp_session.zig`,
-  `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`, and
-  `.github/workflows/bench.yml`; the current working tree adds
-  `tests/check-test/release_test.zig`, `scripts/verify_release.zig`,
-  `scripts/` style scanning, package metadata installation and
-  `zig build package`/`verify-release`, together with aligned embedded
-  `handle.Handle` fields and offset-0 parent recovery (PR #75 merged). Observed
-  `/bench` runs and their artifact results are recorded in TESTING.md;
-  version `0.1.0` is unreleased and release parity is not claimed,
+  `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`,
+  `.github/workflows/bench.yml`, and aligned embedded `handle.Handle` fields with
+  offset-0 parent recovery; the current working tree adds developer-only Python
+  3 standard-library scripts `scripts/verify_release.py`,
+  `scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest
+  tests under `scripts/`, package metadata installation, and
+  `zig build package`/development-only `zig build verify-release`. Scripts and
+  tests are excluded from `build.zig.zon` package paths; library builds and
+  `zig build test` need no Python. Original PR #74 live `/bench` runs and
+  artifact results are historical in TESTING.md; the refactored workflow needs
+  a new run. Zig style scanning covers `build.zig`, `bench/`, `src/`, and
+  `tests/`. Version `0.1.0` is unreleased and release parity is not claimed,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
@@ -268,21 +273,23 @@ and TTY/console transports:
   verification at `2f7ff24` is recorded in TESTING.md.
 
 M0-M13 are implemented and verified, and the M14 hardening tree is present.
-Per-run counts, merged PR and `/bench` results, historical evidence, and guard
-notes are in [TESTING.md](TESTING.md#local-verification-evidence); measured
-results and open external parity gaps are in [PERFORMANCE.md](PERFORMANCE.md).
+Per-run counts, merged PR results, historical `/bench` runs, and guard notes are
+in [TESTING.md](TESTING.md#local-verification-evidence); measured results and
+open external parity gaps are in [PERFORMANCE.md](PERFORMANCE.md).
 The policy-gated M15 C facade, M16 experiments/adapters, and M17 downstream
 migration remain deferred or planned, and examples are still planned; `0.1.0`
 is unreleased. Remaining planned source paths and extensions are grouped under
 `src/c_api/`, with M16 loop adapters and experiments under `src/loop/` and
 examples; no stub files exist yet. GitHub Actions workflows are configured for
-formatting and pre-commit hooks, native build/check/test plus `verify-release`
-on hosted Linux, macOS, and Windows runners (`ubuntu-latest`,
+formatting, pre-commit, and Python release tests, native build/check/test plus
+`verify-release` on hosted Linux, macOS, and Windows runners (`ubuntu-latest`,
 `ubuntu-24.04-arm`, `macos-15-intel`, `macos-15`, and `windows-latest`), locked
 Nix checks, FreeBSD 15.1 x86_64 tests in an isolated VM, compile-only cross
-build/check on 21 targets including `arm-linux-musleabihf`, and the
-permission-gated manual/`/bench` benchmark workflow with 7-day artifact
-retention and a validated artifact link comment. Runtime test suites exist for
+build/check on 21 targets including `arm-linux-musleabihf`, and the main-only
+trusted-checkout manual/`/bench` benchmark workflow with Python authorization
+and report scripts, 7-day artifact retention, and a validated artifact link
+comment. The original PR #74 live `/bench` runs remain historical; the
+refactored workflow needs a new run. Runtime test suites exist for
 Linux, Windows IOCP, and kqueue; NetBSD, OpenBSD, and `arm-linux-musleabihf`
 remain compile-only, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain. See [CONTRIBUTING.md](CONTRIBUTING.md)
@@ -347,10 +354,11 @@ The loop, lifecycle, timer, completion, observer, async, generic stream core,
 TCP, UDP, pipe/TTY, filesystem baseline and tree/transfer slice, `fs_poll`
 descriptor readiness, native `fs_event`, M11 DNS and OS entropy, M12 process and
 signal watcher modules, M13 SIMD/layout/metrics and benchmark modules, and the
-M14 stress/parity fixtures, measurement validator, release validation tests, and
-package verification tooling exist today; verification evidence, merged PR and
-`/bench` results, and historical records are in TESTING.md, with measured results
-and open parity gaps in PERFORMANCE.md. PR #75 is merged; `0.1.0` is unreleased
+M14 stress/parity fixtures, measurement validator, Python release/benchmark
+scripts and unittest tests, and package verification tooling exist today;
+verification evidence, merged PR results, and historical `/bench` runs are in
+TESTING.md, with measured results and open parity gaps in PERFORMANCE.md. PR
+#75 is merged; `0.1.0` is unreleased
 and M17 downstream parity remains deferred.
 Filesystem requests select one
 pre-submit plan: direct Linux io_uring reads/writes where ring read/write is
@@ -873,7 +881,7 @@ zig build check      # type-check library, tests, and bench/
 zig build test --summary all  # Debug and ReleaseSafe suites
 zig build bench      # ReleaseSafe SIMD/backend/external suite
 zig build package    # static library and package metadata (0.1.0 unreleased)
-zig build verify-release  # semver and installed artifact verification
+zig build verify-release  # development-only semver/artifact check (Python 3)
 git diff --check
 direnv exec . pre-commit install   # install hooks from .pre-commit-config.yaml
 pre-commit run --all-files         # run every hook on the tree
@@ -887,29 +895,37 @@ Every benchmark measurement record is validated through
 Linux, Windows IOCP, and BSD/macOS kqueue backends are implemented.
 
 `zig build package` installs `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`
-beside the static library. `zig build verify-release` checks semantic version
-consistency between `build.zig.zon` and `CHANGELOG.md` and verifies the installed
-library archive and metadata; version `0.1.0` is unreleased and no tag or
-release has been created. To also check a candidate tag, run `zig run
-scripts/verify_release.zig -- --tag <tag>` after `zig build package`; `v0.1.0`
-and `0.1.0` match the current version and a mismatch fails. The build step does
-not forward a tag argument.
+beside the static library; `build.zig.zon` package paths exclude `scripts`,
+`flake.nix`, and `flake.lock`. The development-only `zig build verify-release`
+step runs `python3 scripts/verify_release.py` (or `python` on Windows) and checks
+semantic version alignment across `build.zig.zon`, `CHANGELOG.md`, and
+`README.md` plus the installed library archive and metadata; version `0.1.0` is
+unreleased and no tag or release has been created. To also check a candidate
+tag, run `python3 scripts/verify_release.py --tag <tag>` after `zig build
+package`; `v0.1.0` and `0.1.0` match the current version and a mismatch fails.
+The build step does not forward a tag argument. Developer-only Python 3
+standard-library scripts under `scripts/` (`verify_release.py`,
+`bench_authorize.py`, `bench_report.py`) and their unittest tests are excluded
+from fetch; run them with `python3 -m unittest discover -s scripts`. Building
+the library and running `zig build test` do not require Python.
 
 The manual/`/bench` workflow in `.github/workflows/bench.yml` sets
-workflow-level `permissions: {}` and accepts an exact `/bench` comment on an
-open pull request from a user with current `admin` or `write` permission, or a
-manual `workflow_dispatch` with a `pr` input. The authorization job uses
-`contents: read` and `pull-requests: read`; the benchmark job uses
-`contents: read` only, pins the resolved full head SHA, verifies the checkout,
-runs read-only `zig build bench`, and uploads `bench-results-<pr>-<sha>` with
-7-day retention. The comment job uses `pull-requests: write` only, validates
-the artifact URL from the benchmark job, and posts a link to the artifact
-rather than escaped benchmark output. Both manual `workflow_dispatch` and
-issue-comment `/bench` runs have succeeded; run IDs and artifact record results
-live in [TESTING.md](TESTING.md#local-verification-evidence).
+workflow-level `permissions: {}` and runs only on `main` with trusted checkout
+at `github.sha`: an exact `/bench` comment on an open pull request from a user
+with current `admin` or `write` permission, or a manual `workflow_dispatch`
+with a `pr` input. `scripts/bench_authorize.py` validates the request and
+permissions (`contents: read`, `pull-requests: read`); the benchmark job uses
+`contents: read` only, pins the full head SHA, verifies the checkout, runs
+read-only `zig build bench`, and uploads `bench-results-<pr>-<sha>` with 7-day
+retention. `scripts/bench_report.py` validates the PR number, revision, and
+artifact URL from the same run and posts a link comment from the comment job
+(`contents: read`, `pull-requests: write`) rather than escaped benchmark output.
+The original live `workflow_dispatch` and `/bench` runs from PR #74 remain
+historical in [TESTING.md](TESTING.md#local-verification-evidence); the
+refactored workflow needs a new run.
 
-Verification evidence, merged PR and `/bench` results, and historical records
-live in [TESTING.md](TESTING.md#local-verification-evidence); kqueue runtime tests
+Verification evidence, merged PR results, and historical `/bench` runs live in
+[TESTING.md](TESTING.md#local-verification-evidence); kqueue runtime tests
 run only on native kqueue targets.
 DragonFly is not
 compile-checked because its libc is unavailable in the verified toolchain.

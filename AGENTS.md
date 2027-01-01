@@ -4,9 +4,9 @@
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 0.17.1. M0-M13 are implemented and verified, and the M14 hardening tree is
-present (merged PR #72/#73/#74/#75 plus current working-tree release/package
-validation and `scripts/` style scanning). Per-run verification evidence,
-merged PR and `/bench` results, and historical records live in
+present (merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark
+scripts and package validation). Per-run verification evidence, merged PR
+results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
 [PERFORMANCE.md](PERFORMANCE.md); gates live in [TODO.md](TODO.md). `0.1.0` is
 unreleased. The Global Parity Gate remains open before M17; the M14 native Linux
@@ -344,12 +344,16 @@ are grouped under `src/c_api/`, with M16 adapters and experiments under
 `src/loop/` and examples; no empty stub files exist. M14 adds
 `tests/stress-test/cancellation_close_stress_test.zig`,
 `tests/contract-test/platform_parity_test.zig`, `tests/support/tcp_session.zig`,
-`tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`,
-`tests/check-test/release_test.zig`, and `scripts/verify_release.zig`;
-`scripts/` joins the style scan. Verification evidence, merged PR and `/bench`
-results, and historical records live in TESTING.md; measured results and open
-parity gaps live in PERFORMANCE.md. `0.1.0` is unreleased. M15 remains
-policy-gated, and M16, examples, and M17 downstream migration remain planned or
+`tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`, and
+developer-only Python 3 standard-library scripts `scripts/verify_release.py`,
+`scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest tests
+under `scripts/`; those scripts and tests are excluded from package fetch and
+not needed to build the library or run `zig build test`. Zig style scanning
+covers `build.zig`, `bench/`, `src/`, and `tests/`, not `scripts/`. Verification
+evidence, merged PR results, and historical `/bench` runs live in TESTING.md;
+measured results and open parity gaps live in PERFORMANCE.md. `0.1.0` is
+unreleased. M15 remains policy-gated, and M16, examples, and M17 downstream
+migration remain planned or
 deferred. Do not claim unimplemented behavior, unverified results or CI counts,
 release status, platform support, or commands that do not exist.
 
@@ -551,7 +555,7 @@ zig build check                 # type-check library, tests, and bench/
 zig build test --summary all    # Debug and ReleaseSafe suites
 zig build bench                 # ReleaseSafe SIMD/backend/external suite
 zig build package               # static library and package metadata
-zig build verify-release        # semver and artifact verification
+zig build verify-release        # development-only semver/artifact check (Python 3)
 ```
 
 `zig build bench` accepts `-Dbench-section=all|simd|backends|parity`,
@@ -560,19 +564,28 @@ Each benchmark measurement is validated through `tests/perf-test/validator.zig`.
 Cross-target checks use `zig build check -Dtarget=<target>`.
 
 `zig build package` installs `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`
-beside the static library. `zig build verify-release` checks semantic version
-consistency between `build.zig.zon` and `CHANGELOG.md` and verifies the installed
-library archive and metadata; use
-`zig run scripts/verify_release.zig -- --tag <tag>` to also check a candidate
-tag. Version `0.1.0` is unreleased and no tag or release has been created. The
-manual/`/bench` workflow in `.github/workflows/bench.yml` sets workflow-level
-`permissions: {}` and accepts an exact `/bench` pull request comment from a
-user with current admin/write permission on an open pull request, or manual
-`workflow_dispatch` with a `pr` input; it pins the full head SHA, runs
+beside the static library; package paths exclude `scripts`, `flake.nix`, and
+`flake.lock`. The development-only `zig build verify-release` step runs
+`python3 scripts/verify_release.py` (or `python` on Windows) to check semantic
+version alignment across `build.zig.zon`, `CHANGELOG.md`, and `README.md` plus
+the installed library archive and metadata; use
+`python3 scripts/verify_release.py --tag <tag>` after `zig build package` to
+check a candidate tag because the build step does not forward tags. The Python
+3 standard-library scripts and unittest tests under `scripts/` are
+developer-only and excluded from fetch; run them with
+`python3 -m unittest discover -s scripts`. Building the library and running
+`zig build test` do not need Python. Version `0.1.0` is unreleased and no tag
+or release has been created. The manual/`/bench` workflow in
+`.github/workflows/bench.yml` sets workflow-level `permissions: {}`, runs only
+on `main`, checks out trusted code at `github.sha`, and uses
+`scripts/bench_authorize.py` and `scripts/bench_report.py` for exact `/bench`
+pull request comments or manual `workflow_dispatch` with a `pr` input. It
+checks current admin/write permission, open pull request, full head SHA, runs
 read-only `zig build bench` with `contents: read`, uploads
-`bench-results-<pr>-<sha>` with 7-day retention, and a `pull-requests: write`
-comment job validates the artifact URL and posts a link to the artifact rather
-than escaped benchmark output. Do not claim CI, performance parity, or release
+`bench-results-<pr>-<sha>` with 7-day retention, and posts a validated artifact
+link from a `pull-requests: write` comment job rather than escaped benchmark
+output. Original PR #74 live `/bench` runs remain historical; the refactored
+workflow needs a new run. Do not claim CI, performance parity, or release
 results that were not observed. Documentation and agent tooling changes use:
 
 ```sh

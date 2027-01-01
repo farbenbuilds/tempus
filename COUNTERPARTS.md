@@ -142,8 +142,9 @@ counts). The M14 native Linux diagnostic rerun recorded separate whole-process
 `strace` counts and failed at least one threshold on every
 Tempus-versus-reference row on that host; it is diagnostic only and does not
 replace the M13 record. The M14 hardening tree adds merged PR #72/#73/#74/#75
-plus current working-tree release validation, clean package-subset tests, and
-`scripts/` style scanning; observed `/bench` runs are recorded in TESTING.md.
+plus working-tree Python release/benchmark scripts, unittest tests, package
+validation, and clean package-subset tests; original `/bench` runs remain
+historical in TESTING.md and the refactored workflow needs a new run.
 `0.1.0` is unreleased; M15 is policy-gated and M16 plus examples remain planned
 or future. Policy-gated M15 C facade paths are documented below without changing
 the current no-C-ABI policy. See
@@ -160,8 +161,10 @@ targets.
   override steps, zero third-party dependencies, and no C header, pkg-config,
   or man-page surface; M11 links the platform C library on POSIX targets for
   DNS/entropy and `ws2_32`/`bcrypt` on Windows, without a Tempus C ABI. M14
-  adds `scripts/verify_release.zig`, `tests/check-test/release_test.zig`,
-  package metadata installation, and `zig build package`/`verify-release`.
+  adds developer-only Python 3 standard-library scripts under `scripts/`
+  (`verify_release.py`, `bench_authorize.py`, `bench_report.py`) with unittest
+  tests, package metadata installation excluding `scripts`/Nix paths from fetch,
+  and `zig build package`/development-only `zig build verify-release`.
 - `include/tempus.h`, `src/c_api/c_api.zig`
   Future M15 only and policy-gated: no C ABI, header, or shim exists now or is
   authorized until an explicit policy change amends the no-C-ABI rule. Counterparts:

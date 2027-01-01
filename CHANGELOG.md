@@ -19,13 +19,14 @@ All notable changes to tempus are documented in this file. The format follows
   21-target matrix.
 - Package build step that installs the static library with the manifest,
   license, readme, and changelog metadata.
-- Release verification script that parses the manifest to require no
-  dependencies and a complete package path set, checks semantic version
-  alignment across the manifest, changelog, readme, and optional release tag,
-  rejects empty or malformed static library archives, and verifies installed
-  package metadata.
-- Clean-source package verification tests that copy the manifest path subset
-  into a temporary tree and build the package from it.
+- Python standard-library release verification script with negative tests for
+  manifest dependency and path checks, semantic version alignment, optional
+  release tags, static library archives, and installed package metadata.
+- Clean-source package verification that copies the manifest path subset into
+  a temporary tree and builds it without scripts or a Python runtime.
+- Python release tests and clean package checks in CI with bounded subprocess
+  timeouts, including Python verification on Linux, macOS, Windows, Nix, and
+  FreeBSD jobs.
 - Artifact verification in the native CI jobs and pre-commit checks in the lint
   workflow.
 - Manual and `/bench` pull request comment benchmark workflow with permission
@@ -33,5 +34,7 @@ All notable changes to tempus are documented in this file. The format follows
 
 ### Changed
 
-- Package metadata now lists the changelog and release scripts in its source
-  paths.
+- Release tooling now uses concise Python standard-library scripts under
+  `scripts/`; library builds and Zig tests do not require Python.
+- Package metadata now lists the changelog alongside the manifest, license, and
+  readme; release scripts and Nix tooling stay out of fetched packages.

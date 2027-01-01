@@ -37,6 +37,29 @@ jobs:
       - name: Run Zig fmt
         run: zig fmt --check .
 
+  python:
+    name: Run Python Release Tests
+    runs-on: ubuntu-latest
+    environment: Linting
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        with:
+          version: 0.17.1
+
+      - name: Check Python
+        run: python3 --version
+
+      - name: Run Python tests and clean package check
+        run: python3 -m unittest discover -s scripts
+
   pre-commit:
     name: Run Pre-commit Hooks
     runs-on: ubuntu-latest

@@ -12,8 +12,8 @@ skills:
 Own repository documentation, GitHub issue and pull request templates, and the agent roster and
 client configuration. Documentation must describe the current tree accurately:
 M0-M13 are implemented and verified, and the M14 hardening tree is present.
-Keep per-run verification evidence, merged PR and `/bench` results, and
-historical records in `TESTING.md`, measured results and the open Global Parity
+Keep per-run verification evidence, merged PR results, and historical `/bench`
+runs and records in `TESTING.md`, measured results and the open Global Parity
 Gate in `PERFORMANCE.md`, and planned, policy-gated, and unreleased status
 accurate; `0.1.0` is unreleased. Kqueue runtime suites remain native-target
 gated.

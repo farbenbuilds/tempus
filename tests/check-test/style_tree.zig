@@ -191,11 +191,6 @@ pub fn scan_repository(scan: *rules.Scan, io: std.Io) !void {
         defer bench_dir.close(io);
         try collect_tree_type_factories(scan, io, bench_dir, 0);
     }
-    {
-        var scripts_dir = try std.Io.Dir.cwd().openDir(io, "scripts", .{ .iterate = true });
-        defer scripts_dir.close(io);
-        try collect_tree_type_factories(scan, io, scripts_dir, 0);
-    }
     try scan_root_file(scan, io, "build.zig");
     {
         var src_dir = try std.Io.Dir.cwd().openDir(io, "src", .{ .iterate = true });
@@ -206,11 +201,6 @@ pub fn scan_repository(scan: *rules.Scan, io: std.Io) !void {
         var bench_dir = try std.Io.Dir.cwd().openDir(io, "bench", .{ .iterate = true });
         defer bench_dir.close(io);
         try scan_source_tree(scan, io, bench_dir, "", "bench", 0, true);
-    }
-    {
-        var scripts_dir = try std.Io.Dir.cwd().openDir(io, "scripts", .{ .iterate = true });
-        defer scripts_dir.close(io);
-        try scan_source_tree(scan, io, scripts_dir, "", "scripts", 0, true);
     }
     try scan_tests(scan, io, true);
 }

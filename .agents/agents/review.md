@@ -29,16 +29,20 @@ Act as the independent read-only review gate. Review any changed file; never edi
 
 Check status accuracy: no claimed unimplemented runtime behavior, platform
 support, CI, or unverified commands; keep historical evidence distinct as recorded in TESTING.md; verify
-status claims against TESTING.md (merged PRs and `/bench` runs,
+status claims against TESTING.md (merged PRs, historical `/bench` runs,
 current working-tree additions, local checks, and historical records); never
 claim the open Global Parity Gate passed or cancelled/queued historical jobs
-passed; verify `0.1.0` unreleased status, package/verify-release and matching
-tag checks, 21-target compile matrix including `arm-linux-musleabihf`, and
-`/bench` permission/command accuracy (exact `/bench` comment or manual `pr`
-dispatch, current admin/write permission, open PR, pinned SHA,
-`contents: read` benchmark job with 7-day artifact retention,
-`pull-requests: write` comment job posting a validated artifact link, not
-escaped output).
+passed; verify `0.1.0` unreleased status, Python 3 standard-library release
+scripts and unittest discovery under `scripts/` (developer-only, excluded from
+fetch, no Python needed for library builds or `zig build test`), manifest paths
+excluding `scripts`/Nix files, package/verify-release and matching tag checks,
+21-target compile matrix including `arm-linux-musleabihf`, and `/bench`
+permission/command accuracy (main-only trusted checkout at `github.sha`, exact
+`/bench` comment or manual `pr` dispatch, current admin/write permission, open
+PR, pinned SHA, `contents: read` benchmark job with 7-day artifact retention,
+`contents: read`/`pull-requests: write` comment job posting a validated
+artifact link, not escaped output, and refactored workflow needing a new run
+beyond historical PR #74 results).
 Check loop-thread callback rules, caller-owned stable handles and
 requests, borrowed buffers through cancellation, asynchronous close ordering, exactly-once
 delivery, bounded queues and batches, caller-supplied `std.Io` with no second pool, explicit

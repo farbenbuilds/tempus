@@ -29,10 +29,11 @@ the implemented M0-M13 library and test tree: loop and lifecycle modules,
 platform backends, stream core, TCP, UDP, pipe/TTY, filesystem baseline, tree and
 transfer operations, native `fs_event`, DNS and OS entropy, process and signal
 watchers, and SIMD/layout/metrics modules. The current M14 hardening tree adds
-stress and parity fixtures, benchmark measurement validation, release/package
-verification, `scripts/` style scanning, and merged PR #75 embedded handle
-alignment. Per-run verification evidence, merged PR and `/bench` results,
-historical records, and guard limits live in [TESTING.md](TESTING.md); measured
+stress and parity fixtures, benchmark measurement validation, developer-only
+Python release/benchmark scripts and package verification, and merged PR #75
+embedded handle alignment. Per-run verification evidence, merged PR results,
+historical `/bench` runs, historical records, and guard limits live in
+[TESTING.md](TESTING.md); measured
 results and the open Global Parity Gate live in [PERFORMANCE.md](PERFORMANCE.md).
 Version `0.1.0` is unreleased; examples and release publication do not exist
 yet. This policy applies to the library and tooling as they are added.

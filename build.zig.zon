@@ -11,8 +11,5 @@
         "CHANGELOG.md",
         "LICENSE",
         "README.md",
-        "scripts",
-        "flake.nix",
-        "flake.lock",
     },
 }

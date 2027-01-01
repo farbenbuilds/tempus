@@ -14,11 +14,11 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 tempus is a pure Zig 0.17.1 library using only the standard library and native
 OS interfaces. M0-M13 are implemented and verified, and the M14 hardening tree
-is present (merged PR #72/#73/#74/#75 plus current working-tree release/package
-validation and `scripts/` style scanning). See
+is present (merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark
+scripts, unittest tests, and package validation). See
 [CODEBASE.md](CODEBASE.md#source-layout) for module boundaries and paths,
 [TESTING.md](TESTING.md#local-verification-evidence) for central verification
-evidence including merged PR and `/bench` runs, and
+evidence including merged PR results and historical `/bench` runs, and
 [PERFORMANCE.md](PERFORMANCE.md) for measured results and open parity gaps.
 `0.1.0` is unreleased. The Global Parity Gate remains open before M17; M15 is
 policy-gated and M16, examples, and M17 downstream migration remain planned or
@@ -30,12 +30,15 @@ backends (`src/platform/`), stream core, TCP, UDP, pipes, and TTY
 (`src/stream/`, `src/network/`), filesystem, DNS, and entropy (`src/filesystem/`,
 `src/network/dns.zig`, `src/random/`, platform wrappers), process/signal
 (`src/process/`, loop drivers, platform wrappers), M13 SIMD/layout/metrics and
-`bench/`, and M14 stress/parity/validator/release tests and scripts. Tests live
-under `tests/` with `tests/main.zig`, `tests/support.zig`, deterministic
-fixtures under `tests/support/`, and M14 stress, contract, release, and
-performance suites. CI workflows are configured for native build/check/test plus
-`verify-release` on hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
-Windows, a FreeBSD x86_64 VM, locked Nix checks, a lint pre-commit job, and 21
+`bench/`, and M14 stress/parity/validator tests plus developer-only Python 3
+standard-library scripts under `scripts/` (`verify_release.py`,
+`bench_authorize.py`, `bench_report.py`) with unittest tests (`test_*.py`).
+Tests live under `tests/` with `tests/main.zig`, `tests/support.zig`,
+deterministic fixtures under `tests/support/`, and M14 stress, contract, and
+performance suites. CI workflows are configured for native build/check/test,
+`verify-release`, and Python release tests on hosted Linux (x86_64 and arm64),
+macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, a lint
+workflow with pre-commit and Python release tests, and 21
 compile-only cross build/check targets including `arm-linux-musleabihf`;
 NetBSD, OpenBSD, and `arm-linux-musleabihf` remain compile-only and DragonFly is
 not compile-checked because its libc is unavailable in the verified toolchain.
@@ -43,9 +46,12 @@ not compile-checked because its libc is unavailable in the verified toolchain.
 ## Local Setup
 
 Zig 0.17.1 is required. The Nix flake provides reproducible default and, on
-Linux, musl shells containing Zig 0.17.1, zls, pre-commit, and ripgrep. Nix with
-flakes is required for the Nix path; direnv is optional but recommended. `.envrc`
-selects `.#musl` on musl Linux and `.#default` elsewhere.
+Linux, musl shells containing Zig 0.17.1, zls, pre-commit, ripgrep, and Python
+3. Nix with flakes is required for the Nix path; direnv is optional but
+recommended. `.envrc` selects `.#musl` on musl Linux and `.#default` elsewhere.
+Python 3 is only needed for developer-only scripts under `scripts/` and
+`zig build verify-release`; building the library and running `zig build test`
+do not require Python.
 
 ```sh
 git clone https://github.com/farbenbuilds/tempus.git
@@ -97,7 +103,7 @@ zig build test     # Debug and ReleaseSafe suites over tests/main.zig
 zig build check    # type-check library, tests, and bench/
 zig build bench    # ReleaseSafe SIMD/backend/external benchmark suite
 zig build package  # static library and package metadata
-zig build verify-release  # semver and installed artifact verification
+zig build verify-release  # development-only semver and artifact check (Python 3)
 zig fmt --check .  # formatting gate
 zig fmt .          # apply formatting
 ```
@@ -109,19 +115,28 @@ now validated through `tests/perf-test/validator.zig` before output. `zig build
 check` compiles `bench/` on all 21 cross targets, including compile-only
 `arm-linux-musleabihf`. `zig build package` installs
 the static library plus `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`.
-`zig build verify-release` checks semantic version consistency between
-`build.zig.zon` and `CHANGELOG.md` and verifies the installed library archive
-and metadata; version `0.1.0` is unreleased. To check a candidate tag as well,
-run `zig run scripts/verify_release.zig -- --tag <tag>` after `zig build
-package`; `--tag v0.1.0` and `--tag 0.1.0` match the current version and a
-mismatched tag fails. The build step does not forward a tag argument; use the
-direct script invocation for tag checking.
+The development-only `zig build verify-release` step runs
+`python3 scripts/verify_release.py` (or `python` on Windows) and checks semantic
+version alignment across `build.zig.zon`, `CHANGELOG.md`, and `README.md` plus
+the installed library archive and metadata; version `0.1.0` is unreleased.
+`build.zig.zon` package paths are `build.zig`, `build.zig.zon`, `src`,
+`CHANGELOG.md`, `LICENSE`, and `README.md`; `scripts`, `flake.nix`, and
+`flake.lock` are excluded from fetched packages. To check a candidate tag, run
+`python3 scripts/verify_release.py --tag <tag>` after `zig build package`;
+`--tag v0.1.0` and `--tag 0.1.0` match the current version and a mismatched tag
+fails. The build step does not forward a tag argument; use the direct script
+invocation for tag checking. The script defaults `--prefix` to `zig-out` and
+accepts `--prefix` and `--library-name` overrides. The Python scripts and their
+unittest tests under `scripts/` are developer-only, use only the Python 3
+standard library, and are excluded from package fetch; run them with
+`python3 -m unittest discover -s scripts`. Building the library and running
+`zig build test` do not require Python.
 
 Build rules:
 
 - `build.zig` builds the `tempus` module and library with Zig 0.17.1, installs
-  package metadata, and wires `package` and `verify-release` steps;
-  `scripts/verify_release.zig` is owned by `release`.
+  package metadata, and wires `package` and development-only `verify-release`
+  steps; `scripts/` Python scripts and unittest tests are owned by `release`.
 - `bench/` holds the zero-dependency ReleaseSafe benchmark suite; harness and
   workload sources are owned by `testing` and `build.zig` wiring by `release`.
   `bench/parity.zig` validates measurement records through
@@ -130,9 +145,10 @@ Build rules:
   including `tests/stress-test/` and `tests/contract-test/`.
 - `tests/check-test/layout_test.zig` checks the grouped source layout, the
   implemented TCP/M13/M14 test and helper paths, and `bench/` sources;
-  `tests/check-test/style_test.zig` scans `build.zig`, `bench/`, `scripts/`,
-  `src/`, and `tests/` for style rules. `tests/check-test/release_test.zig`
-  covers release verification validation and clean package-subset builds.
+  `tests/check-test/style_test.zig` scans `build.zig`, `bench/`, `src/`, and
+  `tests/` for style rules (not `scripts/`). Python script
+  `scripts/test_verify_release.py` (unittest) covers release verification
+  validation and clean package-subset builds without scripts or Python.
 - Library sources contain no test blocks; tests and fixtures live under
   `tests/`.
 - Every implementation, feature, or bug fix specifies a deterministic failing
@@ -160,34 +176,34 @@ Build rules:
 
 ## Benchmark Workflow
 
-The manual benchmark workflow lives in `.github/workflows/bench.yml` and is
-configured with workflow-level `permissions: {}` and least-privilege job
-permissions:
+The manual benchmark workflow lives in `.github/workflows/bench.yml` and sets
+workflow-level `permissions: {}`; only jobs on `refs/heads/main` run:
 
-- Comment `/bench` (exactly, after outer whitespace trimming) on an open pull
-  request as a user with current `admin` or `write` repository permission. The
-  authorization job uses `contents: read` and `pull-requests: read`, resolves
-  the pull request head to a full 40-character commit SHA, and ignores
-  non-commands, unauthorized users, and non-open pull requests.
-- Alternatively dispatch the workflow manually with the required `pr` input;
-  the same current-permission and open-pull-request checks apply.
+- Comment exactly `/bench` on an open pull request as a user with current
+  `admin` or `write` repository permission, or dispatch manually on `main` with
+  the required `pr` input. The authorization job uses `contents: read` and
+  `pull-requests: read`, checks out trusted workflow code at `github.sha`, and
+  runs `python3 scripts/bench_authorize.py` to validate the command, current
+  permission, open pull request, and full 40-character head SHA.
 - The benchmark job has `contents: read` only, checks out the pinned pull
   request revision, verifies the checked-out SHA matches the authorized SHA,
-  runs read-only `zig build bench > bench-results.txt`, requires nonempty output,
-  and uploads the `bench-results-<pr>-<sha>` artifact with 7-day retention.
-- The comment job has `pull-requests: write` only, validates the artifact URL
-  returned by the benchmark job against the same run URL and a numeric artifact
-  id, and posts one pull request comment with the PR number, revision, run URL,
-  and a validated artifact link; it does not download or post escaped benchmark
-  output.
+  sets up Zig 0.17.1, runs read-only `zig build bench > bench-results.txt`,
+  requires nonempty output, and uploads the `bench-results-<pr>-<sha>` artifact
+  with 7-day retention.
+- The comment job has `contents: read` and `pull-requests: write`, checks out
+  trusted workflow code at `github.sha`, and runs
+  `python3 scripts/bench_report.py` to validate the PR number, revision, and
+  artifact URL from the same run and post one link comment from a temporary
+  body file; it does not download or post escaped benchmark output.
 
-Both benchmark workflow paths have succeeded: manual `workflow_dispatch` and
-issue-comment `/bench`. Run IDs, artifact record results, and the SIMD record
-note live in [TESTING.md](TESTING.md#local-verification-evidence). A passing
-workflow run is not a parity pass. Do not claim benchmark or permission-check
-results that were not observed. The benchmark command itself is `zig build
-bench`, and every measurement record is validated through
-`tests/perf-test/validator.zig`.
+The workflow scripts use only the Python 3 standard library. The original live
+`workflow_dispatch` and issue-comment `/bench` runs from PR #74 remain
+historical in [TESTING.md](TESTING.md#local-verification-evidence); the
+refactored workflow has not been observed and needs a new `/bench` run before
+claiming results. A passing workflow run is not a parity pass. Do not claim
+benchmark or permission-check results that were not observed. The benchmark
+command itself is `zig build bench`, and every measurement record is validated
+through `tests/perf-test/validator.zig`.
 
 ## Pre-commit Hooks
 
@@ -314,10 +330,12 @@ scenarios. These rules apply as tests and implementation are added:
   M14 tests include `tests/stress-test/cancellation_close_stress_test.zig`
   (fixed-seed cancellation/close, deterministic timer/boundary cases, and
   fixture setup regressions), `tests/contract-test/platform_parity_test.zig`
-  with `tests/support/tcp_session.zig`, `tests/perf-test/validator.zig` with
-  `validator_cases.zig` and `perf_gate_helpers.zig`, and
-  `tests/check-test/release_test.zig` for validation and clean package-subset
-  builds; `bench/parity.zig` validates every emitted measurement record.
+  with `tests/support/tcp_session.zig`, and `tests/perf-test/validator.zig`
+  with `validator_cases.zig` and `perf_gate_helpers.zig`; `bench/parity.zig`
+  validates every emitted measurement record. Developer-only Python unittest
+  tests under `scripts/` (`test_verify_release.py`, `test_bench_authorize.py`,
+  and `test_bench_report.py`) cover release verification, clean package-subset
+  builds without scripts or Python, and benchmark workflow scripts.
   Package changes also use `zig build package` and `zig build verify-release`.
   Do not claim CI, `/bench`, performance parity, or release results that were
   not observed.
@@ -328,8 +346,9 @@ scenarios. These rules apply as tests and implementation are added:
   applicable and never weaken assertions or hidden bounds to pass a gate.
 - For package or release changes, keep the manifest version, `CHANGELOG.md`
   heading, documentation, and optional tag aligned; verify locally with
-  `zig build package`, `zig build verify-release`, and
-  `zig run scripts/verify_release.zig -- --tag <tag>` when checking a tag.
+  `zig build package`, `zig build verify-release`,
+  `python3 scripts/verify_release.py --tag <tag>` when checking a tag, and
+  `python3 -m unittest discover -s scripts`.
 - Never weaken an assertion, bound, or test to make a change pass.
 
 For M16 slices, link the relevant [roadmap task](TODO.md), identify the owner in
@@ -368,28 +387,41 @@ Release verification tooling exists:
 
 - `zig build package` installs the static library plus
   `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`.
-- `zig build verify-release` verifies that `build.zig.zon` has a semantic
-  version, that `CHANGELOG.md` has a matching latest semantic version heading
-  (skipping `## [Unreleased]` headings), that the installed static library is a
-  nonempty archive with a valid header, and that installed package metadata
-  matches the source files.
-- `zig run scripts/verify_release.zig -- --tag <tag>` additionally checks an
+- `zig build verify-release` is a development-only step that runs
+  `python3 scripts/verify_release.py` (or `python` on Windows). It verifies
+  that `build.zig.zon` has a semantic version, that `CHANGELOG.md` has a
+  matching latest semantic version heading (skipping `## [Unreleased]`
+  headings), that `README.md` mentions the manifest version, that the installed
+  static library is a nonempty archive with a valid header, and that installed
+  package metadata matches the source files.
+- `python3 scripts/verify_release.py --tag <tag>` additionally checks an
   optional candidate tag accepts either `<version>` or `v<version>` and rejects
   mismatches. Use this direct invocation for tag checks; `zig build
-  verify-release` does not forward tag arguments.
+  verify-release` does not forward tag arguments. The script defaults
+  `--prefix` to `zig-out` and accepts `--prefix` and `--library-name`
+  overrides; unknown arguments fail.
+- Python 3 standard-library scripts under `scripts/` (`verify_release.py`,
+  `bench_authorize.py`, `bench_report.py`) and their unittest modules
+  (`test_verify_release.py`, `test_bench_authorize.py`, `test_bench_report.py`)
+  are developer-only, excluded from `build.zig.zon` package paths/fetch, and
+  not needed to build the library or run `zig build test`. Run the tests with
+  `python3 -m unittest discover -s scripts`.
 
 Release changes use semantic versioning and must align the package manifest
 version, `CHANGELOG.md` heading, documentation, optional release tag, and any
-`CHANGELOG.md` `Unreleased` status before publication. `tests/check-test/release_test.zig`
-covers verification option/manifest/semver/archive/library/package-metadata
-validation and clean-source package-subset builds. Before any publication, run
-the complete local gates (`zig fmt --check .`, `zig build`, `zig build check`,
-`zig build test --summary all`, `zig build package`, and `zig build
-verify-release`) and record actual results. Native, locked Nix, and FreeBSD VM
-test jobs are configured to run `zig build verify-release`, and the lint
-workflow runs pre-commit hooks, but hosted results are not claimed unless
-observed. Publication automation and any tag creation remain outside this
-documentation change.
+`CHANGELOG.md` `Unreleased` status before publication. `scripts/test_verify_release.py`
+(unittest) covers option/manifest/semver/README/tag/archive/library/package-metadata
+validation and clean-source package-subset builds without `scripts/` or Python;
+`scripts/test_bench_authorize.py` and `scripts/test_bench_report.py` cover
+benchmark workflow authorization and report validation. Before any publication,
+run the complete local gates (`zig fmt --check .`, `zig build`, `zig build
+check`, `zig build test --summary all`, `zig build package`, `zig build
+verify-release`, and `python3 -m unittest discover -s scripts`) and record
+actual results. Native, locked Nix, and FreeBSD VM test jobs are configured to
+run `zig build verify-release` and the Python release tests, and the lint
+workflow runs Python release tests and pre-commit hooks, but hosted results are
+not claimed unless observed. Publication automation and any tag creation remain
+outside this documentation change.
 
 ## License
 

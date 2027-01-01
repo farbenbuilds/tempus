@@ -297,9 +297,9 @@ scenarios.
 ## 11. Verification
 
 The M0-M13 tree provides the verified Zig baseline, and the M14 hardening tree
-adds merged PR #72/#73/#74/#75 plus current working-tree release/package
-validation and `scripts/` style scanning. Per-run counts, merged PR and `/bench`
-results, and historical evidence live in
+adds merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark
+scripts, unittest tests, and package validation. Per-run counts, merged PR
+results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md#local-verification-evidence). `0.1.0` is unreleased.
 M13 measured results and the open Global Parity Gate (including the M14 native
 Linux diagnostic rerun's separate whole-process `strace` counts, which do not
@@ -313,9 +313,12 @@ layout and counter surfaces, O(1) kind counts, and backend parity workloads,
 plus cross-target compile checks including `bench/` for all 21 targets.
 macOS/BSD runtime suites remain gated to native targets where noted. The
 syntactic style scanner in `tests/check-test/style_test.zig` scans `build.zig`,
-`bench/**/*.zig`, `scripts/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig`;
+`bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig` (not `scripts/`);
 keep Tempus-authored files within 120 columns and non-documentation files at
-600 lines or fewer. The repository includes
+600 lines or fewer. Developer-only Python 3 standard-library scripts and
+unittest tests under `scripts/` are excluded from package fetch and not needed
+to build the library or run `zig build test`; `zig build verify-release` runs
+`scripts/verify_release.py`. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`

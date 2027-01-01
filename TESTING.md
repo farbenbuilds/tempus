@@ -181,26 +181,32 @@ tooling stays separate from the library.
   M14 adds `tests/stress-test/cancellation_close_stress_test.zig`,
   `tests/contract-test/platform_parity_test.zig`,
   `tests/support/tcp_session.zig`,
-  `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`,
-  `tests/check-test/release_test.zig`, and `scripts/verify_release.zig`;
-  merged PR #73 includes the three TCP-session fixture setup regression tests.
-  PR #72 (`413dbf7`), PR #74 (`5115013`), and PR #73 (`5addf75`) are merged
-  with 28/28 hosted checks each; PR #75 (`57e8f9a`, 32-bit ARM embedded handle
-  alignment) is merged as `3a14e4b` with 29/29 hosted checks. The current M14
-  working tree adds `tests/check-test/release_test.zig` validation and
-  clean-source package-subset tests plus `scripts/` style scanning. Local
-  package/verify-release, matching tag verification, Debug/ReleaseSafe
-  (`836 passed, 1 skipped` per mode), and pre-commit checks passed. Both
-  `/bench` workflow paths succeeded: manual run `53099543111` on PR #73 head
-  `cc15924` and issue-comment run `53100384458`; each artifact carries 18
+  `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`, and
+  developer-only Python 3 standard-library scripts `scripts/verify_release.py`,
+  `scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest
+  tests under `scripts/`; merged PR #73 includes the three TCP-session fixture
+  setup regression tests. PR #72 (`413dbf7`), PR #74 (`5115013`), and PR #73
+  (`5addf75`) are merged with 28/28 hosted checks each; PR #75 (`57e8f9a`,
+  32-bit ARM embedded handle alignment) is merged as `3a14e4b` with 29/29 hosted
+  checks. The working-tree Python scripts and tests cover manifest
+  dependency/path and semver/README/tag/archive/library/installed-metadata
+  validation, clean-source package-subset builds without scripts or Python, and
+  benchmark authorization/report validation; they are excluded from
+  `build.zig.zon` package fetch and not needed to build the library or run
+  `zig build test`. Pre-refactor local package/verify-release, matching tag
+  verification, Debug/ReleaseSafe (`836 passed, 1 skipped` per mode), and
+  pre-commit checks remain historical for the earlier Zig tooling. Original PR
+  #74 live `/bench` runs remain historical: manual run `53099543111` on PR #73
+  head `cc15924` and issue-comment run `53100384458`; each artifact carries 18
   backend/parity records with zero `failures` (manual artifact
   `bench-results-73-cc159244d1a0b10f7de7b6183736a41c5fd235df`, id
-  `18385182946`). `0.1.0` is unreleased; release readiness and matching tag
-  verification are recorded below, while publication is not claimed.
+  `18385182946`). The refactored workflow needs a new run. `0.1.0` is
+  unreleased; release readiness and matching tag verification are recorded
+  below, while publication is not claimed.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
-  scans `build.zig`, `bench/**/*.zig`, `scripts/**/*.zig`, `src/**/*.zig`, and
-  `tests/**/*.zig` for snake_case file
+  scans `build.zig`, `bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig`
+  (not `scripts/`) for snake_case file
   names, 120-column lines, 600-line files, declaration/function/parameter/capture
   naming, type-valued PascalCase constants, `<Area>: <behavior>` named test
   strings, forbidden comment markers and builtins, and direct `tests/main.zig`
@@ -216,12 +222,12 @@ tooling stays separate from the library.
   (`src/core/`, `src/loop/`, `src/executor/`, `src/platform/`, `src/stream/`,
   `src/network/`, `src/random/`, `src/process/`), removed flattened paths, and
   the listed stream/TCP/UDP/pipe/TTY/platform, M11 DNS/random, M12
-  process/signal, M13 SIMD/perf/check, and M14 stress/parity/validator/release
+  process/signal, M13 SIMD/perf/check, and M14 stress/parity/validator
   test, source, benchmark (`bench/`), and support helper paths, including
   `tests/tcp-test/accept_queue_test.zig`,
   `tests/contract-test/platform_parity_test.zig`,
   `tests/stress-test/cancellation_close_stress_test.zig`,
-  `tests/check-test/release_test.zig`, `scripts/verify_release.zig`, and
+  `scripts/verify_release.py`, `scripts/test_verify_release.py`, and
   `tests/support/tcp_session.zig`, verified. M13 verification at `2f7ff24` and
   M12 verification at `2e9b0b1` are recorded under Local verification evidence. It and
   `tests/check-test/root_surface_test.zig` read repository paths from the
@@ -253,39 +259,42 @@ M14 current working tree verification (branch `feature/m14-hardening` based on
 checks each, and PR #75 `57e8f9a` is merged as `3a14e4b` with 29/29 hosted
 checks):
 
-- Local Linux x86_64 Zig 0.17.1 commands passed `zig build package`, `zig build
-  verify-release` (`verify-release: version 0.1.0 and artifacts in ./zig-out
-  verified`), and `zig run scripts/verify_release.zig -- --tag v0.1.0` plus
-  `--tag 0.1.0` (both accepted); `--tag v0.2.0` failed with a tag mismatch.
-  `zig build verify-release -- --tag v0.2.0` does not forward the tag argument,
-  so tag checks use the direct script command.
-- Local `zig build test --summary all` passed both Debug and ReleaseSafe suites
-  (each 836 passed, 1 skipped, 0 failed of 837; 1672/1674 passed with 2 skipped
-  total), including `tests/check-test/release_test.zig` validation and
-  clean-source package-subset tests and the three TCP-session fixture setup
-  regression tests. `pre-commit run --all-files`, `zig fmt --check .`, and
-  `git diff --check` passed. `zig build bench` exited 0 with validator-backed
-  measurement checks; no new performance result or parity claim is made.
+- Pre-refactor local Linux x86_64 Zig 0.17.1 runs used the earlier Zig release
+  tooling and release test suite; their results remain historical. The working
+  tree now uses developer-only Python 3 standard-library scripts under
+  `scripts/` with unittest discovery (`python3 -m unittest discover -s scripts`),
+  excluded from package fetch; library builds and `zig build test` do not need
+  Python. Hosted results for the refactored scripts and workflows are not yet
+  claimed.
+- Local `zig build test --summary all` historically passed both Debug and
+  ReleaseSafe suites (each 836 passed, 1 skipped, 0 failed of 837; 1672/1674
+  passed with 2 skipped total) before release tests moved to Python unittest
+  modules; those counts include the three TCP-session fixture setup regression
+  tests and the earlier release tests. `pre-commit run --all-files`,
+  `zig fmt --check .`, and `git diff --check` passed then. `zig build bench`
+  exited 0 with validator-backed measurement checks; no new performance result
+  or parity claim is made.
 - The ARM32 alignment slice in PR #75 (merged as `3a14e4b` with 29/29 hosted
   checks) pins embedded `handle.Handle` fields at offset 0 with `align(16)` in
   `Stream`, `Listener`, `FsEvent`, and poll handles and replaces unchecked
   `@fieldParentPtr` recovery with `@alignCast` and offset-0 helpers
   (`Stream.from_handle`, listener parent casts).
-- Manual `/bench` workflow run `53099543111` (`workflow_dispatch` on `main`
-  `5115013`, PR #73 head `cc159244d1a0b10f7de7b6183736a41c5fd235df`) succeeded
-  across all three jobs and uploaded artifact `bench-results-73-cc15924...`
-  (id `18385182946`, 3393 bytes). The artifact carries 18 backend/parity records
-  with zero `failures`; its 37 SIMD records include one `regressed` flag
-  (`address16_equal` 0.9632x). Issue-comment `/bench` run `53100384458` also
-  succeeded, with its artifact carrying 18 backend/parity records and zero
-  `failures`. This is workflow evidence for the artifacts only, not a parity
-  pass.
+- Original PR #74 live `/bench` workflow runs remain historical: manual run
+  `53099543111` (`workflow_dispatch` on `main` `5115013`, PR #73 head
+  `cc159244d1a0b10f7de7b6183736a41c5fd235df`) succeeded across all three jobs
+  and uploaded artifact `bench-results-73-cc15924...` (id `18385182946`, 3393
+  bytes). The artifact carries 18 backend/parity records with zero `failures`;
+  its 37 SIMD records include one `regressed` flag (`address16_equal` 0.9632x).
+  Issue-comment `/bench` run `53100384458` also succeeded, with its artifact
+  carrying 18 backend/parity records and zero `failures`. These results used the
+  pre-Python workflow and are workflow evidence for the artifacts only, not a
+  parity pass. The refactored workflow needs a new run.
 - The Global Parity Gate, performance parity, and release publication are not
   claimed; the M13 parity gaps and diagnostic rerun remain open. Release
-  readiness and matching tag verification are recorded above; version `0.1.0`
-  remains `Unreleased` in `CHANGELOG.md` and no release exists. Hosted checks
-  were observed for merged PRs, not for the uncommitted working-tree additions;
-  these local results are not CI evidence.
+  readiness and pre-refactor matching tag verification are recorded above;
+  version `0.1.0` remains `Unreleased` in `CHANGELOG.md` and no release exists.
+  Hosted checks were observed for merged PRs, not for the uncommitted
+  working-tree additions; these local results are not CI evidence.
 
 Combined-tree verification at commit `2f7ff24` (PR #70) covers M13 SIMD
 differential tests, comptime layout proofs, hot-path counters, Linux backend
@@ -1044,31 +1053,45 @@ external or destructive operations.
   comparing metrics with `bench_loop_config()` limits.
 - Packaging and release checks: `zig build package` installs the static library
   plus `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`;
-  `zig build verify-release` verifies semantic version consistency between
-  `build.zig.zon` and the latest `CHANGELOG.md` semantic version heading
-  (skipping `Unreleased`), requires a nonempty static archive with the
-  `!<arch>\n` magic, and requires installed package metadata to match source
-  bytes. `scripts/verify_release.zig` also accepts an optional tag via
-  `zig run scripts/verify_release.zig -- --tag <tag>` and accepts `<version>`
-  or `v<version>` while rejecting mismatches. `tests/check-test/release_test.zig`
-  covers option parsing, manifest dependency/path validation, semver and tag
-  alignment, archive prefix and library checks, installed metadata equality,
-  and a clean-source package subset build from `build.zig.zon` paths. The
-  `scripts/` tree is also scanned by the syntactic style checker.
-- `.github/workflows/bench.yml` configures the manual/`/bench` workflow with
-  workflow-level `permissions: {}`: an exact `/bench` comment on an open pull
-  request from a user with current `admin` or `write` permission, or manual
-  `workflow_dispatch` with a `pr` input, resolves a full head SHA. The
-  authorization job has `contents: read` and `pull-requests: read`; the
-  benchmark job has `contents: read`, checks out and verifies the pinned
-  revision, runs read-only `zig build bench > bench-results.txt`, requires
-  nonempty output, and uploads `bench-results-<pr>-<sha>` for 7 days; the
-  comment job has `pull-requests: write` only, validates the artifact URL from
-  the benchmark job, and posts a link to the artifact rather than escaped
-  benchmark output. Both manual `workflow_dispatch` run `53099543111` and
-  issue-comment run `53100384458` succeeded, each with 18 backend/parity
-  artifact records and zero `failures`; details are recorded under Local
-  verification evidence.
+  `build.zig.zon` package paths exclude `scripts`, `flake.nix`, and
+  `flake.lock`. The development-only `zig build verify-release` step runs
+  `python3 scripts/verify_release.py` (or `python` on Windows) and verifies
+  semantic version alignment across `build.zig.zon`, the latest `CHANGELOG.md`
+  semantic version heading (skipping `Unreleased`), and `README.md`, requires a
+  nonempty static archive with the `!<arch>\n` magic, and requires installed
+  package metadata to match source bytes. `python3 scripts/verify_release.py`
+  also accepts an optional tag via `--tag <tag>` (`<version>` or `v<version>`
+  accepted; mismatches rejected), defaults `--prefix` to `zig-out`, and accepts
+  `--prefix` and `--library-name` overrides. Developer-only Python 3
+  standard-library scripts under `scripts/` (`verify_release.py`,
+  `bench_authorize.py`, `bench_report.py`) and their unittest modules
+  (`test_verify_release.py`, `test_bench_authorize.py`,
+  `test_bench_report.py`) are excluded from fetch and not needed to build the
+  library or run `zig build test`; run them with
+  `python3 -m unittest discover -s scripts`. The tests cover option parsing,
+  manifest dependency/path validation including rejecting `scripts`, semver and
+  tag/README alignment, archive prefix and library checks, installed metadata
+  equality, a clean-source package subset build from `build.zig.zon` paths
+  without scripts or Python, and benchmark authorization/report validation. Zig
+  style scanning covers `build.zig`, `bench/`, `src/`, and `tests/`, not
+  `scripts/`.
+- `.github/workflows/bench.yml` configures the main-only trusted-checkout
+  manual/`/bench` workflow with workflow-level `permissions: {}`: an exact
+  `/bench` comment on an open pull request from a user with current `admin` or
+  `write` permission, or manual `workflow_dispatch` with a `pr` input, resolves
+  a full head SHA via `scripts/bench_authorize.py`. The authorization job has
+  `contents: read` and `pull-requests: read`, checks out trusted workflow code
+  at `github.sha`, and validates permissions/state; the benchmark job has
+  `contents: read`, checks out and verifies the pinned revision, runs read-only
+  `zig build bench > bench-results.txt`, requires nonempty output, and uploads
+  `bench-results-<pr>-<sha>` for 7 days; the comment job has `contents: read`
+  and `pull-requests: write`, checks out trusted code at `github.sha`, and uses
+  `scripts/bench_report.py` to validate the PR number, revision, and artifact
+  URL from the benchmark job before posting a link rather than escaped benchmark
+  output. The original live PR #74 runs (manual `workflow_dispatch` run
+  `53099543111` and issue-comment run `53100384458`, each with 18 backend/parity
+  artifact records and zero `failures`) remain historical under Local
+  verification evidence; the refactored workflow needs a new run.
 
 ## Planned M16 scenarios
 
@@ -1157,29 +1180,35 @@ zig build
 zig build check
 zig build test --summary all  # Debug and ReleaseSafe over tests/main.zig
 zig build package             # static library and package metadata
-zig build verify-release      # semver and installed artifact verification
+zig build verify-release      # development-only semver/artifact check (Python 3)
 ```
 
 `zig build package` installs `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`
-beside the static library, and `zig build verify-release` verifies version
-`0.1.0` (unreleased) consistency plus installed artifacts. Tag checks use
-`zig run scripts/verify_release.zig -- --tag <tag>`; the build step does not
-forward tag arguments. Cross-target type checks use `zig build check
+beside the static library, and the development-only `zig build verify-release`
+step runs `python3 scripts/verify_release.py` (or `python` on Windows) to verify
+version `0.1.0` (unreleased) alignment across manifest, changelog, and README
+plus installed artifacts. Tag checks use
+`python3 scripts/verify_release.py --tag <tag>` after `zig build package`; the
+build step does not forward tag arguments. The developer-only scripts and
+unittest tests under `scripts/` are excluded from fetch; run them with
+`python3 -m unittest discover -s scripts`. Building the library and running
+`zig build test` need no Python. Cross-target type checks use `zig build check
 -Dtarget=<target>`, including `arm-linux-musleabihf`, `x86_64-netbsd`,
 `aarch64-openbsd`, and `riscv64-linux-musl`; CI also runs `zig build
 -Dtarget=<target>`. CI workflows are configured to run native build, check,
-`zig build test --summary all`, and `zig build verify-release` on
-`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`, `macos-15`, and
-`windows-latest`; locked Nix checks (including `zig build verify-release` and
-`zig build test -Dtarget=x86_64-linux-musl --summary all` in the locked musl
-shell); a FreeBSD 15.1 x86_64 VM with `zig build verify-release`; and a
-separate lint workflow with `zig fmt --check .` and a Nix-backed `pre-commit
-run --all-files` job. `.github/workflows/bench.yml` is configured with
-workflow-level `permissions: {}`, permission-gated exact `/bench` comments or
-manual dispatch with a `pr` input, 7-day artifact retention, and a validated
-artifact link comment. Both `/bench` workflow paths succeeded with 18
-backend/parity artifact records and zero failures, as recorded under Local
-verification evidence. Merged PR #72/`413dbf7`, PR #74/`5115013`, and PR
+`zig build test --summary all`, `zig build verify-release`, and Python release
+tests on `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`, `macos-15`, and
+`windows-latest`; locked Nix checks including `zig build verify-release` and
+Python release tests; a FreeBSD 15.1 x86_64 VM with `zig build verify-release`
+and Python release tests; and a separate lint workflow with `zig fmt --check .`,
+Python release tests, and a Nix-backed `pre-commit run --all-files` job.
+`.github/workflows/bench.yml` is configured with workflow-level
+`permissions: {}`, main-only jobs with trusted checkout at `github.sha`,
+Python authorization/report scripts, permission-gated exact `/bench` comments
+or manual dispatch with a `pr` input, 7-day artifact retention, and a validated
+artifact link comment. Original PR #74 live `/bench` runs remain historical with
+18 backend/parity artifact records and zero failures; the refactored workflow
+needs a new run. Merged PR #72/`413dbf7`, PR #74/`5115013`, and PR
 #73/`5addf75` each have 28/28 hosted checks; PR #75/`57e8f9a` is merged as
 `3a14e4b` with 29/29 hosted checks. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for setup and the full check list.
@@ -1198,5 +1227,5 @@ triggers plus `workflow_dispatch`, no Namespace runners or nscloud cache
 action, no
 benchmark/example targets, a 21-target cross matrix including riscv64 and
 `arm-linux-musleabihf`, a locked musl explicit-target test,
-`verify-release` artifact verification, and pre-commit checks in the lint
-workflow. No libxev code is copied.
+`verify-release` artifact verification, and Python release tests plus
+pre-commit checks in the lint workflow. No libxev code is copied.

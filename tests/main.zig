@@ -11,7 +11,6 @@ test {
     _ = @import("check-test/m11_surface_test.zig");
     _ = @import("check-test/m13_perf_surface_test.zig");
     _ = @import("check-test/m13_surface_test.zig");
-    _ = @import("check-test/release_test.zig");
     _ = @import("check-test/root_surface_test.zig");
     _ = @import("check-test/style_test.zig");
     _ = @import("check-test/support_test.zig");

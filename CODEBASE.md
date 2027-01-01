@@ -18,9 +18,9 @@ architecture baseline for that work.
 ## Current State
 
 M0-M13 are implemented and verified, and the M14 hardening tree is present
-(merged PR #72/#73/#74/#75 plus current working-tree release/package validation
-and `scripts/` style scanning). Per-run evidence, merged PR and `/bench`
-results, counts, run IDs, and historical baselines live in
+(merged PR #72/#73/#74/#75 plus working-tree Python release/benchmark scripts,
+unittest tests, and package validation). Per-run evidence, merged PR results,
+and historical `/bench` runs, counts, run IDs, and baselines live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
 [PERFORMANCE.md](PERFORMANCE.md); current gates live in [TODO.md](TODO.md).
 `0.1.0` is unreleased. The Global Parity Gate remains open before M17; the M14
@@ -779,7 +779,7 @@ read per stream unless a documented API states otherwise.
 ## Source Layout
 
 `build.zig`, `build.zig.zon`, the M14 scripts and fixtures (merged PR #72-#74
-pieces and current working-tree release tests), and the implemented paths in
+pieces and working-tree Python release/benchmark scripts and tests), and the implemented paths in
 the tables below exist through M13 plus M14, organized into subsystem directories
 (`core/`, `loop/`, `executor/`, `platform/`, `stream/`, `network/`, `random/`,
 `process/`) while `src/root.zig` stays the stable public
@@ -797,7 +797,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
 | `build.zig`, `build.zig.zon` | Module, checks, tests, package steps; no deps | uv CMake; xev/zio build.zig |
-| `scripts/verify_release.zig` | Semver manifest/changelog/tag and artifact verification | tempus release tooling |
+| `scripts/*.py` | Developer-only Python 3 release/benchmark scripts | tempus release tooling |
 | `src/root.zig` | Public entry, re-exports, executor aliases | uv include/uv.h; xev main.zig; zio ev/root.zig |
 | `src/core/error.zig` | Errors, raw OS code, mapping | uv uv/errno.h; xev backend; zio os/posix.zig |
 | `src/loop/loop.zig` | Lifecycle, phase, time, alive, retained events | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
@@ -894,7 +894,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/support/tcp_session.zig` | Shared connected loopback TCP session fixture | tempus tests |
 | `tests/loop-test/kind_count_test.zig` | O(1) active/closing kind counts | tempus tests |
 | `tests/check-test/{m13_surface,m13_perf_surface}_test.zig` | M13 public/counter surface checks | tempus layout |
-| `tests/check-test/release_test.zig` | Release validation and clean package-subset tests | tempus release tooling |
+| `scripts/test_*.py` | Developer-only unittest release/workflow tests (excluded from fetch) | tempus release tooling |
 | `tests/support/{counting_allocator,fake_backends}.zig` | Allocation/backend fixtures | tempus tests |
 | `tests/process-test/*` | Process lifecycle/cleanup, race, and live cases | uv test/process; zio process_wait |
 | `tests/signal-test/*` | Signal lifecycle/live/fallback cases | uv test/signal; zio signal |
@@ -984,7 +984,7 @@ compiles it on all 21 cross targets including compile-only
 `arm-linux-musleabihf`. The syntactic style scanner in
 `tests/check-test/style_test.zig` with helpers `style_core.zig`,
 `style_naming.zig`, `style_rules.zig`, and `style_tree.zig` scans `build.zig`,
-`bench/**/*.zig`, `scripts/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig` for
+`bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig` (not `scripts/`) for
 snake_case file
 names, 120-column lines, 600-line files, naming, type-valued constants, named
 test strings `<Area>: <behavior>`, markers, builtins, catch reasons, literal
@@ -995,8 +995,9 @@ reason comment only for literal `while (true)` without checking the stated bound
 or other loop forms. `tests/check-test/layout_test.zig` verifies grouped source
 directories, removed flat paths, and listed test/helper paths including
 `tests/tcp-test/accept_queue_test.zig`, M13 SIMD/perf/check paths, M14
-stress/parity/validator/release paths, `scripts/verify_release.zig`, and
-`bench/` sources. Merged PR #72/`413dbf7`, PR #74/`5115013`, PR #73/`5addf75`, and PR #75
+stress/parity/validator paths, `scripts/verify_release.py`,
+`scripts/test_verify_release.py`, and `bench/` sources. Merged PR
+#72/`413dbf7`, PR #74/`5115013`, PR #73/`5addf75`, and PR #75
 (`57e8f9a` as merge `3a14e4b`) are recorded in TESTING.md, along with observed
 manual and issue-comment `/bench` runs. M14 contracts:
 `tests/stress-test/cancellation_close_stress_test.zig` runs bounded fixed-seed
@@ -1013,20 +1014,25 @@ every emitted measurement record. Embedded `handle.Handle` fields in `Stream`,
 parent recovery uses `@alignCast` and offset-0 helpers (`Stream.from_handle`,
 listener parent casts) instead of unchecked `@fieldParentPtr` (merged in PR
 #75). `build.zig` installs `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`
-and wires `zig build package` and `zig build verify-release`;
-`scripts/verify_release.zig` checks manifest/changelog version consistency
-(`0.1.0`, `Unreleased`), optional tag `v<version>`/`<version>` matching, archive
-magic, and metadata byte equality; `tests/check-test/release_test.zig` covers
-validation and a clean package-subset build. `.github/workflows/bench.yml`
-configures the workflow-level `permissions: {}` manual/`/bench` benchmark flow
-with current admin/write permission checks, open-PR and pinned-SHA requirements,
-a `contents: read` benchmark job running `zig build bench` and uploading a 7-day
-artifact, and a `pull-requests: write` comment job that validates the artifact
-URL and posts a link rather than escaped output. Both observed `/bench` runs
-succeeded with 18 backend/parity artifact records and zero failures, recorded in
-TESTING.md. Local package/verify-release/test checks are recorded in TESTING.md;
-`0.1.0` is unreleased and release readiness and matching tag verification are
-recorded there without a publication gate.
+and wires `zig build package` and development-only `zig build verify-release`;
+`scripts/verify_release.py` (Python 3 standard library) checks manifest
+dependency/path validation (rejecting `scripts`), `build.zig.zon`/`CHANGELOG.md`/
+`README.md` version alignment (`0.1.0`, `Unreleased`), optional tag
+`v<version>`/`<version>` matching, archive magic, and metadata byte equality;
+`scripts/test_verify_release.py` (unittest) covers validation and a clean
+package-subset build without scripts or Python. Other developer-only scripts
+`scripts/bench_authorize.py` and `scripts/bench_report.py` with unittest tests
+implement and validate the `/bench` workflow; all scripts and tests are excluded
+from package fetch and not needed to build the library or run `zig build test`.
+`.github/workflows/bench.yml` configures a main-only, trusted-checkout
+manual/`/bench` benchmark flow with workflow-level `permissions: {}`, current
+admin/write permission checks, open-PR and pinned-SHA requirements, a
+`contents: read` benchmark job running `zig build bench` and uploading a 7-day
+artifact, and a validated artifact link comment. Original PR #74 live `/bench`
+runs remain historical in TESTING.md; the refactored workflow needs a new run.
+Local package/verify-release/test checks are recorded in TESTING.md; `0.1.0` is
+unreleased and release readiness and matching tag verification are recorded
+there without a publication gate.
 
 ### Planned (remaining slices; M15 C facade is policy-gated only)
 
@@ -1333,21 +1339,23 @@ The target support matrix covers:
   target and libc support are stable.
 - RISC-V is compile-first and gains runtime gates when CI runners are available.
 
-CI workflows in `.github/workflows/` are configured for formatting and a
-Nix-backed pre-commit job, native build/check/test plus `zig build
-verify-release` on `ubuntu-latest`, `ubuntu-24.04-arm`, `macos-15-intel`,
-`macos-15`, and `windows-latest`, locked Nix checks including
-`verify-release`, a FreeBSD x86_64 VM, and compile-only cross build/check on 21
-targets including `arm-linux-musleabihf`, macOS, FreeBSD, NetBSD, OpenBSD,
-Windows, and riscv64 Linux/BSD. The manual/`/bench` workflow is configured in
-`.github/workflows/bench.yml` with workflow-level `permissions: {}`, current
-admin/write permission checks for exact `/bench` comments or manual dispatch
-with a `pr` input, open-PR and pinned full-SHA checks, a `contents: read`
-benchmark job running read-only `zig build bench` with artifact upload
-(`bench-results-<pr>-<sha>`, 7 days), and a `pull-requests: write` comment job
-that validates the artifact URL and posts a link rather than escaped output.
-Both observed `/bench` workflow paths succeeded, recorded in TESTING.md with
-PR #72/#74/#73/#75 hosted check results. Runtime test suites exist for Linux,
+CI workflows in `.github/workflows/` are configured for formatting,
+Nix-backed pre-commit, and Python release tests, native build/check/test plus
+`zig build verify-release` on `ubuntu-latest`, `ubuntu-24.04-arm`,
+`macos-15-intel`, `macos-15`, and `windows-latest`, locked Nix checks including
+`verify-release` and Python release tests, a FreeBSD x86_64 VM, and compile-only
+cross build/check on 21 targets including `arm-linux-musleabihf`, macOS,
+FreeBSD, NetBSD, OpenBSD, Windows, and riscv64 Linux/BSD. The manual/`/bench`
+workflow is configured in `.github/workflows/bench.yml` with workflow-level
+`permissions: {}`, main-only jobs with trusted checkout at `github.sha`,
+current admin/write permission checks for exact `/bench` comments or manual
+dispatch with a `pr` input, open-PR and pinned full-SHA checks, Python
+authorization/report scripts, a `contents: read` benchmark job running read-only
+`zig build bench` with artifact upload (`bench-results-<pr>-<sha>`, 7 days), and
+a `contents: read`/`pull-requests: write` comment job that validates the
+artifact URL and posts a link rather than escaped output. Original PR #74 live
+`/bench` runs remain historical in TESTING.md with PR #72/#74/#73/#75 hosted
+check results; the refactored workflow needs a new run. Runtime test suites exist for Linux,
 Windows IOCP, and kqueue; NetBSD, OpenBSD, and `arm-linux-musleabihf` remain
 compile-only, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain. Verification evidence, counts, run IDs,
@@ -1460,15 +1468,15 @@ layers:
   `tests/support/tcp_session.zig` for native invariants and Linux forced
   epoll/io_uring parity, `tests/stress-test/cancellation_close_stress_test.zig`
   for fixed-seed cancellation/close, timer-order, boundary, and fixture setup
-  regression coverage, and `tests/check-test/release_test.zig` for verification
-  validation and clean package-subset tests. `scripts/` is included in the style
-  scan.
+  regression coverage, and `scripts/test_verify_release.py` (unittest) for
+  verification validation and clean package-subset tests. Zig style scanning
+  covers `build.zig`, `bench/`, `src/`, and `tests/`, not `scripts/`.
 - `tests/perf-test/validator.zig` with `validator_cases.zig` and
   `perf_gate_helpers.zig` validates benchmark records; `bench/parity.zig`
-  validates every emitted measurement. `zig build package` and
+  validates every emitted measurement. `zig build package` and development-only
   `zig build verify-release` verify `0.1.0` (unreleased) package metadata and
   installed artifacts; optional tag checks use
-  `zig run scripts/verify_release.zig -- --tag <tag>`.
+  `python3 scripts/verify_release.py --tag <tag>` after `zig build package`.
 - Cross-target compile checks cover the target matrix before runtime claims are
   made for a platform.
 - Tests live under `tests/<area>-test/`, are aggregated by `tests/main.zig`, and
@@ -1530,9 +1538,9 @@ for each planned slice in [TODO.md](TODO.md).
    and Linux process-scope executor fallback; M12 verification and historical
    records live in TESTING.md. M13 verification, merged PR checks, and `/bench`
    runs live in TESTING.md, and its Global Parity Gate remains open. The M14
-   hardening tree adds merged PR #72/#73/#74/#75 plus current working-tree
-   release validation, package-subset tests, and `scripts/` style scanning;
-   `0.1.0` is unreleased. M15-M16 plus the policy-gated C facade remain planned
+   hardening tree adds merged PR #72/#73/#74/#75 plus working-tree Python
+   release/benchmark scripts, unittest tests, package validation, and
+   package-subset tests; `0.1.0` is unreleased. M15-M16 plus the policy-gated C facade remain planned
    or future, and M17 downstream parity remains deferred with the open external
    gaps recorded in PERFORMANCE.md.
 5. Cross-target compile matrix, runtime gates, M14 stress tests for cancellation
