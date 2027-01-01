@@ -84,6 +84,17 @@ fn wait_started(loop: *FakeLoop, event: *FsEvent) !void {
     try support.wait_for(FakeLoop, loop, io, event, started, timeout_ns);
 }
 
+fn start_event_retry(
+    loop: *FakeLoop,
+    event: *FsEvent,
+    exec: *FakeExecutor,
+    path: []const u8,
+    buffer: []u8,
+    calls: *const usize,
+) !void {
+    try audit_cases.start_event_with_retry(FakeLoop, FakeExecutor, loop, event, exec, path, buffer, calls, timeout_ns);
+}
+
 fn expect_failure(probe: *const Probe, kind: tempus.Error, domain: tempus.OsDomain, raw: u32) !void {
     const result = probe.result orelse return error.MissingResult;
     switch (result) {
@@ -326,7 +337,7 @@ test "Filesystem event hardening: start failure rolls back and preserves raw cod
     try std.testing.expectEqual(@as(u32, 0), loop.backend.active_count());
     try std.testing.expect(!loop.alive());
 
-    try loop.fs_event_start(&event, &exec, "restart", &buffer, .{});
+    try start_event_retry(&loop, &event, &exec, "restart", &buffer, &probe.calls);
     try wait_started(&loop, &event);
     try std.testing.expectEqual(@as(u32, 1), loop.backend.active_count());
     try loop.fs_event_stop(&event);
@@ -368,16 +379,7 @@ test "Filesystem event hardening: rearm hard failure and retry exhaustion settle
     try std.testing.expectEqual(@as(u32, 0), loop.backend.active_count());
     try std.testing.expect(!loop.alive());
 
-    try audit_cases.start_event_with_retry(
-        FakeLoop,
-        FakeExecutor,
-        &loop,
-        &event,
-        &exec,
-        "watched",
-        &buffer,
-        timeout_ns,
-    );
+    try start_event_retry(&loop, &event, &exec, "watched", &buffer, &probe.calls);
     try wait_started(&loop, &event);
     const retry_token = event.token;
     probe.target_calls = 4;

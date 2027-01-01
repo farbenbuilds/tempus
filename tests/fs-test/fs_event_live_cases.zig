@@ -122,6 +122,15 @@ fn drain_loop(loop: *tempus.LinuxLoop) !void {
     try std.testing.expect(!loop.alive());
 }
 
+/// Retry context for fs_event starts rejected before acceptance with
+/// `ConcurrencyUnavailable`.
+///
+/// A rejected start resets watcher token/generation state: `start` publishes a
+/// new generation and token before submitting work, and the rejection rollback
+/// clears the token and advances the generation again while reinitializing the
+/// embedded start work request. This helper therefore asserts only the
+/// documented backpressure contract: idle watcher state, unchanged pending
+/// accounting, and no callback.
 fn EventStartRetry(comptime Loop: type, comptime Executor: type) type {
     return struct {
         const Self = @This();
@@ -131,12 +140,16 @@ fn EventStartRetry(comptime Loop: type, comptime Executor: type) type {
         executor: *Executor,
         path: []const u8,
         buffer: []u8,
+        callback_calls: *const usize,
 
         pub fn attempt(self: *Self) anyerror!void {
+            const pending_before = self.loop.pending_requests;
+            const calls_before = self.callback_calls.*;
             self.loop.fs_event_start(self.event, self.executor, self.path, self.buffer, .{}) catch |err| {
                 if (err == error.ConcurrencyUnavailable) {
                     try std.testing.expectEqual(tempus.fs_event.Status.idle, self.event.state);
-                    try std.testing.expectEqual(@as(u32, 0), self.loop.pending_requests);
+                    try std.testing.expectEqual(pending_before, self.loop.pending_requests);
+                    try std.testing.expectEqual(calls_before, self.callback_calls.*);
                 }
                 return err;
             };
@@ -152,6 +165,7 @@ pub fn start_event_with_retry(
     executor: *Executor,
     path: []const u8,
     buffer: []u8,
+    callback_calls: *const usize,
     wait_timeout_ns: u64,
 ) !void {
     var retry: EventStartRetry(Loop, Executor) = .{
@@ -160,6 +174,7 @@ pub fn start_event_with_retry(
         .executor = executor,
         .path = path,
         .buffer = buffer,
+        .callback_calls = callback_calls,
     };
     try support.retry_backpressure(io, wait_timeout_ns, &retry, @TypeOf(retry).attempt);
 }

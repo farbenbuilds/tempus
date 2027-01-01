@@ -496,6 +496,9 @@ test "Filesystem copy: sendfile retries backpressure after a completed callback"
         var second_req: FsRequest = undefined;
         var second_scratch: [4]u8 = @splat(0);
         begin(&second_probe, &second_req);
+        const second_generation = second_req.work.request.hot.generation;
+        const second_sequence = second_req.work.request.hot.sequence;
+        const second_owner = second_req.work.request.owner_loop;
         try std.testing.expectError(
             error.ConcurrencyUnavailable,
             fs.sendfile(&second_req, in_file, out_file, 0, 4, 4, &second_scratch),
@@ -505,6 +508,9 @@ test "Filesystem copy: sendfile retries backpressure after a completed callback"
             tempus.RequestState.idle,
             second_req.work.request.load_control_atomic().state,
         );
+        try std.testing.expectEqual(second_generation, second_req.work.request.hot.generation);
+        try std.testing.expectEqual(second_sequence, second_req.work.request.hot.sequence);
+        try std.testing.expectEqual(second_owner, second_req.work.request.owner_loop);
         try std.testing.expectEqual(@as(u32, 0), loop.pending_requests);
 
         release.open();
