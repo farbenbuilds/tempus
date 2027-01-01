@@ -106,7 +106,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   error modules in `src/core/{error,handle,request,completion,simd,layout}.zig`,
   loop lifecycle, timers, observers, and async notification in `src/loop/*.zig`,
   including `src/loop/loop.zig`, `src/loop/lifecycle.zig`, `src/loop/metrics.zig`,
-  `src/loop/timer.zig`, `src/loop/observers.zig`,
+  `src/loop/timer.zig`, `src/loop/timer_fifo.zig`, `src/loop/observers.zig`,
   `src/loop/async.zig`, `src/loop/drive.zig`, `src/loop/snapshot.zig`,
   `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`,
   `src/loop/async_driver.zig`, `src/loop/fs_event_driver.zig`,
@@ -124,9 +124,12 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   counters (`src/loop/metrics.zig`), loop storage extraction
   (`src/loop/lifecycle.zig`), O(1) active/closing per-kind handle counts,
   empty-kind phase fast paths, and loop-thread completion posting without
-  redundant wake syscalls. Merged PR #77 adds bounded sparse scans and pending
-  stream/completion liveness tracking through `stream_driver/liveness.zig` and
-  the `tests/loop-test/` sparse-scan/liveness tests.
+  redundant wake syscalls. Merged PR #78 adds the intrusive immediate timer
+  FIFO in `src/loop/timer_fifo.zig` with strict age-relative deadline/sequence
+  ordering and handle reuse/timer fast-path tests. Merged PR #77 adds bounded
+  sparse scans and pending stream/completion liveness tracking through
+  `stream_driver/liveness.zig` and the `tests/loop-test/` sparse-scan/liveness
+  tests.
 - `executor` owns the caller-supplied `std.Io` binding and generic work
   requests in `src/executor/executor.zig`, `src/executor/state.zig`, and
   `src/executor/work.zig`. The platform executor aliases `LinuxExecutor`,
@@ -329,7 +332,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `tests/contract-test/platform_parity_test.zig`,
   `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`, and
   `tests/support/tcp_session.zig`, plus PR #77 sparse-scan/liveness files and
-  layout entries, and
+  layout entries, PR #78 `tests/loop-test/{handle_reuse,timer_fastpath}_test.zig`
+  timer/handle-reuse files and layout entries, and
   `tests/platform-test/winsock_startup_test.zig` deterministic Winsock startup
   state checks, and
   stream core, TCP loopback, capability/fallback/no-replay, token isolation,

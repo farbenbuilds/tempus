@@ -259,9 +259,20 @@ targets.
   `src/watcher/timer.zig`, `src/heap.zig`, `src/backend/timer_deadline.zig`,
   `src/linux/timerfd.zig`; zio: `src/ev/completion.zig` (`Timer`),
   `src/ev/heap.zig`, `src/ev/loop.zig` (`setTimer`, `rearmTimer`, `clearTimer`).
-  Tempus: one loop-owned monotonic min-heap with stored index, one-shot and
-  repeat rearm, disarm, deadline-ordered firing, and poll timeout derived from
-  the earliest deadline; timers consume no descriptors.
+  Tempus: one loop-owned deadline min-heap with stored index merged with the
+  intrusive immediate FIFO in `src/loop/timer_fifo.zig`; FIFO append, detach,
+  front, and pop are O(1) with no tombstones or per-timer allocation, heap
+  arm/rearm/disarm/pop are O(log n), both share the strict age-relative
+  deadline/sequence comparator, `TimerCounters.immediate_arms` counts FIFO
+  arms, and the poll timeout is derived from the earliest deadline across both
+  structures; timers consume no descriptors.
+- `src/loop/timer_fifo.zig`
+  libuv: `src/timer.c`; libxev: `src/heap.zig`; zio: `src/ev/heap.zig`.
+  Tempus: intrusive immediate FIFO over caller-owned timer links for zero-delay
+  arms already in key order, with O(1) append, detach, front, and pop, no
+  tombstones or per-timer allocation, and the shared age-relative
+  deadline/sequence comparator (a strict total order over u64 across sequence
+  wrap and half-range spreads) used by the heap and FIFO paths.
 - `src/loop/observers.zig`
   libuv: `src/unix/loop-watcher.c`, `src/unix/poll.c`, `src/win/loop-watcher.c`,
   `src/win/poll.c`; libxev: `src/watcher/stream.zig`; zio: `src/ev/completion.zig`.
@@ -875,12 +886,15 @@ targets.
   `timerfd`, io_uring timeouts); no idle/prepare/check; poll in stream/backends.
 - zio: per-clock timer heaps; no idle/prepare/check; poll via `NetPoll`/`PipePoll`;
   async combines backend wake and loop async processing.
-- tempus: one monotonic min-heap with stored index and allocation-free rearm, poll
-  timeout from the earliest deadline, M5 idle/prepare/check/poll handles with
-  bounded snapshots, generation-tagged poll tokens, persistent or one-shot rearm
-  with retry/rollback, close cancel retry, typed cross-thread async send/wake with
-  deferred bounded delivery, producer lifetime through close drain, and repeated
-  observer callbacks allowed; Windows IOCP poll returns `error.NotSupported`.
+- tempus: one deadline min-heap with stored index merged with an intrusive
+  zero-delay immediate FIFO (`src/loop/timer_fifo.zig`) under strict
+  age-relative deadline/sequence ordering, allocation-free rearm, poll timeout
+  from the earliest deadline across both structures, M5 idle/prepare/check/poll
+  handles with bounded snapshots, generation-tagged poll tokens, persistent or
+  one-shot rearm with retry/rollback, close cancel retry, typed cross-thread
+  async send/wake with deferred bounded delivery, producer lifetime through
+  close drain, and repeated observer callbacks allowed; Windows IOCP poll
+  returns `error.NotSupported`.
 
 ### Streams, filesystem, DNS, process, and signals
 

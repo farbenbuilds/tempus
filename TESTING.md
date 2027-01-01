@@ -193,7 +193,14 @@ tooling stays separate from the library.
   loop scans and pending stream/completion liveness tracking in
   `src/loop/stream_driver/liveness.zig` and
   `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
-  with entries in `tests/check-test/layout_test.zig`. The Python scripts and
+  with entries in `tests/check-test/layout_test.zig`. Merged PR #78 adds the
+  intrusive immediate timer FIFO in `src/loop/timer_fifo.zig` with handle
+  reuse/timer fast-path tests in
+  `tests/loop-test/{handle_reuse,timer_fastpath}_test.zig` and layout entries;
+  merged PR #80 adds executor-backpressure retry/reuse coverage in
+  `tests/support.zig` and
+  `tests/fs-test/{copy_fixture,copy_hardening_test,fs_event_hardening_test,fs_event_live_cases}.zig`.
+  The Python scripts and
   tests cover manifest
   dependency/path and semver/README/tag/archive/library/installed-metadata
   validation, clean-source package-subset builds without scripts or Python, and
@@ -237,6 +244,8 @@ tooling stays separate from the library.
   `tests/contract-test/platform_parity_test.zig`,
   `tests/stress-test/cancellation_close_stress_test.zig`,
   `src/loop/stream_driver/liveness.zig`,
+  `src/loop/timer_fifo.zig`,
+  `tests/loop-test/{handle_reuse,timer_fastpath}_test.zig`,
   `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
   `scripts/verify_release.py`, `scripts/test_verify_release.py`, and
   `tests/support/tcp_session.zig`, verified. M13 verification at `2f7ff24` and
@@ -279,15 +288,25 @@ Release Tests`, `Run Pre-commit Hooks`, `Run Zig Tests (ubuntu-latest)`,
 `aarch64-macos`, `x86_64-freebsd`, `aarch64-freebsd`, `riscv64-freebsd`,
 `x86_64-netbsd`, `aarch64-netbsd`, `riscv64-netbsd`, `x86_64-openbsd`,
 `aarch64-openbsd`, `riscv64-openbsd`, `x86_64-windows`, `aarch64-windows`) in
-workflow runs `53106673364` (test) and `53106673365` (lint).
+workflow runs `53106673364` (test) and `53106673365` (lint). Merged PR #78
+(`db85413`) recorded 31/31 hosted checks green on the pull request; local
+verification recorded 1716/1718 tests with 2 skipped, 21 cross-target checks,
+and `zig build bench` with zero failures. Merged PR #79 (`7f44c9a`) recorded
+31/31 hosted checks green on the pull request. Merged PR #80 (`83f0a30`)
+recorded 31/31 hosted checks green on the pull request; local verification
+recorded 1696/1698 tests with 2 skipped and 16 repeated suites. The post-merge
+`main` push test run `53113021143` at `83f0a3046e3e98dc36294b51098aa4277f6f1b3a`
+also completed successfully.
 
 - Pre-refactor local Linux x86_64 Zig 0.17.1 runs used the earlier Zig release
-  tooling and release test suite; their results remain historical. The working
-  tree now uses developer-only Python 3 standard-library scripts under
+  tooling and release test suite; their results remain historical. The tree
+  uses developer-only Python 3 standard-library scripts under
   `scripts/` with unittest discovery (`python3 -m unittest discover -s scripts`),
   excluded from package fetch; library builds and `zig build test` do not need
   Python. Hosted results for the refactored scripts and workflows are observed
-  for merged PR #76 and the refactored `/bench` run recorded below.
+  for merged PR #76 and the refactored `/bench` run recorded below; PR
+  #78/#79/#80 pull-request checks are recorded above, and the post-merge `main`
+  push test run `53113021143` at `83f0a30` completed successfully.
 - Local `zig build test --summary all` historically passed both Debug and
   ReleaseSafe suites (each 836 passed, 1 skipped, 0 failed of 837; 1672/1674
   passed with 2 skipped total) before release tests moved to Python unittest
@@ -323,9 +342,10 @@ workflow runs `53106673364` (test) and `53106673365` (lint).
   parity and release publication are not claimed, and the M13 parity gaps and
   diagnostic rerun remain open. Release readiness and pre-refactor matching tag
   verification are recorded above; version `0.1.0` remains `Unreleased` in
-  `CHANGELOG.md` and no release exists. Hosted checks were observed for merged
-  PRs through PR #76 and the refactored `/bench` run on PR #78; historical local
-  results are not CI evidence.
+  `CHANGELOG.md` and no release exists. Hosted checks were observed on pull
+  requests through PR #80 and the refactored `/bench` run on PR #78; the
+  post-merge `main` push test run `53113021143` at `83f0a30` completed
+  successfully, and historical local results are not CI evidence.
 
 Combined-tree verification at commit `2f7ff24` (PR #70) covers M13 SIMD
 differential tests, comptime layout proofs, hot-path counters, Linux backend
@@ -1249,7 +1269,10 @@ zero failures (workflow evidence only, not a parity pass). Merged PR
 #72/`413dbf7`, PR #74/`5115013`, and PR #73/`5addf75` each have 28/28 hosted
 checks; PR #75/`57e8f9a` is merged as `3a14e4b` with 29/29 hosted checks; PR
 #76 (head `2e70490a4387de4a754ac9851f57741808d32977`) is merged as `f5fc026`
-with all 31 hosted checks green. See [CONTRIBUTING.md](CONTRIBUTING.md)
+with all 31 hosted checks green; merged PR #78 (`db85413`), PR #79 (`7f44c9a`),
+and PR #80 (`83f0a30`) each recorded 31/31 hosted checks green on their pull
+requests, and the post-merge `main` push test run `53113021143` at `83f0a30`
+completed successfully. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for setup and the full check list.
 
 ## CI workflow rationale

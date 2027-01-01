@@ -58,7 +58,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M10](#m10-filesystem-tree-links-copy-sendfile-and-fs_event) | File ops/events | Verified; M17 parity deferred |
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Verified; M17 parity deferred |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M17 parity deferred |
-| [M13][m13-status] | Performance | Implemented at `2f7ff24`; open gaps before M17 |
+| [M13][m13-status] | Performance | Implemented at `2f7ff24` and `db85413`; open gaps before M17 |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Merged; M13 open |
 | [M15](#m15-future-c-facade-opaque-caller-storage-and-versioned-c11-abi) | C facade | Policy change required |
 | [M16](#m16-completion-and-executor-scaling-lifetime-checks-and-optional-loop-adapters) | Scaling | Planned |
@@ -68,10 +68,10 @@ descriptor readiness and Windows overlapped named pipe handles.
 [m13-status]: #m13-simd-differential-tests-layout-proof-and-measured-parity-gates
 
 M10 and M11 are verified on Linux, Windows, macOS Intel, and FreeBSD amd64 by combined-tree
-evidence at commit `9681053` (historical); M13 is implemented and verified at `2f7ff24` with
-recorded measurements in PERFORMANCE.md and the open Global Parity Gate retained, M17 parity
-remains deferred, and the `macos-15` ARM runner queued in hosted run `52817360535` is not
-claimed.
+evidence at commit `9681053` (historical); M13 is implemented and verified at `2f7ff24`
+with the timer immediate FIFO merged at `db85413` and recorded measurements in
+PERFORMANCE.md, the open Global Parity Gate retained, and M17 parity remains deferred;
+the `macos-15` ARM runner queued in hosted run `52817360535` is not claimed.
 
 ### How to use a milestone
 
@@ -929,7 +929,13 @@ Establish comparable costs and prove vectorized paths agree with the scalar impl
 
 **Status:** Implemented and measured on combined `main` `2f7ff24` across PRs
 #66 (`0853285`), #67 (`8c1ef23`), #68 (`c2893bc`), #69 (`2bc3f3e`), and #70
-(`2f7ff24`). Hosted and local verification counts live in TESTING.md.
+(`2f7ff24`). Merged PR #78 (`db85413`) adds the intrusive immediate timer FIFO
+in `src/loop/timer_fifo.zig` with strict age-relative deadline/sequence
+ordering; its pull request recorded 31/31 hosted checks green, while local
+verification recorded 1716/1718 tests with 2 skipped, 21 cross-target checks,
+and `zig build bench` with zero failures. The post-merge `main` push test run
+`53113021143` at `83f0a30` completed successfully; no parity pass is claimed.
+Hosted and local verification counts live in TESTING.md.
 Recorded SIMD, Linux epoll-vs-io_uring, and external libxev/zio.ev measurements
 live in [PERFORMANCE.md](PERFORMANCE.md). The Global Parity Gate remains open:
 external throughput/latency gaps on `async_wake`, `udp_exchange`,
@@ -962,7 +968,8 @@ latency, CPU time, syscall counts, and memory; no speed claim is made before rec
 **Gate (OPEN):** the global thresholds above plus zero Tempus allocations per accepted request,
 measured layout offsets, and recorded forced-epoll versus ring results; any regression rejects the
 change and keeps the scalar path. M13 implementation verifies zero post-init Tempus allocations,
-comptime layout proofs, bounded batch counters, and O(log n) timer operations; the external
+comptime layout proofs, bounded batch counters, and O(1) immediate-timer FIFO plus O(log n) heap
+timer operations; the external
 throughput/latency/RSS and external syscall-count portions of the global gate remain open and must
 not be claimed passed, including after the diagnostic M14 rerun.
 
@@ -1017,6 +1024,11 @@ extended to scan `bench/`.
   tests/support/{counting_allocator,fake_backends}.zig, and bench scanning in `style_tree.zig`.
 - [x] PR #70 hosted and local combined verification for `2f7ff24` is recorded in TESTING.md,
   with open external parity gaps recorded in PERFORMANCE.md.
+- [x] PR #78 timer immediate FIFO and merged verification - merged `db85413` adds
+  `src/loop/timer_fifo.zig`, `tests/loop-test/{handle_reuse,timer_fastpath}_test.zig`, and timer
+  ordering/reset coverage with 31/31 hosted checks green and local 1716/1718 tests with 2 skipped,
+  21 cross-target checks, and `zig build bench` zero failures recorded in TESTING.md; the Global
+  Parity Gate remains open.
 
 ## M14: Cross-Platform Matrix, Stress, Packaging, CI, and Release Readiness
 
@@ -1049,7 +1061,13 @@ with 12 backend and 6 parity records and zero failures (workflow evidence only,
 not a parity pass). Merged PR #77 adds bounded sparse loop scans and pending
 stream/completion liveness tracking in `src/loop/stream_driver/liveness.zig` and
 `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
-with entries in `tests/check-test/layout_test.zig`.
+with entries in `tests/check-test/layout_test.zig`. Merged PR #79 (`7f44c9a`)
+records PR #76 hosted checks and the refactored `/bench` run with 31/31 hosted
+checks green. Merged PR #80 (`83f0a30`) adds filesystem executor-backpressure
+retry/reuse coverage with 31/31 hosted checks green and local 1696/1698 tests,
+2 skipped, and 16 repeated suites. Hosted checks are recorded for the pull
+requests, and the post-merge `main` push test run `53113021143` at `83f0a30`
+completed successfully.
 **Open gates:** the M13 Global Parity Gate remains open (the M14 diagnostic
 rerun does not close it); `0.1.0` remains unreleased. Release readiness and
 matching tag verification are tracked, while release publication is not a gate.
@@ -1077,10 +1095,12 @@ tag, documentation, and changelog; development tooling remains outside the libra
 **Gate (OPEN):** all suite, cross-target, stress, and M13 parity gates pass; no platform support
 claim beyond actual runtime evidence; no unverified command documented. Release readiness and
 matching tag verification are part of the gate; release publication is not. The gate remains open
-solely for the M13 Global Parity Gate. Hosted verification for PR #76 (31/31 checks) and refactored
+solely for the M13 Global Parity Gate. Hosted verification for PR #76 (31/31 checks), PR #78 (`db85413`), PR #79
+(`7f44c9a`), and PR #80 (`83f0a30`) (31/31 checks green on each pull request), and refactored
 `/bench` run `53107901809` on PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6` (12 backend and
 6 parity artifact records, zero failures) are recorded as workflow evidence only in TESTING.md, while
-merged PR #75 and original PR #74 `/bench` runs remain historical.
+merged PR #75 and original PR #74 `/bench` runs remain historical; the post-merge `main` push
+test run `53113021143` at `83f0a30` completed successfully.
 
 ### File tasks for M14
 
@@ -1144,6 +1164,11 @@ merged PR #75 and original PR #74 `/bench` runs remain historical.
   and candidate tag checks (`v0.1.0` and `0.1.0` accepted; mismatch rejected) remain historical in
   TESTING.md; `0.1.0` remains unreleased, publication is not a gate, and hosted verification for
   the Python release tooling is recorded for PR #76.
+- [x] PR #79 docs and `/bench` record - merged `7f44c9a` with 31/31 hosted checks green on the
+  pull request; recorded in TESTING.md.
+- [x] PR #80 filesystem backpressure retry/reuse tests - merged `83f0a30` with 31/31 hosted checks
+  green on the pull request and local 1696/1698 tests with 2 skipped and 16 repeated suites;
+  recorded in TESTING.md.
 
 ## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
 
