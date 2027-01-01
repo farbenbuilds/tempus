@@ -1,0 +1,266 @@
+name: bench-compare
+
+on:
+  workflow_dispatch:
+    inputs:
+      trials:
+        description: 'Timed isolated trials per series and workload'
+        required: false
+        default: '3'
+        type: string
+      commit_refresh:
+        description: 'Publish refreshed bench/README.md and charts on default branch'
+        required: false
+        default: true
+        type: boolean
+  schedule:
+    - cron: '0 6 * * 1'
+  push:
+    paths:
+      - 'src/**'
+      - 'bench/**'
+      - 'build.zig'
+      - 'scripts/bench_compare/**'
+      - '.github/workflows/bench-compare.yml'
+
+permissions: {}
+
+concurrency:
+  group: bench-compare-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    name: Compare ReleaseFast Benchmarks
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'push' &&
+      github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {contents: read}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        with:
+          version: 0.17.1
+          use-cache: false
+          use-tool-cache: false
+      - name: Install and probe strace
+        run: |
+          set -euo pipefail
+          if ! command -v strace >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y strace
+          fi
+          strace -V
+          if strace -f -qq -c -- true; then
+            echo "strace ptrace probe: available"
+          else
+            echo "strace ptrace probe: restricted; syscall counts will be n/a"
+          fi
+      - name: Validate trials input
+        env:
+          TRIALS_INPUT: ${{ inputs.trials || '3' }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TRIALS_INPUT" =~ ^([1-9]|1[0-5])$ ]]; then
+            echo "invalid trials input: expected an integer in 1..15" >&2
+            exit 1
+          fi
+          echo "TRIALS=${TRIALS_INPUT}" >> "$GITHUB_ENV"
+      - name: Setup competitors and build ReleaseFast binaries
+        env:
+          BENCH_CACHE_DIR: ${{ runner.temp }}/tempus-bench-cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$BENCH_CACHE_DIR"
+          python3 scripts/bench_compare/setup_competitors.py --cache-dir "$BENCH_CACHE_DIR"
+      - name: Run ReleaseFast comparison suite
+        env:
+          BENCH_CACHE_DIR: ${{ runner.temp }}/tempus-bench-cache
+          BENCH_OUTPUT: ${{ runner.temp }}/bench-compare.json
+        run: |
+          set -euo pipefail
+          python3 scripts/bench_compare/runner.py \
+            --cache-dir "$BENCH_CACHE_DIR" \
+            --output "$BENCH_OUTPUT" \
+            --trials "$TRIALS"
+      - name: Preview and verify report rendering
+        env:
+          BENCH_OUTPUT: ${{ runner.temp }}/bench-compare.json
+          PREVIEW_DIR: ${{ runner.temp }}/preview
+        run: |
+          set -euo pipefail
+          rm -rf "$PREVIEW_DIR"
+          mkdir -p "$PREVIEW_DIR"
+          cp bench/README.md "$PREVIEW_DIR/README.md"
+          python3 scripts/bench_compare/report.py \
+            --input "$BENCH_OUTPUT" \
+            --readme "$PREVIEW_DIR/README.md" \
+            --charts-dir "$PREVIEW_DIR/charts"
+          python3 scripts/bench_compare/report.py \
+            --input "$BENCH_OUTPUT" \
+            --readme "$PREVIEW_DIR/README.md" \
+            --charts-dir "$PREVIEW_DIR/charts" \
+            --check
+          awk '
+            /<!-- bench-results:start -->/ { inside = 1; next }
+            /<!-- bench-results:end -->/ { inside = 0 }
+            inside
+          ' "$PREVIEW_DIR/README.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload comparison JSON artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: bench-compare-${{ github.sha }}
+          path: ${{ runner.temp }}/bench-compare.json
+          if-no-files-found: error
+          retention-days: 14
+
+  refresh:
+    name: Refresh Bench Charts and Summary
+    needs: compare
+    if: >-
+      github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch &&
+      (github.event_name == 'schedule' ||
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.commit_refresh != false))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {contents: write, pull-requests: write}
+    steps:
+      - name: Checkout trusted commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Download comparison artifact
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: bench-compare-${{ github.sha }}
+          path: ${{ runner.temp }}/bench-compare
+      - name: Render benchmark README and charts
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/bench-compare
+        run: |
+          set -euo pipefail
+          python3 scripts/bench_compare/report.py \
+            --input "$ARTIFACT_DIR/bench-compare.json" \
+            --readme bench/README.md \
+            --charts-dir bench/charts
+          python3 scripts/bench_compare/report.py \
+            --input "$ARTIFACT_DIR/bench-compare.json" \
+            --readme bench/README.md \
+            --charts-dir bench/charts \
+            --check
+      - name: Upload refreshed report and charts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: bench-refresh-${{ github.sha }}
+          path: |
+            bench/README.md
+            bench/charts/*.svg
+          if-no-files-found: error
+          retention-days: 14
+      - name: Stage, verify, commit, and publish refreshed charts
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REFRESH_BRANCH: bench/refresh-charts
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- bench/README.md bench/charts/)" ]; then
+            echo "No benchmark report changes to commit."
+            exit 0
+          fi
+          git add -- \
+            bench/README.md \
+            bench/charts/throughput-chart.svg \
+            bench/charts/latency-chart.svg \
+            bench/charts/rss-chart.svg \
+            bench/charts/syscalls-chart.svg
+          staged="$(git diff --cached --name-only)"
+          if [ -z "$staged" ]; then
+            echo "No benchmark report changes to commit."
+            exit 0
+          fi
+          ALLOWED_PATHS=(
+            "bench/README.md"
+            "bench/charts/throughput-chart.svg"
+            "bench/charts/latency-chart.svg"
+            "bench/charts/rss-chart.svg"
+            "bench/charts/syscalls-chart.svg"
+          )
+          while IFS= read -r path; do
+            allowed=0
+            for candidate in "${ALLOWED_PATHS[@]}"; do
+              if [ "$path" = "$candidate" ]; then
+                allowed=1
+                break
+              fi
+            done
+            if [ "$allowed" -ne 1 ]; then
+              echo "Refusing to commit unexpected staged path: $path" >&2
+              exit 1
+            fi
+            case "$path" in
+              *.svg)
+                lines="$(awk 'END { print NR }' "$path")"
+                if [ "$lines" -gt 600 ]; then
+                  echo "Staged SVG exceeds 600 lines: $path ($lines)" >&2
+                  exit 1
+                fi
+                ;;
+            esac
+          done <<< "$staged"
+          if ! git diff --cached --check; then
+            echo "Staged benchmark report changes fail git diff --check" >&2
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(bench): refresh ReleaseFast comparison charts [skip ci]"
+          if git push origin "HEAD:refs/heads/${DEFAULT_BRANCH}"; then
+            echo "Published refreshed benchmark report to ${DEFAULT_BRANCH}."
+            echo "Published refreshed benchmark report to ${DEFAULT_BRANCH}." \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "Direct push to ${DEFAULT_BRANCH} failed; using ${REFRESH_BRANCH}."
+          git push --force origin "HEAD:refs/heads/${REFRESH_BRANCH}"
+          existing_pr="$(gh pr list \
+            --head "${REFRESH_BRANCH}" \
+            --base "${DEFAULT_BRANCH}" \
+            --state open \
+            --json number --jq '.[0].number // empty' 2>/dev/null || true)"
+          if [ -n "$existing_pr" ]; then
+            echo "Open refresh pull request already exists: #${existing_pr}"
+            echo "Refresh pull request #${existing_pr} for ${REFRESH_BRANCH}" \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if gh pr create \
+            --base "${DEFAULT_BRANCH}" \
+            --head "${REFRESH_BRANCH}" \
+            --title "chore(bench): refresh ReleaseFast comparison charts" \
+            --body "Automated ReleaseFast benchmark chart and summary refresh."; then
+            echo "Created refresh pull request from ${REFRESH_BRANCH}."
+            exit 0
+          fi
+          compare_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${DEFAULT_BRANCH}...${REFRESH_BRANCH}"
+          echo "Branch: ${REFRESH_BRANCH}"
+          echo "Compare: ${compare_url}"
+          {
+            echo "Refreshed benchmark outputs were pushed to ${REFRESH_BRANCH}."
+            echo "Compare: ${compare_url}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
