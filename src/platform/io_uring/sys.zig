@@ -14,9 +14,15 @@ pub const max_sq_entries: u16 = 32768;
 
 const ebadf_neg: i32 = -@as(i32, @intCast(@backingInt(std.posix.E.BADF)));
 
+const ecanceled_neg: i32 = -@as(i32, @intCast(@backingInt(linux.E.CANCELED)));
+
 const wake_retry_max: usize = 8;
 
 const wake_drain_max: usize = 4;
+
+const wake_probe_attempts_max: usize = 4;
+
+const wake_probe_submits_max: usize = 8;
 
 pub const RingInit = union(enum) {
     ring: linux.IoUring,
@@ -107,6 +113,122 @@ pub fn drain_wake_eventfd(fd: linux.fd_t) usize {
         return attempts;
     }
     return attempts;
+}
+
+/// Arms one in-ring eventfd wake read with stable caller-owned buffer storage,
+/// rolling back staged wake state if staging or SQE preparation fails.
+pub fn arm_wake_read(
+    ring: *linux.IoUring,
+    state: *io_uring_state.RingState,
+    wake_fd: linux.fd_t,
+    wake_buf: *[8]u8,
+) Err!void {
+    const wake_user_data = try state.arm_wake();
+    _ = ring.read(wake_user_data, wake_fd, .{ .buffer = wake_buf[0..] }, 0) catch |err| {
+        state.rollback_wake();
+        return map_ring_error(err);
+    };
+}
+
+/// Arms one in-ring eventfd readiness watch, rolling back staged wake state if
+/// staging or SQE preparation fails.
+pub fn arm_wake_poll(
+    ring: *linux.IoUring,
+    state: *io_uring_state.RingState,
+    wake_fd: linux.fd_t,
+) Err!void {
+    const wake_user_data = try state.arm_wake();
+    _ = ring.poll_add(wake_user_data, wake_fd, linux.POLL.IN) catch |err| {
+        state.rollback_wake();
+        return map_ring_error(err);
+    };
+}
+
+fn release_probe_wake(state: *io_uring_state.RingState) void {
+    if (!state.wake_armed) return;
+    if (state.staged_sqes > 0) {
+        state.rollback_wake();
+        return;
+    }
+    state.wake_armed = false;
+    state.wake_generation = io_uring_state.OpId.next_generation(state.wake_generation);
+}
+
+fn submit_probe_wake(ring: *linux.IoUring, state: *io_uring_state.RingState) Err!void {
+    var attempts: usize = 0;
+    while (attempts < wake_probe_submits_max) : (attempts += 1) {
+        const staged_before = state.staged_sqes;
+        if (staged_before == 0 and ring.sq_ready() == 0) return;
+        if (ring.submit_and_wait(0)) |submitted| {
+            std.debug.assert(submitted <= staged_before);
+            state.mark_submitted(submitted);
+            return;
+        } else |err| {
+            const pending = ring.sq_ready();
+            std.debug.assert(pending <= staged_before);
+            const consumed = staged_before - pending;
+            if (consumed > 0) state.mark_submitted(consumed);
+            if (err != error.SignalInterrupt) return map_ring_error(err);
+            if (state.staged_sqes == 0 and ring.sq_ready() == 0) return;
+        }
+    }
+    return error.Interrupted;
+}
+
+/// Probes whether the kernel keeps an eventfd `IORING_OP_READ` armed in the
+/// ring or completes it with `-EAGAIN`; falls back to `POLL_ADD` plus drain.
+pub fn probe_wake_mode(
+    ring: *linux.IoUring,
+    state: *io_uring_state.RingState,
+    wake_fd: linux.fd_t,
+    wake_buf: *[8]u8,
+) Err!io_uring_state.WakeMode {
+    var attempt: usize = 0;
+    while (attempt < wake_probe_attempts_max) : (attempt += 1) {
+        try arm_wake_read(ring, state, wake_fd, wake_buf);
+        submit_probe_wake(ring, state) catch |err| {
+            release_probe_wake(state);
+            return err;
+        };
+        if (ring.cq_ready() == 0) return .read_in_ring;
+
+        var cqes: [4]linux.io_uring_cqe = undefined;
+        const reaped = ring.copy_cqes(&cqes, 0) catch |err| {
+            release_probe_wake(state);
+            return map_ring_error(err);
+        };
+        var retry = false;
+        for (cqes[0..reaped]) |cqe| {
+            const action = state.classify_cqe_mode(
+                cqe.user_data,
+                cqe.res,
+                cqe.flags,
+                ecanceled_neg,
+                .read_in_ring,
+            );
+            switch (action) {
+                .ignore => {},
+                .wake_would_block => {
+                    arm_wake_poll(ring, state, wake_fd) catch |err| {
+                        release_probe_wake(state);
+                        return err;
+                    };
+                    return .poll_add_drain;
+                },
+                .wake_interrupted => retry = true,
+                else => {
+                    release_probe_wake(state);
+                    return error.Os;
+                },
+            }
+        }
+        if (!retry) {
+            release_probe_wake(state);
+            return error.Os;
+        }
+    }
+    release_probe_wake(state);
+    return error.Os;
 }
 
 pub fn cleanup_can_block(

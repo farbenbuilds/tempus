@@ -54,6 +54,60 @@ fn wake_worker(
     backend.wake();
 }
 
+const WakeOnSleep = struct {
+    backend: *io_uring.IoUringBackend,
+    gate: *platform.wake_gate.WakeGate,
+    observed_sleep: std.atomic.Value(bool) = .init(false),
+
+    fn run(self: *WakeOnSleep) void {
+        const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
+            @as(i96, @intCast(5 * std.time.ns_per_s));
+        // Bounded by the sleeping-gate deadline below.
+        while (!self.gate.is_sleeping_for_test()) {
+            if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return;
+            support.yield_quiet();
+        }
+        self.observed_sleep.store(true, .release);
+        self.backend.wake();
+    }
+};
+
+fn consume_sleeping_wake(backend: *io_uring.IoUringBackend) !void {
+    var waker: WakeOnSleep = .{ .backend = backend, .gate = &backend.wake_gate };
+    const thread = try std.Thread.spawn(.{}, WakeOnSleep.run, .{&waker});
+    const events = backend.poll(5 * std.time.ns_per_s) catch |err| {
+        thread.join();
+        return err;
+    };
+    thread.join();
+    try std.testing.expect(waker.observed_sleep.load(.acquire));
+    try std.testing.expectEqual(@as(usize, 0), events.len);
+    try std.testing.expect(!backend.state.wake_armed);
+}
+
+fn cleanup_cancels_rearmed_wake_generation() !void {
+    const gpa = std.testing.allocator;
+    var backend = try open_ring(gpa, .{});
+    defer backend.deinit();
+    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
+    const first_generation = backend.state.wake_generation;
+    try consume_sleeping_wake(&backend);
+    const second_generation = backend.state.wake_generation;
+    try std.testing.expect(second_generation != first_generation);
+    _ = try backend.poll(0);
+    try std.testing.expect(backend.state.wake_armed);
+    try consume_sleeping_wake(&backend);
+    const third_generation = backend.state.wake_generation;
+    try std.testing.expect(third_generation != second_generation);
+    _ = try backend.poll(0);
+    try std.testing.expect(backend.state.wake_armed);
+    const per_sleep: u64 = switch (backend.wake_mode_for_test()) {
+        .read_in_ring => 2,
+        .poll_add_drain => 4,
+    };
+    try std.testing.expectEqual(per_sleep, backend.metrics().wake_syscalls);
+}
+
 fn nop_timeouts_and_wake() !void {
     const gpa = std.testing.allocator;
     var backend = try open_ring(gpa, .{});
@@ -466,5 +520,11 @@ test "Platform io_uring: loop regular file write preserves offset bytes and raw 
 test "Platform io_uring: standalone regular file read and write use terminal CQEs" {
     if (comptime platform.is_linux) {
         try loop_standalone_file_io();
+    }
+}
+
+test "Platform io_uring: cleanup cancels rearmed wake generation after consumed wakes" {
+    if (comptime platform.is_linux) {
+        try cleanup_cancels_rearmed_wake_generation();
     }
 }

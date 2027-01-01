@@ -8,14 +8,18 @@ const std = @import("std");
 
 /// Backend operation and syscall counters collected after backend setup.
 ///
-/// `syscalls` is the total number of OS syscalls issued by the backend after
-/// setup: epoll_wait, epoll_ctl, eventfd wake write attempts (including EINTR
-/// retries), eventfd drain read attempts, and io_uring submit/reap calls.
-/// `poll_syscalls` counts poll wait/submit syscalls, while `wake_syscalls`
-/// counts eventfd write attempts and drain read attempts. On epoll,
-/// `register_calls`, `update_calls`, `unregister_calls`, `cancel_calls`, and
-/// `finish_calls` each correspond to one epoll_ctl call; on io_uring, cancel
-/// SQEs are counted through `submit_syscalls`.
+/// `wake_calls` counts backend wake requests presented, including wake-gate
+/// suppressed calls. `wake_syscalls` counts actual OS wake and drain syscall
+/// attempts issued by the backend, excluding gate-suppressed calls: epoll
+/// eventfd writes (including EINTR retries) and drain reads, io_uring gated
+/// eventfd writes, and io_uring poll-add fallback drain reads; the io_uring
+/// in-ring wake read drains the eventfd without a separate drain syscall.
+/// `poll_syscalls` counts poll wait/submit
+/// syscalls, and `syscalls` totals all OS syscalls issued after setup:
+/// poll/submit/reap calls, epoll_ctl calls, wake writes, and drain reads. On
+/// epoll, `register_calls`, `update_calls`, `unregister_calls`,
+/// `cancel_calls`, and `finish_calls` each correspond to one epoll_ctl call;
+/// on io_uring, cancel SQEs are counted through `submit_syscalls`.
 pub const BackendCounters = struct {
     poll_calls: u64 = 0,
     poll_syscalls: u64 = 0,

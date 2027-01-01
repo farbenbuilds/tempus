@@ -281,7 +281,7 @@ test "IO uring state: reserved CQ headroom keeps control SQEs accepted" {
     ring.mark_submitted(4);
     try std.testing.expect(ring.has_in_flight_work());
 
-    try expect_wake_rearm(ring.classify_cqe(wake, 0, 0, ecanceled));
+    try expect_wake_rearm(ring.classify_cqe(wake, 8, 0, ecanceled));
     try expect_cancel_reaped(ring.classify_cqe(cancel.cancel_user_data, ecanceled, 0, ecanceled));
     _ = try expect_oneshot_complete(&ring, first.user_data, ecanceled);
     _ = try expect_oneshot_complete(&ring, second.user_data, 6);
@@ -315,7 +315,7 @@ test "IO uring state: SQ staging capacity returns QueueFull" {
     ring.mark_submitted(2);
     const wake = try ring.arm_wake();
     ring.mark_submitted(1);
-    try expect_wake_rearm(ring.classify_cqe(wake, 0, 0, ecanceled));
+    try expect_wake_rearm(ring.classify_cqe(wake, 8, 0, ecanceled));
     _ = try expect_oneshot_complete(&ring, first.user_data, 1);
     _ = try expect_oneshot_complete(&ring, second.user_data, 2);
     try std.testing.expect(!ring.has_in_flight_work());
@@ -375,16 +375,16 @@ test "IO uring state: wake arm rearm rejects stale generation and mark_submitted
     try std.testing.expectEqual(@as(u24, 0), decoded.index);
     try std.testing.expectError(error.Busy, ring.arm_wake());
     ring.mark_submitted(1);
-    try expect_wake_rearm(ring.classify_cqe(first_wake, 0, 0, ecanceled));
-    try expect_ignore(ring.classify_cqe(first_wake, 0, 0, ecanceled));
+    try expect_wake_rearm(ring.classify_cqe(first_wake, 8, 0, ecanceled));
+    try expect_ignore(ring.classify_cqe(first_wake, 8, 0, ecanceled));
 
     const second_wake = try ring.arm_wake();
     const second_decoded = contract.UserData.decode(second_wake).?;
     try std.testing.expect(second_decoded.generation != decoded.generation);
     ring.mark_submitted(1);
-    try expect_ignore(ring.classify_cqe(first_wake, 0, 0, ecanceled));
-    try expect_wake_rearm(ring.classify_cqe(second_wake, 0, 0, ecanceled));
-    try expect_ignore(ring.classify_cqe(second_wake, 0, 0, ecanceled));
+    try expect_ignore(ring.classify_cqe(first_wake, 8, 0, ecanceled));
+    try expect_wake_rearm(ring.classify_cqe(second_wake, 8, 0, ecanceled));
+    try expect_ignore(ring.classify_cqe(second_wake, 8, 0, ecanceled));
 
     _ = try expect_oneshot_complete(&ring, first.user_data, 1);
     _ = try expect_oneshot_complete(&ring, second.user_data, 2);
@@ -407,7 +407,7 @@ test "IO uring state: staged order tracks wake and cancel_requested survives sub
     ring.mark_submitted(1);
     try std.testing.expectEqual(submitted_state, ring.oneshots[@as(usize, op.id.index)].state);
     try std.testing.expect(ring.has_user_work());
-    try expect_wake_rearm(ring.classify_cqe(wake, 0, 0, ecanceled));
+    try expect_wake_rearm(ring.classify_cqe(wake, 8, 0, ecanceled));
     _ = try expect_oneshot_complete(&ring, op.user_data, 1);
     try std.testing.expect(!ring.has_in_flight_work());
 
