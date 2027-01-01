@@ -3,9 +3,10 @@
 M0-M13 are implemented and verified; per-run evidence, merged PR results, and
 historical `/bench` runs and baselines live in [TESTING.md](TESTING.md), measured
 results and open parity gaps in [PERFORMANCE.md](PERFORMANCE.md), and ownership
-in [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md). The M14 hardening tree is present
-(merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
-unittest tests, and package validation). `0.1.0` is unreleased. The Global Parity Gate
+in [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md). The M14 hardening tree is merged
+(merged PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark scripts,
+unittest tests, and package validation); PR #76 passed all 31 hosted checks.
+`0.1.0` is unreleased. The Global Parity Gate
 remains open before M17: historical M13 throughput/latency/RSS and external
 syscall-count gaps remain, and the M14 native Linux diagnostic rerun recorded
 separate whole-process `strace` counts while failing at least one threshold on
@@ -31,9 +32,13 @@ SIMD/layout/metrics, Linux backend parity tests, and the zero-dependency
 benchmark suite are implemented and verified; evidence and historical records
 live in TESTING.md, with measured results in PERFORMANCE.md and open external
 parity gaps carried before M17 downstream migration. The M14 hardening tree adds
-merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
-unittest tests, and package validation; original `/bench` runs remain historical
-in TESTING.md and the refactored workflow needs a new run. M8 pipes and
+merged PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark scripts,
+unittest tests, and package validation; PR #76 passed all 31 hosted checks,
+original `/bench` runs remain historical in TESTING.md, and refactored
+`/bench` run `53107901809` on PR #78 head
+`546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
+`comment` with 12 backend and 6 parity artifact records and zero failures
+(workflow evidence only, not a parity pass). M8 pipes and
 TTY reuse the stream
 core's write queue, shutdown ordering, cancellation, and close drain over POSIX
 descriptor readiness and Windows overlapped named pipe handles.
@@ -54,7 +59,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Verified; M17 parity deferred |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M17 parity deferred |
 | [M13][m13-status] | Performance | Implemented at `2f7ff24`; open gaps before M17 |
-| [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Merged |
+| [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Merged; M13 open |
 | [M15](#m15-future-c-facade-opaque-caller-storage-and-versioned-c11-abi) | C facade | Policy change required |
 | [M16](#m16-completion-and-executor-scaling-lifetime-checks-and-optional-loop-adapters) | Scaling | Planned |
 | [M17](#m17-replace-libxev-in-farbenbuildsuwebzockets) | Downstream migration | Planned in uWebZockets |
@@ -1018,11 +1023,12 @@ extended to scan `bench/`.
 Distinguish tested runtime support from compile coverage before making release claims.
 
 **Status:** Merged PR #72 (`413dbf7`), PR #74 (`5115013`), PR #73 (`5addf75`),
-and PR #75 (`57e8f9a` as merge `3a14e4b`) cover the stress/parity fixtures,
-fixture setup regression tests, Linux backend parity, validator-backed
-benchmark validation, manual/`/bench` workflow, and 32-bit ARM embedded handle
-alignment. The current branch adds developer-only Python 3
-standard-library scripts `scripts/verify_release.py`,
+PR #75 (`57e8f9a` as merge `3a14e4b`), and PR #76 (head
+`2e70490a4387de4a754ac9851f57741808d32977`, merged as `f5fc026`) cover the
+stress/parity fixtures, fixture setup regression tests, Linux backend parity,
+validator-backed benchmark validation, manual/`/bench` workflow, 32-bit ARM
+embedded handle alignment, and release/packaging verification. PR #76 adds
+developer-only Python 3 standard-library scripts `scripts/verify_release.py`,
 `scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest tests
 under `scripts/` (excluded from `build.zig.zon` package paths and not needed to
 build the library or run `zig build test`), manifest dependency/path and
@@ -1035,16 +1041,18 @@ tag verification (`v0.1.0` and `0.1.0` accepted; a mismatch rejected),
 Debug/ReleaseSafe, `zig build bench`, and `pre-commit run --all-files` results
 remain historical in TESTING.md, along with original PR #74 `/bench` workflow
 runs and 18 backend/parity artifact records with zero failures. Hosted check
-details for merged PR #72/#73/#74/#75 are also recorded in TESTING.md; merged
-PR #77 adds bounded sparse loop scans and pending stream/completion liveness
-tracking in `src/loop/stream_driver/liveness.zig` and
+details for merged PR #72/#73/#74/#75/#76 are recorded in TESTING.md; PR #76
+passed all 31 hosted checks, and refactored `/bench` run `53107901809` on PR #78
+head `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
+`comment`, posting artifact `bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6`
+with 12 backend and 6 parity records and zero failures (workflow evidence only,
+not a parity pass). Merged PR #77 adds bounded sparse loop scans and pending
+stream/completion liveness tracking in `src/loop/stream_driver/liveness.zig` and
 `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
 with entries in `tests/check-test/layout_test.zig`.
 **Open gates:** the M13 Global Parity Gate remains open (the M14 diagnostic
-rerun does not close it); hosted CI results for the current branch
-additions and a new `/bench` run for the refactored workflow are not claimed;
-`0.1.0` remains unreleased. Release readiness and matching tag verification are
-tracked, while release publication is not a gate.
+rerun does not close it); `0.1.0` remains unreleased. Release readiness and
+matching tag verification are tracked, while release publication is not a gate.
 
 **Depends on:** M1-M13; M3 platform backends; M9/M10 filesystem; M12 process/signal.
 
@@ -1069,9 +1077,10 @@ tag, documentation, and changelog; development tooling remains outside the libra
 **Gate (OPEN):** all suite, cross-target, stress, and M13 parity gates pass; no platform support
 claim beyond actual runtime evidence; no unverified command documented. Release readiness and
 matching tag verification are part of the gate; release publication is not. The gate remains open
-for the M13 Global Parity Gate, hosted verification of the current branch additions, and a
-new run of the refactored `/bench` workflow, while merged PR #75 and original PR #74 `/bench` runs
-are recorded as historical in TESTING.md.
+solely for the M13 Global Parity Gate. Hosted verification for PR #76 (31/31 checks) and refactored
+`/bench` run `53107901809` on PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6` (12 backend and
+6 parity artifact records, zero failures) are recorded as workflow evidence only in TESTING.md, while
+merged PR #75 and original PR #74 `/bench` runs remain historical.
 
 ### File tasks for M14
 
@@ -1110,19 +1119,31 @@ are recorded as historical in TESTING.md.
   a validated artifact link comment.
 - [x] PR #75 hosted CI and configured platform checks - PR #75 (`57e8f9a`) merged as `3a14e4b`;
   merged PR #72/#74/#73/#75 hosted checks and original PR #74 live `/bench` runs are recorded as
-  historical in TESTING.md; the refactored `/bench` workflow needs a new run.
+  historical in TESTING.md.
 - [x] PR #77 sparse scans and pending liveness - merged `bfb7a17` adds
   `src/loop/stream_driver/liveness.zig`,
   `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
   and `tests/check-test/layout_test.zig` entries.
-- [ ] Current-branch hosted checks - observe and record hosted CI for the M14 branch
-  Python release/benchmark tooling and package-validation additions before claiming M14
-  verification, and run the refactored `/bench` workflow once; the M13 Global Parity Gate remains
-  open before M17.
+- [x] PR #76 hosted checks - PR #76 (head `2e70490a4387de4a754ac9851f57741808d32977`)
+  merged as `f5fc026` with all 31 hosted checks green: `Check Zig Formatting`,
+  `Run Python Release Tests`, `Run Pre-commit Hooks`,
+  `Run Zig Tests (ubuntu-latest)`, `Run Zig Tests (ubuntu-24.04-arm)`,
+  `Run Zig Tests (macos-15-intel)`, `Run Zig Tests (macos-15)`,
+  `Run Zig Tests (windows-latest)`, `Locked Nix Checks`,
+  `FreeBSD VM Tests (amd64)`, and all 21
+  `Cross-check <target>` jobs including `arm-linux-musleabihf`; details are in
+  TESTING.md.
+- [x] Refactored `/bench` workflow evidence - run `53107901809` on PR #78 head
+  `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
+  `comment`, posting a validated link for artifact
+  `bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6` (id `18388529675`);
+  the downloaded artifact carries 12 backend and 6 parity records with zero
+  failures (workflow evidence only, not a parity pass), recorded in TESTING.md;
+  the M13 Global Parity Gate remains open before M17.
 - [x] Release readiness and matching tag verification - pre-refactor local package/verify-release
   and candidate tag checks (`v0.1.0` and `0.1.0` accepted; mismatch rejected) remain historical in
-  TESTING.md; `0.1.0` remains unreleased, publication is not a gate, and Python tooling needs new
-  local and hosted verification.
+  TESTING.md; `0.1.0` remains unreleased, publication is not a gate, and hosted verification for
+  the Python release tooling is recorded for PR #76.
 
 ## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
 

@@ -297,8 +297,9 @@ scenarios.
 ## 11. Verification
 
 The M0-M13 tree provides the verified Zig baseline, and the M14 hardening tree
-adds merged PR #72/#73/#74/#75/#77 plus Python release/benchmark
-scripts, unittest tests, and package validation. Per-run counts, merged PR
+adds merged PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark
+scripts, unittest tests, and package validation; PR #76 passed all 31 hosted
+checks. Per-run counts, merged PR
 results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md#local-verification-evidence). `0.1.0` is unreleased.
 M13 measured results and the open Global Parity Gate (including the M14 native

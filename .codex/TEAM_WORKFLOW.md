@@ -5,10 +5,13 @@ Codex custom agents in `.codex/agents/` mirror the specialists in
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
 map remains in `AGENT_DIRECTORY.md`. tempus' M0-M13 implementation and verification status lives in `TESTING.md`,
 measured results and open parity gaps in `PERFORMANCE.md`, and gates in
-`TODO.md`; the M14 hardening tree is present (merged PR #72/#73/#74/#75/#77 plus
+`TODO.md`; the M14 hardening tree is merged (PR #72/#73/#74/#75/#76/#77 plus
 Python release/benchmark scripts, unittest tests, and package
-validation). Historical `/bench` runs are recorded in TESTING.md and the
-refactored workflow needs a new run. `0.1.0` is unreleased. The
+validation); PR #76 passed all 31 hosted checks. Historical `/bench` runs are
+recorded in TESTING.md; refactored `/bench` run `53107901809` on PR #78 head
+`546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
+`comment` with 12 backend and 6 parity artifact records and zero failures
+(workflow evidence only, not a parity pass). `0.1.0` is unreleased. The
 Global Parity Gate remains open before M17; the M14 native Linux diagnostic
 rerun recorded separate whole-process `strace` counts and failed at least one
 threshold on every Tempus-versus-reference row on that host without replacing

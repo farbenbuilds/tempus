@@ -2,9 +2,10 @@
 
 Ownership map and review workflow for coding agents. `AGENTS.md` is the canonical
 rule set; ownership scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
-M0-M13 are implemented and verified, and the M14 hardening tree is present
-(merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
-unittest tests, and package validation). Verification evidence, merged PR
+M0-M13 are implemented and verified, and the M14 hardening tree is merged
+(PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark scripts,
+unittest tests, and package validation); PR #76 passed all 31 hosted checks.
+Verification evidence, merged PR
 results, and historical `/bench` runs live in [TESTING.md](TESTING.md); measured
 performance and open parity gaps live in [PERFORMANCE.md](PERFORMANCE.md);
 gates live in [TODO.md](TODO.md). `0.1.0` is unreleased; M15 is policy-gated and
@@ -345,7 +346,7 @@ documentation change; imported upstream skills stay byte-for-byte identical.
 - `review` is an independent read-only gate over async I/O contracts, status
   accuracy, security, tests, formatting, documentation, and ownership.
 - `release` owns build, Nix, checks, package/release verification, CI
-  workflows, and Dependabot. The current M14 worktree adds developer-only
+  workflows, and Dependabot. Merged PR #76 (`f5fc026`) adds developer-only
   Python 3 standard-library scripts `scripts/verify_release.py`,
   `scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest
   tests under `scripts/` (excluded from `build.zig.zon` package paths and not
@@ -359,9 +360,13 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   workflow-level `permissions: {}`, Python authorization/report scripts, 7-day
   artifact retention, and a validated artifact link comment. Zig style scanning
   covers `build.zig`, `bench/`, `src/`, and `tests/`, not `scripts/`. Original
-  PR #74 live `/bench` runs remain historical; the refactored workflow needs a
-  new run. Keep commands verified and never document unverified commands, CI
-  runs, releases, or performance parity.
+  PR #74 live `/bench` runs remain historical; refactored `/bench` run
+  `53107901809` on PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6`
+  passed `authorize`, `bench`, and `comment` with artifact
+  `bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6` carrying 12
+  backend and 6 parity records and zero failures (workflow evidence only, not a
+  parity pass). Keep commands verified and never document unverified commands,
+  CI runs, releases, or performance parity.
 - `docs` owns human and agent documentation, GitHub templates, the roster, and
   client agent configuration. It keeps planned behavior labeled as planned,
   keeps `TESTING.md` as the central evidence record (including merged PRs and
@@ -395,8 +400,8 @@ planned until the corresponding approval and files land.
 
 ## Required Checks
 
-The M0-M13 build graph and implementation paths exist, plus the current M14
-slice (merged PR #72/#73/#74/#75/#77 and the Python release/benchmark
+The M0-M13 build graph and implementation paths exist, plus the merged M14
+slice (merged PR #72/#73/#74/#75/#76/#77 and the Python release/benchmark
 scripts and package validation), including the generic stream core, TCP, UDP, pipes/TTY,
 M9 filesystem baseline and `fs_poll` descriptor readiness, M10 tree/transfer and
 native `fs_event`, M11 DNS/OS entropy, M12 process/signal watchers, M13
@@ -406,7 +411,11 @@ offset-0 parent recovery, PR #77 sparse-scan/liveness sources, tests, and
 layout entries, package metadata/verify-release tooling, 21-target
 compile-only CI coverage including `arm-linux-musleabihf`, and manual/`/bench`
 workflow configuration with 7-day artifact retention and a validated artifact
-link comment. Verification evidence, merged PR results, local M14 checks, and
+link comment; PR #76 passed all 31 hosted checks and refactored `/bench` run
+`53107901809` on PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed
+with 12 backend and 6 parity artifact records and zero failures (workflow
+evidence only, not a parity pass). Verification evidence, merged PR results,
+local M14 checks, and
 historical `/bench` runs and baselines live in TESTING.md; measured results and the
 open Global Parity Gate live in PERFORMANCE.md. Kqueue stream, UDP, pipe/TTY,
 and fs_event tests remain gated to native targets. M17 downstream parity remains
@@ -436,7 +445,10 @@ exact `/bench` comments or manual `workflow_dispatch` with a `pr` input,
 current admin/write permission checks, open pull requests, a pinned full head
 SHA, read-only `zig build bench` with `contents: read`, 7-day artifact upload,
 and a validated artifact link comment. Original PR #74 live `/bench` runs are
-historical in TESTING.md; the refactored workflow needs a new run.
+historical in TESTING.md; refactored run `53107901809` on PR #78 head
+`546c3479d9486ac552c04b01d86ec7ad39834ef6` passed with a 12-backend and
+6-parity artifact record set and zero failures (workflow evidence only, not a
+parity pass).
 
 Also review relative links, balanced code fences, the 120-column limit,
 the 600-line cap for non-documentation files, no emoji, JSON and TOML syntax,

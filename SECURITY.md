@@ -28,10 +28,11 @@ The repository contains documentation, the license, Nix development shells, and
 the implemented M0-M13 library and test tree: loop and lifecycle modules,
 platform backends, stream core, TCP, UDP, pipe/TTY, filesystem baseline, tree and
 transfer operations, native `fs_event`, DNS and OS entropy, process and signal
-watchers, and SIMD/layout/metrics modules. The current M14 hardening tree adds
+watchers, and SIMD/layout/metrics modules. The merged M14 hardening tree adds
 stress and parity fixtures, benchmark measurement validation, developer-only
 Python release/benchmark scripts and package verification, merged PR #75
-embedded handle alignment, and merged PR #77 sparse-scan/liveness files with
+embedded handle alignment, merged PR #76 release/packaging verification with
+all 31 hosted checks green, and merged PR #77 sparse-scan/liveness files with
 layout entries. Per-run verification evidence, merged PR results,
 historical `/bench` runs, historical records, and guard limits live in
 [TESTING.md](TESTING.md); measured

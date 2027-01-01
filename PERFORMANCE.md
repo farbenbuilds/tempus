@@ -2,8 +2,9 @@
 
 This is a targeted design guide for performance work in tempus. M0-M13 are
 implemented and verified on combined `main` `2f7ff24` (PR #70), and the M14
-hardening tree is present (merged PR #72/#73/#74/#75/#77 plus Python
-release/benchmark scripts, unittest tests, and package validation). Merged PR
+hardening tree is merged (PR #72/#73/#74/#75/#76/#77 plus Python
+release/benchmark scripts, unittest tests, and package validation); PR #76
+passed all 31 hosted checks. Merged PR
 #77 adds bounded sparse loop scans and pending stream/completion liveness
 tracking in `src/loop/stream_driver/liveness.zig` and `tests/loop-test/`, with
 layout entries in `tests/check-test/layout_test.zig`. Per-run
@@ -186,10 +187,14 @@ bench-results.txt`, requires nonempty output, and uploads
 `contents: read` and `pull-requests: write`, checks out trusted code at
 `github.sha`, and uses `scripts/bench_report.py` to validate the PR number,
 revision, and artifact URL and post a link rather than escaped benchmark
-output. The original live PR #74 `workflow_dispatch` and issue-comment `/bench`
-runs remain historical in [TESTING.md](TESTING.md), and the refactored workflow
-needs a new run; run IDs, artifact record results, and the SIMD record note
-live there. A passing workflow run is not a parity pass. Packaging and release
+output. Original live PR #74 `workflow_dispatch` and issue-comment `/bench`
+runs remain historical in [TESTING.md](TESTING.md); refactored `/bench` run
+`53107901809` on PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed
+`authorize`, `bench`, and `comment`, with artifact
+`bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6` carrying 12 backend
+and 6 parity records and zero failures. Run IDs, artifact record results, and
+the SIMD record note live there. A passing workflow run is not a parity pass.
+Packaging and release
 checks (`zig build package`, `zig build verify-release`, and optional matching
 tag verification) are documented in [CONTRIBUTING.md](CONTRIBUTING.md), with
 developer-only Python unittest validation and clean package-subset tests in

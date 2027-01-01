@@ -4,8 +4,9 @@
 
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 0.17.1. M0-M13 are implemented and verified, and the M14 hardening tree is
-present (merged PR #72/#73/#74/#75/#77 plus Python release/benchmark
-scripts and package validation). Per-run verification evidence, merged PR
+merged (PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark
+scripts and package validation); PR #76 passed all 31 hosted checks.
+Per-run verification evidence, merged PR
 results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
 [PERFORMANCE.md](PERFORMANCE.md); gates live in [TODO.md](TODO.md). `0.1.0` is
@@ -24,7 +25,8 @@ and native paths, and M13 SIMD/layout/metrics/backend-parity cases. Kqueue
 stream, UDP, and pipe/TTY tests run only on native kqueue targets. CI workflows
 are configured for hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
 Windows, a FreeBSD x86_64 VM, locked Nix checks, and 21 compile-only cross
-build/check targets including `arm-linux-musleabihf`.
+build/check targets including `arm-linux-musleabihf`; PR #76 passed all 31
+hosted checks.
 Implemented paths include `build.zig`, `build.zig.zon`, the `tempus` module and
 static library, the public error surface in `src/root.zig` and `src/core/error.zig`, the M1
 loop and lifecycle modules in `src/loop/loop.zig`, `src/loop/config.zig`,
@@ -590,8 +592,12 @@ checks current admin/write permission, open pull request, full head SHA, runs
 read-only `zig build bench` with `contents: read`, uploads
 `bench-results-<pr>-<sha>` with 7-day retention, and posts a validated artifact
 link from a `pull-requests: write` comment job rather than escaped benchmark
-output. Original PR #74 live `/bench` runs remain historical; the refactored
-workflow needs a new run. Do not claim CI, performance parity, or release
+output. Original PR #74 live `/bench` runs remain historical; refactored `/bench`
+run `53107901809` on PR #78 head
+`546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
+`comment`, with artifact `bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6`
+carrying 12 backend and 6 parity records and zero failures (workflow evidence
+only, not a parity pass). Do not claim CI, performance parity, or release
 results that were not observed. Documentation and agent tooling changes use:
 
 ```sh

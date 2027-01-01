@@ -188,9 +188,11 @@ tooling stays separate from the library.
   setup regression tests. PR #72 (`413dbf7`), PR #74 (`5115013`), and PR #73
   (`5addf75`) are merged with 28/28 hosted checks each; PR #75 (`57e8f9a`,
   32-bit ARM embedded handle alignment) is merged as `3a14e4b` with 29/29 hosted
-  checks. Merged PR #77 adds bounded sparse loop scans and pending
-  stream/completion liveness tracking in `src/loop/stream_driver/liveness.zig`
-  and `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+  checks; PR #76 (head `2e70490a4387de4a754ac9851f57741808d32977`) is merged as
+  `f5fc026` with all 31 hosted checks green. Merged PR #77 adds bounded sparse
+  loop scans and pending stream/completion liveness tracking in
+  `src/loop/stream_driver/liveness.zig` and
+  `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
   with entries in `tests/check-test/layout_test.zig`. The Python scripts and
   tests cover manifest
   dependency/path and semver/README/tag/archive/library/installed-metadata
@@ -204,9 +206,12 @@ tooling stays separate from the library.
   head `cc15924` and issue-comment run `53100384458`; each artifact carries 18
   backend/parity records with zero `failures` (manual artifact
   `bench-results-73-cc159244d1a0b10f7de7b6183736a41c5fd235df`, id
-  `18385182946`). The refactored workflow needs a new run. `0.1.0` is
-  unreleased; release readiness and matching tag verification are recorded
-  below, while publication is not claimed.
+  `18385182946`). Refactored `/bench` run `53107901809` on PR #78 head
+  `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
+  `comment`, posting artifact `bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6`
+  (12 backend and 6 parity records, zero `failures`; workflow evidence only, not
+  a parity pass). `0.1.0` is unreleased; release readiness and matching tag
+  verification are recorded below, while publication is not claimed.
   The syntactic style scanner in `tests/check-test/style_test.zig` with helpers
   `style_core.zig`, `style_naming.zig`, `style_rules.zig`, and `style_tree.zig`
   scans `build.zig`, `bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig`
@@ -259,19 +264,30 @@ tooling stays separate from the library.
 
 ## Local verification evidence
 
-M14 current branch verification (branch `feature/m14-hardening` based on
-`3a14e4b`, not hosted CI for the current branch additions; PR #72
+M14 verification at merged PR #76 (head `2e70490a4387de4a754ac9851f57741808d32977`,
+squash-merged as `f5fc026`) recorded all 31 hosted checks green; PR #72
 `413dbf7`, PR #74 `5115013`, and PR #73 `5addf75` are merged with 28/28 hosted
 checks each, and PR #75 `57e8f9a` is merged as `3a14e4b` with 29/29 hosted
-checks):
+checks. The PR #76 hosted checks were `Check Zig Formatting`, `Run Python
+Release Tests`, `Run Pre-commit Hooks`, `Run Zig Tests (ubuntu-latest)`,
+`Run Zig Tests (ubuntu-24.04-arm)`, `Run Zig Tests (macos-15-intel)`,
+`Run Zig Tests (macos-15)`, `Run Zig Tests (windows-latest)`,
+`Locked Nix Checks`, `FreeBSD VM Tests (amd64)`, and all 21
+`Cross-check <target>` jobs (`x86_64-linux-gnu`, `x86_64-linux-musl`,
+`aarch64-linux-gnu`, `aarch64-linux-musl`, `riscv64-linux-gnu`,
+`riscv64-linux-musl`, `x86-linux-musl`, `arm-linux-musleabihf`, `x86_64-macos`,
+`aarch64-macos`, `x86_64-freebsd`, `aarch64-freebsd`, `riscv64-freebsd`,
+`x86_64-netbsd`, `aarch64-netbsd`, `riscv64-netbsd`, `x86_64-openbsd`,
+`aarch64-openbsd`, `riscv64-openbsd`, `x86_64-windows`, `aarch64-windows`) in
+workflow runs `53106673364` (test) and `53106673365` (lint).
 
 - Pre-refactor local Linux x86_64 Zig 0.17.1 runs used the earlier Zig release
   tooling and release test suite; their results remain historical. The working
   tree now uses developer-only Python 3 standard-library scripts under
   `scripts/` with unittest discovery (`python3 -m unittest discover -s scripts`),
   excluded from package fetch; library builds and `zig build test` do not need
-  Python. Hosted results for the refactored scripts and workflows are not yet
-  claimed.
+  Python. Hosted results for the refactored scripts and workflows are observed
+  for merged PR #76 and the refactored `/bench` run recorded below.
 - Local `zig build test --summary all` historically passed both Debug and
   ReleaseSafe suites (each 836 passed, 1 skipped, 0 failed of 837; 1672/1674
   passed with 2 skipped total) before release tests moved to Python unittest
@@ -294,13 +310,22 @@ checks):
   Issue-comment `/bench` run `53100384458` also succeeded, with its artifact
   carrying 18 backend/parity records and zero `failures`. These results used the
   pre-Python workflow and are workflow evidence for the artifacts only, not a
-  parity pass. The refactored workflow needs a new run.
-- The Global Parity Gate, performance parity, and release publication are not
-  claimed; the M13 parity gaps and diagnostic rerun remain open. Release
-  readiness and pre-refactor matching tag verification are recorded above;
-  version `0.1.0` remains `Unreleased` in `CHANGELOG.md` and no release exists.
-  Hosted checks were observed for merged PRs, not for the current branch
-  additions; these local results are not CI evidence.
+  parity pass.
+- Refactored `/bench` workflow run `53107901809` (issue-comment `/bench` on
+  PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6`) passed the
+  `authorize`, `bench`, and `comment` jobs and posted a validated artifact link
+  to `bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6` (artifact id
+  `18388529675`, 3377 bytes, 7-day retention). The downloaded artifact carries
+  12 backend records and 6 parity records with zero `failures`, plus 37 SIMD
+  records with no `regressed` flag. This is workflow evidence for that artifact
+  only, not a parity pass.
+- The M14 gate remains open solely for the M13 Global Parity Gate; performance
+  parity and release publication are not claimed, and the M13 parity gaps and
+  diagnostic rerun remain open. Release readiness and pre-refactor matching tag
+  verification are recorded above; version `0.1.0` remains `Unreleased` in
+  `CHANGELOG.md` and no release exists. Hosted checks were observed for merged
+  PRs through PR #76 and the refactored `/bench` run on PR #78; historical local
+  results are not CI evidence.
 
 Combined-tree verification at commit `2f7ff24` (PR #70) covers M13 SIMD
 differential tests, comptime layout proofs, hot-path counters, Linux backend
@@ -1097,7 +1122,11 @@ external or destructive operations.
   output. The original live PR #74 runs (manual `workflow_dispatch` run
   `53099543111` and issue-comment run `53100384458`, each with 18 backend/parity
   artifact records and zero `failures`) remain historical under Local
-  verification evidence; the refactored workflow needs a new run.
+  verification evidence. Refactored run `53107901809` on PR #78 head
+  `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
+  `comment`, posting `bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6`
+  with 12 backend and 6 parity records and zero `failures`; it is workflow
+  evidence only, not a parity pass.
 
 ## Planned M16 scenarios
 
@@ -1213,10 +1242,14 @@ Python release tests, and a Nix-backed `pre-commit run --all-files` job.
 Python authorization/report scripts, permission-gated exact `/bench` comments
 or manual dispatch with a `pr` input, 7-day artifact retention, and a validated
 artifact link comment. Original PR #74 live `/bench` runs remain historical with
-18 backend/parity artifact records and zero failures; the refactored workflow
-needs a new run. Merged PR #72/`413dbf7`, PR #74/`5115013`, and PR
-#73/`5addf75` each have 28/28 hosted checks; PR #75/`57e8f9a` is merged as
-`3a14e4b` with 29/29 hosted checks. See [CONTRIBUTING.md](CONTRIBUTING.md)
+18 backend/parity artifact records and zero failures; refactored run
+`53107901809` on PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed
+`authorize`, `bench`, and `comment` with 12 backend and 6 parity records and
+zero failures (workflow evidence only, not a parity pass). Merged PR
+#72/`413dbf7`, PR #74/`5115013`, and PR #73/`5addf75` each have 28/28 hosted
+checks; PR #75/`57e8f9a` is merged as `3a14e4b` with 29/29 hosted checks; PR
+#76 (head `2e70490a4387de4a754ac9851f57741808d32977`) is merged as `f5fc026`
+with all 31 hosted checks green. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for setup and the full check list.
 
 ## CI workflow rationale
