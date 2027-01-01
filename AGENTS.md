@@ -5,7 +5,12 @@
 tempus is a lightweight, cross-platform asynchronous I/O library written in Zig
 0.17.1. M0-M13 are implemented and verified, and the M14 hardening tree is
 merged (PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark
-scripts and package validation); PR #76 passed all 31 hosted checks.
+scripts and package validation); PR #76 passed all 31 hosted checks. Merged
+PR #82-#89 add cache-line-isolated `WakeGate` wake gating, Linux io_uring
+in-ring wake drain, kqueue/IOCP parity, the ReleaseFast comparison runner and
+charts, and `.github/workflows/bench-compare.yml`; live run `53169994833` passed
+both compare and refresh jobs and PR #89 merged the refreshed files at `d84a213`
+(workflow evidence only, not a parity pass).
 Per-run verification evidence, merged PR
 results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
@@ -13,7 +18,9 @@ results, and historical `/bench` runs live in
 unreleased. The Global Parity Gate remains open before M17; the M14 native Linux
 diagnostic rerun recorded separate whole-process `strace` counts and failed at
 least one threshold on every Tempus-versus-reference row on that host, but is
-diagnostic only and does not replace the M13 record. M15 is policy-gated; M16,
+diagnostic only and does not replace the M13 record, and the hosted
+`ubuntu-24.04` ReleaseFast comparison shows open `async_wake` throughput/latency
+and Peak RSS gaps. M15 is policy-gated; M16,
 examples, and M17 downstream migration remain planned or deferred.
 Linux Debug and
 ReleaseSafe runs cover the stream core, deterministic capability/fallback/token
@@ -21,7 +28,8 @@ and teardown cases, loopback TCP and UDP, pipe/TTY lifecycle, filesystem
 baseline operations and plans, tree/transfer plans and hardening, `FsPoll`
 readiness/update/stop/close drain, native `fs_event`
 delivery/rearm/stop/cancellation/revocation/close drain, M11 DNS/entropy seams
-and native paths, and M13 SIMD/layout/metrics/backend-parity cases. Kqueue
+and native paths, M13 SIMD/layout/metrics/backend-parity cases, and the
+wake-gate and comparison-validator cases. Kqueue
 stream, UDP, and pipe/TTY tests run only on native kqueue targets. CI workflows
 are configured for hosted Linux (x86_64 and arm64), macOS (Intel and arm64),
 Windows, a FreeBSD x86_64 VM, locked Nix checks, and 21 compile-only cross
@@ -78,7 +86,22 @@ zero-dependency `bench/{main,harness,simd_bench,parity}.zig` suite wired via
 `zig build bench`. Timers merge the deadline min-heap with an intrusive
 immediate FIFO in `src/loop/timer_fifo.zig`: FIFO append, detach, front, and
 pop are O(1), heap operations are O(log n), and both share a strict
-age-relative deadline/sequence order.
+age-relative deadline/sequence order. Merged PR #82-#89 add
+`src/platform/wake_gate.zig` (`WakeGate`, `WakeMetrics`, `WakeHint`,
+cache-line-isolated records with `.seq_cst` RMW transitions, exposed through
+`src/platform/platform.zig`), isolated `async_wake_hint` in `src/loop/loop.zig`,
+and wake-gate integration in Linux epoll and io_uring (init-probe `WakeMode`
+choosing in-ring `IORING_OP_READ` wake drain or `POLL_ADD` fallback on
+`-EAGAIN`, heap-stable `wake_buf` freed after `cleanup_in_flight()` and
+`ring.deinit()`), kqueue via `src/platform/kqueue/{events,wake}.zig`, and IOCP
+via `src/platform/windows/{readiness,wake}.zig`. `build.zig` adds
+`-Dbench-optimize=safe|fast` (default `safe`) and a separate `bench-install`
+step without changing `build.zig.zon`; ReleaseFast comparison tooling lives in
+`scripts/bench_compare/*` with pinned external harnesses under
+`scripts/bench_compare/harnesses/`, unittest modules
+`scripts/test_bench_compare_{release,report,workflow}.py`, generated
+`bench/README.md` with charts in `bench/charts/*.svg`, and
+`.github/workflows/bench-compare.yml`.
 
 TCP lives in `src/network/tcp/{tcp,listener,transport,requests}.zig`: listen,
 accept, connect, read, write, shutdown,
@@ -339,6 +362,8 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
 `tests/perf-test/{workloads,workload_core_helpers,workload_helpers}.zig`,
 `tests/perf-test/{workload_lifecycle_helpers,workload_tcp_helpers,workload_udp_helpers}.zig`,
+`tests/platform-test/{wake_gate,epoll_wake_gate,io_uring_wake_gate,kqueue_wake_gate,iocp_wake_gate}_test.zig`,
+`tests/perf-test/perf_validator_gate_test.zig`,
 `tests/check-test/{m13_surface_test,m13_perf_surface_test}.zig`, and fixtures
 `tests/support/{deferred_io,gated_io,observer_backend,blocking_wake_backend}.zig`,
 `tests/support/{ops_write_backend,stream_transport,stream_fixture}.zig`,
@@ -360,7 +385,14 @@ not needed to build the library or run `zig build test`. Merged PR #77 adds
 bounded sparse scans and pending stream/completion liveness tracking in
 `src/loop/stream_driver/liveness.zig` and
 `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
-with `tests/check-test/layout_test.zig` entries. Zig style scanning
+with `tests/check-test/layout_test.zig` entries. Merged PR #82-#89 add
+wake-gate tests under `tests/platform-test/`, `tests/perf-test/perf_validator_gate_test.zig`,
+comparison scripts `scripts/bench_compare/*` and harnesses
+`scripts/bench_compare/harnesses/*`, unittest modules
+`scripts/test_bench_compare_{release,report,workflow}.py`, `bench/README.md`,
+`bench/charts/*.svg`, and `.github/workflows/bench-compare.yml`; live run
+`53169994833` passed compare and refresh and PR #89 merged the refreshed charts
+at `d84a213`. Zig style scanning
 covers `build.zig`, `bench/`, `src/`, and `tests/`, not `scripts/`. Verification
 evidence, merged PR results, and historical `/bench` runs live in TESTING.md;
 measured results and open parity gaps live in PERFORMANCE.md. `0.1.0` is
@@ -571,8 +603,18 @@ zig build verify-release        # development-only semver/artifact check (Python
 ```
 
 `zig build bench` accepts `-Dbench-section=all|simd|backends|parity`,
-`-Dbench-workload=<name>`, and `-Dbench-backend=auto|force_epoll|force_io_uring`.
-Each benchmark measurement is validated through `tests/perf-test/validator.zig`.
+`-Dbench-workload=<name>`, and `-Dbench-backend=auto|force_epoll|force_io_uring`;
+`-Dbench-optimize=safe|fast` defaults to `safe` (ReleaseSafe), and
+`zig build bench-install -Dbench-optimize=fast` installs bench artifacts without
+altering package metadata or `build.zig.zon`. Each benchmark measurement is
+validated through `tests/perf-test/validator.zig`. The ReleaseFast head-to-head
+comparison uses `python3 scripts/bench_compare/setup_competitors.py`,
+`runner.py`, and `report.py` (`--check` verifies deterministic output) with
+pinned external harnesses under an external cache; `bench/README.md` and
+`bench/charts/*.svg` hold the generated results and charts. The split-permission
+`.github/workflows/bench-compare.yml` runs compare and refresh with
+`permissions: {}`; live run `53169994833` passed both jobs and PR #89 merged the
+refreshed files at `d84a213` (workflow evidence only, not a parity pass).
 Cross-target checks use `zig build check -Dtarget=<target>`.
 
 `zig build package` installs `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`

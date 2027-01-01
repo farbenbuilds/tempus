@@ -200,6 +200,12 @@ tooling stays separate from the library.
   merged PR #80 adds executor-backpressure retry/reuse coverage in
   `tests/support.zig` and
   `tests/fs-test/{copy_fixture,copy_hardening_test,fs_event_hardening_test,fs_event_live_cases}.zig`.
+  Merged PR #82-#89 add wake-gate tests
+  `tests/platform-test/{wake_gate,epoll_wake_gate,io_uring_wake_gate,kqueue_wake_gate,iocp_wake_gate}_test.zig`,
+  `tests/perf-test/perf_validator_gate_test.zig`, and comparison unittest
+  modules `scripts/test_bench_compare_{release,report,workflow}.py` (104 Python
+  tests total), with `bench/README.md`, `bench/charts/*.svg`, and
+  `.github/workflows/bench-compare.yml`.
   The Python scripts and
   tests cover manifest
   dependency/path and semver/README/tag/archive/library/installed-metadata
@@ -298,6 +304,53 @@ recorded 1696/1698 tests with 2 skipped and 16 repeated suites. The post-merge
 `main` push test run `53113021143` at `83f0a3046e3e98dc36294b51098aa4277f6f1b3a`
 also completed successfully.
 
+Merged PR #82 (`be94f67`, wakeup optimization and ReleaseFast comparison plan
+in `TODO.md`) recorded passing pull-request test `53121786318` and lint
+`53121786255` runs and main push runs `53122007205` / `53122007158`. Merged PR
+#83 (`e660e3f`, cache-line-isolated `WakeGate`/`WakeMetrics`/`WakeHint` in
+`src/platform/wake_gate.zig`, layout proofs, and
+`tests/platform-test/wake_gate_test.zig`) recorded 31/31 pull-request test
+`53128288832` and lint `53128288827` runs and main push runs `53128997028` /
+`53128997099`. Merged PR #84 (`9eac93c`, Linux epoll/io_uring wake gate,
+`WakeMode` in-ring `IORING_OP_READ` wake drain with `POLL_ADD` init-probe
+fallback, `src/loop/metrics.zig` wake accounting, and
+`tests/platform-test/{epoll,io_uring}_wake_gate_test.zig` plus
+`tests/perf-test/perf_validator_gate_test.zig`) recorded 31/31 pull-request test
+`53139972824` and lint `53139972831` runs and main push runs `53140775728` /
+`53140775634`; its local WSL2 ReleaseSafe `async_wake` measurement is recorded
+in [PERFORMANCE.md](PERFORMANCE.md). Merged PR #85 (`c5a50eb`, kqueue/IOCP
+WakeGate parity helpers in `src/platform/kqueue/{events,wake}.zig` and
+`src/platform/windows/{readiness,wake}.zig`, `metrics()`, and
+`tests/platform-test/{kqueue,iocp}_wake_gate_test.zig`) recorded 31/31
+pull-request test `53149730858` and lint `53149730801` runs including
+`macos-15`, `macos-15-intel`, `FreeBSD VM Tests (amd64)`, and
+`windows-latest`, plus main push runs `53150861916` / `53150861904`. Merged PR
+#86 (`9fe9fb0`, `-Dbench-optimize=safe|fast` default `safe`, separate
+`bench-install`, pinned external harnesses under
+`scripts/bench_compare/harnesses/`, and `scripts/test_bench_compare_release.py`)
+recorded 31/31 pull-request test `53160164865` and lint `53160164892` runs and
+main push runs `53160928597` / `53160928479`. Merged PR #87 (`a724e41`,
+`scripts/bench_compare/{records,runner,charts,report}.py`,
+`scripts/test_bench_compare_report.py`, `bench/README.md` markers, pure-SVG
+`bench/charts/{throughput,latency,rss,syscalls}-chart.svg`, and Linux
+`VmHWM` Peak RSS alignment) recorded 31/31 pull-request test `53165946787` and
+lint `53165946811` runs and main push runs `53166718574` / `53166718525`.
+Merged PR #88 (`3b6e21b`, split-permission `.github/workflows/bench-compare.yml`
+and `scripts/test_bench_compare_workflow.py`, 104/104 total Python tests passing
+on Windows and Linux, with `.github/workflows/bench.yml` untouched) recorded
+31/31 pull-request test `53169232113` and lint `53169232469` runs; feature
+branch push run `53169224697` cleanly skipped the default-branch-guarded jobs,
+proving the dynamic guard. On merge of PR #88 to `main`, live
+`bench-compare.yml` run `53169994833` passed both `Compare ReleaseFast
+Benchmarks` (`164649680910`, 2m21s, `strace=True`, 30 validated records, 3
+isolated trials) and `Refresh Bench Charts and Summary` (`164650605275`, 9s);
+because `main` has review protection and Actions pull-request creation is
+disabled, `refresh` fell back to pushing the five refreshed files to
+`bench/refresh-charts` and PR #89 (`d84a213`) squash-merged the refreshed
+hosted `ubuntu-24.04` charts and summary table onto `main`. This is workflow
+evidence only and not a parity pass: the Global Parity Gate remains open before
+M17 and `0.1.0` remains unreleased.
+
 - Pre-refactor local Linux x86_64 Zig 0.17.1 runs used the earlier Zig release
   tooling and release test suite; their results remain historical. The tree
   uses developer-only Python 3 standard-library scripts under
@@ -339,12 +392,13 @@ also completed successfully.
   records with no `regressed` flag. This is workflow evidence for that artifact
   only, not a parity pass.
 - The M14 gate remains open solely for the M13 Global Parity Gate; performance
-  parity and release publication are not claimed, and the M13 parity gaps and
-  diagnostic rerun remain open. Release readiness and pre-refactor matching tag
-  verification are recorded above; version `0.1.0` remains `Unreleased` in
-  `CHANGELOG.md` and no release exists. Hosted checks were observed on pull
-  requests through PR #80 and the refactored `/bench` run on PR #78; the
-  post-merge `main` push test run `53113021143` at `83f0a30` completed
+  parity and release publication are not claimed, and the M13 parity gaps,
+  M14 diagnostic rerun, and hosted ReleaseFast comparison gaps remain open.
+  Release readiness and pre-refactor matching tag verification are recorded
+  above; version `0.1.0` remains `Unreleased` in `CHANGELOG.md` and no release
+  exists. Hosted checks were observed on pull requests through PR #88, the
+  refactored `/bench` run on PR #78, and live `bench-compare` run `53169994833`;
+  the post-merge `main` push test run `53113021143` at `83f0a30` completed
   successfully, and historical local results are not CI evidence.
 
 Combined-tree verification at commit `2f7ff24` (PR #70) covers M13 SIMD
@@ -1247,7 +1301,17 @@ plus installed artifacts. Tag checks use
 build step does not forward tag arguments. The developer-only scripts and
 unittest tests under `scripts/` are excluded from fetch; run them with
 `python3 -m unittest discover -s scripts`. Building the library and running
-`zig build test` need no Python. Cross-target type checks use `zig build check
+`zig build test` need no Python. `zig build bench` accepts `-Dbench-section`,
+`-Dbench-workload`, `-Dbench-backend`, and `-Dbench-optimize=safe|fast`
+(default `safe`); `zig build bench-install -Dbench-optimize=fast` installs bench
+artifacts without altering package metadata. The ReleaseFast comparison runs
+`python3 scripts/bench_compare/setup_competitors.py --cache-dir "$BENCH_CACHE_DIR"`,
+`python3 scripts/bench_compare/runner.py --cache-dir "$BENCH_CACHE_DIR"
+--output bench-compare.json --trials 3`, and
+`python3 scripts/bench_compare/report.py --input bench-compare.json
+--readme bench/README.md --charts-dir bench/charts` (repeat with `--check`);
+`.github/workflows/bench-compare.yml` automates compare and refresh with
+`permissions: {}`. Cross-target type checks use `zig build check
 -Dtarget=<target>`, including `arm-linux-musleabihf`, `x86_64-netbsd`,
 `aarch64-openbsd`, and `riscv64-linux-musl`; CI also runs `zig build
 -Dtarget=<target>`. CI workflows are configured to run native build, check,
@@ -1271,9 +1335,14 @@ checks; PR #75/`57e8f9a` is merged as `3a14e4b` with 29/29 hosted checks; PR
 #76 (head `2e70490a4387de4a754ac9851f57741808d32977`) is merged as `f5fc026`
 with all 31 hosted checks green; merged PR #78 (`db85413`), PR #79 (`7f44c9a`),
 and PR #80 (`83f0a30`) each recorded 31/31 hosted checks green on their pull
-requests, and the post-merge `main` push test run `53113021143` at `83f0a30`
-completed successfully. See [CONTRIBUTING.md](CONTRIBUTING.md)
-for setup and the full check list.
+requests; merged PR #82 (`be94f67`) recorded passing test/lint runs
+`53121786318` / `53121786255`, merged PR #83 (`e660e3f`), PR #84 (`9eac93c`),
+PR #85 (`c5a50eb`), PR #86 (`9fe9fb0`), PR #87 (`a724e41`), and PR #88
+(`3b6e21b`) each recorded 31/31 pull-request checks green, and live
+`bench-compare.yml` run `53169994833` passed compare and refresh before PR #89
+(`d84a213`) merged the refreshed charts; the post-merge `main` push test run
+`53113021143` at `83f0a30` completed successfully. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full check list.
 
 ## CI workflow rationale
 

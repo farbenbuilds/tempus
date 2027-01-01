@@ -5,6 +5,12 @@ rule set; ownership scopes below refer to paths from [CODEBASE.md](CODEBASE.md).
 M0-M13 are implemented and verified, and the M14 hardening tree is merged
 (PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark scripts,
 unittest tests, and package validation); PR #76 passed all 31 hosted checks.
+Merged PR #82-#89 add cache-line-isolated `WakeGate` wake gating across Linux
+epoll/io_uring, kqueue, and IOCP with io_uring in-ring wake drain, the
+ReleaseFast head-to-head comparison runner and charts in
+[bench/README.md](bench/README.md), and `.github/workflows/bench-compare.yml`;
+live run `53169994833` passed compare and refresh and PR #89 merged the
+refreshed files at `d84a213` (workflow evidence only, not a parity pass).
 Verification evidence, merged PR
 results, and historical `/bench` runs live in [TESTING.md](TESTING.md); measured
 performance and open parity gaps live in [PERFORMANCE.md](PERFORMANCE.md);
@@ -75,14 +81,21 @@ tools only.
 `release` owns `build.zig`, `build.zig.zon`, `scripts/` (developer-only Python
 3 standard-library release and benchmark scripts plus unittest tests),
 `flake.nix`, `flake.lock`, `.envrc`, `.pre-commit-config.yaml`, `.gitattributes`,
-`.github/workflows/` (including `bench.yml`), and `.github/dependabot.yml`,
-including the `zig build bench`, `package`, and development-only
-`verify-release` build-step wiring and cross-target compile coverage. Benchmark harness and workload
+`.github/workflows/` (including `bench.yml` and `bench-compare.yml`), and
+`.github/dependabot.yml`, including the `zig build bench` (with
+`-Dbench-optimize=safe|fast` and `bench-install`), `package`, and
+development-only `verify-release` build-step wiring and cross-target compile
+coverage. `release` also owns `scripts/bench_compare/*`,
+`scripts/bench_compare/harnesses/*`, `scripts/test_bench_compare_*.py`,
+`.github/workflows/bench-compare.yml`, and the generated marker region of
+`bench/README.md` plus `bench/charts/*.svg`. Benchmark harness and workload
 sources under `bench/` are owned by `testing` (`bench/main.zig`,
 `bench/harness.zig`, `bench/simd_bench.zig`, and `bench/parity.zig`); coordinate
 `build.zig` wiring and validator integration with `release`.
 
-`docs` owns root `*.md` files, `.github/*.md`, `.github/ISSUE_TEMPLATE/`,
+`docs` owns root `*.md` files (including `bench/README.md` prose outside the
+`<!-- bench-results:start -->`/`<!-- bench-results:end -->` markers),
+`.github/*.md`, `.github/ISSUE_TEMPLATE/`,
 `AGENT_DIRECTORY.md`, `.codex/TEAM_WORKFLOW.md`, `.agents/agents/`,
 `.agents/rules/`, `.agents/workflows/`, `.claude/CLAUDE.md`, `.claude/agents/`,
 `.codex/agents/`, `.codex/config.toml`, `.opencode/opencode.json`, and
@@ -254,7 +267,16 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   Windows backends in `src/platform/platform.zig`, `src/platform/**/*.zig`,
   `src/platform/socket.zig`, `src/platform/datagram.zig`,
   `src/platform/posix/net.zig`, `src/platform/windows/net.zig`, and
-  `src/platform/windows/winsock_startup.zig`. M13 adds Linux syscall and
+  `src/platform/windows/winsock_startup.zig`. Merged PR #83-#85 add the
+  cache-line-isolated `WakeGate`/`WakeMetrics`/`WakeHint` contract in
+  `src/platform/wake_gate.zig` (exposed through `src/platform/platform.zig`),
+  Linux epoll/io_uring wake gating with init-probe `WakeMode` (`read_in_ring`
+  in-ring `IORING_OP_READ` wake drain or `poll_add_drain` `POLL_ADD` fallback
+  on `-EAGAIN`), and kqueue/IOCP parity helpers in
+  `src/platform/kqueue/{events,wake}.zig` and
+  `src/platform/windows/{readiness,wake}.zig`, with merged `metrics()` wake
+  accounting. Do not downgrade `.seq_cst` gate transitions or remove the
+  io_uring fallback without the required proof. M13 adds Linux syscall and
   ready-event metrics, userspace CQ reap accounting with `reap_syscalls` = 0 for
   ready CQEs, and line-budget extractions in `src/platform/io_uring/ops.zig` and
   `src/platform/linux/stream_ops.zig`. It uses compile-time dispatch, per-loop Linux
@@ -333,9 +355,11 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `tests/perf-test/{validator,validator_cases,perf_gate_helpers}.zig`, and
   `tests/support/tcp_session.zig`, plus PR #77 sparse-scan/liveness files and
   layout entries, PR #78 `tests/loop-test/{handle_reuse,timer_fastpath}_test.zig`
-  timer/handle-reuse files and layout entries, and
+  timer/handle-reuse files and layout entries,
   `tests/platform-test/winsock_startup_test.zig` deterministic Winsock startup
-  state checks, and
+  state checks, merged PR #82-#89 wake-gate coverage in
+  `tests/platform-test/{wake_gate,epoll_wake_gate,io_uring_wake_gate,kqueue_wake_gate,iocp_wake_gate}_test.zig`
+  and `tests/perf-test/perf_validator_gate_test.zig`, and
   stream core, TCP loopback, capability/fallback/no-replay, token isolation,
   teardown/rearm rollback, synthetic no-OS-code and late partial cancellation,
   close-drain, accepted-socket adoption/SIGPIPE suppression, Windows pre-bind
@@ -369,10 +393,21 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   passed `authorize`, `bench`, and `comment` with artifact
   `bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6` carrying 12
   backend and 6 parity records and zero failures (workflow evidence only, not a
-  parity pass). Keep commands verified and never document unverified commands,
+  parity pass). Merged PR #82-#89 add `-Dbench-optimize=safe|fast` (default
+  `safe`) and separate `bench-install` in `build.zig` without changing
+  `build.zig.zon`, `scripts/bench_compare/*` with pinned external harnesses
+  under `scripts/bench_compare/harnesses/`, unittest modules
+  `scripts/test_bench_compare_{release,report,workflow}.py` (104 Python tests
+  total on Windows and Linux), `bench/README.md` markers and
+  `bench/charts/*.svg`, and split-permission `.github/workflows/bench-compare.yml`;
+  live run `53169994833` passed compare and refresh and PR #89 (`d84a213`)
+  merged the refreshed hosted charts (workflow evidence only, not a parity
+  pass). Keep commands verified and never document unverified commands,
   CI runs, releases, or performance parity.
 - `docs` owns human and agent documentation, GitHub templates, the roster, and
-  client agent configuration. It keeps planned behavior labeled as planned,
+  client agent configuration, including `bench/README.md` prose outside the
+  generated `<!-- bench-results:start -->`/`<!-- bench-results:end -->` markers.
+  It keeps planned behavior labeled as planned,
   keeps `TESTING.md` as the central evidence record (including merged PRs and
   historical `/bench` runs), keeps open parity and unreleased status accurate,
   and never edits skill contents, production sources, workflows, or Dependabot.
@@ -418,7 +453,13 @@ workflow configuration with 7-day artifact retention and a validated artifact
 link comment; PR #76 passed all 31 hosted checks and refactored `/bench` run
 `53107901809` on PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed
 with 12 backend and 6 parity artifact records and zero failures (workflow
-evidence only, not a parity pass). Verification evidence, merged PR results,
+evidence only, not a parity pass). Merged PR #82-#89 add the wake-gate modules
+and tests, `-Dbench-optimize=safe|fast` and `bench-install` bench wiring,
+comparison scripts/harnesses and unittest modules (104 Python tests total),
+`bench/README.md` and `bench/charts/*.svg`, and `.github/workflows/bench-compare.yml`
+(PR #83-#88 each recorded 31/31 hosted checks green; live run `53169994833`
+passed compare and refresh and PR #89 merged the refreshed files at `d84a213`,
+workflow evidence only, not a parity pass). Verification evidence, merged PR results,
 local M14 checks, and
 historical `/bench` runs and baselines live in TESTING.md; measured results and the
 open Global Parity Gate live in PERFORMANCE.md. Kqueue stream, UDP, pipe/TTY,
@@ -442,7 +483,12 @@ git status --short
 
 Package and workflow changes also run `zig build package`, `zig build
 verify-release` (Python 3 development step), and
-`python3 -m unittest discover -s scripts`; the `/bench` workflow in
+`python3 -m unittest discover -s scripts` (104 tests covering release,
+`/bench`, and ReleaseFast comparison tooling); `zig build bench` accepts
+`-Dbench-optimize=safe|fast`, `zig build bench-install -Dbench-optimize=fast`
+installs bench artifacts, and `scripts/bench_compare/{setup_competitors,runner,report}.py`
+regenerate `bench/README.md` and `bench/charts/*.svg` with `--check`
+determinism verification. The `/bench` workflow in
 `.github/workflows/bench.yml` sets workflow-level `permissions: {}`, runs only
 on `main`, checks out trusted code at `github.sha`, and uses Python scripts for
 exact `/bench` comments or manual `workflow_dispatch` with a `pr` input,

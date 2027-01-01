@@ -23,6 +23,12 @@ unittest tests, and package validation); PR #76 passed all 31 hosted checks
 and refactored `/bench` run `53107901809` on PR #78 head
 `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed with a 12-backend/6-parity
 artifact and zero failures (workflow evidence only, not a parity pass).
+Merged PR #82-#89 add cache-line-isolated `WakeGate` wake gating across Linux
+epoll/io_uring, kqueue, and IOCP with io_uring in-ring wake drain, the
+ReleaseFast head-to-head comparison runner and SVG charts in `bench/README.md`,
+and `.github/workflows/bench-compare.yml`; live run `53169994833` passed compare
+and refresh and PR #89 merged the refreshed files at `d84a213` (workflow
+evidence only, not a parity pass).
 Per-run evidence, merged PR results,
 and historical `/bench` runs, counts, run IDs, and baselines live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
@@ -30,7 +36,9 @@ and historical `/bench` runs, counts, run IDs, and baselines live in
 `0.1.0` is unreleased. The Global Parity Gate remains open before M17; the M14
 native Linux diagnostic rerun recorded separate whole-process `strace` counts
 while failing at least one threshold on every Tempus-versus-reference row on
-that host without replacing the M13 record. M15 is policy-gated; M16, examples,
+that host without replacing the M13 record, and the hosted `ubuntu-24.04`
+ReleaseFast comparison shows open `async_wake` throughput/latency and Peak RSS
+gaps. M15 is policy-gated; M16, examples,
 and M17 downstream migration remain planned or future. The repository contains
 the build graph, public error surface, loop, platform, executor, stream, TCP,
 UDP, pipe/TTY, filesystem, DNS/entropy, process/signal, and M13
@@ -833,7 +841,8 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/platform.zig` | Platform export/select/alias | uv unix/internal.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/contract.zig` | Shared events, selection policy | uv uv.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
-| `src/platform/epoll.zig` | Epoll and eventfd fallback | uv unix/linux.c; xev epoll.zig; zio linux/epoll.zig |
+| `src/platform/wake_gate.zig` | Cache-line `WakeGate`, `WakeMetrics`, `WakeHint` records | tempus wake contract |
+| `src/platform/epoll.zig` | Epoll fallback, gated wake metrics | uv unix/linux.c; xev epoll.zig; zio linux/epoll.zig |
 | `src/platform/io_uring.zig` | Ring SQ/CQ, cancel | uv unix/linux.c; xev io_uring.zig; zio linux/io_uring.zig |
 | `src/platform/io_uring/sys.zig` | Ring syscalls and probes | uv unix/linux.c; xev io_uring.zig; zio linux/ |
 | `src/platform/io_uring/datagram.zig` | sendmsg/recvmsg SQEs | xev io_uring.zig; zio linux/io_uring.zig |
@@ -843,7 +852,9 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/linux.zig` | Probe and epoll fallback | uv unix/linux.c; xev epoll.zig; zio backends/linux.zig |
 | `src/platform/kqueue.zig` | kqueue filters, wake, update, cancel | uv unix/kqueue.c; xev kqueue.zig; zio kqueue.zig |
 | `src/platform/kqueue/types.zig` | kqueue config, slots, udata, helpers | uv unix/kqueue.c; xev kqueue.zig |
+| `src/platform/kqueue/{events,wake}.zig` | User events, gated wake, wait transitions | xev kqueue.zig; zio kqueue.zig |
 | `src/platform/windows.zig` | IOCP overlapped, bind, wake, cancel | uv win/core.c; xev iocp.zig; zio iocp.zig |
+| `src/platform/windows/{readiness,wake}.zig` | IOCP readiness and gated wake helpers | xev iocp.zig; zio iocp.zig |
 | `src/platform/windows/sys.zig` | Win32 declarations, wrappers, clock | uv win/winsock.c; xev windows.zig |
 | `src/platform/windows/net.zig` | Winsock socket/datagram APIs and extensions | uv win/winsock.c; xev windows.zig |
 | `src/platform/windows/winsock_startup.zig` | Pure Winsock startup state machine | uv win/winsock.c; xev windows.zig |
@@ -894,6 +905,13 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/io_uring/ops.zig` | Line-budget Linux op extraction | xev io_uring; zio |
 | `src/platform/linux/stream_ops.zig` | Line-budget Linux stream extraction | xev io_uring; zio |
 | `bench/*.zig` | Zero-dependency ReleaseSafe benchmark suite | xev src/bench; zio ev/test |
+| `bench/README.md`, `bench/charts/*.svg` | Generated comparison summary and pure-SVG charts | tachyon benches |
+| `scripts/bench_compare/*` | Stdlib-only ReleaseFast comparison runner, report, charts | tempus release tooling |
+| `scripts/bench_compare/harnesses/*` | Pinned external competitor harnesses (not linked) | libuv; libxev; zio |
+| `.github/workflows/bench-compare.yml` | Split-permission comparison and refresh workflow | tempus release tooling |
+| `tests/platform-test/wake_gate_test.zig` | Gate transitions, RMW, contention | tempus tests |
+| `tests/platform-test/{epoll,io_uring,kqueue,iocp}_wake_gate_test.zig` | Backend wake-gate parity | tempus tests |
+| `tests/perf-test/perf_validator_gate_test.zig` | Validator gate for wake records | tempus tests |
 | `tests/simd-test/{differential_test,simd_cases}.zig` | Scalar-vs-vector differential cases | tempus tests |
 | `tests/perf-test/{perf_gate_test,perf_fixtures}.zig` | Counter/layout/perf gate and fixtures | tempus tests |
 | `tests/perf-test/perf_live_fixtures.zig` | Live backend workload fixtures | tempus tests |
@@ -1065,6 +1083,57 @@ TESTING.md; `0.1.0` is
 unreleased and release readiness and matching tag verification are recorded
 there without a publication gate.
 
+### Wake gate and benchmark comparison contracts
+
+- `WakeGate` in `src/platform/wake_gate.zig` is a three-state handshake
+  (`awake = 0`, `notified = 1`, `sleeping = 2`) isolated in one full cache line
+  with comptime size/alignment assertions in `src/platform/wake_gate.zig` and
+  `src/core/layout.zig`. Every producer `notify` is a `.seq_cst` swap to
+  `notified`; an awake notify still marks `notified` so the loop cannot sleep
+  past it, while only a notify that observes `sleeping` returns true and issues
+  an OS wake. The loop thread owns `enter_sleep` (`.seq_cst` CAS `awake ->
+  sleeping`, downgrading to timeout `0` when `notified`), `exit_sleep`
+  (`.seq_cst`, preserving an unprocessed `notified` on error and defer paths),
+  and `consume_awake` (nonblocking drain only). `WakeGate`, `WakeMetrics`, and
+  the loop's full-cache-line `WakeHint` in `src/loop/loop.zig` eliminate false
+  sharing between producers and loop-thread state; concurrent producers still
+  share one gate line (true sharing), and public `Async` layout is unchanged.
+- `WakeMetrics` is a separate padded record from `WakeGate`, `WakeHint`, and
+  loop-thread `BackendCounters`. `wake_calls` counts presented backend wake
+  requests including gate-suppressed calls; `wake_syscalls` counts actual OS
+  wake or drain attempts admitted by the gate: epoll eventfd writes and drain
+  reads, io_uring gated eventfd writes plus `POLL_ADD` fallback drain reads (the
+  in-ring wake read drains without a separate syscall), kqueue
+  `EVFILT_USER`/`NOTE_TRIGGER` `kevent` attempts including bounded `EINTR`
+  retries, and IOCP `PostQueuedCompletionStatus` calls. kqueue and IOCP expose
+  `metrics()` with wake scope independent of kernel filter changes, and
+  `syscalls = poll_syscalls + wake_syscalls` on those backends.
+- Linux io_uring probes once at init for `WakeMode`: in-ring
+  `IORING_OP_READ` wake drain when the kernel polls the nonblocking eventfd
+  without blocking an io-wq worker, otherwise the `poll_add_drain` fallback on
+  `-EAGAIN` with no live switch or replay. The 8-byte `wake_buf` is allocated
+  once on the heap so it stays stable across backend moves, freed only after
+  `cleanup_in_flight()` and `ring.deinit()`, and normal error-free returns call
+  `exit_sleep()` then `consume_awake()` while errors preserve `.notified`.
+- `build.zig` adds `-Dbench-optimize=safe|fast` (default `safe`) applied
+  consistently to `bench_tempus`, `bench_counting`, `bench_workloads`, and the
+  bench root, plus a separate `bench-install` step using `addInstallArtifact`;
+  default `zig build`, package metadata, and `build.zig.zon` dependencies and
+  package paths are unchanged. `scripts/bench_compare/` and its standalone
+  harnesses under `scripts/bench_compare/harnesses/` use only the Python 3
+  standard library for orchestration/reporting and stay external to the
+  library; competitor source is materialized only in an external cache at
+  pinned revisions and is never vendored or linked. `bench/README.md` keeps
+  generated results between `<!-- bench-results:start -->` and
+  `<!-- bench-results:end -->`, `report.py --check` verifies deterministic
+  output, and `bench/charts/*.svg` are deterministic pure-SVG files.
+  `.github/workflows/bench-compare.yml` sets `permissions: {}`, runs a read-only
+  `ubuntu-24.04` compare job and a trusted-checkout default-branch-guarded
+  refresh job, aligns Peak RSS on Linux via `/proc/self/status` `VmHWM` with a
+  `getrusage` fallback, and writes only the five allowlisted files; live run
+  `53169994833` passed both jobs and PR #89 merged the refreshed files at
+  `d84a213` (workflow evidence only, not a parity pass).
+
 ### Planned (remaining slices; M15 C facade is policy-gated only)
 
 | Path | Responsibility | Counterparts (read-only) |
@@ -1162,8 +1231,14 @@ socket kind stays selected and reports that kind unsupported, so the stream
 driver chooses readiness before acceptance without replay. Direct submission of
 a missing kind returns `NotSupported` without staging an SQE.
 
-The baseline is a polled wake via POLL_ADD on an eventfd, which delivers a poll
-CQE distinct from registering an eventfd as the ring completion notifier, plus
+Wake handling enters `WakeGate`: producers notify the gate before writing the
+eventfd, the loop enters sleep only for blocking waits, downgrades a pending
+notification to timeout `0`, and preserves `.notified` on error exits. Init probes
+`WakeMode` once: the preferred in-ring `IORING_OP_READ` wake drain consumes the
+eventfd without a drain syscall and stays armed through one stable heap wake
+buffer, while immediate `-EAGAIN` selects the `POLL_ADD` plus nonblocking drain
+fallback without replay. This keeps the eventfd protocol distinct from
+registering an eventfd as the ring completion notifier, plus
 timeout handling, cancellation, and direct socket
 accept/connect/send/recv/sendmsg/recvmsg plus file reads and writes through
 supported SQEs. Opcode probes establish operation
@@ -1257,7 +1332,10 @@ verification and historical records live in TESTING.md.
 
 ### BSD and macOS
 
-kqueue supplies readiness and EVFILT_USER wake today. TCP readiness operations
+kqueue supplies readiness and EVFILT_USER wake, gated through `src/platform/kqueue/wake.zig`
+(`NOTE_TRIGGER` only after the gate observes `.sleeping`, bounded `EINTR`
+retries, wait sleep/consume transitions in `events.zig`) with wake metrics
+merged by `metrics()`. TCP readiness operations
 share one one-shot waiter per socket, try nonblocking syscalls immediately,
 rearm after would-block, and check `SO_ERROR` for connect. Pipe, Unix socket,
 and TTY descriptors reuse the same one-shot waiter through `watch_fd` with
@@ -1317,7 +1395,11 @@ wrapper lifetime ends when its wrapped handle or socket closes; a
 fresh wrapper is required for each lifetime and the old wrapper rejects use
 after close. Winsock startup uses the pure process-global state machine in
 `src/platform/windows/winsock_startup.zig`, keeping contention retries bounded
-and preserving raw failure codes for retry. PostQueuedCompletionStatus provides the wake path. Cancellation
+and preserving raw failure codes for retry. PostQueuedCompletionStatus provides the wake path,
+gated through `src/platform/windows/wake.zig` (at most one wake packet per
+sleep cycle, leftover wake packets skipped in O(1) without ready events or
+spinning, `metrics()` merging wake counters, and readiness translation in
+`readiness.zig`). Cancellation
 uses CancelIoEx and waits for the matching completion record before invoking the
 callback; overlapped slots and caller buffers stay live until that packet
 arrives. Win32 handles and Winsock sockets are distinct types and are wrapped

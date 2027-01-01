@@ -16,7 +16,12 @@ tempus is a pure Zig 0.17.1 library using only the standard library and native
 OS interfaces. M0-M13 are implemented and verified, and the M14 hardening tree
 is merged (PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark
 scripts, unittest tests, and package validation); PR #76 passed all 31 hosted
-checks. See
+checks. Merged PR #82-#89 add cache-line-isolated `WakeGate` wake gating,
+Linux io_uring in-ring wake drain, kqueue/IOCP parity, the ReleaseFast
+head-to-head comparison runner and charts in [bench/README.md](bench/README.md),
+and `.github/workflows/bench-compare.yml`; live run `53169994833` passed both
+compare and refresh jobs and PR #89 merged the refreshed files at `d84a213`
+(workflow evidence only, not a parity pass). See
 [CODEBASE.md](CODEBASE.md#source-layout) for module boundaries and paths,
 [TESTING.md](TESTING.md#local-verification-evidence) for central verification
 evidence including merged PR results and historical `/bench` runs, and
@@ -34,7 +39,14 @@ backends (`src/platform/`), stream core, TCP, UDP, pipes, and TTY
 `bench/`, and M14 stress/parity/validator tests plus developer-only Python 3
 standard-library scripts under `scripts/` (`verify_release.py`,
 `bench_authorize.py`, `bench_report.py`) with unittest tests (`test_*.py`).
-Merged PR #77 adds bounded sparse loop scans and pending stream/completion
+Merged PR #82-#89 add `src/platform/wake_gate.zig`,
+`src/platform/kqueue/{events,wake}.zig`, `src/platform/windows/{readiness,wake}.zig`,
+comparison tooling in `scripts/bench_compare/*` with pinned external harnesses
+under `scripts/bench_compare/harnesses/`, unittest modules
+`scripts/test_bench_compare_{release,report,workflow}.py` (104 Python tests
+total), `bench/README.md`, `bench/charts/*.svg`, and
+`.github/workflows/bench-compare.yml`. Merged PR #77 adds bounded sparse loop
+scans and pending stream/completion
 liveness tracking in `src/loop/stream_driver/liveness.zig` and
 `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
 with layout entries in `tests/check-test/layout_test.zig`.
@@ -43,9 +55,12 @@ deterministic fixtures under `tests/support/`, and M14 stress, contract, and
 performance suites. CI workflows are configured for native build/check/test,
 `verify-release`, and Python release tests on hosted Linux (x86_64 and arm64),
 macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, a lint
-workflow with pre-commit and Python release tests, and 21
-compile-only cross build/check targets including `arm-linux-musleabihf`; PR #76
-passed all 31 hosted checks. NetBSD, OpenBSD, and `arm-linux-musleabihf` remain
+workflow with pre-commit and Python release tests, 21
+compile-only cross build/check targets including `arm-linux-musleabihf`, and
+`.github/workflows/bench-compare.yml`; PR #76 passed all 31 hosted checks, PR
+#83-#88 each recorded 31/31 pull-request checks green, and live
+`bench-compare` run `53169994833` passed compare and refresh. NetBSD, OpenBSD,
+and `arm-linux-musleabihf` remain
 compile-only and DragonFly is
 not compile-checked because its libc is unavailable in the verified toolchain.
 
@@ -117,7 +132,11 @@ zig fmt .          # apply formatting
 `zig build bench` was verified at `2f7ff24` and accepts
 `-Dbench-section=all|simd|backends|parity`, `-Dbench-workload=<name>`, and
 `-Dbench-backend=auto|force_epoll|force_io_uring`; each measurement record is
-now validated through `tests/perf-test/validator.zig` before output. `zig build
+now validated through `tests/perf-test/validator.zig` before output.
+`-Dbench-optimize=safe|fast` (default `safe`) selects ReleaseSafe or ReleaseFast
+consistently for all bench artifacts, and `zig build bench-install
+-Dbench-optimize=fast` installs the bench executable without changing package
+metadata or `build.zig.zon` dependencies/package paths. `zig build
 check` compiles `bench/` on all 21 cross targets, including compile-only
 `arm-linux-musleabihf`. `zig build package` installs
 the static library plus `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`.
@@ -143,10 +162,14 @@ Build rules:
 - `build.zig` builds the `tempus` module and library with Zig 0.17.1, installs
   package metadata, and wires `package` and development-only `verify-release`
   steps; `scripts/` Python scripts and unittest tests are owned by `release`.
-- `bench/` holds the zero-dependency ReleaseSafe benchmark suite; harness and
-  workload sources are owned by `testing` and `build.zig` wiring by `release`.
-  `bench/parity.zig` validates measurement records through
-  `tests/perf-test/validator.zig`.
+- `bench/` holds the zero-dependency ReleaseSafe benchmark suite (ReleaseFast
+  via `-Dbench-optimize=fast`); harness and workload sources are owned by
+  `testing` and `build.zig` wiring by `release`. `bench/parity.zig` validates
+  measurement records through `tests/perf-test/validator.zig`.
+  `scripts/bench_compare/` and `scripts/bench_compare/harnesses/` hold the
+  stdlib-only ReleaseFast head-to-head comparison tooling and external
+  competitor harnesses; generated results live in `bench/README.md` markers and
+  `bench/charts/*.svg`.
 - `tests/main.zig` aggregates category tests under `tests/<area>-test/`,
   including `tests/stress-test/` and `tests/contract-test/`.
 - `tests/check-test/layout_test.zig` checks the grouped source layout, the
@@ -214,6 +237,58 @@ passing workflow run is not a parity pass. Do not claim benchmark or
 permission-check results that were not observed. The benchmark
 command itself is `zig build bench`, and every measurement record is validated
 through `tests/perf-test/validator.zig`.
+
+### ReleaseFast comparison and chart refresh
+
+Use a writable external cache directory (or set `BENCH_CACHE_DIR`) for the
+pinned competitor sources and built binaries; they are never committed or
+linked into the library. Regenerate the committed summary and charts with:
+
+```sh
+export BENCH_CACHE_DIR=/path/to/external/tempus-bench-cache
+python3 scripts/bench_compare/setup_competitors.py --cache-dir "$BENCH_CACHE_DIR"
+python3 scripts/bench_compare/runner.py --cache-dir "$BENCH_CACHE_DIR" \
+  --output bench-compare.json --trials 3
+python3 scripts/bench_compare/report.py --input bench-compare.json \
+  --readme bench/README.md --charts-dir bench/charts
+python3 scripts/bench_compare/report.py --input bench-compare.json \
+  --readme bench/README.md --charts-dir bench/charts --check
+python3 -m unittest discover -s scripts
+```
+
+`setup_competitors.py` verifies and materializes the pinned libxev, libuv, and
+zio revisions outside the worktree; `runner.py` runs the six-workload matrix
+with timing medians and separate whole-process `strace` passes, recording
+skipped rows only with explicit reasons; `report.py` rewrites only the region
+between `<!-- bench-results:start -->` and `<!-- bench-results:end -->` in
+`bench/README.md` and regenerates deterministic pure-SVG
+`bench/charts/{throughput,latency,rss,syscalls}-chart.svg`, while `--check`
+verifies the generated output matches without writing. All tooling uses only
+the Python 3 standard library and the unittest modules
+`scripts/test_bench_compare_{release,report,workflow}.py` (104 Python tests
+total) run on Windows and Linux.
+
+`.github/workflows/bench-compare.yml` sets workflow-level `permissions: {}` and
+splits two trust-separated jobs. The read-only `compare` job (`ubuntu-24.04`,
+Zig 0.17.1, pinned action SHAs, `contents: read`, non-fatal `strace` ptrace
+probe, external cache under `runner.temp`) runs the comparison, previews and
+`--check`s report rendering, appends the summary to `$GITHUB_STEP_SUMMARY`, and
+uploads the validated `bench-compare-<sha>` JSON artifact. The refresh job has
+`contents: write` and `pull-requests: write`, checks out trusted `github.sha`,
+runs only under the default-branch job guard
+`github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch`,
+downloads only that artifact, rewrites only the five allowlisted files
+(`bench/README.md` plus the four charts), checks staged SVG files stay within
+600 lines and `git diff --cached --check`, commits with `[skip ci]`, and always
+uploads the `bench-refresh-<sha>` artifact before attempting a direct push. When
+the default branch rejects direct pushes it falls back to `bench/refresh-charts`,
+first attempts `gh pr create`, and logs the compare URL when repository settings
+block Actions pull-request creation. On merge of PR #88 (`3b6e21b`), live run `53169994833` passed both
+`Compare ReleaseFast Benchmarks` (`164649680910`) and `Refresh Bench Charts and
+Summary` (`164650605275`); `refresh` fell back to `bench/refresh-charts` and PR
+#89 (`d84a213`) squash-merged the refreshed hosted `ubuntu-24.04` charts and
+summary table. This is workflow evidence only and does not declare the Global
+Parity Gate passed; version `0.1.0` remains unreleased.
 
 ## Pre-commit Hooks
 
@@ -344,11 +419,14 @@ scenarios. These rules apply as tests and implementation are added:
   with `validator_cases.zig` and `perf_gate_helpers.zig`; `bench/parity.zig`
   validates every emitted measurement record. Developer-only Python unittest
   tests under `scripts/` (`test_verify_release.py`, `test_bench_authorize.py`,
-  and `test_bench_report.py`) cover release verification, clean package-subset
-  builds without scripts or Python, and benchmark workflow scripts.
-  Package changes also use `zig build package` and `zig build verify-release`.
-  Do not claim CI, `/bench`, performance parity, or release results that were
-  not observed.
+  `test_bench_report.py`, `test_bench_compare_release.py`,
+  `test_bench_compare_report.py`, and `test_bench_compare_workflow.py`) cover
+  release verification, clean package-subset builds without scripts or Python,
+  benchmark authorization/report validation, comparison harness/cache checks,
+  report markers/escaping/median/ratio/path cases, and workflow permissions and
+  guards. Package changes also use `zig build package` and
+  `zig build verify-release`. Do not claim CI, `/bench`, performance parity, or
+  release results that were not observed.
 - Run both Debug and ReleaseSafe suites before review.
 - For SIMD and performance changes, add deterministic scalar-versus-vector
   differential tests before benchmarks and record measured results and open
@@ -411,10 +489,12 @@ Release verification tooling exists:
   `--prefix` to `zig-out` and accepts `--prefix` and `--library-name`
   overrides; unknown arguments fail.
 - Python 3 standard-library scripts under `scripts/` (`verify_release.py`,
-  `bench_authorize.py`, `bench_report.py`) and their unittest modules
-  (`test_verify_release.py`, `test_bench_authorize.py`, `test_bench_report.py`)
-  are developer-only, excluded from `build.zig.zon` package paths/fetch, and
-  not needed to build the library or run `zig build test`. Run the tests with
+  `bench_authorize.py`, `bench_report.py`, and `bench_compare/*`) and their
+  unittest modules (`test_verify_release.py`, `test_bench_authorize.py`,
+  `test_bench_report.py`, `test_bench_compare_release.py`,
+  `test_bench_compare_report.py`, `test_bench_compare_workflow.py`) are
+  developer-only, excluded from `build.zig.zon` package paths/fetch, and not
+  needed to build the library or run `zig build test`. Run the tests with
   `python3 -m unittest discover -s scripts`.
 
 Release changes use semantic versioning and must align the package manifest
@@ -423,7 +503,11 @@ version, `CHANGELOG.md` heading, documentation, optional release tag, and any
 (unittest) covers option/manifest/semver/README/tag/archive/library/package-metadata
 validation and clean-source package-subset builds without `scripts/` or Python;
 `scripts/test_bench_authorize.py` and `scripts/test_bench_report.py` cover
-benchmark workflow authorization and report validation. Before any publication,
+benchmark workflow authorization and report validation, and
+`scripts/test_bench_compare_release.py`, `scripts/test_bench_compare_report.py`,
+and `scripts/test_bench_compare_workflow.py` cover the ReleaseFast comparison
+tooling, chart/report generation, and split-permission workflow guards. Before
+any publication,
 run the complete local gates (`zig fmt --check .`, `zig build`, `zig build
 check`, `zig build test --summary all`, `zig build package`, `zig build
 verify-release`, and `python3 -m unittest discover -s scripts`) and record
