@@ -107,7 +107,7 @@ pub fn PollHandle(comptime kind: handle.HandleKind) type {
 
         pub const Callback = *const fn (*Self) void;
 
-        handle: handle.Handle = .{},
+        handle: handle.Handle align(16) = .{},
         callback: ?Callback = null,
         userdata: ?*anyopaque = null,
         interest: contract.Interest = .{},
