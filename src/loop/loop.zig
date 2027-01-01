@@ -66,6 +66,8 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         config: Config,
         handle_hot: []handle.HotRecord = &.{},
         handle_ptrs: []?*handle.Handle = &.{},
+        handle_free: []u32 = &.{},
+        handle_free_len: u32 = 0,
         poll_registry: observers.PollRegistry(OpDriver.Fd) = .{},
         observer_batch: []snapshot.Entry = &.{},
         timer_heap: timer.TimerHeap = .{},
@@ -219,20 +221,22 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
         /// Registers a caller-owned handle into a free generation-tagged hot slot.
         pub fn register_handle(self: *Self, h: *handle.Handle, adopted: bool) errors.Error!void {
             if (h.slot.is_valid()) return error.Busy;
-            for (self.handle_hot, 0..) |*hot, index| {
-                if (hot.get_state() != .unused) continue;
-                const generation = handle.SlotId.next_generation(hot.generation);
-                const slot: handle.SlotId = .{ .index = @intCast(index), .generation = generation };
-                const tr = try handle.transition_register(hot.*, slot, h.kind, adopted);
-                if (adopted and h.release_callback == null) return error.InvalidArgument;
-                h.slot = slot;
-                loop_handles.link(&self.walk_head, h);
-                self.handle_ptrs[index] = h;
-                self.apply_handle_transition(h, tr);
-                std.debug.assert(h.slot.is_valid() and self.handle_hot[index].slot_id().eql(slot));
-                return;
-            }
-            return error.QueueFull;
+            if (self.handle_free_len == 0) return error.QueueFull;
+            const free_len = self.handle_free_len - 1;
+            const index: usize = self.handle_free[free_len];
+            std.debug.assert(index < self.handle_hot.len);
+            const hot = &self.handle_hot[index];
+            std.debug.assert(hot.get_state() == .unused);
+            const generation = handle.SlotId.next_generation(hot.generation);
+            const slot: handle.SlotId = .{ .index = @intCast(index), .generation = generation };
+            const tr = try handle.transition_register(hot.*, slot, h.kind, adopted);
+            if (adopted and h.release_callback == null) return error.InvalidArgument;
+            self.handle_free_len = free_len;
+            h.slot = slot;
+            loop_handles.link(&self.walk_head, h);
+            self.handle_ptrs[index] = h;
+            self.apply_handle_transition(h, tr);
+            std.debug.assert(h.slot.is_valid() and self.handle_hot[index].slot_id().eql(slot));
         }
 
         pub fn handle_activate(self: *Self, h: *handle.Handle) errors.Error!void {
@@ -354,7 +358,7 @@ pub fn LoopType(comptime Backend: type, comptime Clock: type) type {
             const hot = try self.validated_hot(&t.handle);
             const sequence = self.timer_heap.sequence_next;
             const tr = try timer.transition_arm(hot.*, self.now_ns, timeout_ns, repeat_ns, sequence);
-            try self.timer_heap.arm(t, tr.deadline_ns, repeat_ns);
+            try self.timer_heap.arm_at_now(t, tr.deadline_ns, repeat_ns, self.now_ns);
             std.debug.assert(t.is_armed() and t.sequence == sequence);
             self.apply_handle_transition(&t.handle, tr.handle_transition);
             std.debug.assert(t.repeat_ns == repeat_ns);

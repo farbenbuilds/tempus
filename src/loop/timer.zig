@@ -9,9 +9,10 @@ const std = @import("std");
 const errors = @import("../core/error.zig");
 const handle = @import("../core/handle.zig");
 const metrics = @import("metrics.zig");
+const timer_fifo = @import("timer_fifo.zig");
 
 /// Sentinel heap index for a timer that is not armed.
-pub const no_index: u32 = std.math.maxInt(u32);
+pub const no_index: u32 = timer_fifo.no_index;
 
 /// Timer expiry callback invoked on the loop thread after a fire effect.
 pub const Callback = *const fn (*Timer) void;
@@ -63,6 +64,7 @@ pub const Timer = struct {
     repeat_ns: u64 = 0,
     sequence: u64 = 0,
     heap_index: u32 = no_index,
+    pending_index: u32 = no_index,
     callback: ?Callback = null,
     userdata: ?*anyopaque = null,
 
@@ -79,13 +81,14 @@ pub const Timer = struct {
         self.repeat_ns = 0;
         self.sequence = 0;
         self.heap_index = no_index;
+        self.pending_index = no_index;
         self.callback = callback;
         self.userdata = userdata;
         std.debug.assert(!self.is_armed());
     }
 
     pub fn is_armed(self: *const Timer) bool {
-        return self.heap_index != no_index;
+        return self.heap_index != no_index or self.pending_index != no_index;
     }
 };
 
@@ -206,12 +209,11 @@ pub fn transition_disarm(hot: handle.HotRecord, armed: bool) errors.Error!Disarm
     return .{ .handle_transition = null, .effects = effects };
 }
 
-/// Loop-owned contiguous min-heap allocated once at initialization.
-///
-/// Every armed timer's heap_index mirrors its position in timers and entries.
+/// Loop-owned contiguous min-heap allocated once with an ordered zero-delay FIFO.
 pub const TimerHeap = struct {
     entries: []HotEntry = &.{},
     timers: []?*Timer = &.{},
+    pending: timer_fifo.Fifo(Timer) = .{},
     len: u32 = 0,
     capacity_max: u32 = 0,
     sequence_next: u64 = 1,
@@ -223,28 +225,36 @@ pub const TimerHeap = struct {
         const entries = gpa.alloc(HotEntry, cap) catch return error.OutOfMemory;
         errdefer gpa.free(entries);
         const timers = gpa.alloc(?*Timer, cap) catch return error.OutOfMemory;
+        errdefer gpa.free(timers);
         @memset(timers, null);
-
-        self.* = .{ .entries = entries, .timers = timers, .capacity_max = capacity_max };
+        const pending_slots = gpa.alloc(?*Timer, cap) catch return error.OutOfMemory;
+        @memset(pending_slots, null);
+        self.* = .{
+            .entries = entries,
+            .timers = timers,
+            .capacity_max = capacity_max,
+        };
+        self.pending.bind(pending_slots, capacity_max);
         std.debug.assert(self.capacity_max == @as(u32, @intCast(self.entries.len)));
         std.debug.assert(self.capacity_max == @as(u32, @intCast(self.timers.len)));
     }
 
     /// Frees heap storage; requires every armed timer disarmed first.
     pub fn deinit(self: *TimerHeap, gpa: std.mem.Allocator) void {
-        std.debug.assert(self.len == 0);
+        std.debug.assert(self.len == 0 and self.pending.is_empty());
         if (self.entries.len > 0) gpa.free(self.entries);
         if (self.timers.len > 0) gpa.free(self.timers);
+        self.pending.deinit(gpa);
 
         self.* = .{};
     }
 
     pub fn count(self: *const TimerHeap) u32 {
-        return self.len;
+        return self.len + self.pending.count();
     }
 
     pub fn is_empty(self: *const TimerHeap) bool {
-        return self.len == 0;
+        return self.len == 0 and self.pending.is_empty();
     }
 
     pub fn capacity(self: *const TimerHeap) u32 {
@@ -260,17 +270,77 @@ pub const TimerHeap = struct {
 
     /// Arms a timer, or updates an armed timer in place without extra capacity.
     pub fn arm(self: *TimerHeap, timer: *Timer, deadline_ns: u64, repeat_ns: u64) errors.Error!void {
+        return self.schedule(timer, deadline_ns, repeat_ns, null);
+    }
+
+    /// Arms from the loop clock so zero-delay rearms use the ordered FIFO.
+    pub fn arm_at_now(
+        self: *TimerHeap,
+        timer: *Timer,
+        deadline_ns: u64,
+        repeat_ns: u64,
+        now_ns: u64,
+    ) errors.Error!void {
+        return self.schedule(timer, deadline_ns, repeat_ns, now_ns);
+    }
+
+    fn schedule(
+        self: *TimerHeap,
+        timer: *Timer,
+        deadline_ns: u64,
+        repeat_ns: u64,
+        now_ns: ?u64,
+    ) errors.Error!void {
         std.debug.assert(timer.handle.kind == .timer);
         std.debug.assert(self.len <= self.capacity_max);
-        if (timer.is_armed()) {
+        std.debug.assert(self.pending.count() <= self.capacity_max);
+        if (timer.pending_index != no_index) {
+            self.pending.detach(timer);
+            self.counters.rearms += 1;
+            const sequence = self.next_sequence();
+            self.complete_arm(timer, deadline_ns, repeat_ns, sequence, now_ns);
+            return;
+        }
+        if (timer.heap_index != no_index) {
             self.rearm(timer, deadline_ns, repeat_ns);
             return;
         }
-        if (self.len >= self.capacity_max) return error.QueueFull;
+        if (self.count() >= self.capacity_max) return error.QueueFull;
 
         self.counters.arms += 1;
-        const index = self.len;
         const sequence = self.next_sequence();
+        self.complete_arm(timer, deadline_ns, repeat_ns, sequence, now_ns);
+    }
+
+    fn complete_arm(
+        self: *TimerHeap,
+        timer: *Timer,
+        deadline_ns: u64,
+        repeat_ns: u64,
+        sequence: u64,
+        now_ns: ?u64,
+    ) void {
+        if (self.pending.eligible(deadline_ns, sequence, now_ns)) {
+            std.debug.assert(timer.heap_index == no_index and timer.pending_index == no_index);
+            std.debug.assert(self.len + self.pending.count() <= self.capacity_max);
+            self.pending.append(timer, deadline_ns, repeat_ns, sequence);
+            self.counters.immediate_arms += 1;
+            std.debug.assert(timer.is_armed());
+            return;
+        }
+        self.push_heap(timer, deadline_ns, repeat_ns, sequence);
+    }
+
+    fn push_heap(
+        self: *TimerHeap,
+        timer: *Timer,
+        deadline_ns: u64,
+        repeat_ns: u64,
+        sequence: u64,
+    ) void {
+        std.debug.assert(self.len < self.capacity_max);
+        std.debug.assert(timer.heap_index == no_index and timer.pending_index == no_index);
+        const index = self.len;
         self.entries[index] = .{
             .deadline_ns = deadline_ns,
             .sequence = sequence,
@@ -293,7 +363,12 @@ pub const TimerHeap = struct {
 
     /// Updates an armed timer's key and sequence in place with O(log n) sifts.
     pub fn rearm(self: *TimerHeap, timer: *Timer, new_deadline_ns: u64, new_repeat_ns: u64) void {
-        std.debug.assert(timer.is_armed());
+        if (timer.pending_index != no_index) {
+            // Detach frees the timer's own slot, so rearming cannot overflow capacity.
+            self.schedule(timer, new_deadline_ns, new_repeat_ns, null) catch unreachable;
+            return;
+        }
+        std.debug.assert(timer.heap_index != no_index);
         self.counters.rearms += 1;
         const index = timer.heap_index;
         self.assert_live(index, timer);
@@ -301,7 +376,6 @@ pub const TimerHeap = struct {
         timer.deadline_ns = new_deadline_ns;
         timer.repeat_ns = new_repeat_ns;
         timer.sequence = sequence;
-
         self.entries[index] = .{
             .deadline_ns = new_deadline_ns,
             .sequence = sequence,
@@ -318,7 +392,13 @@ pub const TimerHeap = struct {
 
     /// Removes an armed timer and reports whether a slot was freed.
     pub fn disarm(self: *TimerHeap, timer: *Timer) bool {
-        if (!timer.is_armed()) return false;
+        if (timer.pending_index != no_index) {
+            self.counters.disarms += 1;
+            self.pending.detach(timer);
+            std.debug.assert(!timer.is_armed());
+            return true;
+        }
+        if (timer.heap_index == no_index) return false;
         self.counters.disarms += 1;
         const index = timer.heap_index;
         self.assert_live(index, timer);
@@ -351,24 +431,56 @@ pub const TimerHeap = struct {
             const entry_timer = self.timers[index].?;
             if (&entry_timer.handle == target) return self.disarm(entry_timer);
         }
+        if (!self.pending.is_empty()) {
+            for (self.pending.slots) |maybe_timer| {
+                const entry_timer = maybe_timer orelse continue;
+                if (&entry_timer.handle == target) return self.disarm(entry_timer);
+            }
+        }
         return false;
     }
 
     pub fn peek_deadline_ns(self: *const TimerHeap) ?u64 {
-        if (self.len == 0) return null;
-        return self.entries[0].deadline_ns;
+        const heap_deadline: ?u64 = if (self.len != 0) self.entries[0].deadline_ns else null;
+        const pending_deadline: ?u64 = if (self.pending.front()) |timer| timer.deadline_ns else null;
+        if (heap_deadline == null) return pending_deadline;
+        if (pending_deadline == null) return heap_deadline;
+        return @min(heap_deadline.?, pending_deadline.?);
     }
 
     /// Returns the poll wait until the earliest deadline, saturating at zero.
     pub fn next_timeout_ns(self: *const TimerHeap, now_ns: u64) ?u64 {
-        if (self.len == 0) return null;
-        return self.entries[0].deadline_ns -| now_ns;
+        const deadline = self.peek_deadline_ns() orelse return null;
+        return deadline -| now_ns;
     }
 
-    /// Pops the root when it is due at now_ns and restores the heap.
+    /// Pops the earliest due timer from the heap or immediate FIFO.
     pub fn pop_due(self: *TimerHeap, now_ns: u64) ?*Timer {
-        if (self.len == 0) return null;
-        if (self.entries[0].deadline_ns > now_ns) return null;
+        const heap_due = self.len != 0 and self.entries[0].deadline_ns <= now_ns;
+        const pending_timer = self.pending.front();
+        const pending_due = if (pending_timer) |timer| timer.deadline_ns <= now_ns else false;
+        if (!heap_due and !pending_due) return null;
+        const take_pending = if (pending_due and heap_due) blk: {
+            const pending_value = pending_timer.?;
+            const heap_entry = self.entries[0];
+            break :blk !timer_fifo.key_less(
+                heap_entry.deadline_ns,
+                heap_entry.sequence,
+                pending_value.deadline_ns,
+                pending_value.sequence,
+            );
+        } else pending_due;
+        if (take_pending) {
+            self.counters.pops += 1;
+            const timer = self.pending.pop_front();
+            std.debug.assert(!timer.is_armed());
+            return timer;
+        }
+        return self.pop_heap_root();
+    }
+
+    fn pop_heap_root(self: *TimerHeap) *Timer {
+        std.debug.assert(self.len > 0);
         const timer = self.timers[0].?;
         std.debug.assert(timer.heap_index == 0);
         self.assert_live(0, timer);
@@ -473,10 +585,7 @@ pub const TimerHeap = struct {
 const max_sift_steps: u32 = 32;
 
 fn entry_less(a: HotEntry, b: HotEntry) bool {
-    if (a.deadline_ns != b.deadline_ns) return a.deadline_ns < b.deadline_ns;
-    // Signed wrap distance keeps older sequences first across maxInt(u64) -> 0.
-    const distance: i64 = @as(i64, @bitCast(a.sequence -% b.sequence));
-    return distance < 0;
+    return timer_fifo.key_less(a.deadline_ns, a.sequence, b.deadline_ns, b.sequence);
 }
 
 comptime {

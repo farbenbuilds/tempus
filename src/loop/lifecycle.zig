@@ -31,6 +31,12 @@ pub fn init_storage_owned(
     self.handle_ptrs = try gpa.alloc(?*handle.Handle, hot_capacity);
     errdefer gpa.free(self.handle_ptrs);
     @memset(self.handle_ptrs, null);
+    self.handle_free = try gpa.alloc(u32, hot_capacity);
+    errdefer gpa.free(self.handle_free);
+    for (self.handle_free, 0..) |*entry, position| {
+        entry.* = @intCast(hot_capacity - 1 - position);
+    }
+    self.handle_free_len = @intCast(hot_capacity);
     const active_words = ((@as(usize, config.handle_capacity_max) - 1) / 64) + 1;
     self.active_bits = try gpa.alloc(u64, active_words * handle.kind_count);
     errdefer gpa.free(self.active_bits);
@@ -77,6 +83,7 @@ pub fn deinit(comptime Self: type, self: *Self, gpa: std.mem.Allocator) void {
     std.debug.assert(self.loop_ref_count == 0 and self.ops.active_count() == 0 and self.deferred_len == 0);
     std.debug.assert(self.stream_ops.active_count() == 0);
     std.debug.assert(self.retained_completion_len == 0);
+    std.debug.assert(self.handle_free_len == self.handle_free.len);
     for (self.handle_ptrs) |pointer| std.debug.assert(pointer == null);
     gpa.free(self.retained_completions);
     gpa.free(self.deferred_events);
@@ -87,6 +94,7 @@ pub fn deinit(comptime Self: type, self: *Self, gpa: std.mem.Allocator) void {
     self.ops.deinit(gpa);
     gpa.free(self.observer_batch);
     self.poll_registry.deinit(gpa);
+    gpa.free(self.handle_free);
     gpa.free(self.handle_ptrs);
     gpa.free(self.closing_bits);
     gpa.free(self.active_bits);
