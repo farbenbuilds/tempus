@@ -36,14 +36,22 @@ references for backend organization and completion-oriented design.
 M0-M13 are implemented and verified, and the M14 hardening tree is merged
 (PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark scripts,
 unittest tests, and package validation); PR #76 passed all 31 hosted checks.
+Merged PR #82-#89 add cache-line-isolated `WakeGate` wake gating across Linux
+epoll/io_uring, kqueue, and IOCP with io_uring in-ring wake drain, the
+ReleaseFast head-to-head comparison runner and SVG charts in
+[bench/README.md](bench/README.md), and `.github/workflows/bench-compare.yml`;
+live run `53169994833` passed both compare and refresh jobs and PR #89 merged
+the refreshed charts at `d84a213`.
 See [TESTING.md](TESTING.md) for
 per-run verification evidence, merged PR results, and historical `/bench` runs
 and records,
 and [PERFORMANCE.md](PERFORMANCE.md) for measured results and open parity gaps.
 `0.1.0` is unreleased. The Global Parity Gate remains open before M17: M13
-throughput/latency/RSS and syscall-accounting gaps remain, and the M14 diagnostic
-native Linux rerun failed at least one threshold on every Tempus-versus-reference
-row on that host without replacing the M13 record. M15 is policy-gated; M16,
+throughput/latency/RSS and syscall-accounting gaps remain, the hosted
+`ubuntu-24.04` ReleaseFast comparison shows open `async_wake` throughput/latency
+and Peak RSS gaps, and the M14 diagnostic native Linux rerun failed at least one
+threshold on every Tempus-versus-reference row on that host without replacing
+the M13 record. M15 is policy-gated; M16,
 examples, and M17 downstream migration remain planned or deferred. Kqueue
 runtime suites run only on native kqueue targets. The repository contains the
 architecture and policy documents, the MIT license, Nix development shells pinned
@@ -192,7 +200,11 @@ and TTY/console transports:
   (options `-Dbench-section=all|simd|backends|parity`,
   `-Dbench-workload=<name>`, `-Dbench-backend=auto|force_epoll|force_io_uring`),
   with every measurement record validated through
-  `tests/perf-test/validator.zig`,
+  `tests/perf-test/validator.zig`; `-Dbench-optimize=safe|fast` defaults to
+  `safe` and `bench-install` installs bench artifacts without changing package
+  metadata, while `scripts/bench_compare/` runs the pinned competitor
+  comparison in ReleaseFast and regenerates `bench/README.md` and
+  `bench/charts/*.svg`,
 - M14 hardening: merged PR #72/#73/#74/#75 add
   `tests/stress-test/cancellation_close_stress_test.zig` (including three
   fixture setup regression tests),
@@ -218,6 +230,16 @@ and TTY/console transports:
   liveness tracking in `src/loop/stream_driver/liveness.zig` and
   `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
   with layout entries in `tests/check-test/layout_test.zig`,
+- merged PR #82-#89 add `src/platform/wake_gate.zig` (`WakeGate`/`WakeMetrics`/
+  `WakeHint` cache-line-isolated records), kqueue and IOCP wake parity helpers
+  in `src/platform/kqueue/{events,wake}.zig` and
+  `src/platform/windows/{readiness,wake}.zig`, Linux `io_uring`
+  `IORING_OP_READ` wake drain with `POLL_ADD` init-probe fallback, ReleaseFast
+  comparison build options `-Dbench-optimize=safe|fast` and `bench-install`,
+  `scripts/bench_compare/*` with pinned competitor harnesses, and
+  `bench/README.md` plus `bench/charts/*.svg`; `.github/workflows/bench-compare.yml`
+  ran live as run `53169994833` and PR #89 merged the refreshed charts at
+  `d84a213` (workflow evidence only, not a parity pass),
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
@@ -228,6 +250,9 @@ and TTY/console transports:
   `tests/process-test/`, `tests/signal-test/`, `tests/simd-test/`,
   `tests/perf-test/`, `tests/contract-test/`, and `tests/stress-test/`) with
   `tests/main.zig`,
+  wake-gate coverage in
+  `tests/platform-test/{wake_gate,epoll_wake_gate,io_uring_wake_gate,kqueue_wake_gate,iocp_wake_gate}_test.zig`
+  and `tests/perf-test/perf_validator_gate_test.zig`,
   `tests/support.zig`, `counting_allocator.zig`, `fake_backends.zig`,
   `DeferredIo`/`GatedIo`, `FakeObserverBackend`, `BlockingWakeBackend`,
   `FakeStreamTransportState`, `FakeStreamBackend`, `FakeProcessBackend`,
@@ -295,10 +320,14 @@ formatting, pre-commit, and Python release tests, native build/check/test plus
 `verify-release` on hosted Linux, macOS, and Windows runners (`ubuntu-latest`,
 `ubuntu-24.04-arm`, `macos-15-intel`, `macos-15`, and `windows-latest`), locked
 Nix checks, FreeBSD 15.1 x86_64 tests in an isolated VM, compile-only cross
-build/check on 21 targets including `arm-linux-musleabihf`, and the main-only
+build/check on 21 targets including `arm-linux-musleabihf`, the main-only
 trusted-checkout manual/`/bench` benchmark workflow with Python authorization
 and report scripts, 7-day artifact retention, and a validated artifact link
-comment. Original PR #74 live `/bench` runs remain historical; refactored
+comment, and the split-permission `.github/workflows/bench-compare.yml`
+ReleaseFast head-to-head comparison and chart-refresh workflow whose live run
+`53169994833` passed both jobs before PR #89 merged the refreshed files at
+`d84a213` (workflow evidence only, not a parity pass). Original PR #74 live
+`/bench` runs remain historical; refactored
 `/bench` run `53107901809` on PR #78 head
 `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
 `comment` with 12 backend and 6 parity artifact records and zero failures

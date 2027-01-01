@@ -6,11 +6,19 @@ results and open parity gaps in [PERFORMANCE.md](PERFORMANCE.md), and ownership
 in [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md). The M14 hardening tree is merged
 (merged PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark scripts,
 unittest tests, and package validation); PR #76 passed all 31 hosted checks.
-`0.1.0` is unreleased. The Global Parity Gate
+`0.1.0` is unreleased. Merged PR #82-#89 record the cross-thread wakeup
+optimization (`WakeGate`, Linux io_uring in-ring `IORING_OP_READ` wake drain
+with `POLL_ADD` fallback, kqueue/IOCP parity), the ReleaseFast head-to-head
+comparison runner and charts in `bench/README.md`, and the split-permission
+`.github/workflows/bench-compare.yml`; live run `53169994833` passed both
+compare and refresh jobs and PR #89 merged the refreshed charts at `d84a213`
+(workflow evidence only, not a parity pass). The Global Parity Gate
 remains open before M17: historical M13 throughput/latency/RSS and external
-syscall-count gaps remain, and the M14 native Linux diagnostic rerun recorded
-separate whole-process `strace` counts while failing at least one threshold on
-every Tempus-versus-reference row on that host (diagnostic only). M15 is
+syscall-count gaps remain, the hosted `ubuntu-24.04` ReleaseFast comparison
+shows open `async_wake` throughput/latency and Peak RSS gaps, and the M14 native
+Linux diagnostic rerun recorded separate whole-process `strace` counts while
+failing at least one threshold on every Tempus-versus-reference row on that host
+(diagnostic only). M15 is
 policy-gated; M16, examples, and the uWebZockets migration remain planned or
 future; M17 parity remains deferred to the downstream repository. Kqueue runtime
 suites run only on native kqueue targets. No released API exists. See
@@ -75,15 +83,15 @@ the `macos-15` ARM runner queued in hosted run `52817360535` is not claimed.
 
 ### How to use a milestone
 
-- **Choosing work** — Read the intended outcome and dependencies first. A milestone number indicates
+- **Choosing work** - Read the intended outcome and dependencies first. A milestone number indicates
   roadmap order. M15 requires a separate policy decision and does not block M16 or M17.
-- **Implementing a slice** — Match the checklist path to the [source map](CODEBASE.md#source-layout)
+- **Implementing a slice** - Match the checklist path to the [source map](CODEBASE.md#source-layout)
   and [owner](AGENT_DIRECTORY.md#roster). Use [TESTING.md](TESTING.md) to demonstrate the failure
   before changing the implementation. For completed milestones these failures describe regression cases.
-- **Reviewing a change** — Check the observable outcome and the local gate, including cancellation and
+- **Reviewing a change** - Check the observable outcome and the local gate, including cancellation and
   overload. A checked file task alone does not establish runtime support or performance parity.
   Consult the [reference map](#upstream-counterparts-by-milestone) for design comparisons.
-- **Making a performance claim** — Follow [PERFORMANCE.md](PERFORMANCE.md) and the
+- **Making a performance claim** - Follow [PERFORMANCE.md](PERFORMANCE.md) and the
   [global gate](#global-measurable-performance-parity-gate-evaluated-after-correctness).
   M13 measures library workloads. M17 repeats the comparison in the downstream application.
 
@@ -750,7 +758,7 @@ PERFORMANCE.md and extended FS parity remains under M17.
 
 ## M11: DNS and OS Random
 
-Resolve names and obtain OS entropy within the caller’s storage and concurrency budgets.
+Resolve names and obtain OS entropy within the caller's storage and concurrency budgets.
 
 **Depends on:** M4 bounded caller-supplied concurrency and work requests; M1 request lifecycle.
 
@@ -1172,12 +1180,15 @@ test run `53113021143` at `83f0a30` completed successfully.
 
 ## Wakeup Path Optimization and ReleaseFast Comparison
 
-**Status:** Planned. This section records the baseline diagnosis, candidate
-decisions, required invariants, and test-first delivery slices. No wake
-optimization, ReleaseFast comparison result, competitor parity, or release
-claim is made until the listed implementation PRs land and their recorded
-results are added to [TESTING.md](TESTING.md) and [PERFORMANCE.md](PERFORMANCE.md).
-PR 1 changes only `TODO.md`.
+**Status:** Landed in PR #82-#89 (`be94f67`, `e660e3f`, `9eac93c`, `c5a50eb`,
+`9fe9fb0`, `a724e41`, `3b6e21b`, and PR #89 `d84a213`). The wake gate and Linux
+io_uring in-ring wake drain are implemented with WSL2 ReleaseSafe measurements
+recorded in [PERFORMANCE.md](PERFORMANCE.md); the ReleaseFast comparison runner,
+SVG charts, and `bench/README.md` are landed, and live
+`.github/workflows/bench-compare.yml` run `53169994833` passed compare and
+refresh before PR #89 merged the refreshed files. `0.1.0` remains unreleased
+and the Global Parity Gate remains open before M17; no competitor parity pass or
+release claim is made. PR 1 changes only `TODO.md`.
 
 **Owners:** `docs` owns this file and PR 8; PR 2 coordinates `platform`, `loop`,
 and `testing`; PR 3 coordinates `platform`, `loop`, and `testing`; PR 4
@@ -1616,7 +1627,7 @@ fairness rules, and delivery slices. No code, build, test, workflow, or
 benchmark result is claimed. Verification: `git diff --check`, line-length
 check, `graphify update .`, `git status --short`.
 
-- [ ] TODO.md - record wakeup optimization and ReleaseFast comparison plan.
+- [x] TODO.md - record wakeup optimization and ReleaseFast comparison plan (merged as `be94f67`, PR #82).
 
 #### PR 2 - Wake gate core and loop layout (`platform`, `loop`, `testing`)
 
@@ -1628,18 +1639,18 @@ all 21 cross-target checks compile. Verification: `zig fmt --check .`, `zig buil
 `zig build check`, `zig build test --summary all`, cross-target checks,
 `git diff --check`, `pre-commit run --all-files`, `graphify update .`.
 
-- [ ] src/platform/wake_gate.zig - pure `WakeGate` transitions and padded gate record.
-- [ ] src/platform/platform.zig - expose the internal `wake_gate` module for backends and tests.
-- [ ] src/loop/loop.zig - isolate `async_wake_hint` in a full cache-line record; keep `wake()` delegating.
-- [ ] src/loop/async_driver.zig - adapt to the isolated wake-hint record without send/run_phase changes.
-- [ ] src/loop/drive.zig - adapt wake-hint reads to the isolated record.
-- [ ] src/core/layout.zig - pin gate, wake metrics, and hint sizes, offsets, and cache-line separation.
-- [ ] tests/platform-test/wake_gate_test.zig - transition table, RMW linearization,
+- [x] src/platform/wake_gate.zig - pure `WakeGate` transitions, `WakeMetrics`, `WakeHint`, padded records.
+- [x] src/platform/platform.zig - expose the internal `wake_gate` module for backends and tests.
+- [x] src/loop/loop.zig - isolate `async_wake_hint` in a full cache-line record; keep `wake()` delegating.
+- [x] src/loop/async_driver.zig - adapt to the isolated wake-hint record without send/run_phase changes.
+- [x] src/loop/drive.zig - adapt wake-hint reads to the isolated record.
+- [x] src/core/layout.zig - pin gate, wake metrics, and hint sizes, offsets, and cache-line separation.
+- [x] tests/platform-test/wake_gate_test.zig - transition table, RMW linearization,
   mandatory multi-producer shared-line/padded contention stress, layout checks.
-- [ ] tests/loop-test/async_wake_hint_test.zig - update hint access and cache-line isolation assertions.
-- [ ] tests/perf-test/perf_gate_test.zig - update exact proof and offset counts for the new layout proofs.
-- [ ] tests/main.zig - aggregate the new wake-gate test category.
-- [ ] tests/check-test/layout_test.zig - register new source and test paths.
+- [x] tests/loop-test/async_wake_hint_test.zig - update hint access and cache-line isolation assertions.
+- [x] tests/perf-test/perf_gate_test.zig - update exact proof and offset counts for the new layout proofs.
+- [x] tests/main.zig - aggregate the new wake-gate test category.
+- [x] tests/check-test/layout_test.zig - register new source and test paths.
 
 #### PR 3 - Linux wake optimization (`platform`, `loop`, `testing`)
 
@@ -1655,22 +1666,24 @@ semantics are tested; gate hit rate is recorded. Verification requires Linux run
 `pre-commit run --all-files`, `graphify update .`. Do not claim these pass
 until run on Linux.
 
-- [ ] src/platform/io_uring.zig - gate wake, separated metrics, wake buffer ownership, wake rearm.
-- [ ] src/platform/io_uring/state.zig - classify wake CQE results and generations; extract before adding.
-- [ ] src/platform/io_uring/sys.zig - eventfd wake helpers and the conditional in-ring read path.
-- [ ] src/platform/io_uring/ops.zig - rollback/cancel staging for wake reads and cleanup generation targeting.
-- [ ] src/platform/epoll.zig - gate eventfd write, sleep transitions on blocking waits/errors, timeout 0.
-- [ ] src/loop/metrics.zig - finalize `wake_calls`/`wake_syscalls`/`syscalls` docs and separated metrics.
-- [ ] tests/platform-test/epoll_test.zig - gate suppression, sleeping wake, forced timeout 0,
-  error exits, multi-producer contention.
-- [ ] tests/platform-test/io_uring_test.zig - gate, wake CQE results, cleanup/deinit watchdog,
+- [x] src/platform/io_uring.zig - gate wake, separated metrics, heap wake buffer ownership, WakeMode fallback.
+- [x] src/platform/io_uring/state.zig - classify wake CQE results and generations.
+- [x] src/platform/io_uring/sys.zig - eventfd wake helpers, init wake-mode probe, conditional in-ring read path.
+- [x] src/platform/io_uring/types.zig - `WakeMode` (`read_in_ring` vs `poll_add_drain` fallback).
+- [x] src/platform/epoll.zig - gate eventfd write, sleep transitions on blocking waits/errors, timeout 0.
+- [x] src/loop/metrics.zig - finalize `wake_calls`/`wake_syscalls`/`syscalls` docs and separated metrics.
+- [x] tests/platform-test/epoll_test.zig and epoll_wake_gate_test.zig - gate suppression, sleeping wake,
+  forced timeout 0, error exits, multi-producer contention.
+- [x] tests/platform-test/io_uring_wake_gate_test.zig - gate, wake CQE results, cleanup/deinit watchdog,
   value move, leaks, multi-producer contention.
-- [ ] tests/platform-test/io_uring_state_test.zig - pure wake result classification and generation/cancel cases.
-- [ ] tests/platform-test/io_uring_ops_test.zig - staging rollback and cleanup wake generation cases.
-- [ ] tests/perf-test/perf_gate_test.zig - gate-aware assertions and updated syscall accounting.
-- [ ] tests/perf-test/perf_gate_helpers.zig - remove unconditional wake expectations and add gate cases.
-- [ ] tests/perf-test/linux_backend_test.zig - measured gate behavior and updated wake expectations.
-- [ ] tests/check-test/layout_test.zig - register any new helper/test files from line-budget extraction.
+- [x] tests/platform-test/io_uring_state_test.zig and io_uring_state_extra_test.zig - pure wake result
+  classification and generation/cancel cases.
+- [x] tests/platform-test/io_uring_ops_test.zig - staging rollback and cleanup wake generation cases.
+- [x] tests/perf-test/perf_gate_test.zig - gate-aware assertions and updated syscall accounting.
+- [x] tests/perf-test/perf_gate_helpers.zig - remove unconditional wake expectations and add gate cases.
+- [x] tests/perf-test/linux_backend_test.zig - measured gate behavior and updated wake expectations.
+- [x] tests/perf-test/perf_validator_gate_test.zig - validator gate for wake-gate measurement records.
+- [x] tests/check-test/layout_test.zig - register any new helper/test files from line-budget extraction.
 
 #### PR 4 - Cross-backend gate parity (`platform`, `loop`, `testing`)
 
@@ -1683,15 +1696,16 @@ helpers before adding logic. Verification: native macOS/FreeBSD/Windows
 `zig build test --summary all`, Linux suite unchanged, all 21 cross-target
 `zig build check -Dtarget=<target>`, formatting/pre-commit, `graphify update .`.
 
-- [ ] src/platform/kqueue.zig - gate before `kevent`, `EV_CLEAR` flush isolation, sleep transitions, metrics.
-- [ ] src/platform/kqueue/types.zig - gate-safe wake trigger helper and user-event handling.
-- [ ] src/platform/windows.zig - IOCP gate, zero wait, leftover wake packet bounds, sleep, metrics.
-- [ ] src/platform/windows/sys.zig - gated `post_wake` hook and wake packet classification.
-- [ ] src/loop/metrics.zig - documented kqueue/IOCP wake and poll metrics scope if changed.
-- [ ] tests/platform-test/kqueue_test.zig - `EV_CLEAR` coalescing, flush/cancel, cross-thread wake cases.
-- [ ] tests/platform-test/iocp_test.zig - wake-before/during-poll, multiple wakes, leftover packets, zero-ready polls.
-- [ ] tests/main.zig - aggregate new backend wake-gate cases and helpers.
-- [ ] tests/check-test/layout_test.zig - register new backend wake-gate test paths.
+- [x] src/platform/kqueue.zig - gate before `kevent`, `EV_CLEAR` flush isolation, sleep transitions, metrics.
+- [x] src/platform/kqueue/{events,wake}.zig - extracted user-event helper, gated wake trigger, wait transitions.
+- [x] src/platform/windows.zig - IOCP gate, zero wait, leftover wake packet bounds, sleep, metrics.
+- [x] src/platform/windows/{readiness,wake}.zig - extracted readiness translation and gated IOCP wake helpers.
+- [x] src/loop/metrics.zig - documented kqueue/IOCP wake and poll metrics scope.
+- [x] tests/platform-test/kqueue_wake_gate_test.zig - `EV_CLEAR` coalescing, flush/cancel, cross-thread wake cases.
+- [x] tests/platform-test/iocp_wake_gate_test.zig - wake-before/during-poll, multiple wakes, leftover packets,
+  zero-ready polls.
+- [x] tests/main.zig - aggregate new backend wake-gate cases and helpers.
+- [x] tests/check-test/layout_test.zig - register new backend wake-gate test paths.
 
 #### PR 5 - ReleaseFast comparison build and external harnesses (`release`, `testing`)
 
@@ -1706,15 +1720,18 @@ linked into the library; script tests pass. Verification: `zig build bench`,
 targets, `python3 -m unittest discover -s scripts`, `git diff --check`,
 `pre-commit run --all-files`.
 
-- [ ] build.zig - `-Dbench-optimize=safe|fast` for all bench artifacts and separate `bench-install`.
-- [ ] bench/main.zig - ReleaseFast-compatible comparison options and default-safe behavior.
-- [ ] bench/parity.zig - comparison record schema and fixed-spec validation fields.
-- [ ] bench/harness.zig - comparison measurement harness support or split into `bench/compare.zig`.
-- [ ] scripts/bench_compare/__init__.py - package initialization and shared pinned revisions/cache paths.
-- [ ] scripts/bench_compare/setup_competitors.py - pinned libxev/libuv/zio revision
+- [x] build.zig - `-Dbench-optimize=safe|fast` for all bench artifacts and separate `bench-install`.
+- [x] bench/main.zig - ReleaseFast-compatible comparison options and default-safe behavior.
+- [x] bench/parity.zig - comparison record schema and fixed-spec validation fields.
+- [x] bench/harness.zig - comparison measurement harness support and Portable Peak RSS (`VmHWM`).
+- [x] scripts/bench_compare/__init__.py - package initialization and shared pinned revisions/cache paths.
+- [x] scripts/bench_compare/setup_competitors.py - pinned libxev/libuv/zio revision
   verification and external-cache materialization without vendored competitor source.
-- [ ] scripts/bench_compare/runner.py - six-workload matrix, timing vs separate `strace`, skipped reasons.
-- [ ] scripts/test_bench_compare_release.py - stdlib mocked subprocess/cache/pin/skip tests.
+- [x] scripts/bench_compare/harnesses/* - standalone ReleaseFast competitor harnesses
+  (`common.zig`, `libuv_bench.c` and `libuv_{common.h,core.c,tcp.c,udp.c}`,
+  `libxev_{bench,core,tcp,udp}.zig`, and `zio_{bench,core,tcp,udp}.zig`).
+- [x] scripts/bench_compare/runner.py - six-workload matrix, timing vs separate `strace`, skipped reasons.
+- [x] scripts/test_bench_compare_release.py - stdlib mocked subprocess/cache/pin/skip tests.
 
 #### PR 6 - Comparison runner, charts, README (`release`, `docs`)
 
@@ -1729,15 +1746,15 @@ lines and <=120 columns each; stdlib unit tests pass on Windows. Verification:
 `python3 -m unittest discover -s scripts`, regenerate twice and compare,
 `git diff --check`, `pre-commit run --all-files`.
 
-- [ ] scripts/bench_compare/records.py - schema validation, medians/ratios, host metadata, skipped rows.
-- [ ] scripts/bench_compare/charts.py - deterministic pure-SVG chart generation with escaping and bounds.
-- [ ] scripts/bench_compare/report.py - marker-scoped README table regeneration and `--check` mode.
-- [ ] scripts/test_bench_compare_report.py - stdlib XML/marker/escaping/median/ratio/timeout/path tests.
-- [ ] bench/README.md - generated summary markers plus fairness and API caveats.
-- [ ] bench/charts/throughput-chart.svg - deterministic throughput comparison chart, <=600 lines.
-- [ ] bench/charts/latency-chart.svg - deterministic p50/p99 latency comparison chart, <=600 lines.
-- [ ] bench/charts/rss-chart.svg - deterministic peak RSS comparison chart, <=600 lines.
-- [ ] bench/charts/syscalls-chart.svg - deterministic syscall comparison chart, <=600 lines.
+- [x] scripts/bench_compare/records.py - schema validation, medians/ratios, host metadata, skipped rows.
+- [x] scripts/bench_compare/charts.py - deterministic pure-SVG chart generation with escaping and bounds.
+- [x] scripts/bench_compare/report.py - marker-scoped README table regeneration and `--check` mode.
+- [x] scripts/test_bench_compare_report.py - stdlib XML/marker/escaping/median/ratio/timeout/path tests.
+- [x] bench/README.md - generated summary markers plus fairness and API caveats.
+- [x] bench/charts/throughput-chart.svg - deterministic throughput comparison chart, <=600 lines.
+- [x] bench/charts/latency-chart.svg - deterministic p50/p99 latency comparison chart, <=600 lines.
+- [x] bench/charts/rss-chart.svg - deterministic peak RSS comparison chart, <=600 lines.
+- [x] bench/charts/syscalls-chart.svg - deterministic syscall comparison chart, <=600 lines.
 
 #### PR 7 - Automated comparison CI refresh (`release`)
 
@@ -1753,8 +1770,9 @@ paths. Verification: `python3 -m unittest discover -s scripts`,
 `git diff --check`, `pre-commit run --all-files`; workflow syntax/pins reviewed,
 with actual CI evidence recorded only after dispatch or push.
 
-- [ ] .github/workflows/bench-compare.yml - split-permission default-branch-guarded comparison refresh workflow.
-- [ ] scripts/test_bench_compare_workflow.py - optional guard, permission, artifact, and path-safety tests.
+- [x] .github/workflows/bench-compare.yml - split-permission default-branch-guarded comparison refresh workflow
+  (live run `53169994833` passed `compare` and `refresh`).
+- [x] scripts/test_bench_compare_workflow.py - optional guard, permission, artifact, and path-safety tests.
 
 #### PR 8 - Repository documentation sync (`docs`)
 
@@ -1767,14 +1785,14 @@ Verification: `git diff --check`, `pre-commit run --all-files`,
 `python3 -m unittest discover -s scripts` where scripts changed,
 `graphify update .` and a `graphify query` link check.
 
-- [ ] AGENTS.md - update wake path, metrics, benchmark commands, and ownership notes.
-- [ ] CODEBASE.md - source map and contract notes for wake gate, metrics, comparison scripts, charts.
-- [ ] PERFORMANCE.md - record observed wake optimization and ReleaseFast head-to-head results.
-- [ ] TESTING.md - record actually observed deterministic, native, benchmark, and CI evidence.
-- [ ] TODO.md - tick landed slices and update open parity status without premature claims.
-- [ ] CONTRIBUTING.md - document `-Dbench-optimize`, `bench-install`, and comparison runner commands.
-- [ ] AGENT_DIRECTORY.md - update ownership for new wake and benchmark paths and evidence.
-- [ ] README.md - document user-facing benchmark and status only from observed results.
+- [x] AGENTS.md - update wake path, metrics, benchmark commands, and ownership notes.
+- [x] CODEBASE.md - source map and contract notes for wake gate, metrics, comparison scripts, charts.
+- [x] PERFORMANCE.md - record observed wake optimization and ReleaseFast head-to-head results.
+- [x] TESTING.md - record actually observed deterministic, native, benchmark, and CI evidence.
+- [x] TODO.md - tick landed slices and update open parity status without premature claims.
+- [x] CONTRIBUTING.md - document `-Dbench-optimize`, `bench-install`, and comparison runner commands.
+- [x] AGENT_DIRECTORY.md - update ownership for new wake and benchmark paths and evidence.
+- [x] README.md - document user-facing benchmark and status only from observed results.
 
 ### Go/No-Go Rules and Verification Gates
 
@@ -1852,7 +1870,7 @@ For an optimization, measure the current path before implementing a candidate.
 **Gate:** preserve admission, wake delivery, cancellation and close ordering. Record the M13
 comparisons alongside the correctness results for each candidate.
 
-**Decision for M17** — Record which candidates were adopted or retained as experiments and why.
+**Decision for M17** - Record which candidates were adopted or retained as experiments and why.
 Keep the current implementation when an alternative fails correctness or measurement gates.
 An application should be able to use the basic loop without opting into staging, tasks or sharding.
 

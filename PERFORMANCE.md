@@ -18,7 +18,11 @@ claims; a diagnostic external rerun on native Linux, including separate
 whole-process `strace` counts, is recorded after the historical M13 results and
 does not replace them. On that host every Tempus-versus-reference row failed at
 least one threshold; the historical `2f7ff24` WSL2 run remains without external
-syscall counts because `strace` was unavailable there.
+syscall counts because `strace` was unavailable there. Later sections record
+the PR #82-#85 cross-thread wakeup optimization and the hosted `ubuntu-24.04`
+ReleaseFast head-to-head comparison (live workflow run `53169994833`, charts
+and table in [bench/README.md](bench/README.md) at `d84a213`); both add
+observed evidence without declaring the Global Parity Gate passed.
 See [TESTING.md](TESTING.md) for per-run counts and guard notes. libuv is an API
 semantics guide only; it is not an implementation template, and design choices
 are optimized for Zig rather than C or ABI parity. No source is copied, vendored,
@@ -561,3 +565,126 @@ do not alter the M13 or M14 records or close the Global Parity Gate.
 
 In both runs, `max_sift_up` and `max_sift_down` were 0 because eligible
 zero-delay arms used the immediate FIFO path.
+
+## Cross-thread wakeup optimization (PR #82-#85)
+
+PR #82 (`be94f67`) recorded the wakeup root-cause audit and candidate plan in
+[TODO.md](TODO.md). PR #83 (`e660e3f`) added the cache-line-isolated
+`WakeGate`/`WakeMetrics`/`WakeHint` records in `src/platform/wake_gate.zig` with
+comptime layout proofs. PR #84 (`9eac93c`) wired the gate and separated metrics
+into Linux epoll and io_uring, including the live Linux `IORING_OP_READ` wake
+drain go/no-go gate: init probes `WakeMode` once (`read_in_ring` when the kernel
+polls the nonblocking eventfd in-ring, otherwise the `POLL_ADD` plus drain
+fallback on `-EAGAIN`), the 8-byte wake buffer is heap-stable across backend
+moves and freed only after `cleanup_in_flight()` and `ring.deinit()`, ready
+completions are preserved on wake errors, and normal returns call
+`exit_sleep()` then `consume_awake()` while errors preserve `.notified`. PR #85
+(`c5a50eb`) added the same gate, metrics, and `metrics()` exposure to kqueue
+(`src/platform/kqueue/{events,wake}.zig`) and IOCP
+(`src/platform/windows/{readiness,wake}.zig`).
+
+Observed WSL2 Linux ReleaseSafe `async_wake` measurement on the development
+host (32 handles, 5,000 iterations, seed `0x9e3779b97f4a7c15`): io_uring
+backend syscalls dropped from `15,001` baseline to `9,693` (-35.4%),
+`wake_syscalls` from `10,000` to `4,815` (-51.8%), and throughput rose from
+`10,725` to `13,832-15,116 ops/s`; epoll recorded `14,415` syscalls and
+`15,577 ops/s` over its `15,001`-syscall, `11,533 ops/s` baseline. These are
+local internal-counter measurements, not a hosted run and not a parity pass.
+
+## Hosted `ubuntu-24.04` ReleaseFast head-to-head comparison (run `53169994833`)
+
+The generated comparison table and SVG charts live in
+[bench/README.md](bench/README.md), refreshed by PR #89 (`d84a213`) from the
+machine-readable artifact of live `.github/workflows/bench-compare.yml` run
+`53169994833` (`Compare ReleaseFast Benchmarks` job `164649680910` recorded
+`strace=True`, 30 validated records, and 3 isolated trials; `Refresh Bench
+Charts and Summary` job `164650605275` also passed). `refresh` pushed the five
+refreshed files to `bench/refresh-charts`
+because `main` has review protection and Actions pull-request creation is
+disabled; PR #89 squash-merged them. This is workflow evidence only and does
+not close the Global Parity Gate.
+
+### Host, flags, and methodology
+
+- Host: `linux x86_64`, kernel `7.0.0-1020-azure`, CPU
+  `Intel(R) Xeon(R) 6973P-C`, Zig `0.17.1`, `ReleaseFast`, fixed seed
+  `0x9e3779b97f4a7c15` (11400714819323198485).
+- Pinned revisions: `tempus`
+  `3b6e21bd0dde662574dd89ecbad8b69547f8e2ca`, `libxev`
+  `a8090ddf385af40c05c1d24c202646eaeed23ec8`, `libuv`
+  `3d2c5a560f3a20c56a88efdcac93be21fe740596`, `zio`
+  `732606d7bba70570f9482ea481b1d83f569937aa`.
+- Every timing trial is a fresh isolated process; throughput, p50, p99, and
+  peak RSS are medians of 3 fresh processes per series and workload with
+  rotated series order. Syscalls come from one separate `strace -f -qq -c`
+  pass per series and workload and include process startup and teardown;
+  `backend_syscalls` in table notes are Tempus internal counters and are never
+  merged with whole-process totals.
+- Every record is validated before aggregation (fixed spec and seed,
+  `completed == iterations`, expected byte counts, zero failures, non-negative
+  metrics); skipped rows carry explicit reasons and are never fabricated.
+- Peak RSS is aligned across all four harnesses on Linux by reading `VmHWM`
+  from `/proc/self/status` (`tempus` in `bench/harness.zig`, competitors via
+  `scripts/bench_compare/harnesses/common.zig` and `libuv_bench.c`). When
+  `/proc/self/status` is unavailable, competitor harnesses (`common.zig` /
+  `libuv_bench.c`) fall back to `getrusage(RUSAGE_SELF).ru_maxrss`, while
+  `tempus` (`bench/harness.zig`) returns 0; this keeps the external harnesses
+  from inheriting the Python runner's RSS.
+
+### Observed Tempus rows
+
+| Workload | Backend | ops/s | p50 | p99 | Peak RSS | Syscalls | Backend syscalls |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `timer_churn` | io_uring | 17.87M | 12.0 us | 50.8 us | 2.79 MiB | 77 | 0 |
+| `timer_churn` | epoll | 18.37M | 12.4 us | 42.0 us | 2.77 MiB | 215 | 157 |
+| `async_wake` | io_uring | 42.7k | 10.7 us | 18.7 us | 3.41 MiB | 14,703 | 10,000 |
+| `async_wake` | epoll | 51.5k | 10.0 us | 14.2 us | 3.41 MiB | 24,595 | 14,999 |
+| `tcp_echo` | io_uring | 203.0k | 72.4 us | 119.7 us | 2.74 MiB | 585 | 252 |
+| `tcp_echo` | epoll | 117.6k | 127.4 us | 191.8 us | 2.73 MiB | 20,742 | 8,348 |
+| `udp_exchange` | io_uring | 213.5k | 73.1 us | 97.6 us | 2.77 MiB | 832 | 627 |
+| `udp_exchange` | epoll | 115.0k | 135.1 us | 166.5 us | 2.76 MiB | 50,861 | 20,659 |
+| `cancellation` | io_uring | 1.30M | 40.6 us | 159.6 us | 2.72 MiB | 301 | 32 |
+| `cancellation` | epoll | 575.9k | 100.9 us | 199.1 us | 2.71 MiB | 6,282 | 4,032 |
+| `close_drain` | io_uring | 9.38M | 3.3 us | 5.8 us | 2.69 MiB | 77 | 0 |
+| `close_drain` | epoll | 9.14M | 3.4 us | 6.2 us | 2.68 MiB | 74 | 16 |
+
+### Observed competitor rows (throughput and whole-process syscalls)
+
+| Workload | `libxev` io_uring | `libuv` epoll | `zio` io_uring |
+| --- | ---: | ---: | ---: |
+| `timer_churn` | 320.9k (145) | 10.95M (103) | 13.92M (55) |
+| `async_wake` | 86.1k (25,776) | 148.7k (23,785) | 48.0k (24,046) |
+| `tcp_echo` | 217.6k (417) | 170.6k (9,057) | 217.2k (391) |
+| `udp_exchange` | 230.1k (862) | 184.3k (27,090) | 231.2k (788) |
+| `cancellation` | 1.45M (354) | skipped (`no_async_udp_recv_cancel_callback`) | 1.52M (239) |
+| `close_drain` | 1.48M (1,080) | 7.60M (78) | 7.32M (55) |
+
+### Caveats and open Global Parity Gate gaps
+
+- `libuv` `cancellation` is skipped with explicit reason
+  `no_async_udp_recv_cancel_callback` because libuv has no asynchronous UDP
+  receive cancellation callback; the harness emits a skipped record instead of
+  a fabricated number.
+- `async_wake` uses a helper thread in the external harness bounded by the
+  runner timeout without a watchdog, while Tempus also registers watchdog timer
+  and check auxiliaries for its own timeout handling. `close_drain` covers
+  different lifecycle operations: Tempus includes handle close-drain while
+  `libxev` and `zio` measure cancellation completion without a separate
+  handle-close callback. If a Linux kernel blocks `io_uring`, forced Tempus
+  io_uring rows are skipped with reason `io_uring_unavailable`; `libxev` and
+  `zio` default to io_uring on Linux as well.
+- Tempus leads in `timer_churn` and `close_drain` syscall totals; its
+  `async_wake` whole-process syscall lead is on `tempus (io_uring)` at `14,703`
+  vs `23,785-25,776`, while `tempus (epoll)` recorded `24,595` (versus `libuv`
+  `23,785`, `zio` `24,046`, and `libxev` `25,776`). Tempus beats `libuv` on
+  `tcp_echo` and `udp_exchange`.
+- Residual gaps remain open before M17: `async_wake` throughput and latency
+  (`42.7k` io_uring / `51.5k` epoll vs `libuv` `148.7k` and `libxev` `86.1k`),
+  slight throughput and latency gaps vs `zio`/`libxev` on `tcp_echo`,
+  `udp_exchange`, and `cancellation`, and Peak RSS (`2.68-3.41 MiB` vs `libxev`
+  `0.89-1.19 MiB` and `zio` `2.33-3.05 MiB`).
+- The Global Measurable Performance Parity Gate is **not passed**: these hosted
+  numbers are observed evidence for one `ubuntu-24.04` host and pinned
+  revisions, not a parity pass. Version `0.1.0` remains unreleased, M17 repeats
+  the gate on downstream uWebZockets, and the M13 and M14 diagnostic records
+  above remain unchanged.
