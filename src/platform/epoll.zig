@@ -8,6 +8,7 @@ const std = @import("std");
 const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const posix = @import("posix.zig");
+const wake_gate_mod = @import("wake_gate.zig");
 const metrics_mod = @import("../loop/metrics.zig");
 
 const linux = std.os.linux;
@@ -23,10 +24,6 @@ const wake_retry_max: usize = 8;
 const wake_drain_max: usize = 4;
 
 const max_registrations_limit: u32 = 1 << 24;
-
-// 32-bit targets cannot perform 64-bit atomics without libatomic; wake
-// counters remain diagnostic and widen to u64 when snapshots are read.
-const AtomicCounter = if (@sizeOf(usize) >= 8) u64 else u32;
 
 /// Fixed capacities for the epoll backend; per-operation work never allocates.
 pub const Config = struct {
@@ -122,8 +119,8 @@ pub const EpollBackend = struct {
     cancel_len: u32,
     active_registrations: u32,
     counters: metrics_mod.BackendCounters = .{},
-    wake_calls: std.atomic.Value(AtomicCounter) = .init(0),
-    wake_syscalls: std.atomic.Value(AtomicCounter) = .init(0),
+    wake_gate: wake_gate_mod.WakeGate = .{},
+    wake_metrics: wake_gate_mod.WakeMetrics = .{},
 
     pub fn init(gpa: std.mem.Allocator) errors.Error!EpollBackend {
         return init_with_config(gpa, .{});
@@ -195,6 +192,7 @@ pub const EpollBackend = struct {
     pub fn deinit(self: *EpollBackend) void {
         std.debug.assert(self.active_registrations == 0);
         std.debug.assert(self.cancel_len == 0);
+        std.debug.assert(self.wake_gate.current_state() != .sleeping);
         close_internal(self.wake_fd);
         close_internal(self.epoll_fd);
         self.gpa.free(self.cancel_queue);
@@ -359,20 +357,18 @@ pub const EpollBackend = struct {
     }
 
     pub fn wake(self: *EpollBackend) void {
-        // Monotonic RMWs suffice for diagnostic wake totals: no payload memory
-        // or wake-ordering state is published through these counters.
-        _ = self.wake_calls.fetchAdd(1, .monotonic);
+        self.wake_metrics.record_call();
+        if (!self.wake_gate.notify()) return;
         const value: u64 = 1;
         const bytes: [*]const u8 = @ptrCast(&value);
         const size: usize = @sizeOf(u64);
         var attempt: usize = 0;
         while (attempt < wake_retry_max) : (attempt += 1) {
-            _ = self.wake_syscalls.fetchAdd(1, .monotonic);
+            self.wake_metrics.record_syscalls(1);
             const rc = linux.write(self.wake_fd, bytes, size);
             const errno = linux.errno(rc);
             switch (errno) {
-                .SUCCESS => return,
-                .AGAIN => return,
+                .SUCCESS, .AGAIN => return,
                 .INTR => continue,
                 else => {
                     // The owned eventfd stays valid and nonblocking while polling.
@@ -473,8 +469,21 @@ pub const EpollBackend = struct {
         const remaining = batch_max - out_len;
         if (remaining > 0) {
             // Ready deferred cancels must not block the poll waiting for new I/O.
-            const effective_ms: i32 = if (out_len > 0) 0 else posix.timeout_ns_to_poll_ms(timeout_ns);
-            const raw_count = try self.wait_raw(remaining, effective_ms);
+            const requested_ms: i32 = if (out_len > 0) 0 else posix.timeout_ns_to_poll_ms(timeout_ns);
+            var raw_count: usize = 0;
+            if (requested_ms == 0) {
+                raw_count = try self.wait_raw(remaining, 0);
+                _ = self.wake_gate.consume_awake();
+            } else if (self.wake_gate.enter_sleep()) {
+                // Preserve a pending notification only on a wait error.
+                errdefer self.wake_gate.exit_sleep();
+                raw_count = try self.wait_raw(remaining, requested_ms);
+                self.wake_gate.exit_sleep();
+                _ = self.wake_gate.consume_awake();
+            } else {
+                // A pending notification downgrades the blocking wait to zero.
+                raw_count = try self.wait_raw(remaining, 0);
+            }
             var index: usize = 0;
             while (index < raw_count and out_len < batch_max) : (index += 1) {
                 const raw = self.raw_events[index];
@@ -497,10 +506,8 @@ pub const EpollBackend = struct {
     /// Returns loop-thread counters merged with cross-thread wake atomics.
     pub fn metrics(self: *const EpollBackend) metrics_mod.BackendCounters {
         var result = self.counters;
-        // Monotonic loads suffice for diagnostic wake totals; no payload or
-        // ordering state is synchronized through them.
-        const wake_writes = @as(u64, self.wake_syscalls.load(.monotonic));
-        result.wake_calls = @as(u64, self.wake_calls.load(.monotonic));
+        const wake_writes = self.wake_metrics.load_syscalls();
+        result.wake_calls += self.wake_metrics.load_calls();
         // Loop-thread drain reads live in counters.wake_syscalls; wake writes
         // are cross-thread atomic attempts, and both count toward syscalls.
         result.wake_syscalls += wake_writes;

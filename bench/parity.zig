@@ -172,7 +172,7 @@ fn append_record(
         gpa,
         ",\"alloc_calls\":{d},\"live_bytes_after_deinit\":{d}," ++
             "\"metrics\":{{\"poll_syscalls\":{d},\"submit_syscalls\":{d},\"reap_syscalls\":{d}," ++
-            "\"wake_syscalls\":{d},\"syscalls\":{d},\"iterations\":{d},\"polls\":{d}," ++
+            "\"wake_calls\":{d},\"wake_syscalls\":{d},\"syscalls\":{d},\"iterations\":{d},\"polls\":{d}," ++
             "\"ready_events\":{d},\"max_sift_up\":{d},\"max_sift_down\":{d}," ++
             "\"max_timer_batch\":{d},\"max_completion_batch\":{d}," ++
             "\"max_ready_batch\":{d},\"max_close_batch\":{d}}}}}",
@@ -182,6 +182,7 @@ fn append_record(
             metrics.backend.poll_syscalls,
             metrics.backend.submit_syscalls,
             metrics.backend.reap_syscalls,
+            metrics.backend.wake_calls,
             metrics.backend.wake_syscalls,
             metrics.backend.syscalls,
             metrics.loop.iterations,

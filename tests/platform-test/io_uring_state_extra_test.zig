@@ -24,6 +24,13 @@ fn expect_ignore(action: CqeAction) !void {
     }
 }
 
+fn expect_cancel_reaped(action: CqeAction) !void {
+    switch (action) {
+        .cancel_reaped => {},
+        else => return error.ExpectedCancelReaped,
+    }
+}
+
 fn expect_multishot_event(ring: *RingState, user_data: u64, res: i32, flags: u32) !state.MultishotEvent {
     return switch (ring.classify_cqe(user_data, res, flags, ecanceled)) {
         .multishot_event => |event| event,
@@ -133,10 +140,181 @@ test "IO uring state: timeout control shares cancel reserve and cleanup mode add
     try std.testing.expectError(error.QueueFull, ring.begin_cancel_wake());
     ring.rollback_cancel_control();
     ring.cleanup_mode = false;
-    switch (ring.classify_cqe(wake, 0, 0, ecanceled)) {
+    switch (ring.classify_cqe(wake, 8, 0, ecanceled)) {
         .wake_rearm => {},
         else => return error.ExpectedWakeRearm,
     }
     try expect_ignore(ring.classify_cqe(timeout, 0, 0, ecanceled));
+    try std.testing.expect(!ring.has_in_flight_work());
+}
+
+fn expect_wake_result_mode(
+    ring: *RingState,
+    mode: state.WakeMode,
+    res: i32,
+) !CqeAction {
+    const wake = try ring.arm_wake();
+    ring.mark_submitted(1);
+    const generation_before = ring.wake_generation;
+    const action = ring.classify_cqe_mode(wake, res, 0, ecanceled, mode);
+    try std.testing.expect(!ring.wake_armed);
+    try std.testing.expect(ring.wake_generation != generation_before);
+    return action;
+}
+
+fn expect_wake_result(ring: *RingState, res: i32) !CqeAction {
+    return expect_wake_result_mode(ring, .read_in_ring, res);
+}
+
+test "IO uring state: wake CQE result classification clears armed state and advances generation" {
+    const gpa = std.testing.allocator;
+    var ring = try new_ring(.{});
+    defer ring.deinit(gpa);
+
+    switch (try expect_wake_result(&ring, 8)) {
+        .wake_rearm => {},
+        else => return error.ExpectedWakeRearm,
+    }
+    try std.testing.expect(!ring.has_in_flight_work());
+
+    const first = try ring.arm_wake();
+    ring.mark_submitted(1);
+    switch (ring.classify_cqe(first, 8, 0, ecanceled)) {
+        .wake_rearm => {},
+        else => return error.ExpectedWakeRearm,
+    }
+    const second = try ring.arm_wake();
+    ring.mark_submitted(1);
+    try expect_ignore(ring.classify_cqe(first, 8, 0, ecanceled));
+    try std.testing.expect(ring.wake_armed);
+    switch (ring.classify_cqe(second, 8, 0, ecanceled)) {
+        .wake_rearm => {},
+        else => return error.ExpectedWakeRearm,
+    }
+
+    switch (try expect_wake_result(&ring, -4)) {
+        .wake_interrupted => {},
+        else => return error.ExpectedWakeInterrupted,
+    }
+    switch (try expect_wake_result(&ring, -11)) {
+        .wake_would_block => {},
+        else => return error.ExpectedWakeWouldBlock,
+    }
+    switch (try expect_wake_result(&ring, ecanceled)) {
+        .wake_canceled => {},
+        else => return error.ExpectedWakeCanceled,
+    }
+    const protocol_results = [_]i32{ 0, 4, -9, -14, 16 };
+    for (protocol_results) |res| {
+        switch (try expect_wake_result(&ring, res)) {
+            .wake_protocol_error => |raw| try std.testing.expectEqual(res, raw),
+            else => return error.ExpectedWakeProtocolError,
+        }
+    }
+    try std.testing.expect(!ring.has_in_flight_work());
+}
+
+test "IO uring state: poll_add wake classification accepts masks and cancellation" {
+    const gpa = std.testing.allocator;
+    var ring = try new_ring(.{});
+    defer ring.deinit(gpa);
+
+    const rearm_results = [_]i32{ 1, 3, 8 };
+    for (rearm_results) |res| {
+        switch (try expect_wake_result_mode(&ring, .poll_add_drain, res)) {
+            .wake_rearm => {},
+            else => return error.ExpectedWakeRearm,
+        }
+    }
+    switch (try expect_wake_result_mode(&ring, .poll_add_drain, ecanceled)) {
+        .wake_canceled => {},
+        else => return error.ExpectedWakeCanceled,
+    }
+    switch (try expect_wake_result_mode(&ring, .poll_add_drain, -4)) {
+        .wake_interrupted => {},
+        else => return error.ExpectedWakeInterrupted,
+    }
+    const protocol_results = [_]i32{ 0, -11, -14 };
+    for (protocol_results) |res| {
+        switch (try expect_wake_result_mode(&ring, .poll_add_drain, res)) {
+            .wake_protocol_error => |raw| try std.testing.expectEqual(res, raw),
+            else => return error.ExpectedWakeProtocolError,
+        }
+    }
+    try std.testing.expect(!ring.has_in_flight_work());
+}
+
+test "IO uring state: poll_add wake ignores stale generations and unarmed completions" {
+    const gpa = std.testing.allocator;
+    var ring = try new_ring(.{});
+    defer ring.deinit(gpa);
+
+    const first = try ring.arm_wake();
+    ring.mark_submitted(1);
+    switch (ring.classify_cqe_mode(first, 1, 0, ecanceled, .poll_add_drain)) {
+        .wake_rearm => {},
+        else => return error.ExpectedWakeRearm,
+    }
+    try expect_ignore(ring.classify_cqe_mode(first, 1, 0, ecanceled, .poll_add_drain));
+
+    const second = try ring.arm_wake();
+    ring.mark_submitted(1);
+    try expect_ignore(ring.classify_cqe_mode(first, 1, 0, ecanceled, .poll_add_drain));
+    try std.testing.expect(ring.wake_armed);
+    switch (ring.classify_cqe_mode(second, 1, 0, ecanceled, .poll_add_drain)) {
+        .wake_rearm => {},
+        else => return error.ExpectedWakeRearm,
+    }
+    try expect_ignore(ring.classify_cqe_mode(second, 1, 0, ecanceled, .poll_add_drain));
+    try std.testing.expect(!ring.has_in_flight_work());
+}
+
+test "IO uring state: wake cancel targets current generation and never drains" {
+    const gpa = std.testing.allocator;
+    var ring = try new_ring(.{});
+    defer ring.deinit(gpa);
+
+    const first_wake = try ring.arm_wake();
+    ring.mark_submitted(1);
+    switch (ring.classify_cqe(first_wake, 8, 0, ecanceled)) {
+        .wake_rearm => {},
+        else => return error.ExpectedWakeRearm,
+    }
+
+    const rearmed = try ring.arm_wake();
+    ring.mark_submitted(1);
+    const cancel = try ring.begin_cancel_wake();
+    try std.testing.expectEqual(rearmed, cancel.target_user_data);
+    const decoded = contract.UserData.decode(cancel.cancel_user_data).?;
+    try std.testing.expectEqual(contract.UserDataTag.cancel, decoded.tag);
+    ring.mark_submitted(1);
+    switch (ring.classify_cqe(rearmed, ecanceled, 0, ecanceled)) {
+        .wake_canceled => {},
+        else => return error.ExpectedWakeCanceled,
+    }
+    try std.testing.expect(!ring.wake_armed);
+    try std.testing.expect(ring.has_in_flight_work());
+    switch (ring.classify_cqe_mode(rearmed, ecanceled, 0, ecanceled, .poll_add_drain)) {
+        .ignore => {},
+        else => return error.ExpectedIgnore,
+    }
+    switch (ring.classify_cqe_mode(rearmed, ecanceled, 0, ecanceled, .read_in_ring)) {
+        .ignore => {},
+        else => return error.ExpectedIgnore,
+    }
+    try std.testing.expectEqual(@as(u32, 1), ring.in_flight_cancels);
+    try expect_cancel_reaped(ring.classify_cqe(cancel.cancel_user_data, 0, 0, ecanceled));
+    try std.testing.expect(!ring.has_in_flight_work());
+
+    const rolled = try ring.arm_wake();
+    ring.mark_submitted(1);
+    _ = try ring.begin_cancel_wake();
+    ring.rollback_cancel_control();
+    try std.testing.expect(ring.wake_armed);
+    try std.testing.expectEqual(@as(u32, 0), ring.in_flight_cancels);
+    switch (ring.classify_cqe(rolled, 8, 0, ecanceled)) {
+        .wake_rearm => {},
+        else => return error.ExpectedWakeRearm,
+    }
     try std.testing.expect(!ring.has_in_flight_work());
 }

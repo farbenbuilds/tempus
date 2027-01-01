@@ -65,10 +65,12 @@ test {
     _ = @import("observers-test/observers_test.zig");
     _ = @import("perf-test/linux_backend_test.zig");
     _ = @import("perf-test/perf_gate_test.zig");
+    _ = @import("perf-test/perf_validator_gate_test.zig");
     _ = @import("pipe-test/pipe_test.zig");
     _ = @import("pipe-test/readiness_test.zig");
     _ = @import("pipe-test/sigpipe_test.zig");
     _ = @import("platform-test/epoll_test.zig");
+    _ = @import("platform-test/epoll_wake_gate_test.zig");
     _ = @import("platform-test/iocp_binding_test.zig");
     _ = @import("platform-test/iocp_fs_event_test.zig");
     _ = @import("platform-test/iocp_ops_test.zig");
@@ -84,6 +86,7 @@ test {
     _ = @import("platform-test/io_uring_state_extra_test.zig");
     _ = @import("platform-test/io_uring_state_test.zig");
     _ = @import("platform-test/io_uring_test.zig");
+    _ = @import("platform-test/io_uring_wake_gate_test.zig");
     _ = @import("platform-test/posix_test.zig");
     _ = @import("platform-test/signal_kqueue_test.zig");
     _ = @import("platform-test/signal_platform_test.zig");

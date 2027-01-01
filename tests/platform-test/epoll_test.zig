@@ -569,8 +569,10 @@ test "Platform epoll: metrics count cancel, finish, unregister, wake, and drain 
         try std.testing.expectEqual(@as(u64, 1), m.finish_calls);
         try std.testing.expectEqual(@as(u64, 1), m.unregister_calls);
         try std.testing.expectEqual(@as(u64, 1), m.deferred_cancels);
+        // An awake-level wake is gate-suppressed, so waking and polling here
+        // issues no eventfd write or drain read syscall.
         try std.testing.expectEqual(@as(u64, 1), m.wake_calls);
-        try std.testing.expect(m.wake_syscalls > m.wake_calls);
+        try std.testing.expectEqual(@as(u64, 0), m.wake_syscalls);
         const epoll_ctl_calls = m.register_calls + m.update_calls + m.cancel_calls +
             m.finish_calls + m.unregister_calls;
         try std.testing.expectEqual(

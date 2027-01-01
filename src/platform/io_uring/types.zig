@@ -27,6 +27,20 @@ pub const timeout_user_data: u64 = contract.UserData.encode(0, 1, .timeout);
 
 pub const control_cancel_user_data: u64 = contract.UserData.encode(0, 0, .cancel);
 
+/// Eventfd wake read success length; mirrored against Linux errno values and
+/// u64 size with comptime assertions in the Linux backend.
+pub const wake_read_bytes: i32 = 8;
+
+pub const neg_eintr: i32 = -4;
+
+pub const neg_eagain: i32 = -11;
+
+/// Wake implementation selected once by the init probe; never switched live.
+pub const WakeMode = enum(u8) {
+    read_in_ring = 0,
+    poll_add_drain = 1,
+};
+
 pub const OpKind = enum(u8) {
     nop = 0,
     poll_add = 1,
@@ -321,10 +335,41 @@ pub const Multishot = MultishotEvent;
 pub const CqeAction = union(enum) {
     ignore,
     wake_rearm,
+    wake_interrupted,
+    wake_canceled,
+    wake_would_block,
+    wake_protocol_error: i32,
     cancel_reaped,
     oneshot_complete: Event,
     multishot_event: Multishot,
 };
+
+/// Pure classification of an in-ring eventfd wake read CQE result. `canceled`
+/// is the negative ECANCELED result code supplied by the platform layer.
+pub fn classify_wake_read(res: i32, canceled: i32) CqeAction {
+    if (res == wake_read_bytes) return .wake_rearm;
+    if (res == canceled) return .wake_canceled;
+    if (res == neg_eintr) return .wake_interrupted;
+    if (res == neg_eagain) return .wake_would_block;
+    return .{ .wake_protocol_error = res };
+}
+
+/// Pure classification of an eventfd poll-add wake CQE result: a positive
+/// readiness mask rearms, and cancellation never requires a read length.
+pub fn classify_wake_poll(res: i32, canceled: i32) CqeAction {
+    if (res > 0) return .wake_rearm;
+    if (res == canceled) return .wake_canceled;
+    if (res == neg_eintr) return .wake_interrupted;
+    return .{ .wake_protocol_error = res };
+}
+
+/// Dispatches wake CQE classification by the backend's probed wake mode.
+pub fn classify_wake_result(mode: WakeMode, res: i32, canceled: i32) CqeAction {
+    return switch (mode) {
+        .read_in_ring => classify_wake_read(res, canceled),
+        .poll_add_drain => classify_wake_poll(res, canceled),
+    };
+}
 
 comptime {
     std.debug.assert(@sizeOf(OpId) == 8);

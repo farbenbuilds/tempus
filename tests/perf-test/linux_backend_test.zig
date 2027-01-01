@@ -80,8 +80,12 @@ fn expect_single_threaded_wake_budget(
             try std.testing.expectEqual(@as(u64, 0), snapshot.backend.wake_syscalls);
         },
         .async_wake => {
-            // Cross-thread async wake must still issue a backend wake syscall.
-            try std.testing.expect(snapshot.backend.wake_syscalls > 0);
+            // Cross-thread async wake presents a wake request; the gate may
+            // suppress the OS write while the loop is awake.
+            try std.testing.expect(snapshot.backend.wake_calls > 0);
+            try std.testing.expect(
+                snapshot.backend.wake_syscalls <= snapshot.backend.wake_calls * 2,
+            );
         },
         else => {},
     }

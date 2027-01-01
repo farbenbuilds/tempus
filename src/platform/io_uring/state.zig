@@ -44,6 +44,8 @@ pub const MultishotEvent = types.MultishotEvent;
 
 pub const CqeAction = types.CqeAction;
 
+pub const WakeMode = types.WakeMode;
+
 /// Generation-tagged ring state machine shared by the io_uring backend.
 pub const RingState = struct {
     config: BudgetConfig,
@@ -473,10 +475,14 @@ pub const RingState = struct {
     }
 
     pub fn classify_cqe(self: *RingState, user_data: u64, res: i32, flags: u32, ec: i32) CqeAction {
-        const decoded = contract.UserData.decode(user_data) orelse return .ignore;
+        return self.classify_cqe_mode(user_data, res, flags, ec, .read_in_ring);
+    }
+
+    pub fn classify_cqe_mode(self: *RingState, data: u64, res: i32, flags: u32, ec: i32, mode: WakeMode) CqeAction {
+        const decoded = contract.UserData.decode(data) orelse return .ignore;
         return switch (decoded.tag) {
             .timeout => self.classify_timeout(),
-            .wake => self.classify_wake(decoded),
+            .wake => self.classify_wake(decoded, res, ec, mode),
             .cancel => self.classify_cancel(decoded),
             .oneshot => self.classify_oneshot(decoded, res, ec),
             .multishot => self.classify_multishot(decoded, res, flags, ec),
@@ -489,12 +495,12 @@ pub const RingState = struct {
         return .ignore;
     }
 
-    fn classify_wake(self: *RingState, decoded: Decoded) CqeAction {
+    fn classify_wake(self: *RingState, decoded: Decoded, res: i32, ec: i32, mode: WakeMode) CqeAction {
         if (!self.wake_armed) return .ignore;
         if (decoded.generation != self.wake_generation) return .ignore;
         self.wake_armed = false;
         self.wake_generation = OpId.next_generation(self.wake_generation);
-        return .wake_rearm;
+        return types.classify_wake_result(mode, res, ec);
     }
 
     fn classify_cancel(self: *RingState, decoded: Decoded) CqeAction {

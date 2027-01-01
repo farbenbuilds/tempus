@@ -7,8 +7,10 @@ const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const posix = @import("posix.zig");
 const io_uring_state = @import("io_uring/state.zig");
+const ring_types = @import("io_uring/types.zig");
 const sys = @import("io_uring/sys.zig");
 const ops = @import("io_uring/ops.zig");
+const wake_gate_mod = @import("wake_gate.zig");
 const metrics_mod = @import("../loop/metrics.zig");
 
 const linux = std.os.linux;
@@ -23,14 +25,15 @@ const max_sq_entries: u16 = sys.max_sq_entries;
 
 const ecanceled_neg: i32 = -@as(i32, @intCast(@backingInt(linux.E.CANCELED)));
 
-// 32-bit targets cannot perform 64-bit atomics without libatomic; wake
-// counters remain diagnostic and widen to u64 when snapshots are read.
-const AtomicCounter = if (@sizeOf(usize) >= 8) u64 else u32;
+const ebadf_neg: i32 = -@as(i32, @intCast(@backingInt(linux.E.BADF)));
 
 comptime {
     std.debug.assert(io_uring_state.cqe_flag_buffer == linux.IORING_CQE_F_BUFFER);
     std.debug.assert(io_uring_state.cqe_flag_more == linux.IORING_CQE_F_MORE);
     std.debug.assert(io_uring_state.cqe_buffer_shift == linux.IORING_CQE_BUFFER_SHIFT);
+    std.debug.assert(ring_types.wake_read_bytes == @sizeOf(u64));
+    std.debug.assert(ring_types.neg_eintr == -@as(i32, @intCast(@backingInt(linux.E.INTR))));
+    std.debug.assert(ring_types.neg_eagain == -@as(i32, @intCast(@backingInt(linux.E.AGAIN))));
 }
 
 /// Fixed capacities for the ring backend; per-operation work never allocates.
@@ -88,7 +91,8 @@ pub fn try_init_with_config(gpa: std.mem.Allocator, config: Config) Err!InitResu
         .ring => |value| value,
         .failed => |status| return .{ .probe = .{ .status = status, .capabilities = .{} } },
     };
-    errdefer ring.deinit();
+    var ring_deinited = false;
+    errdefer if (!ring_deinited) ring.deinit();
 
     const probe = ring.get_probe() catch |err| {
         ring.deinit();
@@ -129,6 +133,9 @@ pub fn try_init_with_config(gpa: std.mem.Allocator, config: Config) Err!InitResu
     errdefer gpa.free(raw_cqes);
     const ready_events = try gpa.alloc(contract.ReadyEvent, batch_cap);
     errdefer gpa.free(ready_events);
+    const wake_buf = try gpa.create([8]u8);
+    errdefer gpa.destroy(wake_buf);
+    wake_buf.* = @splat(0);
 
     const budget: io_uring_state.BudgetConfig = .{
         .sq_entries = @intCast(ring.sq.sqes.len),
@@ -143,16 +150,19 @@ pub fn try_init_with_config(gpa: std.mem.Allocator, config: Config) Err!InitResu
     try state.init_in_place(gpa, budget);
     errdefer state.deinit(gpa);
 
-    const wake_user_data = try state.arm_wake();
-    _ = ring.poll_add(wake_user_data, wake_fd, linux.POLL.IN) catch |err| {
-        state.rollback_wake();
-        return sys.map_ring_error(err);
+    const wake_mode = sys.probe_wake_mode(&ring, &state, wake_fd, wake_buf) catch |err| {
+        // Unmap the ring before errdefers free the borrowed wake buffer and state.
+        ring.deinit();
+        ring_deinited = true;
+        return err;
     };
 
     return .{ .ready = .{
         .gpa = gpa,
         .ring = ring,
         .wake_fd = wake_fd,
+        .wake_buf = wake_buf,
+        .wake_mode = wake_mode,
         .config = config,
         .caps = caps,
         .raw_cqes = raw_cqes,
@@ -170,6 +180,8 @@ pub const IoUringBackend = struct {
     gpa: std.mem.Allocator,
     ring: linux.IoUring,
     wake_fd: linux.fd_t,
+    wake_buf: *[8]u8,
+    wake_mode: io_uring_state.WakeMode,
     config: Config,
     caps: contract.RingCapabilities,
     raw_cqes: []linux.io_uring_cqe,
@@ -178,8 +190,8 @@ pub const IoUringBackend = struct {
     timeout_spec: linux.kernel_timespec,
     timeout_spec_pinned: bool,
     counters: metrics_mod.BackendCounters = .{},
-    wake_calls: std.atomic.Value(AtomicCounter) = .init(0),
-    wake_syscalls: std.atomic.Value(AtomicCounter) = .init(0),
+    wake_gate: wake_gate_mod.WakeGate = .{},
+    wake_metrics: wake_gate_mod.WakeMetrics = .{},
 
     pub fn init(gpa: std.mem.Allocator) Err!IoUringBackend {
         return init_with_config(gpa, .{});
@@ -198,12 +210,27 @@ pub const IoUringBackend = struct {
     }
 
     pub fn deinit(self: *IoUringBackend) void {
+        std.debug.assert(self.wake_gate.current_state() != .sleeping);
         self.cleanup_in_flight();
         sys.close_internal(self.wake_fd);
         self.ring.deinit();
+        self.gpa.destroy(self.wake_buf);
         self.state.deinit(self.gpa);
         self.gpa.free(self.ready_events);
         self.gpa.free(self.raw_cqes);
+    }
+
+    fn arm_wake(self: *IoUringBackend) Err!void {
+        if (self.wake_mode == .read_in_ring) {
+            return sys.arm_wake_read(&self.ring, &self.state, self.wake_fd, self.wake_buf);
+        }
+        return sys.arm_wake_poll(&self.ring, &self.state, self.wake_fd);
+    }
+
+    fn drain_wake(self: *IoUringBackend) void {
+        const attempts = sys.drain_wake_eventfd(self.wake_fd);
+        self.counters.wake_syscalls += @intCast(attempts);
+        self.counters.syscalls += @intCast(attempts);
     }
 
     fn submit_pending(self: *IoUringBackend, wait_nr: u32) Err!u32 {
@@ -284,12 +311,6 @@ pub const IoUringBackend = struct {
         std.debug.assert(!self.state.has_in_flight_work());
     }
 
-    fn drain_wake(self: *IoUringBackend) void {
-        const attempts = sys.drain_wake_eventfd(self.wake_fd);
-        self.counters.wake_syscalls += @as(u64, attempts);
-        self.counters.syscalls += @as(u64, attempts);
-    }
-
     /// Matches std IoUring.copy_cqes: ready CQEs are copied from userspace
     /// without entering the kernel, even when wait_nr is nonzero.
     fn copy_cqes_enters(self: *IoUringBackend, wait_nr: u32) bool {
@@ -309,13 +330,15 @@ pub const IoUringBackend = struct {
         };
 
         for (self.raw_cqes[0..reaped]) |cqe| {
-            switch (self.state.classify_cqe(
+            const action = self.state.classify_cqe_mode(
                 cqe.user_data,
                 cqe.res,
                 cqe.flags,
                 ecanceled_neg,
-            )) {
-                .wake_rearm => self.drain_wake(),
+                self.wake_mode,
+            );
+            switch (action) {
+                .wake_rearm => if (self.wake_mode == .poll_add_drain) self.drain_wake(),
                 else => {},
             }
         }
@@ -323,11 +346,10 @@ pub const IoUringBackend = struct {
     }
 
     pub fn wake(self: *IoUringBackend) void {
-        // Monotonic RMWs suffice for diagnostic wake totals: no payload memory
-        // or wake-ordering state is published through these counters.
-        _ = self.wake_calls.fetchAdd(1, .monotonic);
+        self.wake_metrics.record_call();
+        if (!self.wake_gate.notify()) return;
         const attempts = sys.wake_eventfd(self.wake_fd);
-        if (attempts > 0) _ = self.wake_syscalls.fetchAdd(@intCast(attempts), .monotonic);
+        self.wake_metrics.record_syscalls(@intCast(attempts));
     }
 
     /// Ready events borrow internal backend storage and stay valid only until the next poll() or deinit().
@@ -345,39 +367,40 @@ pub const IoUringBackend = struct {
             if (self.state.staged_sqes >= self.state.config.sq_entries) {
                 _ = try self.submit_pending(0);
             }
-
-            const wake_ud = try self.state.arm_wake();
-            _ = self.ring.poll_add(wake_ud, self.wake_fd, linux.POLL.IN) catch |err| {
-                self.state.rollback_wake();
-                return sys.map_ring_error(err);
-            };
-        }
-
-        var timeout_staged = false;
-        if (timeout_ns) |requested| {
-            if (requested > 0 and
-                self.ring.cq_ready() == 0 and
-                !self.timeout_spec_pinned and
-                self.state.can_accept_control_sqe())
-            {
-                if (sys.try_stage_timeout(&self.state, &self.ring, &self.timeout_spec, requested)) {
-                    self.timeout_spec_pinned = true;
-                    timeout_staged = true;
-                }
-            }
+            try self.arm_wake();
         }
 
         const cq_waiting = self.ring.cq_ready() > 0;
         const zero_timeout = if (timeout_ns) |value| value == 0 else false;
-        const can_block = blk: {
-            if (!self.state.wake_armed) break :blk false;
-            if (timeout_ns == null) break :blk true;
-            if (zero_timeout) break :blk false;
-            break :blk timeout_staged;
-        };
+        const finite_timeout = if (timeout_ns) |value| value > 0 else false;
+        const wants_block = !cq_waiting and !zero_timeout and self.state.wake_armed;
+        const can_block = wants_block and (!finite_timeout or
+            (!self.timeout_spec_pinned and self.state.can_accept_control_sqe()));
 
-        const wait_nr: u32 = if (cq_waiting or zero_timeout or !can_block) 0 else 1;
-        _ = try self.submit_pending(wait_nr);
+        if (can_block) {
+            if (self.wake_gate.enter_sleep()) {
+                // Preserve a pending notification only on a submit error.
+                errdefer self.wake_gate.exit_sleep();
+                var wait_nr: u32 = 1;
+                if (finite_timeout) {
+                    const requested = timeout_ns.?;
+                    if (sys.try_stage_timeout(&self.state, &self.ring, &self.timeout_spec, requested)) {
+                        self.timeout_spec_pinned = true;
+                    } else {
+                        wait_nr = 0;
+                    }
+                }
+                _ = try self.submit_pending(wait_nr);
+                self.wake_gate.exit_sleep();
+                _ = self.wake_gate.consume_awake();
+            } else {
+                // A pending gate notification downgrades the blocking wait.
+                _ = try self.submit_pending(0);
+            }
+        } else {
+            _ = try self.submit_pending(0);
+            _ = self.wake_gate.consume_awake();
+        }
 
         var reaped: u32 = 0;
         if (self.copy_cqes_enters(0)) {
@@ -391,12 +414,30 @@ pub const IoUringBackend = struct {
         }
 
         var out_len: usize = 0;
+        var wake_error: ?errors.Error = null;
         for (self.raw_cqes[0..reaped]) |cqe| {
-            const action = self.state.classify_cqe(cqe.user_data, cqe.res, cqe.flags, ecanceled_neg);
+            const action = self.state.classify_cqe_mode(
+                cqe.user_data,
+                cqe.res,
+                cqe.flags,
+                ecanceled_neg,
+                self.wake_mode,
+            );
             switch (action) {
-                .ignore => {},
-                .wake_rearm => self.drain_wake(),
-                .cancel_reaped => {},
+                .ignore, .wake_interrupted, .wake_canceled, .cancel_reaped => {},
+                .wake_rearm => {
+                    if (self.wake_mode == .poll_add_drain) self.drain_wake();
+                },
+                .wake_would_block => {
+                    // A read-mode EAGAIN completion stays rearmable and never fails poll().
+                    if (self.wake_mode == .poll_add_drain) {
+                        wake_error = wake_error orelse error.WouldBlock;
+                    }
+                },
+                .wake_protocol_error => |raw| {
+                    const mapped: errors.Error = if (raw == ebadf_neg) error.InvalidArgument else error.Os;
+                    wake_error = wake_error orelse mapped;
+                },
                 .oneshot_complete => |raw_event| {
                     std.debug.assert(out_len < batch_max);
                     self.ready_events[out_len] = raw_event;
@@ -412,6 +453,8 @@ pub const IoUringBackend = struct {
             }
         }
         self.counters.ready_events += @as(u64, @intCast(out_len));
+        if (out_len > 0) return self.ready_events[0..out_len];
+        if (wake_error) |err| return err;
         return self.ready_events[0..out_len];
     }
 
@@ -504,12 +547,10 @@ pub const IoUringBackend = struct {
     /// Returns loop-thread counters merged with cross-thread wake atomics.
     pub fn metrics(self: *const IoUringBackend) metrics_mod.BackendCounters {
         var result = self.counters;
-        // Monotonic loads suffice for diagnostic wake totals; no payload or
-        // ordering state is synchronized through them.
-        const wake_writes = @as(u64, self.wake_syscalls.load(.monotonic));
-        result.wake_calls = @as(u64, self.wake_calls.load(.monotonic));
-        // Loop-thread drain reads live in counters.wake_syscalls; wake writes
-        // are cross-thread atomic attempts, and both count toward syscalls.
+        const wake_writes = self.wake_metrics.load_syscalls();
+        result.wake_calls += self.wake_metrics.load_calls();
+        // Gate-admitted writes count via wake metrics; loop-thread poll-add
+        // fallback drains are already in counters.wake_syscalls.
         result.wake_syscalls += wake_writes;
         result.syscalls += wake_writes;
         return result;
@@ -525,6 +566,10 @@ pub const IoUringBackend = struct {
 
     pub fn has_user_work(self: *const IoUringBackend) bool {
         return self.state.has_user_work();
+    }
+
+    pub fn wake_mode_for_test(self: *const IoUringBackend) io_uring_state.WakeMode {
+        return self.wake_mode;
     }
 };
 

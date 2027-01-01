@@ -3,11 +3,33 @@ const tempus = @import("tempus");
 const support = @import("support");
 const fixtures = @import("perf_fixtures.zig");
 const gate = @import("perf_gate_helpers.zig");
-const validator = @import("perf_workloads").validator;
-const validator_cases = @import("validator_cases.zig");
 
 const io = std.testing.io;
 const gpa = std.testing.allocator;
+const backend_mod = if (tempus.platform.is_linux) tempus.platform.linux else struct {};
+const wake_gate_mod = tempus.platform.wake_gate;
+
+const SleepingWakeWorker = struct {
+    backend: *backend_mod.Backend,
+    gate: *wake_gate_mod.WakeGate,
+    gate_seen: std.atomic.Value(bool) = .init(false),
+    timed_out: std.atomic.Value(bool) = .init(false),
+
+    fn run(self: *SleepingWakeWorker) void {
+        const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
+            @as(i96, @intCast(5 * std.time.ns_per_s));
+        // Bounded by the sleeping-gate deadline below.
+        while (!self.gate.is_sleeping_for_test()) {
+            if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) {
+                self.timed_out.store(true, .release);
+                return;
+            }
+            support.yield_quiet();
+        }
+        self.gate_seen.store(true, .release);
+        self.backend.wake();
+    }
+};
 
 test "Perf: CountingAllocator tracks alloc, resize, remap, free, live bytes, and peak" {
     support.CountingBacking.reset();
@@ -517,75 +539,50 @@ test "Perf: backend metrics match poll, wake, cancel, and syscall counts" {
         try std.testing.expectEqual(@as(u64, 3), lm.loop.polls);
         try std.testing.expectEqual(@as(u64, 3), lm.backend.poll_calls);
         try std.testing.expectEqual(@as(u64, 1), lm.backend.wake_calls);
-        try std.testing.expect(lm.backend.wake_syscalls >= lm.backend.wake_calls);
-        try std.testing.expect(lm.backend.wake_syscalls <= lm.backend.wake_calls * 8);
+        try std.testing.expectEqual(@as(u64, 0), lm.backend.wake_syscalls);
         try gate.expect_linux_syscall_accounting(lm, linux_loop.backend.active_kind());
         try linux_loop.run_now(io);
         const drained = linux_loop.metrics();
         try std.testing.expectEqual(@as(u64, 4), drained.loop.iterations);
         try std.testing.expectEqual(@as(u64, 4), drained.backend.poll_calls);
-        try std.testing.expect(drained.backend.wake_syscalls > drained.backend.wake_calls);
+        try std.testing.expectEqual(@as(u64, 1), drained.backend.wake_calls);
+        try std.testing.expectEqual(@as(u64, 0), drained.backend.wake_syscalls);
         try gate.expect_linux_syscall_accounting(drained, linux_loop.backend.active_kind());
     }
 }
 
-test "Validator: accepts a complete valid record at configured batch bounds" {
-    try validator.validate(validator_cases.valid_record());
+test "Perf: linux sleeping cross-thread wake issues bounded wake syscalls" {
+    if (comptime tempus.platform.is_linux) try linux_sleeping_wake_accounting_case();
 }
 
-test "Validator: rejects workload failures" {
-    var record = validator_cases.valid_record();
-    record.failures = 1;
-    try std.testing.expectError(error.WorkloadFailures, validator.validate(record));
-}
-
-test "Validator: rejects incomplete operations" {
-    var record = validator_cases.valid_record();
-    record.completed = 99;
-    try std.testing.expectError(error.IncompleteOperations, validator.validate(record));
-
-    record.completed = 101;
-    try std.testing.expectError(error.IncompleteOperations, validator.validate(record));
-}
-
-test "Validator: rejects unexpected byte totals" {
-    var record = validator_cases.valid_record();
-    record.bytes = 4095;
-    try std.testing.expectError(error.UnexpectedBytes, validator.validate(record));
-}
-
-test "Validator: rejects post-init allocations" {
-    var record = validator_cases.valid_record();
-    record.post_init_alloc_calls = 1;
-    try std.testing.expectError(error.PostInitAllocations, validator.validate(record));
-}
-
-test "Validator: rejects leaked bytes after deinit" {
-    var record = validator_cases.valid_record();
-    record.live_bytes_after_deinit = 64;
-    try std.testing.expectError(error.LeakedBytes, validator.validate(record));
-}
-
-test "Validator: rejects timer batch above configured bound" {
-    var record = validator_cases.valid_record();
-    record.metrics.max_timer_batch = 65;
-    try std.testing.expectError(error.TimerBatchExceeded, validator.validate(record));
-}
-
-test "Validator: rejects completion batch above configured bound" {
-    var record = validator_cases.valid_record();
-    record.metrics.max_completion_batch = 65;
-    try std.testing.expectError(error.CompletionBatchExceeded, validator.validate(record));
-}
-
-test "Validator: rejects ready batch above configured bound" {
-    var record = validator_cases.valid_record();
-    record.metrics.max_ready_batch = 129;
-    try std.testing.expectError(error.ReadyBatchExceeded, validator.validate(record));
-}
-
-test "Validator: rejects close batch above configured bound" {
-    var record = validator_cases.valid_record();
-    record.metrics.max_close_batch = 129;
-    try std.testing.expectError(error.CloseBatchExceeded, validator.validate(record));
+fn linux_sleeping_wake_accounting_case() !void {
+    var linux_loop: tempus.LinuxLoop = undefined;
+    try fixtures.init_native_loop(&linux_loop, gpa, .{});
+    defer linux_loop.deinit(gpa);
+    var gate_ptr: *wake_gate_mod.WakeGate = undefined;
+    if (linux_loop.backend.as_epoll()) |epoll_backend| {
+        gate_ptr = &epoll_backend.wake_gate;
+    } else if (linux_loop.backend.as_io_uring()) |ring_backend| {
+        gate_ptr = &ring_backend.wake_gate;
+    } else {
+        return error.ExpectedLinuxBackend;
+    }
+    var worker: SleepingWakeWorker = .{ .backend = &linux_loop.backend, .gate = gate_ptr };
+    const thread = try std.Thread.spawn(.{}, SleepingWakeWorker.run, .{&worker});
+    const start_ns = std.Io.Clock.awake.now(io).nanoseconds;
+    _ = linux_loop.backend.poll(5 * std.time.ns_per_s) catch |err| {
+        thread.join();
+        return err;
+    };
+    const elapsed_ns: u64 = @intCast(std.Io.Clock.awake.now(io).nanoseconds - start_ns);
+    thread.join();
+    try std.testing.expect(!worker.timed_out.load(.acquire));
+    try std.testing.expect(worker.gate_seen.load(.acquire));
+    try std.testing.expect(elapsed_ns < std.time.ns_per_s);
+    const snapshot = linux_loop.metrics();
+    try std.testing.expectEqual(@as(u64, 1), snapshot.backend.wake_calls);
+    try std.testing.expect(snapshot.backend.wake_syscalls >= 1);
+    try gate.expect_wake_syscalls_bounded(snapshot, 2);
+    try gate.expect_linux_syscall_accounting(snapshot, linux_loop.backend.active_kind());
+    try std.testing.expect(!gate_ptr.is_sleeping_for_test());
 }

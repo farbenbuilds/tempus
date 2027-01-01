@@ -64,6 +64,14 @@ pub fn expect_counts(
     try std.testing.expectEqual(peak_bytes, actual.peak_bytes);
 }
 
+/// Gate-suppressed wake requests still increment wake_calls, so OS wake and
+/// drain syscalls stay bounded by a small multiple of presented calls.
+pub fn expect_wake_syscalls_bounded(snapshot: tempus.metrics.Snapshot, max_per_call: u64) !void {
+    try std.testing.expect(
+        snapshot.backend.wake_syscalls <= snapshot.backend.wake_calls * max_per_call,
+    );
+}
+
 pub fn expect_linux_syscall_accounting(snapshot: tempus.metrics.Snapshot, kind: tempus.BackendKind) !void {
     const backend = snapshot.backend;
     const aggregate = switch (kind) {
