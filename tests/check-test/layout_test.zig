@@ -225,6 +225,9 @@ const implemented_test_paths = [_][]const u8{
     "tests/loop-test/scan_boundary_test.zig",
     "tests/loop-test/async_wake_hint_test.zig",
     "tests/loop-test/stream_liveness_test.zig",
+    "tests/contract-test/platform_parity_test.zig",
+    "tests/stress-test/cancellation_close_stress_test.zig",
+    "tests/support/tcp_session.zig",
 };
 
 const removed_paths = [_][]const u8{

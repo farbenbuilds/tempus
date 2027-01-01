@@ -34,7 +34,7 @@ pub const Status = enum(u8) {
 pub const FsEvent = struct {
     const Self = @This();
 
-    handle: handle.Handle = .{},
+    handle: handle.Handle align(16) = .{},
     callback: ?Callback = null,
     userdata: ?*anyopaque = null,
     path: []const u8 = &.{},

@@ -39,7 +39,7 @@ pub fn ListenerType(comptime Loop: type) type {
         const Self = @This();
         const Admission = admission.Admission(Loop, Self);
 
-        handle: handle.Handle = .{},
+        handle: handle.Handle align(16) = .{},
         loop: *Loop = undefined,
         io: std.Io = undefined,
         socket: socket_mod.Socket = .invalid,
@@ -303,6 +303,11 @@ pub fn ListenerType(comptime Loop: type) type {
             req.pending_token = 0;
         }
 
+        fn parent_listener(h: *handle.Handle) *Self {
+            std.debug.assert(@offsetOf(Self, "handle") == 0);
+            return @ptrCast(@alignCast(h));
+        }
+
         fn complete_accept(
             context: *anyopaque,
             result: errors.Result,
@@ -312,7 +317,7 @@ pub fn ListenerType(comptime Loop: type) type {
             _ = datagram;
             const req: *AcceptRequest = @ptrCast(@alignCast(context));
             const h = req.request.handle orelse return error.InvalidArgument;
-            const listener: *Self = @fieldParentPtr("handle", h);
+            const listener: *Self = parent_listener(h);
             listener.accept_token = 0;
             req.pending_token = 0;
             var final_result = result;
@@ -344,7 +349,7 @@ pub fn ListenerType(comptime Loop: type) type {
                 std.debug.assert(false);
                 return;
             };
-            const listener: *Self = @fieldParentPtr("handle", h);
+            const listener: *Self = parent_listener(h);
             if (listener.accept_active == acc) {
                 std.debug.assert(acc.linked);
                 listener.accept_active = null;
@@ -425,7 +430,7 @@ pub fn ListenerType(comptime Loop: type) type {
         }
 
         fn prepare_close(h: *handle.Handle) errors.Error!void {
-            const listener: *Self = @fieldParentPtr("handle", h);
+            const listener: *Self = parent_listener(h);
             if (listener.state_value != .listening) return error.Closing;
             var current = listener.accept_head;
             // Both passes walk the queue bounded by config.accept_queue_max.
@@ -445,7 +450,7 @@ pub fn ListenerType(comptime Loop: type) type {
         }
 
         fn dispatch_close(h: *handle.Handle) void {
-            const listener: *Self = @fieldParentPtr("handle", h);
+            const listener: *Self = parent_listener(h);
             std.debug.assert(listener.state_value == .closing);
             listener.socket.close();
             listener.state_value = .closed;

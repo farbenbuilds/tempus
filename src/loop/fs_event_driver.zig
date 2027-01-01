@@ -92,7 +92,7 @@ fn StartWorker(comptime Loop: type, comptime Backend: type) type {
     return struct {
         fn run(work: *work_mod.Work) errors.Result {
             _ = Loop;
-            const event: *FsEvent = @fieldParentPtr("start_work", work);
+            const event: *FsEvent = @alignCast(@fieldParentPtr("start_work", work));
             return platform_fs_event.prepare(
                 Backend,
                 &event.native,
@@ -119,7 +119,7 @@ fn StartComplete(comptime Loop: type) type {
 
 fn complete_start(comptime Loop: type, loop: *Loop, work: *work_mod.Work) void {
     const Backend = @TypeOf(loop.backend);
-    const event: *FsEvent = @fieldParentPtr("start_work", work);
+    const event: *FsEvent = @alignCast(@fieldParentPtr("start_work", work));
     const generation = event.generation;
     const hot_before = loop.validated_hot(&event.handle) catch return;
     const stopping = event.stop_requested or hot_before.get_state() == .closing;
@@ -319,7 +319,7 @@ pub fn stop(comptime Loop: type, loop: *Loop, event: *FsEvent) errors.Error!void
 }
 
 pub fn prepare_close(comptime Loop: type, loop: *Loop, h: *handle.Handle) errors.Error!void {
-    const event: *FsEvent = @fieldParentPtr("handle", h);
+    const event: *FsEvent = @alignCast(@fieldParentPtr("handle", h));
     if (event.state == .preparing) {
         event.stop_requested = true;
         _ = event.start_work.try_cancel_atomic();
@@ -341,7 +341,7 @@ pub fn retry_pending(comptime Loop: type, loop: *Loop) errors.Error!void {
         const hot_state = snapshot.get_state();
         if (hot_state != .active and hot_state != .closing) continue;
         const h = loop.handle_ptrs[index] orelse continue;
-        const event: *FsEvent = @fieldParentPtr("handle", h);
+        const event: *FsEvent = @alignCast(@fieldParentPtr("handle", h));
         if (event.state == .cancelling and event.cancel_retry) {
             const outcome = platform_fs_event.retry_cancel(
                 Backend,
@@ -403,7 +403,7 @@ pub fn has_pending_work(comptime Loop: type, loop: *const Loop) bool {
         const state = hot.get_state();
         if (state != .active and state != .closing) continue;
         const h = loop.handle_ptrs[index] orelse continue;
-        const event: *const FsEvent = @fieldParentPtr("handle", h);
+        const event: *const FsEvent = @alignCast(@fieldParentPtr("handle", h));
         if (event.pending_failure != null) return true;
         if (event.state == .ready) return true;
         if (event.state == .armed and event.rearm_pending) return true;
@@ -419,7 +419,7 @@ pub fn close_pending_count(comptime Loop: type, loop: *const Loop) u32 {
         if (!hot.is_registered() or hot.get_kind() != .fs_event) continue;
         if (hot.get_state() != .closing) continue;
         const h = loop.handle_ptrs[index] orelse continue;
-        const event: *const FsEvent = @fieldParentPtr("handle", h);
+        const event: *const FsEvent = @alignCast(@fieldParentPtr("handle", h));
         if (event.state == .cancelling) count += 1;
     }
     return count;
@@ -440,7 +440,7 @@ pub fn process_events(
         const h = loop.handle_ptrs[index] orelse continue;
         const hot = loop.validated_hot(h) catch continue;
         if (hot.get_kind() != .fs_event) continue;
-        const fs_event: *FsEvent = @fieldParentPtr("handle", h);
+        const fs_event: *FsEvent = @alignCast(@fieldParentPtr("handle", h));
         if (fs_event.token != event.token or fs_event.generation != info.generation) continue;
         if (fs_event.state == .cancelling) {
             // Any completion ends the pending cancel, including a success race.
@@ -589,7 +589,7 @@ pub fn deliver_ready(comptime Loop: type, loop: *Loop, io: std.Io) errors.Error!
         if (!snapshot.is_registered() or snapshot.get_state() != .active) continue;
         if (snapshot.get_kind() != .fs_event) continue;
         const h = loop.handle_ptrs[index] orelse continue;
-        const event: *FsEvent = @fieldParentPtr("handle", h);
+        const event: *FsEvent = @alignCast(@fieldParentPtr("handle", h));
         if (event.state != .ready) continue;
         try deliver_one(Loop, loop, event);
     }

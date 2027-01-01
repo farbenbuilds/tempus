@@ -58,7 +58,7 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
         const Self = @This();
         const Admission = admit.Admission(Loop, Self);
 
-        handle: handle.Handle = .{},
+        handle: handle.Handle align(16) = .{},
         loop: *Loop = undefined,
         io: std.Io = undefined,
         transport: Transport = undefined,
@@ -492,8 +492,14 @@ pub fn StreamType(comptime Loop: type, comptime Transport: type) type {
             }
         };
 
+        /// Recovers the stream from its embedded handle; the handle is pinned at offset 0.
+        pub fn from_handle(h: *handle.Handle) *Self {
+            std.debug.assert(@offsetOf(Self, "handle") == 0);
+            return @ptrCast(@alignCast(h));
+        }
+
         fn prepare_close(h: *handle.Handle) errors.Error!void {
-            const stream: *Self = @fieldParentPtr("handle", h);
+            const stream: *Self = Self.from_handle(h);
             if (stream.state_value != .open) return error.Closing;
             // Decide all queued cancels before committing state/links for safe retry.
             var current = stream.write_head;

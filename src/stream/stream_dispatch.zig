@@ -12,12 +12,12 @@ pub fn close_transport_once(comptime Self: type, stream: *Self) void {
 }
 
 pub fn dispatch_release(comptime Self: type, h: *handle.Handle) void {
-    const stream: *Self = @fieldParentPtr("handle", h);
+    const stream: *Self = Self.from_handle(h);
     close_transport_once(Self, stream);
 }
 
 pub fn dispatch_close(comptime Self: type, h: *handle.Handle) void {
-    const stream: *Self = @fieldParentPtr("handle", h);
+    const stream: *Self = Self.from_handle(h);
     std.debug.assert(stream.state_value == .closing);
     close_transport_once(Self, stream);
     stream.state_value = .closed;
@@ -34,7 +34,7 @@ pub fn dispatch_read_request(comptime Self: type, req: *request.Request) void {
         std.debug.assert(false);
         return;
     };
-    const stream: *Self = @fieldParentPtr("handle", h);
+    const stream: *Self = Self.from_handle(h);
     std.debug.assert(stream.read_active == rd);
     stream.read_active = null;
     stream.read_cancel_accepted = false;
@@ -51,7 +51,7 @@ pub fn dispatch_write_request(comptime Self: type, comptime Hooks: type, req: *r
         std.debug.assert(false);
         return;
     };
-    const stream: *Self = @fieldParentPtr("handle", h);
+    const stream: *Self = Self.from_handle(h);
     if (stream.write_active == wr) {
         stream.write_active = null;
         stream.write_cancel_accepted = false;
@@ -75,7 +75,7 @@ pub fn dispatch_shutdown_request(comptime Self: type, comptime Hooks: type, req:
         std.debug.assert(false);
         return;
     };
-    const stream: *Self = @fieldParentPtr("handle", h);
+    const stream: *Self = Self.from_handle(h);
     const was_started = sh.started;
     if (stream.shutdown_req == sh) {
         stream.shutdown_req = null;
