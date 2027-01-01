@@ -1,4 +1,5 @@
-//! In-tree zero-dependency ReleaseSafe benchmark entrypoint.
+//! In-tree zero-dependency benchmark entrypoint (ReleaseSafe by default,
+//! ReleaseFast with -Dbench-optimize=fast).
 
 const std = @import("std");
 const tempus = @import("tempus");
