@@ -142,8 +142,8 @@ fn wait_connected(comptime Loop: type, loop: *Loop, session: *support.tcp_sessio
 fn run_round(comptime Loop: type, loop: *Loop, round_index: usize, seed: u64) !void {
     const RoundType = Round(Loop);
     var round: RoundType = .{ .session = .{ .loop = loop } };
-    try round.session.setup(.{ .write_queue_max = 1 });
     defer round.session.cleanup();
+    try round.session.setup(.{ .write_queue_max = 1 });
     try wait_connected(Loop, loop, &round.session);
 
     var prng = std.Random.DefaultPrng.init(seed);
@@ -421,6 +421,101 @@ fn run_timer_boundaries() !void {
     try loop.close_handle(&second.handle);
     try loop.run_now(io);
     try std.testing.expect(!loop.alive());
+}
+
+fn ignore_close(_: *tempus.Handle) void {}
+
+fn handle_slot_closed(handle: *tempus.Handle) bool {
+    return !handle.slot.is_valid();
+}
+
+test "Stress session errors: setup failure drains initialized handles without undefined cleanup" {
+    if (comptime NativeLoop == void) return error.SkipZigTest;
+    const Loop = NativeLoop;
+    const Session = support.tcp_session.Session(Loop);
+
+    var config_loop: Loop = undefined;
+    try init_native_loop(Loop, &config_loop, .{});
+    defer config_loop.deinit(gpa);
+    var config_session: Session = .{ .loop = &config_loop };
+    try std.testing.expectError(error.InvalidArgument, config_session.setup(.{ .write_queue_max = 0 }));
+    try std.testing.expect(!config_loop.alive());
+    try std.testing.expectEqual(@as(usize, 1), config_session.listener_close_calls);
+    try std.testing.expectEqual(@as(usize, 0), config_session.client_close_calls);
+    try std.testing.expectEqual(@as(usize, 0), config_session.server_close_calls);
+    config_session.cleanup();
+
+    var capacity_loop: Loop = undefined;
+    try init_native_loop(Loop, &capacity_loop, .{ .handle_capacity_max = 1 });
+    defer capacity_loop.deinit(gpa);
+    var capacity_session: Session = .{ .loop = &capacity_loop };
+    try std.testing.expectError(error.QueueFull, capacity_session.setup(.{}));
+    try std.testing.expect(!capacity_loop.alive());
+    try std.testing.expectEqual(@as(usize, 1), capacity_session.listener_close_calls);
+    try std.testing.expectEqual(@as(usize, 0), capacity_session.client_close_calls);
+
+    var op_loop: Loop = undefined;
+    try init_native_loop(Loop, &op_loop, .{ .stream_op_capacity_max = 1 });
+    defer op_loop.deinit(gpa);
+    var op_session: Session = .{ .loop = &op_loop };
+    try std.testing.expectError(error.QueueFull, op_session.setup(.{}));
+    try std.testing.expect(!op_loop.alive());
+    try std.testing.expectEqual(@as(usize, 1), op_session.listener_close_calls);
+    try std.testing.expectEqual(@as(usize, 1), op_session.client_close_calls);
+    try std.testing.expectEqual(@as(usize, 0), op_session.server_close_calls);
+}
+
+test "Stress session errors: connect failure before accept closes without touching server state" {
+    if (comptime NativeLoop == void) return error.SkipZigTest;
+    const Loop = NativeLoop;
+    const Session = support.tcp_session.Session(Loop);
+    const Listener = Session.ListenerType;
+
+    var loop: Loop = undefined;
+    try init_native_loop(Loop, &loop, .{});
+    defer loop.deinit(gpa);
+
+    var refused_listener: Listener = undefined;
+    try refused_listener.init_in_place(&loop, io, .{}, ignore_close, null);
+    try refused_listener.listen(tempus.TcpEndpoint.loopback(0), 4);
+    const refused_endpoint = try refused_listener.local_endpoint();
+    try refused_listener.close();
+    try support.wait_for(Loop, &loop, io, &refused_listener.handle, handle_slot_closed, timeout_ns);
+
+    var session: Session = .{ .loop = &loop, .connect_endpoint = refused_endpoint };
+    try session.setup(.{});
+    defer session.cleanup();
+    try support.wait_for(Loop, &loop, io, &session, Session.connected_or_failed, timeout_ns);
+    try std.testing.expectEqual(@as(?tempus.Error, error.ConnectionRefused), session.connect_error);
+    try std.testing.expect(!session.server_ready);
+    session.cleanup();
+    try std.testing.expect(!loop.alive());
+    try std.testing.expect(!session.server.core.handle.slot.is_valid());
+    try std.testing.expectEqual(@as(usize, 0), session.server_close_calls);
+    try std.testing.expectEqual(@as(usize, 1), session.client_close_calls);
+    try std.testing.expectEqual(@as(usize, 1), session.listener_close_calls);
+}
+
+test "Stress session errors: accept start failure closes adopted socket without leaking" {
+    if (comptime NativeLoop == void) return error.SkipZigTest;
+    const Loop = NativeLoop;
+    const Session = support.tcp_session.Session(Loop);
+
+    var loop: Loop = undefined;
+    try init_native_loop(Loop, &loop, .{ .handle_capacity_max = 2 });
+    defer loop.deinit(gpa);
+    var session: Session = .{ .loop = &loop };
+    try session.setup(.{});
+    defer session.cleanup();
+    try support.wait_for(Loop, &loop, io, &session, Session.connected_or_failed, timeout_ns);
+    try std.testing.expectEqual(@as(?tempus.Error, error.QueueFull), session.accept_error);
+    try std.testing.expect(!session.server_ready);
+    try std.testing.expect(!session.server.core.transport.socket.is_valid());
+    session.cleanup();
+    try std.testing.expect(!loop.alive());
+    try std.testing.expectEqual(@as(usize, 0), session.server_close_calls);
+    try std.testing.expectEqual(@as(usize, 1), session.client_close_calls);
+    try std.testing.expectEqual(@as(usize, 1), session.listener_close_calls);
 }
 
 test "Stress boundaries: zero queue and timer capacities reject without callbacks" {

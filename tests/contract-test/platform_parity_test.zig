@@ -205,8 +205,8 @@ fn scenario_cancel_read(comptime Loop: type, preference: tempus.LinuxBackendPref
     try init_native_loop(Loop, &loop, preference, .{});
     defer loop.deinit(gpa);
     var case: CaseType = .{ .loop = &loop, .session = .{ .loop = &loop } };
-    try case.session.setup(.{});
     defer case.session.cleanup();
+    try case.session.setup(.{});
     try wait_connected(Loop, &loop, &case.session);
 
     var buffer: [16]u8 = @splat(0x5A);
@@ -234,8 +234,8 @@ fn scenario_close_read(comptime Loop: type, preference: tempus.LinuxBackendPrefe
     try init_native_loop(Loop, &loop, preference, .{});
     defer loop.deinit(gpa);
     var case: CaseType = .{ .loop = &loop, .session = .{ .loop = &loop } };
-    try case.session.setup(.{});
     defer case.session.cleanup();
+    try case.session.setup(.{});
     try wait_connected(Loop, &loop, &case.session);
 
     var buffer: [16]u8 = @splat(0x5A);
@@ -260,8 +260,8 @@ fn scenario_eof(comptime Loop: type, preference: tempus.LinuxBackendPreference) 
     try init_native_loop(Loop, &loop, preference, .{});
     defer loop.deinit(gpa);
     var case: CaseType = .{ .loop = &loop, .session = .{ .loop = &loop } };
-    try case.session.setup(.{});
     defer case.session.cleanup();
+    try case.session.setup(.{});
     try wait_connected(Loop, &loop, &case.session);
 
     var buffer: [16]u8 = @splat(0x5A);
@@ -406,11 +406,19 @@ fn expect_cancel_code(summary: Summary, kind: tempus.BackendKind) !void {
         },
         .io_uring => {
             try std.testing.expectEqual(tempus.OsDomain.posix, summary.target_os_domain);
-            try std.testing.expectEqual(@as(u32, 125), summary.target_os_value);
+            const canceled_code: u32 = if (comptime platform.is_linux)
+                @intCast(@backingInt(std.posix.E.CANCELED))
+            else
+                0;
+            try std.testing.expectEqual(canceled_code, summary.target_os_value);
         },
         .iocp => {
             try std.testing.expectEqual(tempus.OsDomain.windows, summary.target_os_domain);
-            try std.testing.expectEqual(@as(u32, 995), summary.target_os_value);
+            const aborted_code: u32 = if (comptime platform.is_windows)
+                tempus.platform.windows.sys.error_operation_aborted
+            else
+                0;
+            try std.testing.expectEqual(aborted_code, summary.target_os_value);
         },
         else => {},
     }
@@ -504,14 +512,13 @@ test "Platform parity: native runtime close cancel buffer and error invariants" 
 }
 
 test "Platform parity: linux forced epoll and io_uring match across backends" {
-    if (comptime platform.is_linux) {
-        const epoll = try run_all_cases(NativeLoop, .force_epoll);
-        const uring = run_all_cases(NativeLoop, .force_io_uring) catch |err| switch (err) {
-            error.AccessDenied, error.NotSupported => return error.SkipZigTest,
-            else => return err,
-        };
-        try expect_all_invariants(epoll);
-        try expect_all_invariants(uring);
-        try expect_all_parity(epoll, uring);
-    }
+    if (comptime !platform.is_linux) return error.SkipZigTest;
+    const epoll = try run_all_cases(NativeLoop, .force_epoll);
+    try expect_all_invariants(epoll);
+    const uring = run_all_cases(NativeLoop, .force_io_uring) catch |err| switch (err) {
+        error.AccessDenied, error.NotSupported => return error.SkipZigTest,
+        else => return err,
+    };
+    try expect_all_invariants(uring);
+    try expect_all_parity(epoll, uring);
 }

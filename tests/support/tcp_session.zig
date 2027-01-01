@@ -18,11 +18,19 @@ pub fn Session(comptime Loop: type) type {
         pub const order_capacity = 32;
 
         loop: *Loop,
-        listener: Listener = undefined,
-        client: Stream = undefined,
-        server: Stream = undefined,
-        accept_req: tempus.TcpAcceptRequest = undefined,
-        connect_req: tempus.TcpConnectRequest = undefined,
+        listener: Listener = .{},
+        client: Stream = .{},
+        server: Stream = .{},
+        accept_req: tempus.TcpAcceptRequest = .{},
+        connect_req: tempus.TcpConnectRequest = .{},
+        /// Deterministic connect-error override; defaults to the bound listener endpoint.
+        connect_endpoint: ?Endpoint = null,
+        listener_initialized: bool = false,
+        listener_registered: bool = false,
+        client_initialized: bool = false,
+        client_registered: bool = false,
+        server_initialized: bool = false,
+        server_registered: bool = false,
         connect_done: bool = false,
         accept_done: bool = false,
         server_ready: bool = false,
@@ -78,15 +86,20 @@ pub fn Session(comptime Loop: type) type {
         }
 
         pub fn setup(self: *Self, client_config: tempus.TcpConfig) !void {
+            errdefer self.cleanup();
             try self.listener.init_in_place(self.loop, io, .{}, Self.on_close, self);
+            self.listener_initialized = true;
             try self.listener.listen(Endpoint.loopback(0), 8);
+            self.listener_registered = true;
             const bound = try self.listener.local_endpoint();
             try self.client.init_in_place(self.loop, io, client_config, Self.on_close, self);
+            self.client_initialized = true;
             try self.client.start(false);
+            self.client_registered = true;
             self.accept_req.init_in_place(Self.on_accept, self);
             self.connect_req.init_in_place(Self.on_connect, self);
             try self.listener.accept(&self.accept_req);
-            try self.client.connect(&self.connect_req, bound);
+            try self.client.connect(&self.connect_req, self.connect_endpoint orelse bound);
         }
 
         pub fn take_errors(self: *const Self) ?tempus.Error {
@@ -112,23 +125,59 @@ pub fn Session(comptime Loop: type) type {
             try self.listener.close();
         }
 
+        fn close_stream_if_open(
+            stream: *Stream,
+            initialized: bool,
+            registered: bool,
+            requested: *bool,
+        ) void {
+            if (!initialized or requested.*) return;
+            if (stream.core.handle.slot.is_valid()) {
+                requested.* = true;
+                // Best-effort teardown; the original assertion or loop.deinit reports failures.
+                stream.close() catch {};
+                return;
+            }
+            if (!registered and stream.core.transport.socket.is_valid()) {
+                requested.* = true;
+                stream.core.transport.close(&stream.core);
+            }
+        }
+
+        fn close_listener_handle(self: *Self) void {
+            if (!self.listener_initialized or self.listener_close_requested) return;
+            if (self.listener.handle.slot.is_valid()) {
+                self.listener_close_requested = true;
+                if (self.listener_registered) {
+                    // Best-effort teardown; the original assertion or loop.deinit reports failures.
+                    self.listener.close() catch {};
+                } else {
+                    // Best-effort teardown; the original assertion or loop.deinit reports failures.
+                    self.loop.close_handle(&self.listener.handle) catch {};
+                }
+                return;
+            }
+            if (self.listener.socket.is_valid()) {
+                self.listener_close_requested = true;
+                self.listener.socket.close();
+            }
+        }
+
         /// Requests close for every still-open handle; idempotent for teardown.
         pub fn close_remaining(self: *Self) void {
-            if (!self.client_close_requested and self.client.core.handle.slot.is_valid()) {
-                self.client_close_requested = true;
-                // Best-effort teardown; the original assertion or loop.deinit reports failures.
-                self.client.close() catch {};
-            }
-            if (!self.server_close_requested and self.server.core.handle.slot.is_valid()) {
-                self.server_close_requested = true;
-                // Best-effort teardown; the original assertion or loop.deinit reports failures.
-                self.server.close() catch {};
-            }
-            if (!self.listener_close_requested and self.listener.handle.slot.is_valid()) {
-                self.listener_close_requested = true;
-                // Best-effort teardown; the original assertion or loop.deinit reports failures.
-                self.listener.close() catch {};
-            }
+            close_stream_if_open(
+                &self.client,
+                self.client_initialized,
+                self.client_registered,
+                &self.client_close_requested,
+            );
+            close_stream_if_open(
+                &self.server,
+                self.server_initialized,
+                self.server_registered,
+                &self.server_close_requested,
+            );
+            self.close_listener_handle();
         }
 
         /// Bounded teardown used from defer paths on failures.
@@ -138,6 +187,7 @@ pub fn Session(comptime Loop: type) type {
             while (self.loop.alive() and attempts < 64) : (attempts += 1) {
                 // Best-effort teardown; the original failure and loop.deinit remain authoritative.
                 self.loop.run_now(io) catch break;
+                self.close_remaining();
             }
         }
 
@@ -162,10 +212,16 @@ pub fn Session(comptime Loop: type) type {
                         socket.close();
                         return;
                     };
+                    self.server_initialized = true;
                     self.server.start(true) catch |err| {
                         self.accept_error = err;
+                        if (!self.server.core.handle.slot.is_valid()) {
+                            self.server.core.transport.close(&self.server.core);
+                            self.server_initialized = false;
+                        }
                         return;
                     };
+                    self.server_registered = true;
                     self.server_ready = true;
                 },
                 .failure => |failure| self.accept_error = failure.kind,
