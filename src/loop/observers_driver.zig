@@ -584,7 +584,7 @@ fn deliver_poll_event(
     slot.state = .delivered;
     slot.last_iteration = loop.iteration_id;
     const P = observers.PollHandle(kind);
-    const p: *P = @fieldParentPtr("handle", h);
+    const p: *P = @alignCast(@fieldParentPtr("handle", h));
     p.last_event = .{
         .interest = event.get_interest(),
         .flags = event.get_flags(),

@@ -123,7 +123,7 @@ pub fn TransportType(comptime Loop: type) type {
             _ = datagram;
             const req: *Stream.ReadRequest = @ptrCast(@alignCast(context));
             const h = req.request.handle orelse return error.InvalidArgument;
-            const stream: *Stream = @fieldParentPtr("handle", h);
+            const stream: *Stream = Stream.from_handle(h);
             stream.transport.read_token = 0;
             return stream.complete_read(req, result);
         }
@@ -138,7 +138,7 @@ pub fn TransportType(comptime Loop: type) type {
             _ = datagram;
             const req: *Stream.WriteRequest = @ptrCast(@alignCast(context));
             const h = req.request.handle orelse return error.InvalidArgument;
-            const stream: *Stream = @fieldParentPtr("handle", h);
+            const stream: *Stream = Stream.from_handle(h);
             stream.transport.write_token = 0;
             return stream.complete_write(req, result);
         }
@@ -157,7 +157,7 @@ fn complete_connect(
     const Stream = TransportType(Loop).Stream;
     const req: *ConnectRequest = @ptrCast(@alignCast(context));
     const h = req.request.handle orelse return error.InvalidArgument;
-    const stream: *Stream = @fieldParentPtr("handle", h);
+    const stream: *Stream = Stream.from_handle(h);
     req.pending_token = 0;
     stream.transport.connect_in_flight = false;
     switch (result) {
