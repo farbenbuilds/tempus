@@ -220,6 +220,9 @@ const implemented_test_paths = [_][]const u8{
     "tests/signal-test/signal_fallback_test.zig",
     "tests/platform-test/signal_platform_test.zig",
     "tests/platform-test/signal_kqueue_test.zig",
+    "tests/contract-test/platform_parity_test.zig",
+    "tests/stress-test/cancellation_close_stress_test.zig",
+    "tests/support/tcp_session.zig",
 };
 
 const removed_paths = [_][]const u8{

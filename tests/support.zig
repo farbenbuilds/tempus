@@ -14,6 +14,7 @@ pub const FakeProcessSeam = @import("support/process_backend.zig").FakeProcessSe
 pub const FakeProcessState = @import("support/process_backend.zig").FakeProcessState;
 pub const FakeSignalBackend = @import("support/fake_signal_backend.zig").FakeSignalBackend;
 pub const WriteOpsBackend = @import("support/ops_write_backend.zig").WriteOpsBackend;
+pub const tcp_session = @import("support/tcp_session.zig");
 pub const stream_transport = @import("support/stream_transport.zig");
 pub const FakeStreamTransportState = stream_transport.FakeStreamTransportState;
 pub const stream_fixture = @import("support/stream_fixture.zig");
