@@ -45,8 +45,8 @@ test "Perf: CountingAllocator tracks alloc, resize, remap, free, live bytes, and
 }
 
 test "Perf: layout proofs pin sizes, alignments, offsets, and cache-line separation" {
-    try std.testing.expectEqual(@as(usize, 12), tempus.layout.proofs.len);
-    try std.testing.expectEqual(@as(usize, 49), tempus.layout.offsets.len);
+    try std.testing.expectEqual(@as(usize, 15), tempus.layout.proofs.len);
+    try std.testing.expectEqual(@as(usize, 56), tempus.layout.offsets.len);
     const cache_line = tempus.layout.cache_line;
     try std.testing.expect(cache_line >= 64);
     try std.testing.expect(std.math.isPowerOfTwo(cache_line));
@@ -170,6 +170,17 @@ test "Perf: layout proofs pin sizes, alignments, offsets, and cache-line separat
     try gate.expect_field(tempus.Async, "async.Async", "wake_context", async_l.wake_context_offset);
     try gate.expect_field(tempus.Async, "async.Async", "wake_fn", async_l.wake_fn_offset);
     try gate.expect_field(tempus.Async, "async.Async", "close_op_held", async_l.close_op_held_offset);
+
+    const wake = tempus.platform.wake_gate;
+    const wake_gate_l = tempus.layout.wake_gate_layout;
+    try gate.expect_record(wake.WakeGate, "wake_gate.WakeGate", wake_gate_l.size, wake_gate_l.align_value);
+    try gate.expect_field(wake.WakeGate, "wake_gate.WakeGate", "state", wake_gate_l.state_offset);
+    const wake_metrics_l = tempus.layout.wake_metrics_layout;
+    try gate.expect_record(wake.WakeMetrics, "wake_gate.WakeMetrics", wake_metrics_l.size, wake_metrics_l.align_value);
+    try gate.expect_field(wake.WakeMetrics, "wake_gate.WakeMetrics", "wake_calls", wake_metrics_l.wake_calls_offset);
+    const wake_hint_l = tempus.layout.wake_hint_layout;
+    try gate.expect_record(wake.WakeHint, "wake_gate.WakeHint", wake_hint_l.size, wake_hint_l.align_value);
+    try gate.expect_field(wake.WakeHint, "wake_gate.WakeHint", "pending", wake_hint_l.pending_offset);
 }
 
 test "Perf: timers, async, standalone requests, and fake streams allocate zero after init" {

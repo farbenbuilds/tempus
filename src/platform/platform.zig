@@ -10,6 +10,7 @@ const process_driver = @import("../process/process.zig");
 const process_signal = @import("../process/signal.zig");
 
 pub const contract = @import("contract.zig");
+pub const wake_gate = @import("wake_gate.zig");
 pub const io_uring_state = @import("io_uring/state.zig");
 pub const posix = @import("posix.zig");
 pub const winsock_startup = @import("windows/winsock_startup.zig");

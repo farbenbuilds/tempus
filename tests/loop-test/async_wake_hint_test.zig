@@ -129,3 +129,25 @@ test "Loop: cross-thread async send publishes wake hint before loop iteration" {
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
     try std.testing.expect(!loop.alive());
 }
+
+fn fields_share_cache_line(comptime T: type, comptime a: []const u8, comptime b: []const u8) bool {
+    const line = tempus.layout.cache_line;
+    const a_start = @offsetOf(T, a);
+    const a_end = a_start + @sizeOf(@FieldType(T, a)) - 1;
+    const b_start = @offsetOf(T, b);
+    const b_end = b_start + @sizeOf(@FieldType(T, b)) - 1;
+    return a_start / line <= b_end / line and b_start / line <= a_end / line;
+}
+
+test "Loop: async wake hint is isolated from loop hot fields in its own cache line" {
+    const Hint = tempus.platform.wake_gate.WakeHint;
+    const cache_line = tempus.layout.cache_line;
+    try std.testing.expectEqual(@as(usize, cache_line), @sizeOf(Hint));
+    try std.testing.expectEqual(@as(usize, cache_line), @alignOf(Hint));
+    const hint_offset = @offsetOf(FakeLoop, "async_wake_hint");
+    try std.testing.expectEqual(@as(usize, 0), hint_offset % cache_line);
+    try std.testing.expectEqual(@as(usize, cache_line), @sizeOf(@FieldType(FakeLoop, "async_wake_hint")));
+    try std.testing.expect(!fields_share_cache_line(FakeLoop, "async_wake_hint", "counters"));
+    try std.testing.expect(!fields_share_cache_line(FakeLoop, "async_wake_hint", "pending_requests"));
+    try std.testing.expect(!fields_share_cache_line(FakeLoop, "async_wake_hint", "iterating"));
+}

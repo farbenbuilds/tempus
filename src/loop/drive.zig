@@ -29,7 +29,7 @@ fn has_runnable_observers(
 ) bool {
     if (loop.active_kind_count(.idle) > 0) return true;
     if (loop.active_kind_count(.async) == 0) return false;
-    return loop.async_wake_hint.load(.acquire);
+    return loop.async_wake_hint.is_set();
 }
 
 fn observe_phase(
