@@ -199,10 +199,15 @@ use the executor on every target.
 
 ### Timers and notifications
 
-Timers live in one loop-owned min-heap keyed by monotonic deadline. A timer
-handle stores its heap index so arming, rearming, and disarming are logarithmic
-without per-timer allocation. The poll timeout is derived from the earliest
-deadline; timers do not consume descriptors.
+Timers use one loop-owned min-heap keyed by deadline plus an intrusive FIFO in
+`src/loop/timer_fifo.zig` for zero-delay arms already in key order. FIFO links
+live in caller-owned timers, so append, detach, front, and pop are O(1) with no
+tombstones or per-timer allocation; heap arm, rearm, disarm, and pop are
+O(log n). Both paths share one deadline/sequence comparator using age relative
+to `sequence_next`, a strict total order over u64 that keeps stable FIFO order
+across sequence wrap and half-range spreads. `TimerCounters.immediate_arms`
+counts FIFO arms; the poll timeout is derived from the earliest deadline across
+both structures, and timers do not consume descriptors.
 
 Process exit notifications and signal watchers are implemented for M12 through
 the process and signal loop drivers described under [Processes and
@@ -812,7 +817,8 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/core/handle.zig` | State, ref/unref, close order | uv uv-common.c; xev watchers; zio completions |
 | `src/core/request.zig` | State machine, links, cancel | uv include/uv.h; xev backend; zio ev/completion.zig |
 | `src/core/completion.zig` | FIFO splice, callback batch | uv unix/core.c; xev queue.zig; zio ev/loop.zig |
-| `src/loop/timer.zig` | Heap, rearm, poll timeout | uv timer.c; xev watcher/timer.zig; zio ev/loop.zig |
+| `src/loop/timer.zig` | Heap, immediate FIFO merge, poll timeout | uv timer.c; xev watcher/timer.zig; zio ev/loop.zig |
+| `src/loop/timer_fifo.zig` | Intrusive immediate FIFO, sequence order | uv timer.c; xev heap.zig; zio ev/heap.zig |
 | `src/loop/observers.zig` | Idle/prepare/check/poll/FsPoll registry | uv poll.c; xev stream; zio loop.zig |
 | `src/loop/async.zig` | Async send/wake merge, close drain | uv unix/async.c; xev watcher/async.zig; zio ev/loop.zig |
 | `src/loop/drive.zig` | Driver, retained completions, close batching | uv unix/core.c; xev loop.zig; zio ev/loop.zig |
@@ -976,9 +982,10 @@ and endpoint/address compare with explicit tails and no over-read.
 `tempus.layout` proves ABI-aware size, alignment, offset, and cache-line
 separation for M1-M5 hot records at comptime; `tempus.metrics` provides
 zero-allocation `BackendCounters` (`poll_syscalls`, `submit_syscalls`,
-`reap_syscalls`, `wake_syscalls`, `syscalls`), `TimerCounters`, `LoopCounters`
-(`iterations`, `polls`, `ready_events`, batch maxima, timer sift maxima), and
-`Snapshot`/`delta`. Loop phases use O(1) active/closing per-kind handle counts
+`reap_syscalls`, `wake_syscalls`, `syscalls`), `TimerCounters` (`arms`,
+`rearms`, `disarms`, `pops`, `immediate_arms`, sift steps and maxima),
+`LoopCounters` (`iterations`, `polls`, `ready_events`, batch maxima, timer sift
+maxima), and `Snapshot`/`delta`. Loop phases use O(1) active/closing per-kind handle counts
 and skip empty-kind scans; loop-thread completion posting does not issue
 redundant wake syscalls; merged PR #77 adds bounded sparse scans and pending
 stream/completion liveness tracking in `src/loop/stream_driver/liveness.zig`
@@ -1005,7 +1012,9 @@ reason comment only for literal `while (true)` without checking the stated bound
 or other loop forms. `tests/check-test/layout_test.zig` verifies grouped source
 directories, removed flat paths, and listed test/helper paths including
 `tests/tcp-test/accept_queue_test.zig`, M13 SIMD/perf/check paths, M14
-stress/parity/validator paths, PR #77 paths
+stress/parity/validator paths, timer paths
+`src/loop/timer_fifo.zig` and
+`tests/loop-test/{handle_reuse,timer_fastpath}_test.zig`, PR #77 paths
 `src/loop/stream_driver/liveness.zig` and
 `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
 `scripts/verify_release.py`, `scripts/test_verify_release.py`, and `bench/`
@@ -1214,7 +1223,7 @@ plan before submission with no replay or post-submit fallback. Worker
 64-bit `Progress` through tagged 32-bit slot publication. `FsPoll` descriptor readiness shares the M5 poll registry
 and driver with the `.fs_poll` handle kind, supports update/stop/close drain,
 and does not poll paths or own the descriptor.
-Timers use the portable heap and poll timeout. DNS uses POSIX libc
+Timers use the portable min-heap plus intrusive immediate FIFO and poll timeout. DNS uses POSIX libc
 `getaddrinfo`/`getnameinfo` through the bounded executor, entropy uses the Linux
 `getrandom` syscall with bounded `EINTR` retries, and Linux TTY termios controls
 issue the native kernel ioctl layout with bounded `EINTR` retries instead of libc
@@ -1519,8 +1528,8 @@ x86_64 verification for the earlier stream/TCP/UDP slices.
 Follow [TESTING.md](TESTING.md)
 for each planned slice in [TODO.md](TODO.md).
 
-1. Core loop state, iteration phases, timer heap, handle and request lifecycle,
-   completion queue.
+1. Core loop state, iteration phases, timer heap and immediate FIFO, handle and
+   request lifecycle, completion queue.
 2. Linux io_uring backend with init probes and epoll/eventfd fallback, then
    kqueue and IOCP backends behind the same internal contract.
 3. Caller-supplied `std.Io` integration, bounded concurrency and

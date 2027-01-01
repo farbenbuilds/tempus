@@ -46,6 +46,7 @@ test {
     _ = @import("executor-test/executor_state_test.zig");
     _ = @import("executor-test/executor_test.zig");
     _ = @import("handle-test/handle_test.zig");
+    _ = @import("loop-test/handle_reuse_test.zig");
     _ = @import("loop-test/kind_count_test.zig");
     _ = @import("loop-test/ops_admission_test.zig");
     _ = @import("loop-test/ops_rollback_test.zig");
@@ -56,6 +57,7 @@ test {
     _ = @import("loop-test/scan_boundary_test.zig");
     _ = @import("loop-test/scan_fastpath_test.zig");
     _ = @import("loop-test/stream_liveness_test.zig");
+    _ = @import("loop-test/timer_fastpath_test.zig");
     _ = @import("loop-test/timer_order_test.zig");
     _ = @import("observers-test/observers_oneshot_test.zig");
     _ = @import("observers-test/observers_platform_test.zig");

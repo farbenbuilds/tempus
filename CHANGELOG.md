@@ -34,6 +34,13 @@ All notable changes to tempus are documented in this file. The format follows
 
 ### Changed
 
+- Timer scheduling now merges an O(1) intrusive immediate FIFO for eligible
+  zero-delay arms with O(log n) deadline-heap operations under strict
+  age-relative deadline/sequence ordering. A local `timer_churn` comparison
+  measured 15,984,424 to 19,524,919 ops/s (backends io_uring), 16,231,104 to 17,755,618
+  ops/s (backends epoll), and 18,103,446 to 19,770,152 ops/s (parity io_uring),
+  all with zero failures and zero post-init allocations; these are local
+  in-tree measurements, not an external parity pass.
 - Release tooling now uses concise Python standard-library scripts under
   `scripts/`; library builds and Zig tests do not require Python.
 - Package metadata now lists the changelog alongside the manifest, license, and

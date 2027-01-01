@@ -26,11 +26,11 @@ fn timer_hot(slot_index: u32) !handle.HotRecord {
     return transition.hot;
 }
 
-fn heap_ordered(parent: TimerHotEntry, child: TimerHotEntry) bool {
+fn heap_ordered(parent: TimerHotEntry, child: TimerHotEntry, next_sequence: u64) bool {
     if (parent.deadline_ns != child.deadline_ns) return parent.deadline_ns < child.deadline_ns;
-    // Signed wrap distance keeps older sequences first across maxInt(u64) -> 0.
-    const distance: i64 = @as(i64, @bitCast(parent.sequence -% child.sequence));
-    return distance <= 0;
+    if (parent.sequence == child.sequence) return true;
+    // Age relative to the next sequence is a strict total order over u64.
+    return (next_sequence -% parent.sequence) > (next_sequence -% child.sequence);
 }
 
 fn expect_heap_invariants(heap: *const TimerHeap) !void {
@@ -43,7 +43,7 @@ fn expect_heap_invariants(heap: *const TimerHeap) !void {
         try std.testing.expectEqual(entry_timer.handle.slot.generation, heap.entries[i].generation);
         if (i == 0) continue;
         const parent_index = (i - 1) / 2;
-        try std.testing.expect(heap_ordered(heap.entries[parent_index], heap.entries[i]));
+        try std.testing.expect(heap_ordered(heap.entries[parent_index], heap.entries[i], heap.sequence_next));
     }
 
     var tail: u32 = heap.len;

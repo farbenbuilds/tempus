@@ -332,8 +332,9 @@ scans using O(1) active/closing per-kind counts. `async_wake` still pays
 `wake_sys=10,000` for cross-thread wake round trips. Counters show
 `max_completion_batch=32`/`64`, `max_ready_batch=16`/`32`/`64`,
 `max_timer_batch=64`, and bounded timer sift depths (`max_sift_down=7` for the
-256-handle timer churn), matching the configured batch budgets and O(log n)
-timer operations.
+256-handle timer churn), matching the configured batch budgets and O(log n) heap
+timer operations; the current timer design merges these with an O(1) intrusive
+immediate FIFO under strict age-relative deadline/sequence ordering.
 
 ### External libxev and zio.ev comparison
 
@@ -379,8 +380,9 @@ references at `2f7ff24`:
 - Verified strengths: tempus beats libxev on `timer_churn` (8.6x throughput)
   and `close_drain` (2.4x throughput); matches `zio.ev` on `tcp_echo` (95.0%
   throughput, 1.04x p50); reports `0` post-init Tempus allocations on every
-  workload; verifies comptime layout proofs, bounded batch counters, and O(log n)
-  timer operations in tests.
+  workload; verifies comptime layout proofs, bounded batch counters, and timer
+  operations in tests: O(1) intrusive immediate FIFO plus O(log n) heap
+  operations with strict age-relative deadline/sequence ordering.
 - Open external throughput/latency gaps: `async_wake` vs both libxev and
   `zio.ev`; `udp_exchange` vs both references; `cancellation` vs both
   references; `tcp_echo` vs libxev; `timer_churn` and `close_drain` vs
@@ -540,3 +542,22 @@ and not a timing input.
   every Tempus-versus-reference row failed at least one `TODO.md` threshold,
   the Global Parity Gate remains partially open, and the historical M13 status
   above is not rewritten.
+
+## Local timer_churn comparison (timer immediate FIFO)
+
+This local in-tree `zig build bench` comparison recorded `timer_churn` (256
+handles, 10k iterations, fixed seed `0x9e3779b97f4a7c15`) before and after the
+intrusive immediate-FIFO fix on Linux x86_64 with Zig 0.17.1 ReleaseSafe. Every
+row recorded zero failures, zero post-init Tempus allocations (`alloc_calls=0`),
+and zero live bytes after deinit. These are local in-tree numbers, not an
+external harness comparison, and explicitly not an external parity pass; they
+do not alter the M13 or M14 records or close the Global Parity Gate.
+
+| Section | Backend | Before ops/s | After ops/s | After p50/p99 ns |
+| --- | --- | ---: | ---: | ---: |
+| `backends` | io_uring | 15,984,424 | 19,524,919 | 11,972 / 34,465 |
+| `backends` | epoll | 16,231,104 | 17,755,618 | 12,003 / 35,227 |
+| `parity` | io_uring | 18,103,446 | 19,770,152 | 11,853 / 34,094 |
+
+In both runs, `max_sift_up` and `max_sift_down` were 0 because eligible
+zero-delay arms used the immediate FIFO path.

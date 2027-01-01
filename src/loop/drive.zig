@@ -363,7 +363,7 @@ fn fire_timer(
     const fire = try timer.transition_fire(hot.*, t.deadline_ns, t.repeat_ns, sequence);
     if (fire.next_deadline_ns) |next_deadline_ns| {
         std.debug.assert(fire.effects.has(.heap_rearm));
-        try loop.timer_heap.arm(t, next_deadline_ns, t.repeat_ns);
+        try loop.timer_heap.arm_at_now(t, next_deadline_ns, t.repeat_ns, loop.now_ns);
         std.debug.assert(t.sequence == sequence);
     } else {
         std.debug.assert(fire.handle_transition != null);
@@ -474,6 +474,9 @@ fn complete_close(
         .index = slot.index,
         .generation = handle.SlotId.next_generation(slot.generation),
     };
+    std.debug.assert(loop.handle_free_len < loop.handle_free.len);
+    loop.handle_free[loop.handle_free_len] = slot.index;
+    loop.handle_free_len += 1;
     h.slot = .invalid;
     if (flags.adopted) {
         if (release_callback) |callback| callback(h);

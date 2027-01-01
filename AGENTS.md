@@ -31,8 +31,9 @@ Implemented paths include `build.zig`, `build.zig.zon`, the `tempus` module and
 static library, the public error surface in `src/root.zig` and `src/core/error.zig`, the M1
 loop and lifecycle modules in `src/loop/loop.zig`, `src/loop/config.zig`,
 `src/loop/handles.zig`, `src/loop/close.zig`, `src/loop/ops.zig`,
-`src/core/handle.zig`, `src/core/request.zig`, `src/core/completion.zig`, and
-`src/loop/timer.zig`, the M5 observer/async modules in
+`src/core/handle.zig`, `src/core/request.zig`, `src/core/completion.zig`,
+`src/loop/timer.zig`, and `src/loop/timer_fifo.zig`, the M5 observer/async
+modules in
 `src/loop/observers.zig` and `src/loop/async.zig` with loop phase drivers
 `src/loop/drive.zig`, `src/loop/snapshot.zig`, `src/loop/observers_driver.zig`,
 `src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`,
@@ -74,7 +75,10 @@ ordering, cancellation, and asynchronous close drain; M13 adds `src/core/simd.zi
 `src/network/udp/simd.zig`, `src/loop/metrics.zig`, `src/loop/lifecycle.zig`,
 `src/platform/io_uring/ops.zig`, `src/platform/linux/stream_ops.zig`, and the
 zero-dependency `bench/{main,harness,simd_bench,parity}.zig` suite wired via
-`zig build bench`.
+`zig build bench`. Timers merge the deadline min-heap with an intrusive
+immediate FIFO in `src/loop/timer_fifo.zig`: FIFO append, detach, front, and
+pop are O(1), heap operations are O(log n), and both share a strict
+age-relative deadline/sequence order.
 
 TCP lives in `src/network/tcp/{tcp,listener,transport,requests}.zig`: listen,
 accept, connect, read, write, shutdown,
