@@ -1810,6 +1810,87 @@ Verification: `git diff --check`, `pre-commit run --all-files`,
   no emoji, <=120 columns, <=600 lines for non-documentation text, and no
   unverified command, CI run, or parity claim.
 
+### Post-PR 8 Benchmark Improvement Backlog (Observed at d84a213 / Run 53169994833)
+
+Observed context from the hosted `ubuntu-24.04` (`linux x86_64`, Kernel
+`7.0.0-1020-azure`, CPU `Intel(R) Xeon(R) 6973P-C`, Zig `0.17.1`, ReleaseFast,
+3 fresh-process medians plus one separate `strace -f -qq -c` pass per series
+and workload) comparison in [bench/README.md](bench/README.md), live
+`bench-compare.yml` run `53169994833` with PR #89 merged at `d84a213`. Current
+`tempus` leads: `timer_churn` (`18.37M` epoll / `17.87M` io_uring ops/s),
+`close_drain` (`9.38M` io_uring / `9.14M` epoll ops/s), `async_wake`
+whole-process syscalls on `io_uring` (`14,703` vs `23,785-25,776` for
+`libuv`/`zio`/`libxev`), and `tcp_echo`/`udp_exchange` over `libuv` when
+running `io_uring`. The Global Parity Gate remains explicitly open before M17
+and `0.1.0` remains unreleased; none of the tracks below is implemented,
+measured as fixed, or a parity pass.
+
+#### Priority 1: `async_wake` per-iteration latency and throughput
+
+Observed: `tempus (io_uring)` `42.7k ops/s` (p50 `10.7 us`, p99 `18.7 us`,
+`14,703` syscalls, `backend_syscalls=10000`) and `tempus (epoll)` `51.5k ops/s`
+(p50 `10.0 us`, p99 `14.2 us`, `24,595` syscalls) versus `libuv`
+`148.7k ops/s` (p50 `1.2 us`, `23,785` syscalls), `libxev` `86.1k ops/s`
+(p50 `3.0 us`, `25,776` syscalls), and `zio` `48.0k ops/s` (p50 `10.0 us`,
+`24,046` syscalls).
+
+- [ ] src/loop/drive.zig - profile per-iteration userspace cost across
+  `src/loop/drive.zig`, `src/loop/async_driver.zig`, `src/loop/snapshot.zig`,
+  and `src/platform/wake_gate.zig` to isolate the ~10 us p50 overhead despite
+  lower `io_uring` syscalls.
+- [ ] tests/perf-test/workload_core_helpers.zig - audit `async_wake` watchdog
+  timer/check auxiliary overhead versus competitor harnesses while keeping
+  timeout safety and fairness explicit.
+- [ ] src/loop/async_driver.zig - evaluate wake-to-callback fast paths and
+  reduced producer/loop atomic traffic without weakening `.seq_cst` Store-Load
+  guarantees, zero post-init allocations, or loop-thread completion-phase
+  delivery.
+
+#### Priority 2: Linux `epoll` persistent stream registration
+
+Observed: `tempus (epoll)` `117.6k ops/s` / `20,742` syscalls (`tcp_echo`),
+`115.0k ops/s` / `50,861` syscalls (`udp_exchange`), and `575.9k ops/s` /
+`6,282` syscalls (`cancellation`) versus `libuv (epoll)` `170.6k ops/s` /
+`9,057` syscalls (`tcp_echo`) and `184.3k ops/s` / `27,090` syscalls
+(`udp_exchange`).
+
+- [ ] src/platform/epoll.zig - evaluate persistent `epoll` stream/socket
+  registration (`EPOLL_CTL_ADD` once per active socket lifecycle with
+  interest-delta `EPOLL_CTL_MOD` only when read/write interest changes) instead
+  of one-shot readiness re-arming per round trip in `src/platform/epoll.zig`
+  and `src/loop/stream_driver.zig`.
+- [ ] tests/platform-test/epoll_test.zig - prove cancellation, stale-token
+  rejection, close-drain ordering, and shared-waiter teardown remain
+  deterministic across `tests/tcp-test/`, `tests/udp-test/`, and
+  `tests/platform-test/epoll_test.zig` before adoption.
+
+#### Priority 3: Linux `io_uring` socket and cancellation throughput/latency polish
+
+Observed: `tempus (io_uring)` trails the fastest reference by ~6.7%-14.5% on
+`tcp_echo` (`203.0k` vs `libxev` `217.6k` / `zio` `217.2k`), `udp_exchange`
+(`213.5k` vs `zio` `231.2k` / `libxev` `230.1k`), and `cancellation` (`1.30M`
+vs `zio` `1.52M` / `libxev` `1.45M`).
+
+- [ ] src/platform/io_uring.zig - profile SQE submission batching, CQE dispatch,
+  and stream/datagram driver bookkeeping across `src/platform/io_uring.zig`,
+  `src/loop/stream_driver.zig`, `src/network/tcp/`, and `src/network/udp/`.
+- [ ] src/platform/io_uring/optional.zig - measure opt-in capability-gated
+  multishot `recv` and registered buffers against the scalar/default path
+  before deciding whether any opt-in or default change is justified.
+
+#### Priority 4: Peak RSS (`VmHWM`) memory footprint reduction
+
+Observed: `tempus` `VmHWM` Peak RSS is `2.68-3.41 MiB` versus `zio`
+`2.33-3.05 MiB`, `libuv` `2.21-2.37 MiB`, and `libxev` `0.89-1.19 MiB`.
+
+- [ ] bench/parity.zig - profile init-time loop, backend slot, and driver table
+  allocations in `src/loop/loop.zig`, `src/loop/stream_driver.zig`,
+  `src/platform/`, and `bench/parity.zig` (`bench_loop_config()`) to attribute
+  the RSS delta.
+- [ ] src/loop/loop.zig - evaluate cold-field separation, compact slot layouts,
+  and tighter default/configured table capacities while keeping
+  `alloc_calls == 0` post-init and `live_bytes_after_deinit == 0`.
+
 ## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
 
 Allow C callers to supply stable storage and detect ABI mismatches if the project adopts a C API.
