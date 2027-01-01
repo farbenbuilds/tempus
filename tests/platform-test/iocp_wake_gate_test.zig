@@ -26,24 +26,41 @@ const blocking_total: u32 = @intCast(producer_count * blocking_rounds * blocking
 const burst_total: u32 = awake_total + blocking_total;
 const wake_calls_total: u64 = @as(u64, burst_total) * wake_repeats;
 
+fn pause_wait(attempt: usize) void {
+    if (attempt < 8) {
+        support.yield_quiet();
+        return;
+    }
+    io.sleep(std.Io.Duration.fromNanoseconds(std.time.ns_per_ms), .awake) catch {}; // Best-effort pause.
+}
+
 fn wait_for_sleeping(gate: *const wake_gate.WakeGate) bool {
     const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
         @as(i96, @intCast(waiting_timeout_ns));
+    var attempt: usize = 0;
     // Bounded by the sleeping-gate deadline below.
     while (!gate.is_sleeping_for_test()) {
         if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return false;
-        support.yield_quiet();
+        pause_wait(attempt);
+        attempt += 1;
     }
     return true;
 }
 
-fn wait_for_release(progress: *const std.atomic.Value(u32), target: u32) bool {
+fn wait_for_release(
+    progress: *const std.atomic.Value(u32),
+    target: u32,
+    fired: *const std.atomic.Value(bool),
+) bool {
     const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
         @as(i96, @intCast(waiting_timeout_ns));
+    var attempt: usize = 0;
     // Bounded by the round-release deadline below.
     while (progress.load(.acquire) < target) {
+        if (fired.load(.acquire)) return false;
         if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return false;
-        support.yield_quiet();
+        pause_wait(attempt);
+        attempt += 1;
     }
     return true;
 }
@@ -79,15 +96,34 @@ const RoundReleaser = struct {
     backend: *windows.IocpBackend,
     round_release: *std.atomic.Value(u32),
     completed: *std.atomic.Value(u32),
+    fired: *const std.atomic.Value(bool),
 
     fn run(self: *RoundReleaser) void {
         var round: usize = 0;
         // Bounded by the fixed blocking-sleep contention round count.
         while (round < blocking_rounds) : (round += 1) {
-            if (!wait_for_sleeping(&self.backend.wake_gate)) return;
+            if (!self.wait_round_ready(@intCast(round * producer_count))) return;
             self.round_release.store(@intCast(round + 1), .release);
-            const target: u32 = @intCast((round + 1) * producer_count);
-            if (!wait_for_release(self.completed, target)) return;
+        }
+    }
+
+    fn wait_round_ready(self: *RoundReleaser, completed_target: u32) bool {
+        const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
+            @as(i96, @intCast(waiting_timeout_ns));
+        var attempt: usize = 0;
+        var completed_seen = false;
+        // Bounded by the round-ready deadline and fired flag below.
+        while (true) {
+            if (self.fired.load(.acquire)) return false;
+            const completed_now = self.completed.load(.acquire) >= completed_target;
+            if (completed_now and self.backend.wake_gate.is_sleeping_for_test()) return true;
+            if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return false;
+            if (completed_now != completed_seen) {
+                completed_seen = completed_now;
+                attempt = 0;
+            }
+            pause_wait(attempt);
+            attempt += 1;
         }
     }
 };
@@ -97,6 +133,7 @@ const BlockingProducer = struct {
     published: *std.atomic.Value(u32),
     completed: *std.atomic.Value(u32),
     round_release: *std.atomic.Value(u32),
+    fired: *const std.atomic.Value(bool),
 
     fn run(self: *BlockingProducer) void {
         var round: usize = 0;
@@ -105,7 +142,7 @@ const BlockingProducer = struct {
             // All producers start only after the releaser observed sleep, so
             // the first producer wake must issue a gate-admitted OS syscall.
             const target: u32 = @intCast(round + 1);
-            if (!wait_for_release(self.round_release, target)) return;
+            if (!wait_for_release(self.round_release, target, self.fired)) return;
             var iteration: usize = 0;
             // Bounded by the fixed per-round iteration count.
             while (iteration < blocking_iterations_per_round) : (iteration += 1) {
@@ -208,21 +245,28 @@ fn awake_burst_phase(
         threads[spawned] = try std.Thread.spawn(.{}, AwakeProducer.run, .{&workers[spawned]});
     }
 
+    const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
+        @as(i96, @intCast(waiting_timeout_ns));
     var observed: u32 = 0;
-    var cycles: usize = 0;
-    const max_cycles: usize = awake_total * 8 + 64;
+    var attempt: usize = 0;
     var poll_error: ?tempus.Error = null;
-    // Bounded by the cycle cap and shared completion condition below.
-    while (observed < awake_total and cycles < max_cycles) : (cycles += 1) {
+    // Bounded by the monotonic deadline and shared completion condition below.
+    while (observed < awake_total) {
         if (fired.load(.acquire)) break;
+        if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) break;
         // Nonblocking polls keep the gate awake so every producer burst coalesces.
         _ = backend.poll(0) catch |err| {
             poll_error = err;
             break;
         };
         const current = published.load(.acquire);
-        if (current > observed) observed = current;
-        support.yield_quiet();
+        if (current > observed) {
+            observed = current;
+            attempt = 0;
+        }
+        if (observed >= awake_total) break;
+        pause_wait(attempt);
+        attempt += 1;
     }
     for (threads[0..spawned]) |thread| thread.join();
     spawned = 0;
@@ -254,6 +298,7 @@ fn blocking_burst_phase(
             .published = published,
             .completed = completed,
             .round_release = &round_release,
+            .fired = fired,
         };
     }
     var threads: [producer_count]std.Thread = undefined;
@@ -266,12 +311,12 @@ fn blocking_burst_phase(
         .backend = backend,
         .round_release = &round_release,
         .completed = completed,
+        .fired = fired,
     };
     const releaser_thread = try std.Thread.spawn(.{}, RoundReleaser.run, .{&releaser});
 
     var poll_error: ?tempus.Error = null;
     var round: usize = 0;
-    const max_spins: usize = blocking_total * 8 + 64;
     // Bounded by the fixed blocking round count.
     while (round < blocking_rounds) : (round += 1) {
         if (fired.load(.acquire)) break;
@@ -281,11 +326,15 @@ fn blocking_burst_phase(
         };
         // Wait for every producer to finish this round before sleeping again.
         const round_target: u32 = @intCast((round + 1) * producer_count);
-        var spins: usize = 0;
-        // Bounded by the spin cap and round completion condition below.
-        while (completed.load(.acquire) < round_target and spins < max_spins) : (spins += 1) {
+        const deadline_ns = std.Io.Clock.awake.now(io).nanoseconds +
+            @as(i96, @intCast(waiting_timeout_ns));
+        var attempt: usize = 0;
+        // Bounded by the round-completion deadline below.
+        while (completed.load(.acquire) < round_target) {
             if (fired.load(.acquire)) break;
-            support.yield_quiet();
+            if (std.Io.Clock.awake.now(io).nanoseconds >= deadline_ns) break;
+            pause_wait(attempt);
+            attempt += 1;
         }
         if (completed.load(.acquire) < round_target) break;
         // Clear any pending notification from the round tail before sleeping.
