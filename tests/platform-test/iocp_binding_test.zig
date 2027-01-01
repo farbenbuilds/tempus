@@ -244,6 +244,138 @@ fn same_port_different_key_fails() !void {
     try pipe_round_trip(&backend, &pipe, 0x31);
 }
 
+const reuse_search_attempts: usize = 64;
+
+comptime {
+    std.debug.assert(reuse_search_attempts > 0);
+}
+
+const ClosedPipe = struct {
+    binding: windows.Binding,
+    raw: HANDLE,
+};
+
+const FreshPipe = struct {
+    pair: PipePair,
+    watched_raw: HANDLE,
+    attempts: usize,
+    real_reuse: bool,
+};
+
+fn expect_invalid_unbound(handle: *const windows.BoundHandle) !void {
+    try std.testing.expectEqual(false, handle.is_valid());
+    try std.testing.expectEqual(windows.Binding{}, handle.binding);
+}
+
+fn expect_active_binding(handle: *const windows.BoundHandle, port: HANDLE) !void {
+    try std.testing.expectEqual(true, handle.is_valid());
+    try std.testing.expectEqual(true, handle.binding.bound);
+    try std.testing.expectEqual(port, handle.binding.port);
+    const raw_value = @intFromPtr(handle.raw());
+    try std.testing.expectEqual(raw_value, handle.binding.raw_handle);
+    try std.testing.expectEqual(raw_value, handle.binding.key);
+}
+
+fn expect_stale_bind_rejected(backend: *windows.IocpBackend, stale: *windows.BoundHandle) !void {
+    backend.bind_handle(stale) catch |err| {
+        try std.testing.expectEqual(error.InvalidArgument, err);
+        return;
+    };
+    std.debug.print(
+        "stale wrapper bind unexpectedly succeeded: valid={} raw=0x{x}\n",
+        .{ stale.is_valid(), @intFromPtr(stale.raw()) },
+    );
+    return error.TestUnexpectedResult;
+}
+
+fn close_and_expect_stale(
+    pipe: *PipePair,
+    backend_a: *windows.IocpBackend,
+    backend_b: *windows.IocpBackend,
+) !ClosedPipe {
+    const closed: ClosedPipe = .{
+        .binding = pipe.server.binding,
+        .raw = pipe.server.raw(),
+    };
+    try std.testing.expectEqual(true, closed.binding.bound);
+    try pipe.server.close();
+    try pipe.client.close();
+    try expect_invalid_unbound(&pipe.server);
+    try expect_invalid_unbound(&pipe.client);
+    try expect_stale_bind_rejected(backend_a, &pipe.server);
+    try expect_stale_bind_rejected(backend_b, &pipe.server);
+    return closed;
+}
+
+fn open_fresh_pipe(nonce: *u32, watched_raw: HANDLE) !FreshPipe {
+    var attempts: usize = 0;
+    while (attempts < reuse_search_attempts) {
+        attempts += 1;
+        var pair = try open_pipe_pair(nonce);
+        const real_reuse = pair.server.raw() == watched_raw;
+        if (real_reuse or attempts == reuse_search_attempts) {
+            return .{
+                .pair = pair,
+                .watched_raw = watched_raw,
+                .attempts = attempts,
+                .real_reuse = real_reuse,
+            };
+        }
+        pair.close();
+    }
+    return error.ReuseSearchExhausted;
+}
+
+fn bind_fresh_wrapper(backend: *windows.IocpBackend, fresh: *FreshPipe) !void {
+    backend.bind_handle(&fresh.pair.server) catch |err| {
+        std.debug.print(
+            "fresh wrapper bind failed: error={s} watched_raw=0x{x} fresh_raw=0x{x} real_reuse={} attempts={d}\n",
+            .{
+                @errorName(err),
+                @intFromPtr(fresh.watched_raw),
+                @intFromPtr(fresh.pair.server.raw()),
+                fresh.real_reuse,
+                fresh.attempts,
+            },
+        );
+        return err;
+    };
+}
+
+fn expect_reused_numeric_binding_seam(
+    old_binding: windows.Binding,
+    fresh_handle: *windows.BoundHandle,
+    old_port: HANDLE,
+    fresh_port: HANDLE,
+) !void {
+    const fresh_raw = fresh_handle.raw();
+    const raw_value = @intFromPtr(fresh_raw);
+    const fresh_key = fresh_handle.handle.completion_key();
+    try std.testing.expectEqual(raw_value, fresh_key);
+    try std.testing.expectEqual(raw_value, fresh_handle.binding.raw_handle);
+    try std.testing.expectEqual(raw_value, fresh_handle.binding.key);
+    try std.testing.expectEqual(true, fresh_handle.binding.bound);
+    try std.testing.expectEqual(fresh_port, fresh_handle.binding.port);
+    try std.testing.expectEqual(false, old_port == fresh_port);
+
+    // Test seam: retarget the non-owning pre-close binding snapshot to the
+    // fresh handle's numeric value to emulate raw handle reuse deterministically.
+    // The snapshot aliases no handle and is never closed or submitted.
+    var stale = old_binding;
+    stale.raw_handle = raw_value;
+    stale.key = raw_value;
+    try std.testing.expectEqual(true, stale.bound);
+    try std.testing.expectEqual(old_port, stale.port);
+    try std.testing.expectEqual(raw_value, stale.raw_handle);
+    try std.testing.expectEqual(raw_value, stale.key);
+    try std.testing.expectError(error.Busy, stale.bind(fresh_raw, fresh_port, fresh_key));
+    try std.testing.expectEqual(true, stale.bound);
+    try std.testing.expectEqual(old_port, stale.port);
+    try std.testing.expectEqual(raw_value, stale.raw_handle);
+    try std.testing.expectEqual(raw_value, stale.key);
+    try std.testing.expectEqual(fresh_port, fresh_handle.binding.port);
+}
+
 fn deterministic_handle_reuse_binds_fresh() !void {
     var backend_a = try windows.IocpBackend.init(gpa);
     defer backend_a.deinit();
@@ -252,24 +384,25 @@ fn deterministic_handle_reuse_binds_fresh() !void {
 
     var nonce: u32 = 0;
     var current = try open_pipe_pair(&nonce);
+    defer current.close();
     try backend_a.bind_handle(&current.server);
     try pipe_round_trip(&backend_a, &current, 0x41);
     try pipe_round_trip(&backend_a, &current, 0x43);
-    const watched_raw = current.server.raw();
-    current.close();
+    const closed = try close_and_expect_stale(&current, &backend_a, &backend_b);
 
-    var reused = false;
-    var attempts: usize = 0;
-    while (attempts < 64 and !reused) : (attempts += 1) {
-        var next = try open_pipe_pair(&nonce);
-        if (next.server.raw() == watched_raw) {
-            reused = true;
-            try backend_b.bind_handle(&next.server);
-            try pipe_round_trip(&backend_b, &next, 0x45);
-        }
-        next.close();
-    }
-    try std.testing.expect(reused);
+    var fresh = try open_fresh_pipe(&nonce, closed.raw);
+    defer fresh.pair.close();
+    try bind_fresh_wrapper(&backend_b, &fresh);
+    try expect_active_binding(&fresh.pair.server, backend_b.port);
+    try expect_reused_numeric_binding_seam(
+        closed.binding,
+        &fresh.pair.server,
+        backend_a.port,
+        backend_b.port,
+    );
+    try pipe_round_trip(&backend_b, &fresh.pair, 0x45);
+    try expect_stale_bind_rejected(&backend_a, &current.server);
+    try expect_stale_bind_rejected(&backend_b, &current.server);
     try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
     try std.testing.expectEqual(@as(u32, 0), backend_b.active_count());
 }
@@ -367,26 +500,23 @@ fn old_wrapper_invalid_after_close() !void {
     defer current.close();
     try backend_a.bind_handle(&current.server);
     try pipe_round_trip(&backend_a, &current, 0x71);
-    const watched_raw = current.server.raw();
-    try current.server.close();
-    try current.client.close();
-    try std.testing.expect(!current.server.is_valid());
-    try std.testing.expect(!current.client.is_valid());
+    const closed = try close_and_expect_stale(&current, &backend_a, &backend_b);
 
-    var reused = false;
-    var attempts: usize = 0;
-    while (attempts < 64 and !reused) : (attempts += 1) {
-        var next = try open_pipe_pair(&nonce);
-        defer next.close();
-        if (next.server.raw() == watched_raw) {
-            reused = true;
-            try backend_b.bind_handle(&next.server);
-            try std.testing.expectError(error.InvalidArgument, backend_a.bind_handle(&current.server));
-            try std.testing.expectError(error.InvalidArgument, backend_b.bind_handle(&current.server));
-            try pipe_round_trip(&backend_b, &next, 0x73);
-        }
-    }
-    try std.testing.expect(reused);
+    var fresh = try open_fresh_pipe(&nonce, closed.raw);
+    defer fresh.pair.close();
+    try bind_fresh_wrapper(&backend_b, &fresh);
+    try expect_active_binding(&fresh.pair.server, backend_b.port);
+    try expect_stale_bind_rejected(&backend_a, &current.server);
+    try expect_stale_bind_rejected(&backend_b, &current.server);
+    try expect_reused_numeric_binding_seam(
+        closed.binding,
+        &fresh.pair.server,
+        backend_a.port,
+        backend_b.port,
+    );
+    try pipe_round_trip(&backend_b, &fresh.pair, 0x73);
+    try std.testing.expectEqual(@as(u32, 0), backend_a.active_count());
+    try std.testing.expectEqual(@as(u32, 0), backend_b.active_count());
 }
 
 fn bound_handle_close_reports_errors() !void {

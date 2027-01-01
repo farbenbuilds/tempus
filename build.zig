@@ -188,6 +188,7 @@ pub fn build(b: *std.Build) void {
     const verify_failure_run = b.addRunArtifact(verify_exe);
     verify_failure_run.setName("verify-release failure diagnostics");
     verify_failure_run.setCwd(b.path("."));
+    verify_failure_run.color = .disable;
     verify_failure_run.addArg("--prefix");
     verify_failure_run.expectExitCode(1);
     verify_failure_run.expectStdOutEqual("");
