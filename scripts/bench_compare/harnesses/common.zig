@@ -165,8 +165,47 @@ pub fn percentile_ns(samples: []u64, pct: u8) u64 {
     return samples[index];
 }
 
+fn read_proc_status_kib(marker: []const u8) u64 {
+    if (comptime builtin.os.tag != .linux) return 0;
+    const fd_rc = std.os.linux.open("/proc/self/status", .{
+        .ACCMODE = .RDONLY,
+        .CLOEXEC = true,
+    }, 0);
+    if (std.posix.errno(fd_rc) != .SUCCESS) return 0;
+    const fd: std.os.linux.fd_t = @intCast(fd_rc);
+    defer _ = std.os.linux.close(fd);
+    var buffer: [4096]u8 = undefined;
+    var filled: usize = 0;
+    while (filled < buffer.len) {
+        const rc = std.os.linux.read(fd, buffer[filled..].ptr, buffer.len - filled);
+        if (std.posix.errno(rc) != .SUCCESS) return 0;
+        const count: usize = rc;
+        if (count == 0) break;
+        filled += count;
+    }
+    const contents = buffer[0..filled];
+    const marker_at = std.mem.indexOf(u8, contents, marker) orelse return 0;
+    var cursor = marker_at + marker.len;
+    while (cursor < contents.len and (contents[cursor] == ' ' or contents[cursor] == '\t')) {
+        cursor += 1;
+    }
+    const digits_start = cursor;
+    while (cursor < contents.len and std.ascii.isDigit(contents[cursor])) {
+        cursor += 1;
+    }
+    if (cursor == digits_start) return 0;
+    const value = std.fmt.parseInt(u64, contents[digits_start..cursor], 10) catch return 0;
+    return value *| 1024;
+}
+
+/// Peak process RSS from `/proc/self/status` `VmHWM:` on Linux, with
+/// `getrusage(RUSAGE_SELF).ru_maxrss` only as a fallback. Reading `VmHWM`
+/// matches `bench/harness.zig` so every harness is apples-to-apples and does
+/// not inherit a parent Python runner's `ru_maxrss` across fork+exec.
 pub fn peak_rss_bytes() u64 {
     if (comptime builtin.os.tag != .linux) return 0;
+    const vmhwm = read_proc_status_kib("VmHWM:");
+    if (vmhwm != 0) return vmhwm;
     var usage: std.os.linux.rusage = undefined;
     const rc = std.os.linux.getrusage(std.os.linux.rusage.SELF, &usage);
     if (std.posix.errno(rc) != .SUCCESS) return 0;

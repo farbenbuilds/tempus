@@ -17,7 +17,35 @@ uint64_t elapsed_ns(uint64_t start_ns, uint64_t end_ns) {
     return end_ns >= start_ns ? end_ns - start_ns : 0;
 }
 
+static int read_proc_status_kib(const char *marker, uint64_t *out) {
+    FILE *file = fopen("/proc/self/status", "r");
+    if (file == NULL) return -1;
+    char line[256];
+    size_t marker_len = strlen(marker);
+    int status = -1;
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (strncmp(line, marker, marker_len) != 0) continue;
+        const char *cursor = line + marker_len;
+        while (*cursor == ' ' || *cursor == '\t') ++cursor;
+        if (*cursor < '0' || *cursor > '9') continue;
+        char *end = NULL;
+        unsigned long long value = strtoull(cursor, &end, 10);
+        if (end == cursor || value == 0) continue;
+        if (value > UINT64_MAX / UINT64_C(1024)) {
+            *out = UINT64_MAX;
+        } else {
+            *out = (uint64_t)value * UINT64_C(1024);
+        }
+        status = 0;
+        break;
+    }
+    fclose(file);
+    return status;
+}
+
 uint64_t peak_rss_bytes(void) {
+    uint64_t vmhwm = 0;
+    if (read_proc_status_kib("VmHWM:", &vmhwm) == 0 && vmhwm > 0) return vmhwm;
     struct rusage usage;
     if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
     if (usage.ru_maxrss <= 0) return 0;
