@@ -1170,6 +1170,628 @@ test run `53113021143` at `83f0a30` completed successfully.
   green on the pull request and local 1696/1698 tests with 2 skipped and 16 repeated suites;
   recorded in TESTING.md.
 
+## Wakeup Path Optimization and ReleaseFast Comparison
+
+**Status:** Planned. This section records the baseline diagnosis, candidate
+decisions, required invariants, and test-first delivery slices. No wake
+optimization, ReleaseFast comparison result, competitor parity, or release
+claim is made until the listed implementation PRs land and their recorded
+results are added to [TESTING.md](TESTING.md) and [PERFORMANCE.md](PERFORMANCE.md).
+PR 1 changes only `TODO.md`.
+
+**Owners:** `docs` owns this file and PR 8; PR 2 coordinates `platform`, `loop`,
+and `testing`; PR 3 coordinates `platform`, `loop`, and `testing`; PR 4
+coordinates `platform`, `loop`, and `testing`; PR 5-PR 7 coordinate `release`,
+`testing`, and `docs`; see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md) for path
+ownership.
+
+### Baseline and Root-Cause Audit
+
+**Measured local baseline (2027-01-01):** Linux
+`6.18.40.1-microsoft-standard-WSL2`, Zig 0.17.1, ReleaseSafe, `async_wake`
+workload with 32 handles, 5,000 iterations, and seed `0x9e3779b97f4a7c15`.
+This is a live local measurement on the development machine, not CI, not a
+hosted run, and not a parity pass.
+
+| Backend | ops/s | p50 | p99 | poll_syscalls | wake_syscalls | syscalls |
+| --- | --- | --- | --- | --- | --- | --- |
+| epoll | 11,533 | 40.8 us | 111.9 us | 5,001 | 10,000 | 15,001 |
+| io_uring | 10,725 | 46.9 us | 121.4 us | 5,002 | 9,999 | 15,001 |
+
+The `2f7ff24` baseline in [PERFORMANCE.md](PERFORMANCE.md) reports the same
+15,001 internal syscalls on both Linux backends: approximately 5,001 poll
+wait/submit syscalls, 5,000 eventfd wake writes, and 5,000 eventfd wake drain
+reads. The local backend counters attribute the same 15,001 total as epoll
+5,001 poll plus 10,000 wake (write and drain) syscalls and io_uring 5,002 poll
+plus 9,999 wake syscalls. These are Tempus internal counters; do not compare
+them directly with M14 whole-process diagnostic `strace` totals or external
+harness numbers, which measure different scopes.
+
+`async_wake` (`tests/perf-test/workload_core_helpers.zig`) is a synchronous
+one-send/ack ping-pong round trip, not a producer backlog that per-handle
+`Async.pending` coalescing can collapse. Wake-gate suppression and hit rate
+must therefore be measured from recorded `wake_calls` versus `wake_syscalls`
+and sleep-state transitions; do not assume adding a gate reduces the
+round-trip syscall count.
+
+**Current wake path by file:**
+- `src/loop/async.zig` - `Async.send` sets per-handle `pending` and calls the
+  registered `wake_fn`; repeated sends coalesce until the loop claims a turn.
+- `src/loop/async_driver.zig` - `Wake.wake` stores `async_wake_hint` and calls
+  `loop.wake()`; `run_phase` clears the hint, swaps each handle's `pending`, and
+  restores the hint when the snapshot budget is exhausted.
+- `src/loop/drive.zig` - `has_runnable_observers` reads `async_wake_hint`, and
+  `poll_and_process` derives the timeout and performs one `backend.poll`.
+- `src/loop/loop.zig` - `Loop.wake()` delegates directly to `backend.wake()`.
+- `src/loop/ops.zig` - `cancel_submitted_request`, `publish_canceled_request`,
+  and `post_completion` call `loop.backend.wake()` directly without setting
+  `async_wake_hint`.
+- `src/loop/signal_driver/fallback.zig` - an executor-fallback signal worker
+  increments `fallback_pending` and calls `loop.wake()` through `wake_fn`, while
+  `signal_driver.has_pending_work` does not inspect `fallback_pending`.
+- `src/platform/io_uring.zig` and `src/platform/io_uring/{state,sys,ops}.zig` -
+  `wake()` writes the nonblocking wake eventfd, `poll()` arms a `POLL_ADD` on
+  that eventfd, and `.wake_rearm` drains it with a read counted as a wake
+  syscall.
+- `src/platform/epoll.zig` - `wake()` writes the nonblocking wake eventfd and
+  `poll()` drains it with a bounded read; `metrics()` merges cross-thread write
+  atomics with loop-thread drain counters.
+- `src/platform/kqueue.zig` - `wake()` submits an `EVFILT_USER` `NOTE_TRIGGER`
+  change; `poll()` and `flush_ready()` ignore USER events.
+- `src/platform/windows.zig` and `src/platform/windows/sys.zig` - `wake()` posts
+  a completion packet with `completion_key = maxInt(usize)` and a null
+  overlapped pointer; `poll()` ignores those wake packets.
+
+Every source above must be covered by one backend-level gate. Partial hints
+such as `async_wake_hint` cannot be the sole authority for sleep decisions.
+
+### Candidate Evaluation and Required Invariants
+
+#### Candidate 1 - Two-level wakeup coalescing
+
+Keep per-handle `Async.pending`: it bounds work per handle and preserves the
+existing typed send and close-drain contract. Do not add a separate loop-level
+boolean gate as the primary mechanism. A loop-level bit alone still issues an
+OS wake while the poller is sleeping, adds another shared contention line, and
+depends on clear/scan races through `async_wake_hint` and snapshot budgets; it
+does not replace sleep-state gating.
+
+Place the `WakeGate` inside each OS backend (`io_uring`, `epoll`, `kqueue`,
+`IOCP`) so it coalesces across every wake source: `Async.send` and close-finish
+wake, `ops.post_completion`, `ops.cancel_submitted_request`,
+`ops.publish_canceled_request`, `signal_driver/fallback.zig`, and direct
+`loop.wake()` callers. Backend `wake()` becomes "notify if needed": it is safe
+from any thread and guarantees that a subsequent poll observes the
+notification, but it may perform no OS syscall when the gate absorbs it.
+
+Keep `Loop.wake()` delegating to `backend.wake()` and do not move the gate into
+`Loop` or `contract.zig`. This preserves `FakeBackend` and `GatedWakeBackend`
+deterministic test contracts. Wake sources outside `async_wake_hint` are why a
+loop-only gate or hint-only fast path is incomplete.
+
+#### Candidate 2 - Sleep-state gating via `WakeGate`
+
+The gate is one atomic word with states `awake = 0`, `notified = 1`, and
+`sleeping = 2`. All gate transitions are initially `.seq_cst` except
+`exit_sleep`, which is `.acq_rel`; ordering may only be downgraded with a new
+proof. Every producer `notify` is a `.seq_cst` read-modify-write on the gate
+word (`swap(.notified, .seq_cst)` or a `.seq_cst` CAS covering
+`notified -> notified`); a plain load of `notified` is never sufficient. The
+transition contract is:
+
+| Current | Operation | Next | Result |
+| --- | --- | --- | --- |
+| `awake` | producer `notify` | `notified` via `.seq_cst` RMW | false; loop must observe before sleep |
+| `notified` | producer `notify` | `notified` via `.seq_cst` RMW | false; coalesced, still joins seq_cst order |
+| `sleeping` | producer `notify` | `notified` via `.seq_cst` RMW | true; producer issues OS wake |
+| `awake` | loop `enter_sleep` | `sleeping` via `.seq_cst` CAS | true; poll may block |
+| `notified` | loop `enter_sleep` | `awake` via `.seq_cst` CAS | false; force timeout 0 and drain |
+| `notified` | loop `consume_awake` | `awake` via `.seq_cst` RMW | only while draining sources, never before sleep |
+| `awake` | loop `exit_sleep` | `awake` | no-op; no blocking sleep was entered |
+| `sleeping` | loop `exit_sleep` | `awake` via `.acq_rel` CAS | normal wake; acquire orders wake publication |
+| `notified` | loop `exit_sleep` | preserve `notified` or clear only after drain | never blind-store `awake` |
+| `sleeping` | loop `consume_awake` | invalid | loop cannot consume while blocked; assert |
+
+**Why a read-only `awake` or `notified` fast path loses wakes.** Even with
+complete sources, a plain load of `notified` or a store-buffered release
+publication followed by a plain load is insufficient: under x86_64 TSO store
+buffering and weaker aarch64/riscv64 memory models, a producer's release
+publication can remain buffered while the load observes stale `notified`, so
+the loop can consume `notified`, miss the new work, and enter `sleeping`.
+`async_wake_hint` is not a complete wake-source flag either: `ops.zig` direct
+wake calls and signal fallback wake do not set it, and
+`signal_driver.has_pending_work` does not check `fallback_pending`. Every
+producer `notify`, including coalescing while the state is `notified`, must be
+a `.seq_cst` RMW on the gate word (`swap(.notified, .seq_cst)` or a `.seq_cst`
+CAS covering `awake -> notified`, `notified -> notified`, and
+`sleeping -> notified`). That RMW participates in the same single-word
+`.seq_cst` total order as `enter_sleep`'s
+`cmpxchgStrong(.awake, .sleeping, .seq_cst, .seq_cst)`. In that total order,
+either the producer's RMW precedes `enter_sleep` and leaves `notified`, so
+`enter_sleep` fails and forces timeout 0 while the loop rechecks sources, or
+`enter_sleep` precedes the RMW and the producer observes `sleeping` and issues
+the OS wake; the producer's preceding release publication is ordered before
+its `.seq_cst` RMW and becomes visible to the loop's seq_cst/acquire
+observation. An RMW reads the gate word from memory and cannot hide behind a
+buffered store-load pair, which makes it the linearization point between
+publication and sleep. Verify LLVM lowering for x86_64, aarch64, and riscv64;
+no architecture assembly is allowed.
+
+**Why `enter_sleep`, `exit_sleep`, and `consume_awake` are constrained.**
+`enter_sleep` is skipped for `timeout_ns == 0` and any nonblocking poll. It
+uses a `.seq_cst` CAS `awake -> sleeping`; if the CAS fails because the state
+is `notified`, it moves to `awake` (downgrades the poll to `timeout = 0`) and
+returns false while the backend still drains ready events. The loop must then
+recheck sources in the same turn; clearing `notified` is safe only because no
+sleep follows. `exit_sleep` uses an `.acq_rel` CAS/swap `sleeping -> awake` and
+never blindly stores `awake` over a concurrent `sleeping -> notified`; it
+preserves an unprocessed `notified` for the next `enter_sleep` (or clears it
+only through `consume_awake` after all sources were drained). Its acquire
+ordering pairs with the producer's notify RMW so published wake work is
+visible before the loop relies on it. `consume_awake` clears `notified` with a
+`.seq_cst` RMW exchange to `awake` only when the loop will immediately drain
+sources and is not about to sleep; do not clear `notified` immediately before
+a possible sleep. Coalescing on `notified` must not downgrade to a read-only
+load, per the proof above. Every poll error path (`wait_raw`,
+`poll_entries`, submit/reap failure, deferred-cancel restore) must call
+`exit_sleep` so the loop is never left `sleeping`; `deinit` asserts the gate is
+not `sleeping` or `notified` with no in-flight wake.
+
+#### Candidate 3 - In-ring `io_uring` wake drain via `IORING_OP_READ`
+
+This is a go/no-go experiment for PR 3, not an assumed refactor. Keep
+`EFD_NONBLOCK` on the wake eventfd by default and keep `POLL_ADD` plus the
+nonblocking drain read as the fallback unless a live Linux test with a bounded
+watchdog proves all of the following before adoption:
+
+1. In-ring `IORING_OP_READ` on the nonblocking eventfd is poll-armed by the
+   kernel and consumes a posted wake without blocking an io-wq worker and
+   without making `write(eventfd)` block. If the read immediately returns an
+   `-EAGAIN` CQE instead of staying armed, reject the in-ring path.
+2. Cancellation and teardown cancel the in-flight wake read reliably under
+   `cleanup_in_flight()` and `deinit()`. Blocking `IORING_OP_READ` on eventfd
+   can be punted to an io-wq worker blocked in the kernel; `IORING_ASYNC_CANCEL`
+   is not guaranteed to interrupt it, and removing `EFD_NONBLOCK` also lets the
+   eventfd counter saturate or `write(eventfd)` block. A hanging cleanup or
+   `deinit` assertion is a reject condition.
+3. Immediate `init` then `deinit` without polling, backend value moves, and
+   repeated wake/cancel cycles complete within the watchdog with no leaked
+   allocation.
+
+**Stable wake storage.** Allocate the 8-byte wake buffer once at init as a heap
+`*[8]u8` (or equivalent fixed-size heap object) stored in `IoUringBackend`,
+with `errdefer` cleanup on init failure. `try_init_with_config` arms wake before
+returning the backend by value and `wrap_io_uring`/`init_storage_owned` move the
+backend, so a pointer to an embedded `[8]u8` field would dangle. Keep the
+wake buffer pointer stable across moves, free it only after
+`cleanup_in_flight()` and `ring.deinit()` (and wake-fd close) with no in-flight
+SQE references, and prove exactly one free and zero leaked bytes with a
+counting allocator plus move tests. The in-ring path must never arm two wake
+reads; if staging `ring.read(...)` fails, roll back staged wake state so no
+wake is lost, and `deinit` proves `!wake_armed`.
+
+**`RingState` wake CQE classification.** `classify_cqe` already receives
+`res` (`src/platform/io_uring/state.zig:475-483`), but dispatches to
+`classify_wake` without it (`:492-497`); pass `res` into `classify_wake` and
+classify wake CQE results instead of ignoring them, and cancellation must
+target the current wake generation. Stale generations are ignored. Results:
+- `res == 8`: eventfd count drained; wake consumed; clear `wake_armed`, advance
+  generation, rearm on the next poll; never treat a cancel CQE as a drain.
+- `res == -EINTR`: interrupted; do not emit a ready event or drain; clear
+  `wake_armed` and retry/rearm within bounds.
+- `res == -EAGAIN`: only meaningful for nonblocking; not a wake; do not
+  busy-spin rearm. With `EFD_NONBLOCK`, an immediate `-EAGAIN` proves the
+  in-ring path is not viable and triggers the fallback.
+- `res == -ECANCELED`: cleanup cancellation; clear `wake_armed`; do not rearm,
+  do not drain; cleanup must complete within its bounded attempts.
+- Short or zero success results, and other negative results such as `-EBADF`
+  or `-EFAULT`: classify explicitly as protocol/unexpected errors, clear
+  `wake_armed`, do not silently treat as success or drain, and propagate a typed
+  error with raw OS code where the API reports one.
+
+If the in-ring path is adopted, remove `drain_wake_eventfd` from the io_uring
+path (epoll keeps its own nonblocking drain), and ensure cancel CQEs never call
+a drain read. Update existing `.wake_rearm` tests test-first rather than
+weakening them.
+
+**Accounting.** Pending PR 3 decision: `wake_calls` counts backend wake requests
+presented, including gate-suppressed requests; `wake_syscalls` counts actual OS
+wake/drain syscalls (epoll writes and drain reads; io_uring write attempts and
+drain reads only when the fallback is selected). With the in-ring path,
+io_uring `wake_syscalls` excludes drain reads and `syscalls = submit + reap +
+wake_syscalls` remains valid. Across the gate, `wake_syscalls` may be zero while
+`wake_calls` is nonzero; update stale inequality assertions test-first:
+`tests/platform-test/epoll_test.zig:573` uses `>`,
+`tests/perf-test/linux_backend_test.zig:80-84` uses `== 0` / `> 0`, and
+`tests/perf-test/perf_gate_test.zig:490-505` uses `>=` and `>`;
+`tests/perf-test/perf_gate_helpers.zig:67-76` only verifies aggregate syscall
+equality and has no inequality assertion. Add deterministic gate-suppressed
+and sleeping-wake cases. Do not infer gate success from
+`wake_syscalls > wake_calls`.
+
+### Zero-Allocation Guarantee, Cache-Line Layout, and False Sharing
+
+Sleep-state gating adds no per-request allocation and no queue allocation: the
+gate is one embedded atomic word, metrics are fixed counters, and the only new
+fixed allocation is the single init-time 8-byte heap wake buffer on `io_uring`
+if the in-ring path passes its gate. Steady-state wake, sleep, and poll paths
+allocate zero bytes; counting-allocator tests prove this.
+
+Zig auto-layout reorders fields by descending alignment (`src/core/layout.zig`),
+so source order does not prove cache-line separation. Pin exact layout with
+comptime assertions and explicit padding:
+- `WakeGate`: `align(std.atomic.cache_line)` and an explicit size rounded up to
+  a multiple of `std.atomic.cache_line`, so the next field cannot share its line.
+- `WakeMetrics`: a separate full-cache-line record distinct from `WakeGate` and
+  from loop-thread `BackendCounters`, `LoopCounters`, and `TimerCounters`; do
+  not place producer atomics beside loop-thread counters.
+- `Loop` `WakeHint`: an isolated full-cache-line record wrapping the hint (the
+  current bool sits beside the tail fields and loop-thread state).
+- Preserve `std.atomic.cache_line` instead of hardcoding 64, prove offsets,
+  sizes, alignments, and separation in `src/core/layout.zig`, and update exact
+  proof counts in `tests/perf-test/perf_gate_test.zig` (currently 12 proofs and
+  49 offsets) plus related assertions in
+  `tests/loop-test/async_wake_hint_test.zig`.
+
+Use target-safe word widths; do not introduce 64-bit atomics on 32-bit targets.
+False sharing and true sharing are distinct and must be documented precisely:
+- False sharing between producers and the loop thread is eliminated by the
+  full-cache-line-padded `WakeGate`, `WakeMetrics`, and `Loop` `WakeHint`
+  records, proven via `@offsetOf`/`@sizeOf` separation checks in
+  `src/core/layout.zig`.
+- True sharing among concurrent producers on `WakeGate` remains but is
+  minimized to one cache line isolated from `WakeMetrics` and loop hot state;
+  do not split the gate across producer-visible cache lines.
+- Caller-owned `Async` handle boundaries remain caller-visible: `pending` and
+  `state_word` share one line within a handle (true sharing), and contiguous
+  handles can share cache lines at object boundaries. Keep public `Async` size
+  pinned for layout and memory density; callers with per-thread `Async` arrays
+  can align or pad their own slots if needed, and PR 8 documents this. Do not
+  change public `Async` layout without a separate measured decision.
+Multi-producer contention verification is mandatory, not optional: PR 2's
+`wake_gate_test.zig` must include a multi-producer contention stress test for
+shared-line and padded producer slots plus layout proofs, and PR 3 must run and
+record multi-producer wake/gate contention cases in its Linux backend tests and
+benchmark evidence.
+
+### Cross-Backend Parity
+
+All four OS backends implement the same `WakeGate` contract inside the backend,
+with `wake_calls` = wake requests presented (including gate suppression) and
+`wake_syscalls` = actual OS wake/drain syscalls. Gate suppression must not skip
+draining ready events or change callback ordering. `FakeBackend` and
+`GatedWakeBackend` expectations stay unchanged.
+
+- **io_uring:** gate before `wake_eventfd`; `poll()` enters sleep only for a
+  blocking wait, forces zero wait when notified, exits sleep on every error, and
+  arms exactly one wake poll/read. With the fallback, keep `POLL_ADD` and
+  nonblocking drain; with the approved in-ring path, no drain read syscall and
+  wake CQE classification as above. Metrics merge producer `wake_calls` and
+  `wake_syscalls` atomics on separate cache lines and keep `syscalls` totals
+  honest.
+- **epoll:** keep eventfd `EFD_NONBLOCK`; gate before `write`; `poll()` calls
+  `enter_sleep` only for blocking timeouts, forces timeout `0` when notified,
+  exits sleep on all returns and errors, keeps deferred cancel batches
+  nonblocking, and bounds drain reads with `EINTR`/`EAGAIN` handling. Stale
+  eventfd readiness must be harmless. Metrics distinguish gate suppression from
+  actual writes and drain reads.
+- **kqueue:** `EVFILT_USER` is added with `EV_ADD | EV_CLEAR`; `NOTE_TRIGGER`
+  costs one `kevent`. `poll()` and `flush_ready()` ignore/consume USER events,
+  so gate state must stay independent of kernel event retrieval: a
+  `flush_ready()` consuming an `EV_CLEAR` event must not erase a pending gate
+  notification. Gate before `kevent`, wrap `wait_raw` with
+  `enter_sleep`/`exit_sleep`, and leave notified events to the next
+  `enter_sleep` rather than clearing before sleep. `kqueue.zig` is 596 lines;
+  extract helpers before adding logic to stay within 600 lines. Native kqueue
+  tests cover `EV_CLEAR` coalescing, `flush_ready`/cancel interaction, and
+  cross-thread wake.
+- **IOCP:** gate before `PostQueuedCompletionStatus` (completion key
+  `maxInt(usize)`, null overlapped); force zero wait when notified and exit
+  sleep after `GetQueuedCompletionStatusEx`. Leftover wake packets must produce
+  only bounded empty polls and never an unbounded spin. Windows native tests
+  cover wake-before-poll, wake-during-poll, multiple gate notifications,
+  leftover wake packets, and zero-ready-event polls. `windows.zig` is 586
+  lines; extract helpers before adding logic.
+
+**Metrics scope for kqueue and IOCP:** neither backend currently implements
+`metrics()`. Implementing wake-only counters while leaving `poll_syscalls` and
+`syscalls` at zero would be misleading. PR 4 must either implement consistent
+poll/wake syscall accounting or expose an explicitly documented wake-only
+scope; update `src/loop/metrics.zig` docs, `Loop.metrics`, tests, and
+benchmark JSON, and do not claim full syscall parity for kqueue/IOCP before
+those counters are defined and verified.
+
+### ReleaseFast Head-to-Head Benchmark Plan
+
+**Build options and harnesses.** Add `-Dbench-optimize=safe|fast` (default
+`safe`) in `build.zig` and apply it consistently to `bench_tempus`,
+`bench_counting`, `bench_workloads`, and the bench root so default `zig build
+bench` remains ReleaseSafe while `-Dbench-optimize=fast` measures ReleaseFast.
+Add a separate `bench-install` step using `addInstallArtifact`; do not alter
+default `zig build`, `zig build package`, package metadata, or
+`build.zig.zon` dependencies/package paths. Extend
+`bench/{main,parity,harness}.zig` or add `bench/compare.zig` with a compact
+comparison schema, a no-watchdog comparison mode for `async_wake` so auxiliary
+watchdog handles do not skew head-to-head results, and validation of fixed
+seed, spec, completion counts, bytes, failures, and timeouts. Keep existing
+default bench behavior and records intact.
+
+**External pins and workload matrix.** Follow the repository rule that
+competitor harnesses stay external: do not copy, vendor, link, or check in
+libuv/libxev/zio source, headers, C files, or dependencies in `build.zig.zon`.
+See [COUNTERPARTS.md](COUNTERPARTS.md) for pins. Generate and build standalone
+ReleaseFast harnesses in an external cache outside the worktree (for example
+`TEMPUS_BENCH_CACHE` or a CI runner temp path), pinned by these revisions:
+libxev `a8090ddf385af40c05c1d24c202646eaeed23ec8`, libuv
+`3d2c5a560f3a20c56a88efdcac93be21fe740596`, and zio
+`732606d7bba70570f9482ea481b1d83f569937aa`. Scripts and templates in the repo
+may orchestrate only if they contain no competitor source and are not linked
+into tempus.
+
+Measure all six workloads on the same runner with identical seed
+`0x9e3779b97f4a7c15`, matched handle/pair counts, and matched per-workload
+iteration counts: `timer_churn`, `async_wake`, `tcp_echo`, `udp_exchange`,
+`cancellation`, and `close_drain`. Match `tests/perf-test/workloads.zig`
+quotas, completion semantics, and byte counts, and report actual handle/pair
+counts: the `tcp_echo` and `udp_exchange` specs of 16 are active pairs (TCP
+includes listener/client/server handles; UDP uses two sockets), not 16 total
+handles. Record rows for tempus io_uring, tempus epoll, libxev io_uring, zio
+io_uring, and libuv epoll with explicit backend labels. Run timing and `strace`
+separately; label whole-process `strace` counts as such and never compare
+Tempus internal counters directly to whole-process totals.
+
+API differences require explicit `skipped`/`unsupported` records with reasons,
+never fabricated numbers. Known caveats to encode and surface in the README and
+charts: libuv has no equivalent active UDP-receive cancellation callback
+(`uv_udp_recv_stop` is not an asynchronous cancel; `uv_cancel` does not cover
+active stream/UDP reads), libxev epoll cancellation/close timeout history, zio
+close-drain callback semantics differences, and `async_wake` watchdog
+differences between tempus and external harnesses. Record host CPU, OS, Zig
+version, flags, run counts, allocation counts, syscalls, throughput, p50/p99
+latency, and peak RSS; do not claim parity or speedups before recorded
+ReleaseFast runs.
+
+**Runner, charts, and README.** Match `farbenbuilds/tachyon/benches`
+conventions: generate `bench/README.md` summary results between
+`<!-- bench-results:start -->` and `<!-- bench-results:end -->`, and emit
+deterministic pure-SVG charts at
+`bench/charts/{throughput,latency,rss,syscalls}-chart.svg`. Charts include
+accessible `<title>`/`<desc>`, escaped labels, units, clear legends, no
+scripts/foreignObject, and no external fonts; each SVG and other generated
+non-documentation text stays within 600 lines and 120 columns (`.svg` is a
+non-documentation text file under pre-commit). Preserve manual README prose
+outside the markers and keep generated table lines within 120 columns.
+
+Use Python 3 standard library only for the runner/report tooling, split into
+modules under 600 lines under `scripts/bench_compare/`: `__init__.py`,
+`setup_competitors.py`, `records.py`, `runner.py`, `charts.py`, and `report.py`,
+with unittest coverage under `scripts/test_bench_compare*.py` discoverable by
+`python3 -m unittest discover -s scripts` and Windows-compatible. The runner validates schema, fixed
+seed/spec, completions/bytes/failures, timeouts, medians, and host metadata;
+keeps timing and `strace` runs separate; handles missing/skipped rows without
+fabrication; produces deterministic output with a `--check` mode; uses relative
+paths and a configurable cache; and has no hardcoded branch or home paths.
+Tests cover SVG XML parsing via `xml.etree.ElementTree`, deterministic
+regeneration, marker replacement, escaping, median/ratio logic,
+timeout/failure handling, and path safety.
+
+**CI refresh.** Add `.github/workflows/bench-compare.yml` with workflow-level
+`permissions: {}` and two trust-separated jobs:
+- A read-only compare job (`contents: read`, `persist-credentials: false`)
+  validates, builds, and runs tempus and external competitors in the external
+  cache, runs the separate `strace` passes, and uploads validated JSON. It fails
+  on validation or correctness errors but does not fail merges for open
+  performance gaps unless explicitly gated and never claims parity.
+- A separate refresh job (`contents: write`) checks out trusted `github.sha`,
+  downloads only the validated artifact, runs the repository Python report
+  generator, writes only `bench/README.md` and `bench/charts/*.svg`, and
+  commits/pushes only when the diff is non-empty. This keeps external
+  competitor code away from a write token.
+
+Trigger only where writing is safe: apply the job-level guard
+`github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch`
+(not `branches:` filters, which cannot evaluate
+`github.event.repository.default_branch`) to the `contents: write` refresh job
+for `push`, `schedule`, and `workflow_dispatch`; only the read-only compare job
+may run on non-default refs or manual dispatch outside that guard, and never
+auto-commit from `pull_request` or untrusted forks. Use existing pinned action SHAs (`actions/checkout`,
+`mlugg/setup-zig`), Zig 0.17.1, `strace` presence/installation and ptrace
+verification, external cache under runner temp, concurrency/timeouts, and a
+no-loop write path using `GITHUB_TOKEN` (or an explicit protected-branch
+fallback). Record actual CI evidence in [TESTING.md](TESTING.md) only after it
+is observed.
+
+### Delivery Slices (PR 1-PR 8)
+
+Each slice is test-first where behavior changes, keeps one scoped concern, and
+must pass its verification commands before the next slice relies on it. Owners
+follow [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md); coordinate shared files through
+one writer.
+
+#### PR 1 - Documentation plan (`docs`)
+
+Acceptance: this section records baseline evidence, candidate decisions,
+blockers, layout/ordering proofs, the io_uring go/no-go gate, benchmark
+fairness rules, and delivery slices. No code, build, test, workflow, or
+benchmark result is claimed. Verification: `git diff --check`, line-length
+check, `graphify update .`, `git status --short`.
+
+- [ ] TODO.md - record wakeup optimization and ReleaseFast comparison plan.
+
+#### PR 2 - Wake gate core and loop layout (`platform`, `loop`, `testing`)
+
+Acceptance: the three-state table is implemented exactly with every producer
+notify a `.seq_cst` RMW and awake notify always marks notified; no gate inside
+`Loop`; fake/gated backend tests unchanged; no 64-bit atomics on 32-bit
+targets; layout proofs pinned; multi-producer contention stress is mandatory;
+all 21 cross-target checks compile. Verification: `zig fmt --check .`, `zig build`,
+`zig build check`, `zig build test --summary all`, cross-target checks,
+`git diff --check`, `pre-commit run --all-files`, `graphify update .`.
+
+- [ ] src/platform/wake_gate.zig - pure `WakeGate` transitions and padded gate record.
+- [ ] src/platform/platform.zig - expose the internal `wake_gate` module for backends and tests.
+- [ ] src/loop/loop.zig - isolate `async_wake_hint` in a full cache-line record; keep `wake()` delegating.
+- [ ] src/loop/async_driver.zig - adapt to the isolated wake-hint record without send/run_phase changes.
+- [ ] src/loop/drive.zig - adapt wake-hint reads to the isolated record.
+- [ ] src/core/layout.zig - pin gate, wake metrics, and hint sizes, offsets, and cache-line separation.
+- [ ] tests/platform-test/wake_gate_test.zig - transition table, RMW linearization,
+  mandatory multi-producer shared-line/padded contention stress, layout checks.
+- [ ] tests/loop-test/async_wake_hint_test.zig - update hint access and cache-line isolation assertions.
+- [ ] tests/perf-test/perf_gate_test.zig - update exact proof and offset counts for the new layout proofs.
+- [ ] tests/main.zig - aggregate the new wake-gate test category.
+- [ ] tests/check-test/layout_test.zig - register new source and test paths.
+
+#### PR 3 - Linux wake optimization (`platform`, `loop`, `testing`)
+
+Acceptance: gate suppresses OS wakes while awake and wakes correctly when
+sleeping; cross-thread race stress passes; multi-producer wake/gate contention
+verification is mandatory in Linux backend tests and results; the io_uring
+in-ring read passes the live Linux cancellation/deinit watchdog gate or the
+fallback stays; no blocking eventfd write/read path; the heap wake buffer
+survives backend moves with zero leaks; `wake_armed` invariants hold; metrics
+semantics are tested; gate hit rate is recorded. Verification requires Linux runtime: `zig fmt --check .`,
+`zig build`, `zig build check`, `zig build test --summary all`,
+`zig build bench`, cross-target Linux compile checks, `git diff --check`,
+`pre-commit run --all-files`, `graphify update .`. Do not claim these pass
+until run on Linux.
+
+- [ ] src/platform/io_uring.zig - gate wake, separated metrics, wake buffer ownership, wake rearm.
+- [ ] src/platform/io_uring/state.zig - classify wake CQE results and generations; extract before adding.
+- [ ] src/platform/io_uring/sys.zig - eventfd wake helpers and the conditional in-ring read path.
+- [ ] src/platform/io_uring/ops.zig - rollback/cancel staging for wake reads and cleanup generation targeting.
+- [ ] src/platform/epoll.zig - gate eventfd write, sleep transitions on blocking waits/errors, timeout 0.
+- [ ] src/loop/metrics.zig - finalize `wake_calls`/`wake_syscalls`/`syscalls` docs and separated metrics.
+- [ ] tests/platform-test/epoll_test.zig - gate suppression, sleeping wake, forced timeout 0,
+  error exits, multi-producer contention.
+- [ ] tests/platform-test/io_uring_test.zig - gate, wake CQE results, cleanup/deinit watchdog,
+  value move, leaks, multi-producer contention.
+- [ ] tests/platform-test/io_uring_state_test.zig - pure wake result classification and generation/cancel cases.
+- [ ] tests/platform-test/io_uring_ops_test.zig - staging rollback and cleanup wake generation cases.
+- [ ] tests/perf-test/perf_gate_test.zig - gate-aware assertions and updated syscall accounting.
+- [ ] tests/perf-test/perf_gate_helpers.zig - remove unconditional wake expectations and add gate cases.
+- [ ] tests/perf-test/linux_backend_test.zig - measured gate behavior and updated wake expectations.
+- [ ] tests/check-test/layout_test.zig - register any new helper/test files from line-budget extraction.
+
+#### PR 4 - Cross-backend gate parity (`platform`, `loop`, `testing`)
+
+Acceptance: kqueue `EV_CLEAR`/USER coalescing and flush behavior and IOCP
+`PostQueuedCompletionStatus` leftover packets avoid lost wakes and busy spins;
+native kqueue/Windows runtime tests are added and gated; metrics scope and
+separation are consistent; all targets cross-compile; fake tests stay
+unchanged. `kqueue.zig` (596 lines) and `windows.zig` (586 lines) must extract
+helpers before adding logic. Verification: native macOS/FreeBSD/Windows
+`zig build test --summary all`, Linux suite unchanged, all 21 cross-target
+`zig build check -Dtarget=<target>`, formatting/pre-commit, `graphify update .`.
+
+- [ ] src/platform/kqueue.zig - gate before `kevent`, `EV_CLEAR` flush isolation, sleep transitions, metrics.
+- [ ] src/platform/kqueue/types.zig - gate-safe wake trigger helper and user-event handling.
+- [ ] src/platform/windows.zig - IOCP gate, zero wait, leftover wake packet bounds, sleep, metrics.
+- [ ] src/platform/windows/sys.zig - gated `post_wake` hook and wake packet classification.
+- [ ] src/loop/metrics.zig - documented kqueue/IOCP wake and poll metrics scope if changed.
+- [ ] tests/platform-test/kqueue_test.zig - `EV_CLEAR` coalescing, flush/cancel, cross-thread wake cases.
+- [ ] tests/platform-test/iocp_test.zig - wake-before/during-poll, multiple wakes, leftover packets, zero-ready polls.
+- [ ] tests/main.zig - aggregate new backend wake-gate cases and helpers.
+- [ ] tests/check-test/layout_test.zig - register new backend wake-gate test paths.
+
+#### PR 5 - ReleaseFast comparison build and external harnesses (`release`, `testing`)
+
+Acceptance: default `zig build bench` remains ReleaseSafe;
+`-Dbench-optimize=fast` builds and runs ReleaseFast; `bench-install` installs
+without altering package metadata; no `build.zig.zon` dependency or package
+path changes; all six workloads have harnesses/records with validation;
+unsupported rows are explicit; external cache/source is never committed or
+linked into the library; script tests pass. Verification: `zig build bench`,
+`zig build bench -Dbench-optimize=fast`,
+`zig build bench-install -Dbench-optimize=fast`, `zig build check` and cross
+targets, `python3 -m unittest discover -s scripts`, `git diff --check`,
+`pre-commit run --all-files`.
+
+- [ ] build.zig - `-Dbench-optimize=safe|fast` for all bench artifacts and separate `bench-install`.
+- [ ] bench/main.zig - ReleaseFast-compatible comparison options and default-safe behavior.
+- [ ] bench/parity.zig - comparison record schema and fixed-spec validation fields.
+- [ ] bench/harness.zig - comparison measurement harness support or split into `bench/compare.zig`.
+- [ ] scripts/bench_compare/__init__.py - package initialization and shared pinned revisions/cache paths.
+- [ ] scripts/bench_compare/setup_competitors.py - pinned libxev/libuv/zio revision
+  verification and external-cache materialization without vendored competitor source.
+- [ ] scripts/bench_compare/runner.py - six-workload matrix, timing vs separate `strace`, skipped reasons.
+- [ ] scripts/test_bench_compare_release.py - stdlib mocked subprocess/cache/pin/skip tests.
+
+#### PR 6 - Comparison runner, charts, README (`release`, `docs`)
+
+Acceptance: runner validates schema, fixed seed/spec, completions/bytes/
+failures, timeouts, medians, and host metadata; timing and `strace` runs stay
+separate; missing/skipped rows are not fabricated; deterministic output and
+`--check` mode work; relative paths and configurable cache have no hardcoded
+branch/home paths; README tables live between exact markers and preserve prose;
+charts are deterministic pure SVG with accessible titles/descriptions, escaped
+labels, units, legends, no scripts/foreignObject/external fonts, and <=600
+lines and <=120 columns each; stdlib unit tests pass on Windows. Verification:
+`python3 -m unittest discover -s scripts`, regenerate twice and compare,
+`git diff --check`, `pre-commit run --all-files`.
+
+- [ ] scripts/bench_compare/records.py - schema validation, medians/ratios, host metadata, skipped rows.
+- [ ] scripts/bench_compare/charts.py - deterministic pure-SVG chart generation with escaping and bounds.
+- [ ] scripts/bench_compare/report.py - marker-scoped README table regeneration and `--check` mode.
+- [ ] scripts/test_bench_compare_report.py - stdlib XML/marker/escaping/median/ratio/timeout/path tests.
+- [ ] bench/README.md - generated summary markers plus fairness and API caveats.
+- [ ] bench/charts/throughput-chart.svg - deterministic throughput comparison chart, <=600 lines.
+- [ ] bench/charts/latency-chart.svg - deterministic p50/p99 latency comparison chart, <=600 lines.
+- [ ] bench/charts/rss-chart.svg - deterministic peak RSS comparison chart, <=600 lines.
+- [ ] bench/charts/syscalls-chart.svg - deterministic syscall comparison chart, <=600 lines.
+
+#### PR 7 - Automated comparison CI refresh (`release`)
+
+Acceptance: triggers only on safe refs, with the default-branch job guard on
+the write refresh job for `push`, `schedule`, and `workflow_dispatch`; workflow
+sets `permissions: {}`; compare job is read-only and uploads validated JSON;
+separate refresh job has `contents: write`, uses trusted `github.sha`, downloads
+only the validated artifact, writes only `bench/README.md` and
+`bench/charts/*.svg`, and commits/pushes only on a non-empty diff; existing
+pinned action SHAs, Zig 0.17.1, `strace` ptrace verification, external cache
+under runner temp, concurrency/timeouts, and no hardcoded branch or brittle file
+paths. Verification: `python3 -m unittest discover -s scripts`,
+`git diff --check`, `pre-commit run --all-files`; workflow syntax/pins reviewed,
+with actual CI evidence recorded only after dispatch or push.
+
+- [ ] .github/workflows/bench-compare.yml - split-permission default-branch-guarded comparison refresh workflow.
+- [ ] scripts/test_bench_compare_workflow.py - optional guard, permission, artifact, and path-safety tests.
+
+#### PR 8 - Repository documentation sync (`docs`)
+
+Acceptance: include only observed implementation, benchmark, and CI evidence;
+update source maps, ownership, commands (`-Dbench-optimize`, `bench-install`,
+comparison runner), metric semantics, residual caveats, and open parity gaps;
+keep `0.1.0` unreleased and package paths unchanged; no unverified commands or
+results; no emoji; 120 columns; update TODO checkboxes only for landed slices.
+Verification: `git diff --check`, `pre-commit run --all-files`,
+`python3 -m unittest discover -s scripts` where scripts changed,
+`graphify update .` and a `graphify query` link check.
+
+- [ ] AGENTS.md - update wake path, metrics, benchmark commands, and ownership notes.
+- [ ] CODEBASE.md - source map and contract notes for wake gate, metrics, comparison scripts, charts.
+- [ ] PERFORMANCE.md - record observed wake optimization and ReleaseFast head-to-head results.
+- [ ] TESTING.md - record actually observed deterministic, native, benchmark, and CI evidence.
+- [ ] TODO.md - tick landed slices and update open parity status without premature claims.
+- [ ] CONTRIBUTING.md - document `-Dbench-optimize`, `bench-install`, and comparison runner commands.
+- [ ] AGENT_DIRECTORY.md - update ownership for new wake and benchmark paths and evidence.
+- [ ] README.md - document user-facing benchmark and status only from observed results.
+
+### Go/No-Go Rules and Verification Gates
+
+- Retain the baseline for any change that is unmeasured, regresses throughput
+  or latency beyond the recorded acceptance, adds unbounded waits or
+  cancellation, or weakens existing tests. Do not downgrade `.seq_cst` or
+  remove the io_uring fallback without the required proof.
+- Implementation gates: `zig fmt --check .`, `zig build`, `zig build check`,
+  `zig build test --summary all`, `zig build bench` (and
+  `-Dbench-optimize=fast` where applicable), relevant native Linux/macOS/BSD/
+  Windows suites, all 21 cross-target checks,
+  `python3 -m unittest discover -s scripts`, `git diff --check`,
+  `pre-commit run --all-files`, and `graphify update .`.
+- Keep `0.1.0` unreleased, `build.zig.zon` dependencies/package paths unchanged,
+  no emoji, <=120 columns, <=600 lines for non-documentation text, and no
+  unverified command, CI run, or parity claim.
+
 ## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
 
 Allow C callers to supply stable storage and detect ABI mismatches if the project adopts a C API.
