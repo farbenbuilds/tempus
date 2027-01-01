@@ -19,10 +19,6 @@ pub const types = @import("kqueue/types.zig");
 const BackendConfig = types.BackendConfig;
 pub const HotSlot = types.HotSlot;
 const Change = types.Change;
-const ChangeFilter = types.ChangeFilter;
-const ChangeFlags = types.ChangeFlags;
-const ChangeFflags = types.ChangeFflags;
-const Decoded = types.Decoded;
 const slot_unused = types.slot_unused;
 const slot_registered = types.slot_registered;
 const slot_reported_flag = types.slot_reported_flag;
@@ -31,11 +27,10 @@ pub const write_filter_bit = types.write_filter_bit;
 const validate_interest = types.validate_interest;
 const filter_bits = types.filter_bits;
 const encode_udata = types.encode_udata;
-const decode_udata = types.decode_udata;
-const generation_matches = types.generation_matches;
-const merge_event = types.merge_event;
-const kqueue_signal = @import("kqueue/signal.zig");
-const is_interest_filter = types.is_interest_filter;
+const wake_gate_mod = @import("wake_gate.zig");
+const metrics_mod = @import("../loop/metrics.zig");
+const wake_ops = @import("kqueue/wake.zig");
+const event_ops = @import("kqueue/events.zig");
 
 pub const Config = types.BackendConfig;
 
@@ -77,6 +72,9 @@ pub const KqueueBackend = struct {
     flushed_events: []Event,
     flushed_len: u32,
     active_registrations: u32,
+    counters: metrics_mod.BackendCounters = .{},
+    wake_gate: wake_gate_mod.WakeGate = .{},
+    wake_metrics: wake_gate_mod.WakeMetrics = .{},
 
     pub fn init(gpa: std.mem.Allocator) errors.Error!KqueueBackend {
         return init_with_config(gpa, .{});
@@ -142,6 +140,7 @@ pub const KqueueBackend = struct {
         std.debug.assert(self.active_registrations == 0);
         std.debug.assert(self.cancel_len == 0);
         std.debug.assert(self.flushed_len == 0);
+        std.debug.assert(self.wake_gate.current_state() != .sleeping);
         close_fd_internal(self.kq_fd);
         self.gpa.free(self.flushed_events);
         self.gpa.free(self.cancel_queue);
@@ -292,14 +291,7 @@ pub const KqueueBackend = struct {
         clear_slot(slot);
         std.debug.assert(self.active_registrations > 0);
         self.active_registrations -= 1;
-        self.prune_flushed();
-    }
-
-    fn event_token_is_registered(self: *const KqueueBackend, token: u64) bool {
-        for (self.slots) |slot| {
-            if (slot.state == slot_registered and slot.token == token) return true;
-        }
-        return false;
+        event_ops.prune_flushed(self);
     }
 
     fn flushed_has_token(self: *const KqueueBackend, token: u64) bool {
@@ -307,57 +299,6 @@ pub const KqueueBackend = struct {
             if (event.token == token) return true;
         }
         return false;
-    }
-
-    fn retain_event(self: *KqueueBackend, event: contract.ReadyEvent) void {
-        for (self.flushed_events[0..self.flushed_len]) |*existing| {
-            if (merge_event(existing, event)) return;
-        }
-        std.debug.assert(self.flushed_len < self.flushed_events.len);
-        self.flushed_events[self.flushed_len] = event;
-        self.flushed_len += 1;
-    }
-
-    fn prune_flushed(self: *KqueueBackend) void {
-        var write_index: usize = 0;
-        for (self.flushed_events[0..self.flushed_len]) |event| {
-            if (!self.event_token_is_registered(event.token)) continue;
-            self.flushed_events[write_index] = event;
-            write_index += 1;
-        }
-        self.flushed_len = @intCast(write_index);
-    }
-
-    fn flush_ready(self: *KqueueBackend, target_token: u64, target_ready: *bool) errors.Error!void {
-        self.prune_flushed();
-        // One snapshot captures every registered filter plus user wake without
-        // re-polling unchanged level readiness.
-        const raw_count = try types.wait_raw(self.kq_fd, self.raw_events, self.raw_events.len, 0);
-        var first_error: ?errors.Error = null;
-        for (self.raw_events[0..raw_count]) |raw| {
-            if (raw.filter == c.EVFILT.USER) continue;
-            if (!is_interest_filter(raw.filter)) continue;
-            const decoded = decode_udata(@intCast(raw.udata)) orelse continue;
-            const index: usize = @intCast(decoded.index);
-            if (index >= self.slots.len) continue;
-            const slot = &self.slots[index];
-            if (slot.state != slot_registered) continue;
-            if (!generation_matches(slot.generation, decoded.generation)) continue;
-            const slot_interest: contract.Interest = @fromBackingInt(slot.interest);
-            const event = kqueue_signal.translate_slot(slot, raw) orelse continue;
-            if (event.token == target_token) target_ready.* = true;
-            // Retain before fallible cleanup so consumed readiness is kept.
-            self.retain_event(event);
-            slot.flags |= slot_reported_flag;
-            types.remove_oneshot_filters(
-                self.kq_fd,
-                &self.config,
-                slot,
-                slot_interest,
-                &first_error,
-            );
-        }
-        if (first_error) |err| return err;
     }
 
     pub fn cancel(self: *KqueueBackend, id: RegistrationId) errors.Error!void {
@@ -369,7 +310,7 @@ pub const KqueueBackend = struct {
             return error.Busy;
         }
         var target_ready = self.flushed_has_token(token);
-        try self.flush_ready(token, &target_ready);
+        try event_ops.flush_ready(self, token, &target_ready);
         if (target_ready) {
             try types.remove_slot_bits(self.kq_fd, &self.config, slot, slot.filters);
             return error.Busy;
@@ -400,16 +341,16 @@ pub const KqueueBackend = struct {
     }
 
     pub fn wake(self: *KqueueBackend) void {
-        types.submit_user_change(self.kq_fd, 0, c.NOTE.TRIGGER) catch {
-            // The owned kqueue descriptor remains valid while polling; a failed trigger is a bug.
-            std.debug.assert(false);
-        };
+        self.wake_metrics.record_call();
+        if (!self.wake_gate.notify()) return;
+        wake_ops.trigger(self);
     }
 
     /// Ready events borrow internal backend storage and stay valid only until the next poll() or deinit().
     pub fn poll(self: *KqueueBackend, timeout_ns: ?u64) errors.Error![]const Event {
         const batch_max: usize = @intCast(self.config.event_batch_max);
         std.debug.assert(batch_max > 0 and batch_max == self.ready_events.len);
+        self.counters.poll_calls += 1;
         var out_len: usize = 0;
 
         const saved_cancel_head = self.cancel_head;
@@ -432,32 +373,8 @@ pub const KqueueBackend = struct {
         const remaining = batch_max - out_len - pending_before;
         if (remaining > 0) {
             const effective_ns: ?u64 = if (out_len > 0 or pending_before > 0) 0 else timeout_ns;
-            const raw_count = try types.wait_raw(self.kq_fd, self.raw_events, remaining, effective_ns);
-            var first_error: ?errors.Error = null;
-            for (self.raw_events[0..raw_count]) |raw| {
-                if (raw.filter == c.EVFILT.USER) continue;
-                if (!is_interest_filter(raw.filter)) continue;
-                const decoded = decode_udata(@intCast(raw.udata)) orelse continue;
-                const index: usize = @intCast(decoded.index);
-                if (index >= self.slots.len) continue;
-                const slot = &self.slots[index];
-                if (slot.state != slot_registered) continue;
-                if (!generation_matches(slot.generation, decoded.generation)) continue;
-                const slot_interest: contract.Interest = @fromBackingInt(slot.interest);
-                const event = kqueue_signal.translate_slot(slot, raw) orelse continue;
-                // Retain every dequeued event before any fallible cleanup so an
-                // error never loses a consumed kernel event or duplicates it later.
-                self.retain_event(event);
-                slot.flags |= slot_reported_flag;
-                types.remove_oneshot_filters(
-                    self.kq_fd,
-                    &self.config,
-                    slot,
-                    slot_interest,
-                    &first_error,
-                );
-            }
-            if (first_error) |err| return err;
+            const raw_count = try wake_ops.poll_wait(self, remaining, effective_ns);
+            try event_ops.process_raw(self, self.raw_events[0..raw_count], null);
         }
 
         const flushed_take = @min(batch_max - out_len, @as(usize, self.flushed_len));
@@ -472,7 +389,13 @@ pub const KqueueBackend = struct {
             std.mem.copyForwards(Event, destination, source);
             self.flushed_len = @intCast(remaining_flushed);
         }
+        self.counters.ready_events += @as(u64, @intCast(out_len));
         return self.ready_events[0..out_len];
+    }
+
+    /// Returns loop-thread counters merged with cross-thread wake trigger atomics.
+    pub fn metrics(self: *const KqueueBackend) metrics_mod.BackendCounters {
+        return wake_ops.metrics(self);
     }
 
     pub fn active_count(self: *const KqueueBackend) u32 {

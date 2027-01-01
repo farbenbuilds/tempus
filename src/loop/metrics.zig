@@ -8,18 +8,32 @@ const std = @import("std");
 
 /// Backend operation and syscall counters collected after backend setup.
 ///
-/// `wake_calls` counts backend wake requests presented, including wake-gate
-/// suppressed calls. `wake_syscalls` counts actual OS wake and drain syscall
-/// attempts issued by the backend, excluding gate-suppressed calls: epoll
-/// eventfd writes (including EINTR retries) and drain reads, io_uring gated
-/// eventfd writes, and io_uring poll-add fallback drain reads; the io_uring
-/// in-ring wake read drains the eventfd without a separate drain syscall.
-/// `poll_syscalls` counts poll wait/submit
+/// `wake_calls` counts backend wake requests presented on every backend,
+/// including wake-gate-suppressed calls. `wake_syscalls` counts actual OS wake
+/// and drain syscall attempts admitted by the wake gate, excluding suppressed
+/// calls: on Linux, epoll eventfd writes (including EINTR retries) and drain
+/// reads, io_uring gated eventfd writes, and io_uring poll-add fallback drain
+/// reads; the io_uring in-ring wake read drains the eventfd without a separate
+/// drain syscall. On kqueue, `wake_syscalls` counts `EVFILT_USER`
+/// `NOTE_TRIGGER` `kevent` attempts including `EINTR` retries. On IOCP,
+/// `wake_syscalls` counts `PostQueuedCompletionStatus` calls.
+///
+/// On Linux epoll and io_uring, `poll_syscalls` counts poll wait/submit
 /// syscalls, and `syscalls` totals all OS syscalls issued after setup:
-/// poll/submit/reap calls, epoll_ctl calls, wake writes, and drain reads. On
-/// epoll, `register_calls`, `update_calls`, `unregister_calls`,
-/// `cancel_calls`, and `finish_calls` each correspond to one epoll_ctl call;
-/// on io_uring, cancel SQEs are counted through `submit_syscalls`.
+/// poll/submit/reap calls, epoll_ctl calls, and wake writes and drain reads. On
+/// epoll, `register_calls`, `update_calls`, `unregister_calls`, `cancel_calls`,
+/// and `finish_calls` each correspond to one epoll_ctl call; on io_uring, cancel
+/// SQEs are counted through `submit_syscalls`.
+///
+/// On kqueue, `poll_calls` counts `poll()` entries, `poll_syscalls` counts
+/// `kevent` wait and cancel-snapshot calls issued from `poll()` and
+/// `flush_ready()`, and `ready_events` counts delivered ready events; filter
+/// add/delete `kevent` change calls are outside this counter scope, and
+/// `syscalls` equals `poll_syscalls + wake_syscalls`. On IOCP, `poll_calls`
+/// counts `poll()` entries, `poll_syscalls` counts
+/// `GetQueuedCompletionStatusEx` calls, and `ready_events` counts delivered
+/// ready events; `syscalls` equals `poll_syscalls + wake_syscalls`, and other
+/// IOCP calls are outside this counter scope.
 pub const BackendCounters = struct {
     poll_calls: u64 = 0,
     poll_syscalls: u64 = 0,
