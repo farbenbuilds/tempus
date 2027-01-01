@@ -29,18 +29,7 @@ fn has_runnable_observers(
 ) bool {
     if (loop.active_kind_count(.idle) > 0) return true;
     if (loop.active_kind_count(.async) == 0) return false;
-    const capacity = loop.handle_hot.len;
-    std.debug.assert(capacity == loop.handle_ptrs.len);
-    var index: usize = 0;
-    while (index < capacity) : (index += 1) {
-        const hot = loop.handle_hot[index];
-        if (!hot.is_registered() or hot.get_state() != .active) continue;
-        if (hot.get_kind() != .async) continue;
-        const h = loop.handle_ptrs[index] orelse continue;
-        const a: *const async_mod.Async = @fieldParentPtr("handle", h);
-        if (a.state() == .active and a.is_pending()) return true;
-    }
-    return false;
+    return loop.async_wake_hint.load(.acquire);
 }
 
 fn observe_phase(
@@ -248,10 +237,9 @@ fn poll_and_process(
         signal_driver.has_pending_work(Loop, loop);
     // Retained completions and events, pending async sends, active idle handles,
     // poll rearm retries, and close progress keep the next poll nonblocking.
-    const runnable = !loop.completions.is_empty(io) or loop.retained_completion_len != 0 or
+    const runnable = loop.completions.has_pending() or loop.retained_completion_len != 0 or
         close_progress or has_runnable_observers(Loop, loop);
-    const timeout_ns: ?u64 = if (had_pending_cancels or loop.ops.has_pending_cancels() or
-        loop.stream_ops.has_pending_cancels())
+    const timeout_ns: ?u64 = if (had_pending_cancels)
         0
     else
         loop_config.derive_poll_timeout_ns(
@@ -329,10 +317,12 @@ fn process_events(
         return err;
     };
     var ops_processed: usize = 0;
-    loop.ops.process_ready(Loop, loop, io, events, &ops_processed) catch |err| {
-        defer_pending_events(Loop, Backend.Event, loop, events, null, ops_processed);
-        return err;
-    };
+    if (loop.ops.active_count() != 0) {
+        loop.ops.process_ready(Loop, loop, io, events, &ops_processed) catch |err| {
+            defer_pending_events(Loop, Backend.Event, loop, events, null, ops_processed);
+            return err;
+        };
+    }
     loop.deferred_len = 0;
     return observer_error;
 }
@@ -388,6 +378,7 @@ fn run_completions(
     loop: *Loop,
     io: std.Io,
 ) errors.Error!void {
+    if (!loop.completions.has_pending()) return;
     var batch = loop.completions.splice_batch(io, loop.config.completion_batch_max);
     const batch_len = batch.count();
     std.debug.assert(batch_len <= loop.config.completion_batch_max);

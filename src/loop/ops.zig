@@ -59,12 +59,13 @@ pub const Reservation = struct {
 
 pub const Table = struct {
     slots: []Slot = &.{},
+    live_slots: u32 = 0,
 
     pub fn init_in_place(self: *Table, gpa: std.mem.Allocator, capacity_max: u32) errors.Error!void {
         if (capacity_max == 0) return error.InvalidArgument;
         const slots = try gpa.alloc(Slot, @intCast(capacity_max));
         for (slots) |*slot| slot.* = .{};
-        self.* = .{ .slots = slots };
+        self.* = .{ .slots = slots, .live_slots = 0 };
     }
 
     pub fn deinit(self: *Table, gpa: std.mem.Allocator) void {
@@ -73,18 +74,14 @@ pub const Table = struct {
     }
 
     pub fn active_count(self: *const Table) u32 {
-        var count: u32 = 0;
-        for (self.slots) |slot| {
-            if (slot.state != .unused) count += 1;
-        }
-        return count;
+        return self.live_slots;
     }
-
     pub fn reserve(self: *Table) errors.Error!Reservation {
         for (self.slots, 0..) |*slot, raw_index| {
             if (slot.state != .unused) continue;
             const generation = next_generation(slot.generation);
             slot.* = .{ .generation = generation, .state = .reserved };
+            self.live_slots += 1;
             const index: u32 = @intCast(raw_index);
             return .{ .index = index, .token = Token.encode(index, generation) };
         }
@@ -108,6 +105,7 @@ pub const Table = struct {
         const slot = &self.slots[r.index];
         std.debug.assert(slot.state == .reserved);
         slot.* = .{ .generation = slot.generation, .state = .unused };
+        self.live_slots -= 1;
     }
 
     /// Resolves an active generation-tagged token without touching freed memory.
@@ -126,6 +124,7 @@ pub const Table = struct {
         const slot = &self.slots[index];
         std.debug.assert(slot.state != .unused and slot.state != .reserved);
         slot.* = .{ .generation = next_generation(slot.generation), .state = .unused };
+        self.live_slots -= 1;
     }
 
     pub fn find_by_request(self: *Table, req: *request.Request) ?u32 {
@@ -430,6 +429,7 @@ pub fn Driver(comptime Backend: type) type {
 
         pub fn has_pending_cancels(self: *const Self) bool {
             if (comptime has_ops) {
+                if (self.table.live_slots == 0) return false;
                 for (self.table.slots) |slot| {
                     if (slot.state == .cancel_pending) return true;
                 }
@@ -507,6 +507,7 @@ pub fn Driver(comptime Backend: type) type {
             h: *handle.Handle,
         ) void {
             if (comptime has_ops) {
+                if (self.table.live_slots == 0) return;
                 for (self.table.slots, 0..) |*slot, raw_index| {
                     if (slot.state != .active or slot.handle != h) continue;
                     slot.state = .cancel_pending;
@@ -522,6 +523,7 @@ pub fn Driver(comptime Backend: type) type {
 
         pub fn retry_cancels(self: *Self, comptime Loop: type, loop: *Loop) errors.Error!void {
             if (comptime has_ops) {
+                if (self.table.live_slots == 0) return;
                 for (self.table.slots, 0..) |*slot, raw_index| {
                     if (slot.state != .cancel_pending) continue;
                     const token = Token.encode(@intCast(raw_index), slot.generation);

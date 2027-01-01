@@ -43,6 +43,17 @@ pub const OpKind = enum(u8) {
     recvmsg = 12,
 };
 
+pub fn translate_poll_mask(mask: u32) contract.Interest {
+    const linux = std.os.linux;
+    var interest: contract.Interest = .{};
+    if ((mask & linux.POLL.IN) != 0) interest.readable = true;
+    if ((mask & linux.POLL.OUT) != 0) interest.writable = true;
+    if ((mask & linux.POLL.ERR) != 0) interest.error_event = true;
+    if ((mask & linux.POLL.HUP) != 0) interest.hangup = true;
+    if ((mask & linux.EPOLL.RDHUP) != 0) interest.rdhup = true;
+    return interest;
+}
+
 /// Dense slot identity with a generation tag. Generation 0 is always invalid.
 pub const OpId = extern struct {
     index: u32 = invalid_index,

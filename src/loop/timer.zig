@@ -397,24 +397,6 @@ pub const TimerHeap = struct {
         std.debug.assert(self.entries[index].generation == timer.handle.slot.generation);
     }
 
-    fn swap_indices(self: *TimerHeap, a: u32, b: u32) void {
-        std.debug.assert(a < self.len and b < self.len);
-        std.debug.assert(self.timers[a] != null and self.timers[b] != null);
-        const entry_a = self.entries[a];
-        const entry_b = self.entries[b];
-        self.entries[a] = entry_b;
-        self.entries[b] = entry_a;
-
-        const timer_a = self.timers[a].?;
-        const timer_b = self.timers[b].?;
-        self.timers[a] = timer_b;
-        self.timers[b] = timer_a;
-        timer_a.heap_index = b;
-        timer_b.heap_index = a;
-
-        std.debug.assert(self.timers[a].?.heap_index == a and self.timers[b].?.heap_index == b);
-    }
-
     fn min_child(self: *const TimerHeap, index: u32) ?u32 {
         const left_u64 = @as(u64, index) * 2 + 1;
         if (left_u64 >= @as(u64, self.len)) return null;
@@ -425,46 +407,65 @@ pub const TimerHeap = struct {
         return if (entry_less(self.entries[right], self.entries[left])) right else left;
     }
 
-    /// Iterative sift toward the root with explicit bounded steps.
+    /// Iterative hole sift toward the root with explicit bounded steps.
     fn sift_up(self: *TimerHeap, start_index: u32) void {
         std.debug.assert(start_index < self.len);
-        var index = start_index;
+        const item_entry = self.entries[start_index];
+        const item_timer = self.timers[start_index].?;
+        var hole = start_index;
         var step: u32 = 0;
         var swaps: u32 = 0;
         while (step < max_sift_steps) : (step += 1) {
-            if (index == 0) break;
-            const parent = (index - 1) / 2;
-            if (!entry_less(self.entries[index], self.entries[parent])) break;
-            self.swap_indices(index, parent);
+            if (hole == 0) break;
+            const parent = (hole - 1) / 2;
+            if (!entry_less(item_entry, self.entries[parent])) break;
+            self.entries[hole] = self.entries[parent];
+            const parent_timer = self.timers[parent].?;
+            self.timers[hole] = parent_timer;
+            parent_timer.heap_index = hole;
             swaps += 1;
-            index = parent;
+            hole = parent;
+        }
+        if (swaps != 0) {
+            self.entries[hole] = item_entry;
+            self.timers[hole] = item_timer;
+            item_timer.heap_index = hole;
         }
         self.counters.sift_up_steps += @as(u64, swaps);
         self.counters.max_sift_up = @max(self.counters.max_sift_up, swaps);
-        if (index > 0) std.debug.assert(!entry_less(self.entries[index], self.entries[(index - 1) / 2]));
-        std.debug.assert(self.timers[index].?.heap_index == index);
+        if (hole > 0) std.debug.assert(!entry_less(self.entries[hole], self.entries[(hole - 1) / 2]));
+        std.debug.assert(self.timers[hole].?.heap_index == hole);
     }
 
-    /// Iterative sift away from the root with explicit bounded steps.
+    /// Iterative hole sift away from the root with explicit bounded steps.
     fn sift_down(self: *TimerHeap, start_index: u32) void {
         std.debug.assert(start_index < self.len);
-        var index = start_index;
+        const item_entry = self.entries[start_index];
+        const item_timer = self.timers[start_index].?;
+        var hole = start_index;
         var step: u32 = 0;
         var swaps: u32 = 0;
         while (step < max_sift_steps) : (step += 1) {
-            const child = self.min_child(index) orelse break;
-            if (!entry_less(self.entries[child], self.entries[index])) break;
-            self.swap_indices(index, child);
+            const child = self.min_child(hole) orelse break;
+            if (!entry_less(self.entries[child], item_entry)) break;
+            self.entries[hole] = self.entries[child];
+            const child_timer = self.timers[child].?;
+            self.timers[hole] = child_timer;
+            child_timer.heap_index = hole;
             swaps += 1;
-            index = child;
+            hole = child;
+        }
+        if (swaps != 0) {
+            self.entries[hole] = item_entry;
+            self.timers[hole] = item_timer;
+            item_timer.heap_index = hole;
         }
         self.counters.sift_down_steps += @as(u64, swaps);
         self.counters.max_sift_down = @max(self.counters.max_sift_down, swaps);
-        if (self.min_child(index)) |child| {
-            std.debug.assert(!entry_less(self.entries[child], self.entries[index]));
+        if (self.min_child(hole)) |child| {
+            std.debug.assert(!entry_less(self.entries[child], self.entries[hole]));
         }
-
-        std.debug.assert(self.timers[index].?.heap_index == index);
+        std.debug.assert(self.timers[hole].?.heap_index == hole);
     }
 };
 

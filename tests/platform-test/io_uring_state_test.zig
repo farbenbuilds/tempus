@@ -479,6 +479,48 @@ test "IO uring state: duplicate cancel CQE is ignored without undercounting" {
     try expect_ignore(ring.classify_cqe(ca.cancel_user_data, ecanceled, 0, ecanceled));
 }
 
+test "IO uring state: poll_add CQE interest follows ready mask and errors stay empty" {
+    const gpa = std.testing.allocator;
+    var ring = try new_ring(.{});
+    defer ring.deinit(gpa);
+
+    const poll = try ring.stage_oneshot(3, .poll_add, 0x77, false);
+    ring.mark_submitted(1);
+    const ready = try expect_oneshot_complete(&ring, poll.user_data, 1 | 4 | 16 | 0x2000);
+    try std.testing.expectEqual(@as(u64, 0x77), ready.token);
+    try std.testing.expect(ready.get_interest().readable);
+    try std.testing.expect(ready.get_interest().writable);
+    try std.testing.expect(ready.get_interest().hangup);
+    try std.testing.expect(ready.get_interest().rdhup);
+    try std.testing.expect(!ready.get_interest().error_event);
+
+    const failed = try ring.stage_oneshot(4, .poll_add, 0x78, false);
+    ring.mark_submitted(1);
+    const error_event = try expect_oneshot_complete(&ring, failed.user_data, 8);
+    try std.testing.expect(error_event.get_interest().error_event);
+    try std.testing.expect(!error_event.get_interest().readable);
+    try std.testing.expect(!error_event.get_interest().writable);
+
+    const canceled = try ring.stage_oneshot(5, .poll_add, 0x79, false);
+    ring.mark_submitted(1);
+    const canceled_event = try expect_oneshot_complete(&ring, canceled.user_data, ecanceled);
+    try std.testing.expect(canceled_event.get_flags().canceled);
+    try std.testing.expect(!canceled_event.get_interest().readable);
+    try std.testing.expect(!canceled_event.get_interest().writable);
+    try std.testing.expect(!canceled_event.get_interest().error_event);
+    try std.testing.expect(!canceled_event.get_interest().hangup);
+    try std.testing.expect(!canceled_event.get_interest().rdhup);
+
+    const read_op = try ring.stage_oneshot(6, .read, 0x7a, false);
+    ring.mark_submitted(1);
+    const read_event = try expect_oneshot_complete(&ring, read_op.user_data, 4);
+    try std.testing.expect(!read_event.get_interest().readable);
+    try std.testing.expect(!read_event.get_interest().writable);
+    try std.testing.expect(!read_event.get_interest().error_event);
+    try std.testing.expect(!read_event.get_interest().hangup);
+    try std.testing.expect(!read_event.get_interest().rdhup);
+}
+
 test "Platform signatures: io_uring slots clear through concrete methods" {
     comptime {
         std.debug.assert(@TypeOf(state.OneshotSlot.clear) == fn (*state.OneshotSlot) void);

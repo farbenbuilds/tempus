@@ -46,7 +46,7 @@ test "Perf: CountingAllocator tracks alloc, resize, remap, free, live bytes, and
 
 test "Perf: layout proofs pin sizes, alignments, offsets, and cache-line separation" {
     try std.testing.expectEqual(@as(usize, 12), tempus.layout.proofs.len);
-    try std.testing.expectEqual(@as(usize, 48), tempus.layout.offsets.len);
+    try std.testing.expectEqual(@as(usize, 49), tempus.layout.offsets.len);
     const cache_line = tempus.layout.cache_line;
     try std.testing.expect(cache_line >= 64);
     try std.testing.expect(std.math.isPowerOfTwo(cache_line));

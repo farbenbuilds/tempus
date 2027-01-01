@@ -14,6 +14,7 @@ const pipe_mod = @import("../platform/pipe.zig");
 const types = @import("stream_driver/types.zig");
 const pipe_driver = @import("stream_driver/pipe.zig");
 const attach = @import("stream_driver/attach.zig");
+const Liveness = @import("stream_driver/liveness.zig").Liveness;
 
 pub const token_flag = types.token_flag;
 pub const wait_bit = types.wait_bit;
@@ -29,7 +30,6 @@ pub const SlotState = types.SlotState;
 pub const Mode = types.Mode;
 const Slot = types.Slot;
 const WaitSlot = types.WaitSlot;
-const clear_slot = types.clear_slot;
 const clear_wait = types.clear_wait;
 const canceled_result = types.canceled_result;
 const discard_accepted = types.discard_accepted;
@@ -65,6 +65,7 @@ pub fn Driver(comptime Backend: type) type {
 
         slots: []Slot = &.{},
         waits: []WaitSlot = &.{},
+        liveness: Liveness = .{},
 
         pub fn init_in_place(self: *Self, gpa: std.mem.Allocator, capacity_max: u32) errors.Error!void {
             if (capacity_max == 0) return error.InvalidArgument;
@@ -73,12 +74,13 @@ pub fn Driver(comptime Backend: type) type {
             const waits = try gpa.alloc(WaitSlot, @intCast(capacity_max));
             for (slots) |*slot| slot.* = .{};
             for (waits) |*wait| wait.* = .{};
-            self.* = .{ .slots = slots, .waits = waits };
+            self.* = .{ .slots = slots, .waits = waits, .liveness = .{} };
         }
 
         /// Frees driver storage; requires no active slots or waiters.
         pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
-            std.debug.assert(self.active_count() == 0);
+            std.debug.assert(self.liveness.live_slots == 0 and self.liveness.live_waits == 0);
+            self.liveness.assert_consistent(self.slots);
             for (self.waits) |wait| std.debug.assert(!wait.active);
             if (self.waits.len > 0) gpa.free(self.waits);
             if (self.slots.len > 0) gpa.free(self.slots);
@@ -86,18 +88,10 @@ pub fn Driver(comptime Backend: type) type {
         }
 
         pub fn active_count(self: *const Self) u32 {
-            var count: u32 = 0;
-            for (self.slots) |slot| {
-                if (slot.state != .unused) count += 1;
-            }
-            return count;
+            return self.liveness.live_slots;
         }
         pub fn has_pending_cancels(self: *const Self) bool {
-            for (self.slots) |slot| {
-                if (slot.state == .cancel_pending or slot.state == .cancel_retry or
-                    slot.state == .pending_complete) return true;
-            }
-            return false;
+            return self.liveness.has_pending_cancels();
         }
 
         fn find_free(self: *Self) ?*Slot {
@@ -122,6 +116,7 @@ pub fn Driver(comptime Backend: type) type {
 
         fn combine_interest(self: *const Self, wait: *const WaitSlot) contract.Interest {
             var merged = contract.Interest{ .oneshot = true };
+            if (self.liveness.live_slots == 0) return merged;
             for (self.slots) |*slot| {
                 if (!is_waiting(slot, wait)) continue;
                 const dir = direction_interest(slot.kind);
@@ -132,6 +127,7 @@ pub fn Driver(comptime Backend: type) type {
         }
 
         fn has_waiters(self: *const Self, wait: *const WaitSlot) bool {
+            if (self.liveness.live_slots == 0) return false;
             for (self.slots) |*slot| {
                 if (is_waiting(slot, wait)) return true;
             }
@@ -166,7 +162,6 @@ pub fn Driver(comptime Backend: type) type {
                 slot.* = .{
                     .token = token,
                     .generation = generation,
-                    .state = .active,
                     .kind = kind,
                     .socket = sock,
                     .bound_handle = bound,
@@ -175,15 +170,26 @@ pub fn Driver(comptime Backend: type) type {
                     .buffer = @constCast(buffer),
                     .native = native,
                 };
+                self.liveness.set_slot_state(slot, .active);
                 errdefer {
                     if (kind == .accept) socket_mod.cleanup_accept(&slot.accept_state);
-                    clear_slot(slot);
+                    self.liveness.clear_slot(slot);
                 }
                 try attach.prepare_slot(slot, kind, buffer, endpoint);
 
                 if (direct_supported(Backend, &loop.backend, kind)) {
                     slot.mode = .direct;
-                    try types.submit_direct(Backend, &loop.backend, slot, kind, sock, native, token);
+                    if (try types.submit_direct(
+                        Backend,
+                        &loop.backend,
+                        slot,
+                        kind,
+                        sock,
+                        native,
+                        token,
+                    )) {
+                        self.liveness.set_slot_state(slot, .pending_complete);
+                    }
                     return token;
                 }
                 return attach.submit_readiness(
@@ -195,6 +201,7 @@ pub fn Driver(comptime Backend: type) type {
                     sock,
                     endpoint,
                     has_pipe,
+                    &self.liveness,
                 );
             } else return error.NotSupported;
         }
@@ -223,6 +230,7 @@ pub fn Driver(comptime Backend: type) type {
                     buffer,
                     context,
                     callback,
+                    &self.liveness,
                 );
             } else return error.NotSupported;
         }
@@ -236,6 +244,8 @@ pub fn Driver(comptime Backend: type) type {
         ) errors.Error!void {
             if (!self.has_waiters(wait)) {
                 try Backend.stream_finish(&loop.backend, wait.token);
+                std.debug.assert(self.liveness.live_waits > 0);
+                self.liveness.live_waits -= 1;
                 clear_wait(wait);
                 return;
             }
@@ -256,6 +266,8 @@ pub fn Driver(comptime Backend: type) type {
             err: errors.Error,
         ) errors.Error!void {
             try Backend.stream_finish(&loop.backend, wait.token);
+            std.debug.assert(self.liveness.live_waits > 0);
+            self.liveness.live_waits -= 1;
             clear_wait(wait);
             var index: usize = 0;
             while (index < self.slots.len) : (index += 1) {
@@ -263,7 +275,7 @@ pub fn Driver(comptime Backend: type) type {
                 if (!is_waiting(slot, wait)) continue;
                 slot.waiting = false;
                 slot.wait = null;
-                try deliver(Loop, slot, .{ .failure = .{ .kind = err } }, 0);
+                try deliver(Loop, slot, .{ .failure = .{ .kind = err } }, 0, &self.liveness);
             }
         }
 
@@ -305,14 +317,14 @@ pub fn Driver(comptime Backend: type) type {
                 if (slot.mode == .readiness) {
                     if (slot.waiting) try self.detach_wait_slot(Loop, loop, slot);
                     slot.result = canceled_result();
-                    slot.state = .pending_complete;
+                    self.liveness.set_slot_state(slot, .pending_complete);
                     return .accepted;
                 }
                 Backend.stream_cancel(&loop.backend, token) catch |err| switch (err) {
                     error.Busy => return .busy,
                     else => return err,
                 };
-                slot.state = .cancel_pending;
+                self.liveness.set_slot_state(slot, .cancel_pending);
                 return .accepted;
             } else return error.NotSupported;
         }
@@ -326,6 +338,7 @@ pub fn Driver(comptime Backend: type) type {
         ) void {
             if (comptime !has_stream) return;
             if (comptime has_stream) {
+                if (self.liveness.live_slots == 0) return;
                 for (self.slots) |*slot| {
                     if (slot.state == .unused or slot.bound_handle != h) continue;
                     if (slot.state == .pending_complete) continue;
@@ -347,34 +360,35 @@ pub fn Driver(comptime Backend: type) type {
             }
             if (slot.waiting) {
                 self.detach_wait_slot(Loop, loop, slot) catch {
-                    slot.state = .cancel_retry;
+                    self.liveness.set_slot_state(slot, .cancel_retry);
                     return;
                 };
             }
             slot.result = canceled_result();
-            slot.state = .pending_complete;
+            self.liveness.set_slot_state(slot, .pending_complete);
         }
 
         fn cancel_direct_slot(self: *Self, comptime Loop: type, loop: *Loop, slot: *Slot) void {
-            _ = self;
             Backend.stream_cancel(&loop.backend, slot.token) catch |err| switch (err) {
                 error.Busy => {
-                    slot.state = .cancel_pending;
+                    self.liveness.set_slot_state(slot, .cancel_pending);
                     return;
                 },
                 else => {
-                    slot.state = .cancel_retry;
+                    self.liveness.set_slot_state(slot, .cancel_retry);
                     return;
                 },
             };
-            slot.state = .cancel_pending;
+            self.liveness.set_slot_state(slot, .cancel_pending);
         }
 
         /// Retries pending close cancellations and waiter rearms; loop-thread-only.
         pub fn retry_cancels(self: *Self, comptime Loop: type, loop: *Loop) errors.Error!void {
             if (comptime !has_stream) return;
             if (comptime has_stream) {
-                try self.retry_waits(Loop, loop);
+                if (self.liveness.live_waits != 0) try self.retry_waits(Loop, loop);
+                if (self.liveness.live_slots == 0) return;
+                if (!self.liveness.has_cancel_retry()) return;
                 for (self.slots) |*slot| {
                     if (slot.state != .cancel_retry) continue;
                     try self.retry_cancel_slot(Loop, loop, slot);
@@ -383,6 +397,7 @@ pub fn Driver(comptime Backend: type) type {
         }
 
         fn retry_waits(self: *Self, comptime Loop: type, loop: *Loop) errors.Error!void {
+            if (self.liveness.live_waits == 0) return;
             for (self.waits) |*wait| {
                 if (!wait.active) continue;
                 if (!self.has_waiters(wait)) {
@@ -405,18 +420,18 @@ pub fn Driver(comptime Backend: type) type {
             if (slot.mode == .readiness) {
                 if (slot.waiting) try self.detach_wait_slot(Loop, loop, slot);
                 slot.result = canceled_result();
-                slot.state = .pending_complete;
+                self.liveness.set_slot_state(slot, .pending_complete);
                 return;
             }
             Backend.stream_cancel(&loop.backend, slot.token) catch |err| switch (err) {
                 error.QueueFull => return,
                 error.Busy => {
-                    slot.state = .cancel_pending;
+                    self.liveness.set_slot_state(slot, .cancel_pending);
                     return;
                 },
                 else => return err,
             };
-            slot.state = .cancel_pending;
+            self.liveness.set_slot_state(slot, .cancel_pending);
         }
 
         pub fn run_ready(
@@ -429,6 +444,8 @@ pub fn Driver(comptime Backend: type) type {
             _ = io;
             if (comptime !has_stream) return;
             if (comptime has_stream) {
+                self.liveness.assert_invariants(self.slots.len);
+                if (self.liveness.live_slots == 0 or !self.liveness.has_pending_complete()) return;
                 // Index loop is bounded by the driver slot capacity.
                 var index: usize = 0;
                 while (index < self.slots.len) : (index += 1) {
@@ -436,7 +453,7 @@ pub fn Driver(comptime Backend: type) type {
                     if (slot.state != .pending_complete) continue;
                     const result = slot.result;
                     const accepted_raw = slot.accepted_raw;
-                    try deliver(Loop, slot, result, accepted_raw);
+                    try deliver(Loop, slot, result, accepted_raw, &self.liveness);
                 }
             }
         }
@@ -448,7 +465,6 @@ pub fn Driver(comptime Backend: type) type {
             slot: *Slot,
             event: Backend.Event,
         ) errors.Error!void {
-            _ = self;
             const result = Backend.event_result(&loop.backend, event);
             const finalized = types.finalize_direct_result(
                 slot,
@@ -456,7 +472,7 @@ pub fn Driver(comptime Backend: type) type {
                 event.get_flags().datagram_truncated,
             );
             try Backend.stream_finish(&loop.backend, event.token);
-            try deliver(Loop, slot, finalized.result, finalized.accepted_raw);
+            try deliver(Loop, slot, finalized.result, finalized.accepted_raw, &self.liveness);
         }
 
         fn finish_wait_event(
@@ -485,7 +501,7 @@ pub fn Driver(comptime Backend: type) type {
                 }
                 slot.waiting = false;
                 slot.wait = null;
-                try deliver(Loop, slot, slot.result, slot.accepted_raw);
+                try deliver(Loop, slot, slot.result, slot.accepted_raw, &self.liveness);
             }
             try self.sync_wait(Loop, loop, wait, true);
         }
@@ -545,6 +561,10 @@ pub fn Driver(comptime Backend: type) type {
                 return;
             }
             if (comptime has_stream) {
+                if (self.liveness.live_slots == 0) {
+                    processed.* = events.len;
+                    return;
+                }
                 for (events, 0..) |event, index| {
                     try self.process_event(Loop, loop, event);
                     processed.* = index + 1;

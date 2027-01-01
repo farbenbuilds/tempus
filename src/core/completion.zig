@@ -66,7 +66,8 @@ pub const Reservation = struct {
 ///
 /// The lock, head, and drained counter occupy separate cache lines so lock
 /// contention and loop-only drain accounting do not share a line with the
-/// linked-list head.
+/// linked-list head. The pending hint shares the queue-state line with the
+/// tail/counters: posting threads publish it under the same lock.
 pub const CompletionQueue = struct {
     lock: std.Io.Mutex align(std.atomic.cache_line) = .init,
     head: ?*request.Request align(std.atomic.cache_line) = null,
@@ -74,6 +75,7 @@ pub const CompletionQueue = struct {
     len: u32 = 0,
     reserved: u32 = 0,
     capacity_max: u32 = 0,
+    pending: std.atomic.Value(bool) = .init(false),
     drained_total: u64 align(std.atomic.cache_line) = 0,
 
     /// Initializes an in-place queue with a fixed bound.
@@ -108,6 +110,7 @@ pub const CompletionQueue = struct {
         }
         self.tail = req;
         self.len += 1;
+        self.pending.store(true, .release);
         std.debug.assert(self.tail == req);
         std.debug.assert(self.head != null);
         std.debug.assert(self.len <= self.capacity_max - self.reserved);
@@ -232,6 +235,7 @@ pub const CompletionQueue = struct {
                 std.debug.assert(self.head != null);
                 std.debug.assert(self.tail != null);
             }
+            self.pending.store(self.len != 0, .release);
             std.debug.assert((self.len == 0) == (self.head == null and self.tail == null));
             std.debug.assert((batch.len == 0) == (batch.head == null and batch.tail == null));
             std.debug.assert(batch.tail == null or batch.tail.?.next == null);
@@ -256,6 +260,12 @@ pub const CompletionQueue = struct {
 
     pub fn is_empty(self: *CompletionQueue, io: std.Io) bool {
         return self.pending_count(io) == 0;
+    }
+
+    /// Lock-free hint for loop scheduling; true only after a published push
+    /// and cleared under the queue lock when the last entry is spliced.
+    pub fn has_pending(self: *const CompletionQueue) bool {
+        return self.pending.load(.acquire);
     }
 
     pub fn capacity(self: *const CompletionQueue) u32 {

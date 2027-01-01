@@ -109,25 +109,6 @@ pub fn drain_wake_eventfd(fd: linux.fd_t) usize {
     return attempts;
 }
 
-pub fn cqe_interest(
-    oneshots: []const io_uring_state.OneshotSlot,
-    user_data: u64,
-    res: i32,
-) contract.Interest {
-    if (res < 0) return .{};
-    const decoded = contract.UserData.decode(user_data) orelse return .{};
-    if (decoded.tag != .oneshot) return .{};
-
-    const index: usize = @intCast(decoded.index);
-    if (index >= oneshots.len) return .{};
-    const slot = oneshots[index];
-    if (slot.generation != decoded.generation) return .{};
-
-    const kind: io_uring_state.OpKind = @fromBackingInt(slot.op_kind);
-    if (kind != .poll_add) return .{};
-    return translate_poll_events(@intCast(res));
-}
-
 pub fn cleanup_can_block(
     state: *const io_uring_state.RingState,
     cancel_wake: bool,
@@ -183,16 +164,6 @@ pub fn poll_mask(interest: contract.Interest) Err!u32 {
     if (interest.hangup) mask |= linux.POLL.HUP;
     if (mask == 0) return error.InvalidArgument;
     return mask;
-}
-
-pub fn translate_poll_events(mask: u32) contract.Interest {
-    var interest: contract.Interest = .{};
-    if ((mask & linux.POLL.IN) != 0) interest.readable = true;
-    if ((mask & linux.POLL.OUT) != 0) interest.writable = true;
-    if ((mask & linux.POLL.ERR) != 0) interest.error_event = true;
-    if ((mask & linux.POLL.HUP) != 0) interest.hangup = true;
-    if ((mask & linux.EPOLL.RDHUP) != 0) interest.rdhup = true;
-    return interest;
 }
 
 fn probe_registered_files(ring: *linux.IoUring) bool {

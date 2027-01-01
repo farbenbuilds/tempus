@@ -3,6 +3,7 @@ const errors = @import("../../core/error.zig");
 const contract = @import("../../platform/contract.zig");
 const socket_mod = @import("../../platform/socket.zig");
 const types = @import("types.zig");
+const Liveness = @import("liveness.zig").Liveness;
 
 fn wait_index(waits: []const types.WaitSlot, wait: *const types.WaitSlot) u32 {
     std.debug.assert(waits.len > 0);
@@ -44,17 +45,18 @@ pub fn submit_readiness(
     sock: *socket_mod.Socket,
     endpoint: contract.Endpoint,
     comptime has_pipe: bool,
+    liveness: *Liveness,
 ) errors.Error!u64 {
     slot.mode = .readiness;
     if (comptime socket_mod.is_windows) return error.NotSupported;
     if (kind == .connect) {
-        return submit_connect_readiness(waits, Loop, loop, slot, sock, endpoint, has_pipe);
+        return submit_connect_readiness(waits, Loop, loop, slot, sock, endpoint, has_pipe, liveness);
     }
     if (try types.try_ready_syscall(slot)) {
-        slot.state = .pending_complete;
+        liveness.set_slot_state(slot, .pending_complete);
         return slot.token;
     }
-    try attach_wait(waits, Loop, loop, slot, has_pipe);
+    try attach_wait(waits, Loop, loop, slot, has_pipe, liveness);
     return slot.token;
 }
 
@@ -66,20 +68,21 @@ fn submit_connect_readiness(
     sock: *socket_mod.Socket,
     endpoint: contract.Endpoint,
     comptime has_pipe: bool,
+    liveness: *Liveness,
 ) errors.Error!u64 {
     switch (try sock.connect_start(endpoint)) {
         .connected => {
             slot.result = .{ .progress = .{ .amount = 0 } };
-            slot.state = .pending_complete;
+            liveness.set_slot_state(slot, .pending_complete);
             return slot.token;
         },
         .failure => |failure| {
             slot.result = .{ .failure = failure };
-            slot.state = .pending_complete;
+            liveness.set_slot_state(slot, .pending_complete);
             return slot.token;
         },
         .in_progress => {
-            try attach_wait(waits, Loop, loop, slot, has_pipe);
+            try attach_wait(waits, Loop, loop, slot, has_pipe, liveness);
             return slot.token;
         },
     }
@@ -92,6 +95,7 @@ pub fn attach_wait(
     loop: *Loop,
     slot: *types.Slot,
     comptime has_pipe: bool,
+    liveness: *Liveness,
 ) errors.Error!void {
     std.debug.assert(!slot.waiting);
     const sock = slot.socket;
@@ -163,6 +167,7 @@ pub fn attach_wait(
         types.clear_wait(wait);
         return error.NotSupported;
     }
+    liveness.live_waits += 1;
     slot.wait = wait;
     slot.waiting = true;
 }

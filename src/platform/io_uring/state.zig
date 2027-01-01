@@ -525,6 +525,7 @@ pub const RingState = struct {
         if (slot.generation != decoded.generation) return .ignore;
 
         const token = slot.token;
+        const poll_add = slot.op_kind == @backingInt(OpKind.poll_add);
         const discard = slot.get_flags().discard_completion;
         slot.clear();
         std.debug.assert(self.in_flight_oneshot > 0);
@@ -532,6 +533,7 @@ pub const RingState = struct {
         if (discard) return .ignore;
 
         var event: Event = .{ .token = token, .result_code = res };
+        if (poll_add and res >= 0) event.set_interest(types.translate_poll_mask(@intCast(res)));
         event.set_flags(.{ .canceled = res == ec });
         return .{ .oneshot_complete = event };
     }
