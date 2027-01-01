@@ -142,13 +142,17 @@ M17 (historical throughput/latency/RSS gaps and missing external syscall
 counts). The M14 native Linux diagnostic rerun recorded separate whole-process
 `strace` counts and failed at least one threshold on every
 Tempus-versus-reference row on that host; it is diagnostic only and does not
-replace the M13 record. The M14 hardening tree adds merged PR #72/#73/#74/#75/#77
+replace the M13 record. The M14 hardening tree adds merged PR #72/#73/#74/#75/#76/#77
 plus Python release/benchmark scripts, unittest tests, package
-validation, and clean package-subset tests; merged PR #77 adds bounded sparse
+validation, and clean package-subset tests; PR #76 passed all 31 hosted checks;
+merged PR #77 adds bounded sparse
 loop scans and pending stream/completion liveness tracking with
 `src/loop/stream_driver/liveness.zig`, `tests/loop-test/` files, and
 `tests/check-test/layout_test.zig` entries; original `/bench` runs remain
-historical in TESTING.md and the refactored workflow needs a new run.
+historical in TESTING.md; refactored `/bench` run `53107901809` on PR #78 head
+`546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
+`comment` with 12 backend and 6 parity artifact records and zero failures
+(workflow evidence only, not a parity pass).
 `0.1.0` is unreleased; M15 is policy-gated and M16 plus examples remain planned
 or future. Policy-gated M15 C facade paths are documented below without changing
 the current no-C-ABI policy. See

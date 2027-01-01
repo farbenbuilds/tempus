@@ -14,8 +14,9 @@ Act as the independent read-only review gate. Review any changed file; never edi
 
 Check status accuracy: no claimed unimplemented runtime behavior, platform
 support, CI, or unverified commands; keep historical evidence distinct as recorded in TESTING.md; verify
-status claims against TESTING.md (merged PRs, historical `/bench` runs,
-current branch additions, local checks, and historical records); never
+status claims against TESTING.md (merged PRs through PR #76, historical `/bench`
+runs, refactored `/bench` run `53107901809` on PR #78, local checks, and
+historical records); never
 claim the open Global Parity Gate passed or cancelled/queued historical jobs
 passed; verify `0.1.0` unreleased status, Python 3 standard-library release
 scripts and unittest discovery under `scripts/` (developer-only, excluded from
@@ -26,8 +27,11 @@ permission/command accuracy (main-only trusted checkout at `github.sha`, exact
 `/bench` comment or manual `pr` dispatch, current admin/write permission, open
 PR, pinned SHA, `contents: read` benchmark job with 7-day artifact retention,
 `contents: read`/`pull-requests: write` comment job posting a validated
-artifact link, not escaped output, and refactored workflow needing a new run
-beyond historical PR #74 results).
+artifact link, not escaped output, refactored `/bench` run `53107901809` on
+PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6` posting artifact
+`bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6` with 12 backend
+and 6 parity records and zero failures, and no parity or release claim beyond
+historical PR #74 results).
 Check loop-thread callback rules, caller-owned stable handles and
 requests, borrowed buffers through cancellation, asynchronous close ordering, exactly-once
 delivery, bounded queues and batches, caller-supplied `std.Io` with no second pool, explicit

@@ -16,15 +16,21 @@ the development-only `zig build verify-release` step; developer-only Python 3 st
 tests under `scripts/` cover release verification, clean package-subset builds, and benchmark workflow
 validation for unreleased `0.1.0`. The scripts and tests are excluded from `build.zig.zon` package fetch
 and not needed to build the library or run `zig build test`; Zig style scanning covers `build.zig`,
-`bench/`, `src/`, and `tests/`, not `scripts/`. The M14 hardening tree adds merged PR #72/#73/#74/#75/#77
-plus Python tooling and package validation; release readiness and matching tag verification
+`bench/`, `src/`, and `tests/`, not `scripts/`. The M14 hardening tree adds merged
+PR #72/#73/#74/#75/#76/#77
+plus Python tooling and package validation; PR #76 passed all 31 hosted checks,
+release readiness and matching tag verification
 are recorded in TESTING.md, `0.1.0` is unreleased, and publication is not a gate.
 `.github/workflows/bench.yml` keeps the main-only, trusted-checkout manual/exact `/bench` workflow with
 workflow-level `permissions: {}`, Python authorization/report scripts, current admin/write permission
 checks, open-PR and pinned-SHA checks, a `contents: read` read-only benchmark job with a 7-day artifact
 upload, and a `contents: read`/`pull-requests: write` comment job that validates and posts an artifact
 link rather than escaped output. Original PR #74 live `/bench` runs remain historical in TESTING.md;
-the refactored workflow needs a new run. The Global Parity Gate remains open before M17; M15-M16 and M17
+refactored `/bench` run `53107901809` on PR #78 head
+`546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and `comment`
+with artifact `bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6`
+carrying 12 backend and 6 parity records and zero failures (workflow evidence
+only, not a parity pass). The Global Parity Gate remains open before M17; M15-M16 and M17
 remain planned or deferred.
 
 ## Scope

@@ -17,9 +17,13 @@ architecture baseline for that work.
 
 ## Current State
 
-M0-M13 are implemented and verified, and the M14 hardening tree is present
-(merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
-unittest tests, and package validation). Per-run evidence, merged PR results,
+M0-M13 are implemented and verified, and the M14 hardening tree is merged
+(PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark scripts,
+unittest tests, and package validation); PR #76 passed all 31 hosted checks
+and refactored `/bench` run `53107901809` on PR #78 head
+`546c3479d9486ac552c04b01d86ec7ad39834ef6` passed with a 12-backend/6-parity
+artifact and zero failures (workflow evidence only, not a parity pass).
+Per-run evidence, merged PR results,
 and historical `/bench` runs, counts, run IDs, and baselines live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
 [PERFORMANCE.md](PERFORMANCE.md); current gates live in [TODO.md](TODO.md).
@@ -778,7 +782,7 @@ read per stream unless a documented API states otherwise.
 
 ## Source Layout
 
-`build.zig`, `build.zig.zon`, the M14 scripts and fixtures (merged PR #72-#74
+`build.zig`, `build.zig.zon`, the M14 scripts and fixtures (merged PR #72-#77
 pieces and Python release/benchmark scripts and tests), and the implemented paths in
 the tables below exist through M13 plus M14, organized into subsystem directories
 (`core/`, `loop/`, `executor/`, `platform/`, `stream/`, `network/`, `random/`,
@@ -792,7 +796,7 @@ read-only comparison points; [COUNTERPARTS.md](COUNTERPARTS.md) holds pinned
 paths, behavioral contrasts, and deliberate differences for every row. Short
 aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 
-### Implemented (M0-M13 and current M14 slice)
+### Implemented (M0-M13 and merged M14 slice)
 
 | Path | Responsibility | Counterparts (read-only) |
 | --- | --- | --- |
@@ -1006,9 +1010,13 @@ stress/parity/validator paths, PR #77 paths
 `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
 `scripts/verify_release.py`, `scripts/test_verify_release.py`, and `bench/`
 sources. Merged PR #72/`413dbf7`, PR #74/`5115013`, PR #73/`5addf75`, PR #75
-(`57e8f9a` as merge `3a14e4b`), and PR #77 (`bfb7a17`) are recorded in
-TESTING.md, along with historical PR #74 manual and issue-comment `/bench`
-runs. M14 contracts:
+(`57e8f9a` as merge `3a14e4b`), PR #76 (head
+`2e70490a4387de4a754ac9851f57741808d32977`, merged as `f5fc026` with all 31
+hosted checks green), and PR #77 (`bfb7a17`) are recorded in TESTING.md, along
+with historical PR #74 manual and issue-comment `/bench` runs and refactored
+`/bench` run `53107901809` on PR #78 head
+`546c3479d9486ac552c04b01d86ec7ad39834ef6` (12 backend and 6 parity records,
+zero failures; workflow evidence only). M14 contracts:
 `tests/stress-test/cancellation_close_stress_test.zig` runs bounded fixed-seed
 native cancellation/close variants, deterministic timer/boundary cases, and
 three fixture setup regression tests;
@@ -1038,8 +1046,13 @@ manual/`/bench` benchmark flow with workflow-level `permissions: {}`, current
 admin/write permission checks, open-PR and pinned-SHA requirements, a
 `contents: read` benchmark job running `zig build bench` and uploading a 7-day
 artifact, and a validated artifact link comment. Original PR #74 live `/bench`
-runs remain historical in TESTING.md; the refactored workflow needs a new run.
-Local package/verify-release/test checks are recorded in TESTING.md; `0.1.0` is
+runs remain historical in TESTING.md; refactored run `53107901809` on PR #78
+head `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
+`comment` with artifact
+`bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6` carrying 12
+backend and 6 parity records and zero failures (workflow evidence only, not a
+parity pass). Local package/verify-release/test checks are recorded in
+TESTING.md; `0.1.0` is
 unreleased and release readiness and matching tag verification are recorded
 there without a publication gate.
 
@@ -1363,9 +1376,12 @@ authorization/report scripts, a `contents: read` benchmark job running read-only
 `zig build bench` with artifact upload (`bench-results-<pr>-<sha>`, 7 days), and
 a `contents: read`/`pull-requests: write` comment job that validates the
 artifact URL and posts a link rather than escaped output. Original PR #74 live
-`/bench` runs remain historical in TESTING.md with PR #72/#74/#73/#75 hosted
-check results and merged PR #77 sparse-scan/liveness layout entries; the
-refactored workflow needs a new run. Runtime test suites exist for Linux,
+`/bench` runs remain historical in TESTING.md with PR #72/#74/#73/#75/#76 hosted
+check results (PR #76 passed all 31 hosted checks), merged PR #77
+sparse-scan/liveness layout entries, and refactored `/bench` run `53107901809`
+on PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6` (12 backend and 6
+parity records, zero failures; workflow evidence only, not a parity pass).
+Runtime test suites exist for Linux,
 Windows IOCP, and kqueue; NetBSD, OpenBSD, and `arm-linux-musleabihf` remain
 compile-only, and DragonFly is not compile-checked because its libc is
 unavailable in the verified toolchain. Verification evidence, counts, run IDs,

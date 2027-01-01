@@ -14,8 +14,9 @@ roster and ownership map see [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md).
 
 tempus is a pure Zig 0.17.1 library using only the standard library and native
 OS interfaces. M0-M13 are implemented and verified, and the M14 hardening tree
-is present (merged PR #72/#73/#74/#75/#77 plus Python release/benchmark
-scripts, unittest tests, and package validation). See
+is merged (PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark
+scripts, unittest tests, and package validation); PR #76 passed all 31 hosted
+checks. See
 [CODEBASE.md](CODEBASE.md#source-layout) for module boundaries and paths,
 [TESTING.md](TESTING.md#local-verification-evidence) for central verification
 evidence including merged PR results and historical `/bench` runs, and
@@ -43,8 +44,9 @@ performance suites. CI workflows are configured for native build/check/test,
 `verify-release`, and Python release tests on hosted Linux (x86_64 and arm64),
 macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, a lint
 workflow with pre-commit and Python release tests, and 21
-compile-only cross build/check targets including `arm-linux-musleabihf`;
-NetBSD, OpenBSD, and `arm-linux-musleabihf` remain compile-only and DragonFly is
+compile-only cross build/check targets including `arm-linux-musleabihf`; PR #76
+passed all 31 hosted checks. NetBSD, OpenBSD, and `arm-linux-musleabihf` remain
+compile-only and DragonFly is
 not compile-checked because its libc is unavailable in the verified toolchain.
 
 ## Local Setup
@@ -203,9 +205,13 @@ workflow-level `permissions: {}`; only jobs on `refs/heads/main` run:
 The workflow scripts use only the Python 3 standard library. The original live
 `workflow_dispatch` and issue-comment `/bench` runs from PR #74 remain
 historical in [TESTING.md](TESTING.md#local-verification-evidence); the
-refactored workflow has not been observed and needs a new `/bench` run before
-claiming results. A passing workflow run is not a parity pass. Do not claim
-benchmark or permission-check results that were not observed. The benchmark
+refactored workflow was observed in run `53107901809` on PR #78 head
+`546c3479d9486ac552c04b01d86ec7ad39834ef6`, where `authorize`, `bench`, and
+`comment` passed and posted a link to artifact
+`bench-results-78-546c3479d9486ac552c04b01d86ec7ad39834ef6` carrying 12 backend
+and 6 parity records with zero failures. That is workflow evidence only and a
+passing workflow run is not a parity pass. Do not claim benchmark or
+permission-check results that were not observed. The benchmark
 command itself is `zig build bench`, and every measurement record is validated
 through `tests/perf-test/validator.zig`.
 
@@ -423,8 +429,9 @@ check`, `zig build test --summary all`, `zig build package`, `zig build
 verify-release`, and `python3 -m unittest discover -s scripts`) and record
 actual results. Native, locked Nix, and FreeBSD VM test jobs are configured to
 run `zig build verify-release` and the Python release tests, and the lint
-workflow runs Python release tests and pre-commit hooks, but hosted results are
-not claimed unless observed. Publication automation and any tag creation remain
+workflow runs Python release tests and pre-commit hooks; PR #76 observed all 31
+hosted checks green, and hosted results are not claimed unless observed.
+Publication automation and any tag creation remain
 outside this documentation change.
 
 ## License

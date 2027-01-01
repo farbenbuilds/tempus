@@ -14,7 +14,8 @@ See `TODO.md` for gates and `AGENT_DIRECTORY.md` for ownership.
   before acting.
 - Use only Zig 0.17.1 std and native OS interfaces; no third-party libraries,
   C ABI, or runtime vtables. M0-M13 are implemented and verified,
-  and the M14 hardening tree is present; current status, paths, and contracts
+  and the M14 hardening tree is merged (PR #72/#73/#74/#75/#76/#77); PR #76
+  passed all 31 hosted checks; current status, paths, and contracts
   live in `CODEBASE.md`, `TESTING.md`, `PERFORMANCE.md`, and `TODO.md`.
   Verification evidence, merged PR and `/bench` results, and historical records
   live in `TESTING.md`; `0.1.0` is unreleased. The Global Parity Gate stays open
