@@ -4,6 +4,7 @@ const handle = @import("../../core/handle.zig");
 const contract = @import("../../platform/contract.zig");
 const socket_mod = @import("../../platform/socket.zig");
 const pipe_mod = @import("../../platform/pipe.zig");
+const Liveness = @import("liveness.zig").Liveness;
 
 pub const token_flag: u64 = contract.TokenNamespace.stream_flag;
 pub const wait_bit: u64 = contract.TokenNamespace.wait_flag;
@@ -215,6 +216,7 @@ fn finalize_recvmsg(slot: *Slot, result: errors.Result, truncated_hint: bool) Fi
 }
 
 /// Submits a direct socket operation for an active slot; caller validates kind.
+/// Returns true when the slot completed immediately and must enter pending_complete.
 pub fn submit_direct(
     comptime Backend: type,
     backend: *Backend,
@@ -223,7 +225,7 @@ pub fn submit_direct(
     sock: *socket_mod.Socket,
     native: ?*anyopaque,
     token: u64,
-) errors.Error!void {
+) errors.Error!bool {
     switch (kind) {
         .accept => try Backend.stream_submit_accept(backend, sock, &slot.accept_state, token),
         .connect => {
@@ -243,10 +245,12 @@ pub fn submit_direct(
             const outcome = try Backend.stream_submit_recvmsg(backend, sock, state, slot.buffer, token);
             if (outcome == .immediate_truncated) {
                 try complete_truncated_recvmsg(slot, state, slot.buffer.len);
+                return true;
             }
         },
         .pipe_read, .pipe_write => return error.InvalidArgument,
     }
+    return false;
 }
 
 fn complete_truncated_recvmsg(
@@ -256,7 +260,6 @@ fn complete_truncated_recvmsg(
 ) errors.Error!void {
     const info = try socket_mod.finish_datagram_recv(state, buffer_len, buffer_len, true);
     slot.result = .{ .progress = .{ .amount = @intCast(info.copied) } };
-    slot.state = .pending_complete;
 }
 
 pub fn next_generation(current: u32) u32 {
@@ -332,12 +335,6 @@ pub const WaitSlot = struct {
     interest: contract.Interest = .{},
     needs_rearm: bool = false,
 };
-
-pub fn clear_slot(slot: *Slot) void {
-    std.debug.assert(slot.state != .unused);
-    const generation = slot.generation;
-    slot.* = .{ .generation = generation };
-}
 
 /// Closes an accepted descriptor that was never handed to a completion callback.
 pub fn discard_accepted(slot: *Slot) void {
@@ -558,6 +555,7 @@ pub fn deliver(
     slot: *Slot,
     result: errors.Result,
     accepted_raw: usize,
+    liveness: *Liveness,
 ) errors.Error!void {
     _ = Loop;
     std.debug.assert(slot.state != .unused);
@@ -573,6 +571,6 @@ pub fn deliver(
     } else .{};
     slot.waiting = false;
     slot.wait = null;
-    clear_slot(slot);
+    liveness.clear_slot(slot);
     try callback(context, result, accepted_raw, datagram);
 }

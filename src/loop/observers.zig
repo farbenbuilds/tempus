@@ -187,16 +187,18 @@ pub fn PollRegistry(comptime Fd: type) type {
         };
 
         slots: []Slot = &.{},
+        live_slots: u32 = 0,
 
         pub fn init_in_place(self: *Self, gpa: std.mem.Allocator, capacity_max: u32) errors.Error!void {
             if (capacity_max == 0) return error.InvalidArgument;
             const slots = try gpa.alloc(Slot, @intCast(capacity_max));
             for (slots) |*slot| slot.* = .{};
-            self.* = .{ .slots = slots };
+            self.* = .{ .slots = slots, .live_slots = 0 };
         }
 
         /// Frees registration storage; requires no bound handles or close ops.
         pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
+            std.debug.assert(self.live_slots == 0);
             for (self.slots) |slot| {
                 std.debug.assert(slot.handle == null);
                 std.debug.assert(!slot.close_op_held);
@@ -206,6 +208,7 @@ pub fn PollRegistry(comptime Fd: type) type {
         }
 
         pub fn descriptor_in_use(self: *const Self, fd: Fd, ignore: ?*const handle.Handle) bool {
+            if (self.live_slots == 0) return false;
             for (self.slots) |slot| {
                 const owner = slot.handle orelse continue;
                 if (ignore) |ignored| {
@@ -237,6 +240,8 @@ pub fn PollRegistry(comptime Fd: type) type {
                 .interest = interest,
                 .state = .inactive,
             };
+            std.debug.assert(self.live_slots < self.slots.len);
+            self.live_slots += 1;
             slot.token = encode_token(@intCast(index), slot.generation);
             std.debug.assert(slot.token & token_flag != 0);
             return slot;
@@ -265,7 +270,7 @@ pub fn PollRegistry(comptime Fd: type) type {
         }
 
         pub fn resolve_cancel_token(self: *Self, token: u64) ?*Slot {
-            if (token == 0) return null;
+            if (token == 0 or self.live_slots == 0) return null;
             for (self.slots) |*slot| {
                 if (!slot.pending_cancel) continue;
                 if (slot.cancel_token == token) return slot;
@@ -275,8 +280,11 @@ pub fn PollRegistry(comptime Fd: type) type {
 
         /// Clears a slot and advances its generation so stale events fail.
         pub fn invalidate(self: *Self, slot: *Slot) void {
-            _ = self;
             std.debug.assert(!slot.close_op_held);
+            if (slot.handle != null) {
+                std.debug.assert(self.live_slots > 0);
+                self.live_slots -= 1;
+            }
             const generation = next_token_generation(slot.generation);
             slot.* = .{ .generation = generation };
         }
@@ -286,6 +294,7 @@ pub fn PollRegistry(comptime Fd: type) type {
         }
 
         pub fn pending_cancel_count(self: *const Self) u32 {
+            if (self.live_slots == 0) return 0;
             var count: u32 = 0;
             for (self.slots) |slot| {
                 if (slot.pending_cancel) count += 1;
@@ -294,6 +303,7 @@ pub fn PollRegistry(comptime Fd: type) type {
         }
 
         pub fn close_pending_count(self: *const Self) u32 {
+            if (self.live_slots == 0) return 0;
             var count: u32 = 0;
             for (self.slots) |slot| {
                 if (slot.close_op_held) count += 1;
@@ -302,6 +312,7 @@ pub fn PollRegistry(comptime Fd: type) type {
         }
 
         pub fn needs_cancel_retry(self: *const Self) bool {
+            if (self.live_slots == 0) return false;
             for (self.slots) |slot| {
                 if (slot.pending_cancel and slot.cancel_retry) return true;
             }
@@ -309,6 +320,7 @@ pub fn PollRegistry(comptime Fd: type) type {
         }
 
         pub fn needs_rearm(self: *const Self) bool {
+            if (self.live_slots == 0) return false;
             for (self.slots) |slot| {
                 if (slot.handle != null and slot.state == .delivered) return true;
             }
@@ -316,11 +328,7 @@ pub fn PollRegistry(comptime Fd: type) type {
         }
 
         pub fn active_count(self: *const Self) u32 {
-            var count: u32 = 0;
-            for (self.slots) |slot| {
-                if (slot.handle != null) count += 1;
-            }
-            return count;
+            return self.live_slots;
         }
     };
 }

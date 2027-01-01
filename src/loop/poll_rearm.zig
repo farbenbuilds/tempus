@@ -41,6 +41,7 @@ pub fn retry_rearms(
     loop: *Loop,
 ) errors.Error!void {
     const Backend = @TypeOf(loop.backend);
+    if (loop.poll_registry.live_slots == 0) return;
     const persistent = uses_persistent(Backend, &loop.backend);
     for (loop.poll_registry.slots) |*slot| {
         if (slot.handle == null or slot.state != .delivered) continue;

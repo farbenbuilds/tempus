@@ -10,6 +10,7 @@ fn Wake(comptime Loop: type) type {
     return struct {
         fn wake(context: ?*anyopaque) void {
             const loop: *Loop = @ptrCast(@alignCast(context.?));
+            loop.async_wake_hint.store(true, .release);
             loop.wake();
         }
     };
@@ -78,13 +79,13 @@ pub fn has_ready_closing(
     if (loop.closing_kind_count(.async) == 0) return false;
     const capacity = loop.handle_hot.len;
     std.debug.assert(capacity == loop.handle_ptrs.len);
-    var index: usize = 0;
-    while (index < capacity) : (index += 1) {
-        const hot = loop.handle_hot[index];
-        if (hot.get_state() != .closing or hot.get_kind() != .async) continue;
-        const h = loop.handle_ptrs[index] orelse continue;
-        const a: *const async_mod.Async = @fieldParentPtr("handle", h);
+    var next = snapshot.next_closing_in_range(Loop, loop, .async, 0, capacity);
+    while (next) |index| {
+        const h = loop.handle_ptrs[index];
+        std.debug.assert(h != null);
+        const a: *const async_mod.Async = @fieldParentPtr("handle", h.?);
         if (a.close_op_held and a.snapshot().close_ready()) return true;
+        next = snapshot.next_closing_in_range(Loop, loop, .async, index + 1, capacity);
     }
     return false;
 }
@@ -96,14 +97,13 @@ pub fn has_closing_progress(
     if (loop.closing_kind_count(.async) == 0) return false;
     const capacity = loop.handle_hot.len;
     std.debug.assert(capacity == loop.handle_ptrs.len);
-    var index: usize = 0;
-    while (index < capacity) : (index += 1) {
-        const hot = loop.handle_hot[index];
-        if (hot.get_state() != .closing or hot.get_kind() != .async) continue;
-        const h = loop.handle_ptrs[index] orelse continue;
-        const a: *const async_mod.Async = @fieldParentPtr("handle", h);
-        if (!a.close_op_held) continue;
-        if (a.snapshot().close_progress()) return true;
+    var next = snapshot.next_closing_in_range(Loop, loop, .async, 0, capacity);
+    while (next) |index| {
+        const h = loop.handle_ptrs[index];
+        std.debug.assert(h != null);
+        const a: *const async_mod.Async = @fieldParentPtr("handle", h.?);
+        if (a.close_op_held and a.snapshot().close_progress()) return true;
+        next = snapshot.next_closing_in_range(Loop, loop, .async, index + 1, capacity);
     }
     return false;
 }
@@ -115,16 +115,16 @@ pub fn reap_closing(
     if (loop.closing_kind_count(.async) == 0) return;
     const capacity = loop.handle_hot.len;
     std.debug.assert(capacity == loop.handle_ptrs.len);
-    var index: usize = 0;
-    while (index < capacity) : (index += 1) {
-        const hot = loop.handle_hot[index];
-        if (hot.get_state() != .closing or hot.get_kind() != .async) continue;
-        const h = loop.handle_ptrs[index] orelse continue;
-        const a: *async_mod.Async = @fieldParentPtr("handle", h);
-        if (!a.close_op_held) continue;
-        if (!a.snapshot().close_ready()) continue;
-        a.close_op_held = false;
-        try loop.handle_finish_op(h);
+    var next = snapshot.next_closing_in_range(Loop, loop, .async, 0, capacity);
+    while (next) |index| {
+        const h = loop.handle_ptrs[index];
+        std.debug.assert(h != null);
+        const a: *async_mod.Async = @fieldParentPtr("handle", h.?);
+        if (a.close_op_held and a.snapshot().close_ready()) {
+            a.close_op_held = false;
+            try loop.handle_finish_op(h.?);
+        }
+        next = snapshot.next_closing_in_range(Loop, loop, .async, index + 1, capacity);
     }
 }
 
@@ -140,6 +140,7 @@ pub fn run_phase(
     const budget = loop.config.async_batch_max;
     std.debug.assert(budget > 0);
     if (loop.active_kind_count(.async) == 0) return;
+    loop.async_wake_hint.store(false, .release);
     const batch = loop.observer_batch[0..budget];
     const count = snapshot.take_handles(
         Loop,
@@ -150,6 +151,7 @@ pub fn run_phase(
         budget,
         true,
     );
+    if (count == budget) loop.async_wake_hint.store(true, .release);
     var index: u32 = 0;
     while (index < count) : (index += 1) {
         const h = snapshot.resolve_active(Loop, loop, batch[index], .async) orelse continue;

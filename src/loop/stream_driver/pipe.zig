@@ -4,6 +4,7 @@ const pipe_mod = @import("../../platform/pipe.zig");
 const socket_mod = @import("../../platform/socket.zig");
 const types = @import("types.zig");
 const attach = @import("attach.zig");
+const Liveness = @import("liveness.zig").Liveness;
 
 fn reserve_slot(slots: []types.Slot) ?*types.Slot {
     for (slots) |*slot| {
@@ -40,6 +41,7 @@ pub fn submit(
     buffer: []const u8,
     context: *anyopaque,
     callback: types.CompletionCallback,
+    liveness: *Liveness,
 ) errors.Error!u64 {
     if (kind != .pipe_read and kind != .pipe_write) return error.InvalidArgument;
     if (!pipe.is_valid()) return error.InvalidArgument;
@@ -52,7 +54,6 @@ pub fn submit(
     slot.* = .{
         .token = token,
         .generation = generation,
-        .state = .active,
         .kind = kind,
         .pipe = pipe,
         .bound_handle = bound,
@@ -60,7 +61,8 @@ pub fn submit(
         .callback = callback,
         .buffer = @constCast(buffer),
     };
-    errdefer types.clear_slot(slot);
+    liveness.set_slot_state(slot, .active);
+    errdefer liveness.clear_slot(slot);
 
     if (loop.backend.stream_pipe_supports_direct()) {
         try submit_direct(Loop, loop, kind, pipe, slot, token);
@@ -70,9 +72,9 @@ pub fn submit(
     slot.mode = .readiness;
     if (comptime socket_mod.is_windows) return error.NotSupported;
     if (try types.try_ready_syscall(slot)) {
-        slot.state = .pending_complete;
+        liveness.set_slot_state(slot, .pending_complete);
         return token;
     }
-    try attach.attach_wait(waits, Loop, loop, slot, true);
+    try attach.attach_wait(waits, Loop, loop, slot, true, liveness);
     return token;
 }

@@ -392,17 +392,14 @@ pub const IoUringBackend = struct {
 
         var out_len: usize = 0;
         for (self.raw_cqes[0..reaped]) |cqe| {
-            const interest = sys.cqe_interest(self.state.oneshots, cqe.user_data, cqe.res);
             const action = self.state.classify_cqe(cqe.user_data, cqe.res, cqe.flags, ecanceled_neg);
             switch (action) {
                 .ignore => {},
                 .wake_rearm => self.drain_wake(),
                 .cancel_reaped => {},
                 .oneshot_complete => |raw_event| {
-                    var event = raw_event;
-                    event.set_interest(interest);
                     std.debug.assert(out_len < batch_max);
-                    self.ready_events[out_len] = event;
+                    self.ready_events[out_len] = raw_event;
                     out_len += 1;
                 },
                 .multishot_event => |ms_event| {

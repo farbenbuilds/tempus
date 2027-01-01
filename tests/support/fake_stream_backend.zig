@@ -43,6 +43,7 @@ pub const FakeStreamBackend = struct {
     last_submit_token: u64 = 0,
     legacy_supports_direct: bool = true,
     direct_ops: [6]bool = .{ true, true, true, true, true, true },
+    recvmsg_outcome: contract.DatagramSubmitOutcome = .pending,
     fail_watch_remaining: u32 = 0,
     fail_rearm_remaining: u32 = 0,
     fail_finish_remaining: u32 = 0,
@@ -320,15 +321,51 @@ pub const FakeStreamBackend = struct {
         return self.direct_submit(4, token);
     }
 
+    fn prime_recv_source(state: *RecvState) void {
+        const source_port: u16 = 9;
+        const source_addr: u32 = 0x7f00_0001;
+        if (comptime @hasField(RecvState, "msg")) {
+            const address: *std.posix.sockaddr.in = @ptrCast(@alignCast(&state.address));
+            address.* = .{
+                .family = std.posix.AF.INET,
+                .port = std.mem.nativeToBig(u16, source_port),
+                .addr = std.mem.nativeToBig(u32, source_addr),
+            };
+            state.msg.namelen = @intCast(@sizeOf(std.posix.sockaddr.in));
+            return;
+        }
+        if (comptime @hasField(RecvState, "source_len")) {
+            const NativeAddress = extern struct {
+                family: u16,
+                port: u16,
+                addr: u32,
+                zero: [8]u8,
+            };
+            const address: *NativeAddress = @ptrCast(@alignCast(&state.address));
+            address.* = .{
+                .family = 2,
+                .port = std.mem.nativeToBig(u16, source_port),
+                .addr = std.mem.nativeToBig(u32, source_addr),
+                .zero = @splat(0),
+            };
+            state.source_len = @intCast(@sizeOf(NativeAddress));
+        }
+    }
+
     pub fn stream_submit_recvmsg(
         self: *FakeStreamBackend,
         _: *Socket,
-        _: *RecvState,
+        state: *RecvState,
         _: []const u8,
         token: u64,
     ) tempus.Error!contract.DatagramSubmitOutcome {
+        const outcome = self.recvmsg_outcome;
         try self.direct_submit(5, token);
-        return .pending;
+        if (outcome == .immediate_truncated) {
+            try unregister_in(&self.stream_registrations, &self.active_registrations, token);
+            prime_recv_source(state);
+        }
+        return outcome;
     }
 
     pub fn stream_watch(

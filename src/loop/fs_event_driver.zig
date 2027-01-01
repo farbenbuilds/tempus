@@ -432,6 +432,7 @@ pub fn process_events(
 ) errors.Error!void {
     const Backend = @TypeOf(loop.backend);
     if (comptime !@hasDecl(Backend.Event, "get_flags")) return;
+    if (loop.active_kind_count(.fs_event) == 0 and loop.closing_kind_count(.fs_event) == 0) return;
     for (events) |event| {
         const info = token_mod.decode(event.token) orelse continue;
         const index: usize = @intCast(info.index);
