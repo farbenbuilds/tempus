@@ -2,102 +2,45 @@ const std = @import("std");
 const tempus = @import("tempus");
 const support = @import("support");
 const fixtures = @import("perf_fixtures.zig");
+const gate = @import("perf_gate_helpers.zig");
+const validator = @import("perf_workloads").validator;
+const validator_cases = @import("validator_cases.zig");
 
 const io = std.testing.io;
 const gpa = std.testing.allocator;
-
-fn find_proof(name: []const u8) !tempus.layout.Proof {
-    for (tempus.layout.proofs) |proof| {
-        if (std.mem.eql(u8, proof.name, name)) return proof;
-    }
-    return error.MissingProof;
-}
-
-fn expect_proof(name: []const u8, size: usize, alignment: usize) !void {
-    const proof = try find_proof(name);
-    try std.testing.expectEqual(size, proof.size);
-    try std.testing.expectEqual(alignment, proof.alignment);
-}
-
-fn expect_offset(type_name: []const u8, field: []const u8, expected: usize) !void {
-    for (tempus.layout.offsets) |offset| {
-        if (!std.mem.eql(u8, offset.type_name, type_name)) continue;
-        if (!std.mem.eql(u8, offset.field, field)) continue;
-        try std.testing.expectEqual(expected, offset.offset);
-        return;
-    }
-    return error.MissingOffset;
-}
-
-fn expect_record(comptime T: type, name: []const u8, size: usize, alignment: usize) !void {
-    try std.testing.expectEqual(size, @as(usize, @sizeOf(T)));
-    try std.testing.expectEqual(alignment, @as(usize, @alignOf(T)));
-    try expect_proof(name, size, alignment);
-}
-
-fn expect_field(
-    comptime T: type,
-    type_name: []const u8,
-    comptime field: []const u8,
-    offset: usize,
-) !void {
-    try std.testing.expectEqual(offset, @as(usize, @offsetOf(T, field)));
-    try expect_offset(type_name, field, offset);
-}
-
-fn expect_counts(
-    actual: support.CountingAllocator.Snapshot,
-    alloc_calls: usize,
-    resize_calls: usize,
-    remap_calls: usize,
-    free_calls: usize,
-    bytes_allocated: usize,
-    bytes_freed: usize,
-    live_bytes: usize,
-    peak_bytes: usize,
-) !void {
-    try std.testing.expectEqual(alloc_calls, actual.alloc_calls);
-    try std.testing.expectEqual(resize_calls, actual.resize_calls);
-    try std.testing.expectEqual(remap_calls, actual.remap_calls);
-    try std.testing.expectEqual(free_calls, actual.free_calls);
-    try std.testing.expectEqual(bytes_allocated, actual.bytes_allocated);
-    try std.testing.expectEqual(bytes_freed, actual.bytes_freed);
-    try std.testing.expectEqual(live_bytes, actual.live_bytes);
-    try std.testing.expectEqual(peak_bytes, actual.peak_bytes);
-}
 
 test "Perf: CountingAllocator tracks alloc, resize, remap, free, live bytes, and peak" {
     support.CountingBacking.reset();
     var counting = support.CountingAllocator.init(support.CountingBacking.allocator());
     const allocator = counting.allocator();
     const empty = counting.snapshot();
-    try expect_counts(empty, 0, 0, 0, 0, 0, 0, 0, 0);
+    try gate.expect_counts(empty, 0, 0, 0, 0, 0, 0, 0, 0);
     try std.testing.expect(counting.is_zero_since(empty));
 
     var buffer = try allocator.alloc(u8, 16);
-    try expect_counts(counting.snapshot(), 1, 0, 0, 0, 16, 0, 16, 16);
+    try gate.expect_counts(counting.snapshot(), 1, 0, 0, 0, 16, 0, 16, 16);
     try std.testing.expectEqual(@as(usize, 1), counting.allocations_since(empty));
     try std.testing.expect(!counting.is_zero_since(empty));
 
     try std.testing.expect(allocator.resize(buffer, 48));
     buffer = buffer.ptr[0..48];
-    try expect_counts(counting.snapshot(), 1, 1, 0, 0, 48, 0, 48, 48);
+    try gate.expect_counts(counting.snapshot(), 1, 1, 0, 0, 48, 0, 48, 48);
 
     try std.testing.expect(allocator.resize(buffer, 32));
     buffer = buffer.ptr[0..32];
-    try expect_counts(counting.snapshot(), 1, 2, 0, 0, 48, 16, 32, 48);
+    try gate.expect_counts(counting.snapshot(), 1, 2, 0, 0, 48, 16, 32, 48);
 
     const grown = allocator.remap(buffer, 64) orelse return error.ExpectedRemap;
     buffer = grown[0..64];
-    try expect_counts(counting.snapshot(), 1, 2, 1, 0, 80, 16, 64, 64);
+    try gate.expect_counts(counting.snapshot(), 1, 2, 1, 0, 80, 16, 64, 64);
 
     const shrunk = allocator.remap(buffer, 20) orelse return error.ExpectedRemap;
     buffer = shrunk[0..20];
     const before_free = counting.snapshot();
-    try expect_counts(before_free, 1, 2, 2, 0, 80, 60, 20, 64);
+    try gate.expect_counts(before_free, 1, 2, 2, 0, 80, 60, 20, 64);
 
     allocator.free(buffer);
-    try expect_counts(counting.snapshot(), 1, 2, 2, 1, 80, 80, 0, 64);
+    try gate.expect_counts(counting.snapshot(), 1, 2, 2, 1, 80, 80, 0, 64);
     try std.testing.expectEqual(@as(usize, 1), counting.frees_since(before_free));
 }
 
@@ -112,82 +55,82 @@ test "Perf: layout proofs pin sizes, alignments, offsets, and cache-line separat
     const u64_align = @alignOf(u64);
 
     const handle_l = tempus.layout.handle_layout;
-    try expect_record(tempus.HandleSlotId, "handle.SlotId", handle_l.slot_id_size, handle_l.slot_id_align);
+    try gate.expect_record(tempus.HandleSlotId, "handle.SlotId", handle_l.slot_id_size, handle_l.slot_id_align);
     try std.testing.expectEqual(@as(usize, 8), handle_l.slot_id_size);
     try std.testing.expectEqual(@as(usize, 4), handle_l.slot_id_align);
-    try expect_field(tempus.HandleSlotId, "handle.SlotId", "index", handle_l.slot_id_index_offset);
-    try expect_field(tempus.HandleSlotId, "handle.SlotId", "generation", handle_l.slot_id_generation_offset);
-    try expect_record(tempus.HandleHotRecord, "handle.HotRecord", handle_l.hot_size, handle_l.hot_align);
+    try gate.expect_field(tempus.HandleSlotId, "handle.SlotId", "index", handle_l.slot_id_index_offset);
+    try gate.expect_field(tempus.HandleSlotId, "handle.SlotId", "generation", handle_l.slot_id_generation_offset);
+    try gate.expect_record(tempus.HandleHotRecord, "handle.HotRecord", handle_l.hot_size, handle_l.hot_align);
     try std.testing.expectEqual(@as(usize, 16), handle_l.hot_size);
     try std.testing.expectEqual(@as(usize, 4), handle_l.hot_align);
-    try expect_field(tempus.HandleHotRecord, "handle.HotRecord", "index", handle_l.hot_index_offset);
-    try expect_field(tempus.HandleHotRecord, "handle.HotRecord", "generation", handle_l.hot_generation_offset);
-    try expect_field(tempus.HandleHotRecord, "handle.HotRecord", "state", handle_l.hot_state_offset);
-    try expect_field(tempus.HandleHotRecord, "handle.HotRecord", "kind", handle_l.hot_kind_offset);
-    try expect_field(tempus.HandleHotRecord, "handle.HotRecord", "flags", handle_l.hot_flags_offset);
-    try expect_field(tempus.HandleHotRecord, "handle.HotRecord", "reserved", handle_l.hot_reserved_offset);
-    try expect_field(tempus.HandleHotRecord, "handle.HotRecord", "pending_ops", handle_l.hot_pending_ops_offset);
+    try gate.expect_field(tempus.HandleHotRecord, "handle.HotRecord", "index", handle_l.hot_index_offset);
+    try gate.expect_field(tempus.HandleHotRecord, "handle.HotRecord", "generation", handle_l.hot_generation_offset);
+    try gate.expect_field(tempus.HandleHotRecord, "handle.HotRecord", "state", handle_l.hot_state_offset);
+    try gate.expect_field(tempus.HandleHotRecord, "handle.HotRecord", "kind", handle_l.hot_kind_offset);
+    try gate.expect_field(tempus.HandleHotRecord, "handle.HotRecord", "flags", handle_l.hot_flags_offset);
+    try gate.expect_field(tempus.HandleHotRecord, "handle.HotRecord", "reserved", handle_l.hot_reserved_offset);
+    try gate.expect_field(tempus.HandleHotRecord, "handle.HotRecord", "pending_ops", handle_l.hot_pending_ops_offset);
 
     const request_l = tempus.layout.request_layout;
-    try expect_record(tempus.RequestControl, "request.Control", request_l.control_size, request_l.control_align);
+    try gate.expect_record(tempus.RequestControl, "request.Control", request_l.control_size, request_l.control_align);
     try std.testing.expectEqual(@as(usize, 4), request_l.control_size);
     try std.testing.expectEqual(@as(usize, 32), request_l.control_bits);
     try std.testing.expectEqual(@as(usize, 32), @as(usize, @bitSizeOf(tempus.RequestControl)));
-    try expect_record(tempus.RequestHotRecord, "request.HotRecord", request_l.hot_size, request_l.hot_align);
+    try gate.expect_record(tempus.RequestHotRecord, "request.HotRecord", request_l.hot_size, request_l.hot_align);
     try std.testing.expectEqual(@as(usize, 16), request_l.hot_size);
     try std.testing.expectEqual(@max(@alignOf(u32), u64_align), request_l.hot_align);
-    try expect_field(tempus.RequestHotRecord, "request.HotRecord", "control", request_l.hot_control_offset);
-    try expect_field(tempus.RequestHotRecord, "request.HotRecord", "generation", request_l.hot_generation_offset);
-    try expect_field(tempus.RequestHotRecord, "request.HotRecord", "sequence", request_l.hot_sequence_offset);
+    try gate.expect_field(tempus.RequestHotRecord, "request.HotRecord", "control", request_l.hot_control_offset);
+    try gate.expect_field(tempus.RequestHotRecord, "request.HotRecord", "generation", request_l.hot_generation_offset);
+    try gate.expect_field(tempus.RequestHotRecord, "request.HotRecord", "sequence", request_l.hot_sequence_offset);
 
     const timer_l = tempus.layout.timer_layout;
-    try expect_record(tempus.TimerHotEntry, "timer.HotEntry", timer_l.hot_entry_size, timer_l.hot_entry_align);
+    try gate.expect_record(tempus.TimerHotEntry, "timer.HotEntry", timer_l.hot_entry_size, timer_l.hot_entry_align);
     try std.testing.expectEqual(@as(usize, 24), timer_l.hot_entry_size);
     try std.testing.expectEqual(@max(@alignOf(u64), @alignOf(u32)), timer_l.hot_entry_align);
-    try expect_field(tempus.TimerHotEntry, "timer.HotEntry", "deadline_ns", timer_l.deadline_offset);
-    try expect_field(tempus.TimerHotEntry, "timer.HotEntry", "sequence", timer_l.sequence_offset);
-    try expect_field(tempus.TimerHotEntry, "timer.HotEntry", "slot_index", timer_l.slot_index_offset);
-    try expect_field(tempus.TimerHotEntry, "timer.HotEntry", "generation", timer_l.generation_offset);
+    try gate.expect_field(tempus.TimerHotEntry, "timer.HotEntry", "deadline_ns", timer_l.deadline_offset);
+    try gate.expect_field(tempus.TimerHotEntry, "timer.HotEntry", "sequence", timer_l.sequence_offset);
+    try gate.expect_field(tempus.TimerHotEntry, "timer.HotEntry", "slot_index", timer_l.slot_index_offset);
+    try gate.expect_field(tempus.TimerHotEntry, "timer.HotEntry", "generation", timer_l.generation_offset);
 
     const contract_l = tempus.layout.contract_layout;
     const flags_name = "contract.ReadyFlags";
     const ready_name = "contract.ReadyEvent";
-    try expect_record(tempus.Interest, "contract.Interest", contract_l.interest_size, contract_l.interest_align);
-    try expect_record(tempus.ReadyFlags, flags_name, contract_l.ready_flags_size, contract_l.ready_flags_align);
-    try expect_record(tempus.ReadyEvent, ready_name, contract_l.ready_event_size, contract_l.ready_event_align);
+    try gate.expect_record(tempus.Interest, "contract.Interest", contract_l.interest_size, contract_l.interest_align);
+    try gate.expect_record(tempus.ReadyFlags, flags_name, contract_l.ready_flags_size, contract_l.ready_flags_align);
+    try gate.expect_record(tempus.ReadyEvent, ready_name, contract_l.ready_event_size, contract_l.ready_event_align);
     try std.testing.expectEqual(@as(usize, 1), contract_l.interest_size);
     try std.testing.expectEqual(@as(usize, 1), contract_l.ready_flags_size);
     try std.testing.expectEqual(@as(usize, 16), contract_l.ready_event_size);
     try std.testing.expectEqual(@as(usize, 8), contract_l.ready_event_align);
-    try expect_field(tempus.ReadyEvent, ready_name, "token", contract_l.ready_event_token_offset);
-    try expect_field(tempus.ReadyEvent, ready_name, "interest", contract_l.ready_event_interest_offset);
-    try expect_field(tempus.ReadyEvent, ready_name, "flags", contract_l.ready_event_flags_offset);
-    try expect_field(tempus.ReadyEvent, ready_name, "reserved", contract_l.ready_event_reserved_offset);
-    try expect_field(tempus.ReadyEvent, ready_name, "result_code", contract_l.ready_event_result_code_offset);
+    try gate.expect_field(tempus.ReadyEvent, ready_name, "token", contract_l.ready_event_token_offset);
+    try gate.expect_field(tempus.ReadyEvent, ready_name, "interest", contract_l.ready_event_interest_offset);
+    try gate.expect_field(tempus.ReadyEvent, ready_name, "flags", contract_l.ready_event_flags_offset);
+    try gate.expect_field(tempus.ReadyEvent, ready_name, "reserved", contract_l.ready_event_reserved_offset);
+    try gate.expect_field(tempus.ReadyEvent, ready_name, "result_code", contract_l.ready_event_result_code_offset);
 
     const completion_l = tempus.layout.completion_layout;
     const queue_name = "completion.CompletionQueue";
     try std.testing.expectEqual(cache_line, completion_l.queue_align);
     try std.testing.expectEqual(cache_line * 3, completion_l.queue_size);
-    try expect_record(tempus.CompletionQueue, queue_name, completion_l.queue_size, completion_l.queue_align);
+    try gate.expect_record(tempus.CompletionQueue, queue_name, completion_l.queue_size, completion_l.queue_align);
     try std.testing.expectEqual(@as(usize, 0), completion_l.lock_offset);
     try std.testing.expectEqual(cache_line, completion_l.head_offset);
     try std.testing.expectEqual(cache_line * 2, completion_l.drained_total_offset);
-    try expect_field(tempus.CompletionQueue, queue_name, "lock", completion_l.lock_offset);
-    try expect_field(tempus.CompletionQueue, queue_name, "head", completion_l.head_offset);
-    try expect_field(tempus.CompletionQueue, queue_name, "drained_total", completion_l.drained_total_offset);
+    try gate.expect_field(tempus.CompletionQueue, queue_name, "lock", completion_l.lock_offset);
+    try gate.expect_field(tempus.CompletionQueue, queue_name, "head", completion_l.head_offset);
+    try gate.expect_field(tempus.CompletionQueue, queue_name, "drained_total", completion_l.drained_total_offset);
 
     const executor_l = tempus.layout.executor_layout;
-    try expect_record(tempus.executor.Slot, "executor.Slot", executor_l.slot_size, executor_l.slot_align);
+    try gate.expect_record(tempus.executor.Slot, "executor.Slot", executor_l.slot_size, executor_l.slot_align);
     try std.testing.expectEqual(pointer_size + 2 * @sizeOf(u32), executor_l.slot_size);
     try std.testing.expectEqual(pointer_align, executor_l.slot_align);
     try std.testing.expectEqual(pointer_size + @sizeOf(u32), executor_l.state_offset);
     const pointer_first = pointer_align > @alignOf(u32);
     try std.testing.expectEqual(if (pointer_first) @as(usize, 0) else pointer_size, executor_l.work_offset);
     try std.testing.expectEqual(if (pointer_first) pointer_size else @as(usize, 0), executor_l.generation_offset);
-    try expect_field(tempus.executor.Slot, "executor.Slot", "state", executor_l.state_offset);
-    try expect_field(tempus.executor.Slot, "executor.Slot", "generation", executor_l.generation_offset);
-    try expect_field(tempus.executor.Slot, "executor.Slot", "work", executor_l.work_offset);
+    try gate.expect_field(tempus.executor.Slot, "executor.Slot", "state", executor_l.state_offset);
+    try gate.expect_field(tempus.executor.Slot, "executor.Slot", "generation", executor_l.generation_offset);
+    try gate.expect_field(tempus.executor.Slot, "executor.Slot", "work", executor_l.work_offset);
 
     const PollSlot = tempus.observers.PollRegistry(u32).Slot;
     const observers_l = tempus.layout.observers_layout;
@@ -195,38 +138,38 @@ test "Perf: layout proofs pin sizes, alignments, offsets, and cache-line separat
     const observers_align = @max(pointer_align, u64_align);
     try std.testing.expectEqual(observers_align, observers_l.poll_slot_align);
     try std.testing.expectEqual(if (observers_align >= 8) @as(usize, 64) else 60, observers_l.poll_slot_size);
-    try expect_record(PollSlot, poll_name, observers_l.poll_slot_size, observers_l.poll_slot_align);
+    try gate.expect_record(PollSlot, poll_name, observers_l.poll_slot_size, observers_l.poll_slot_align);
     try std.testing.expect(observers_l.token_offset % u64_align == 0);
     try std.testing.expect(observers_l.cancel_token_offset % u64_align == 0);
     try std.testing.expect(observers_l.last_iteration_offset % u64_align == 0);
     try std.testing.expect(observers_l.token_offset != observers_l.generation_offset);
-    try expect_field(PollSlot, poll_name, "handle", observers_l.handle_offset);
-    try expect_field(PollSlot, poll_name, "fd", observers_l.fd_offset);
-    try expect_field(PollSlot, poll_name, "generation", observers_l.generation_offset);
-    try expect_field(PollSlot, poll_name, "token", observers_l.token_offset);
-    try expect_field(PollSlot, poll_name, "registration", observers_l.registration_offset);
-    try expect_field(PollSlot, poll_name, "interest", observers_l.interest_offset);
-    try expect_field(PollSlot, poll_name, "state", observers_l.state_offset);
-    try expect_field(PollSlot, poll_name, "cancel_token", observers_l.cancel_token_offset);
-    try expect_field(PollSlot, poll_name, "pending_cancel", observers_l.pending_cancel_offset);
-    try expect_field(PollSlot, poll_name, "cancel_retry", observers_l.cancel_retry_offset);
-    try expect_field(PollSlot, poll_name, "close_op_held", observers_l.close_op_held_offset);
-    try expect_field(PollSlot, poll_name, "last_iteration", observers_l.last_iteration_offset);
-    try expect_field(PollSlot, poll_name, "rearm_attempts", observers_l.rearm_attempts_offset);
+    try gate.expect_field(PollSlot, poll_name, "handle", observers_l.handle_offset);
+    try gate.expect_field(PollSlot, poll_name, "fd", observers_l.fd_offset);
+    try gate.expect_field(PollSlot, poll_name, "generation", observers_l.generation_offset);
+    try gate.expect_field(PollSlot, poll_name, "token", observers_l.token_offset);
+    try gate.expect_field(PollSlot, poll_name, "registration", observers_l.registration_offset);
+    try gate.expect_field(PollSlot, poll_name, "interest", observers_l.interest_offset);
+    try gate.expect_field(PollSlot, poll_name, "state", observers_l.state_offset);
+    try gate.expect_field(PollSlot, poll_name, "cancel_token", observers_l.cancel_token_offset);
+    try gate.expect_field(PollSlot, poll_name, "pending_cancel", observers_l.pending_cancel_offset);
+    try gate.expect_field(PollSlot, poll_name, "cancel_retry", observers_l.cancel_retry_offset);
+    try gate.expect_field(PollSlot, poll_name, "close_op_held", observers_l.close_op_held_offset);
+    try gate.expect_field(PollSlot, poll_name, "last_iteration", observers_l.last_iteration_offset);
+    try gate.expect_field(PollSlot, poll_name, "rearm_attempts", observers_l.rearm_attempts_offset);
 
     const async_l = tempus.layout.async_layout;
-    try expect_record(tempus.Async, "async.Async", async_l.size, async_l.align_value);
+    try gate.expect_record(tempus.Async, "async.Async", async_l.size, async_l.align_value);
     try std.testing.expectEqual(pointer_align, async_l.align_value);
     try std.testing.expectEqual(if (pointer_align >= 8) @as(usize, 112) else 64, async_l.size);
     try std.testing.expectEqual(@as(usize, 0), async_l.handle_offset);
-    try expect_field(tempus.Async, "async.Async", "handle", async_l.handle_offset);
-    try expect_field(tempus.Async, "async.Async", "callback", async_l.callback_offset);
-    try expect_field(tempus.Async, "async.Async", "userdata", async_l.userdata_offset);
-    try expect_field(tempus.Async, "async.Async", "pending", async_l.pending_offset);
-    try expect_field(tempus.Async, "async.Async", "state_word", async_l.state_word_offset);
-    try expect_field(tempus.Async, "async.Async", "wake_context", async_l.wake_context_offset);
-    try expect_field(tempus.Async, "async.Async", "wake_fn", async_l.wake_fn_offset);
-    try expect_field(tempus.Async, "async.Async", "close_op_held", async_l.close_op_held_offset);
+    try gate.expect_field(tempus.Async, "async.Async", "handle", async_l.handle_offset);
+    try gate.expect_field(tempus.Async, "async.Async", "callback", async_l.callback_offset);
+    try gate.expect_field(tempus.Async, "async.Async", "userdata", async_l.userdata_offset);
+    try gate.expect_field(tempus.Async, "async.Async", "pending", async_l.pending_offset);
+    try gate.expect_field(tempus.Async, "async.Async", "state_word", async_l.state_word_offset);
+    try gate.expect_field(tempus.Async, "async.Async", "wake_context", async_l.wake_context_offset);
+    try gate.expect_field(tempus.Async, "async.Async", "wake_fn", async_l.wake_fn_offset);
+    try gate.expect_field(tempus.Async, "async.Async", "close_op_held", async_l.close_op_held_offset);
 }
 
 test "Perf: timers, async, standalone requests, and fake streams allocate zero after init" {
@@ -508,18 +451,6 @@ test "Perf: timer heap bounds sift steps and preserves deadline ordering" {
     try std.testing.expect(pop_delta.max_sift_down <= after_pop.max_sift_down);
 }
 
-fn expect_linux_syscall_accounting(snapshot: tempus.metrics.Snapshot, kind: tempus.BackendKind) !void {
-    const backend = snapshot.backend;
-    const aggregate = switch (kind) {
-        .epoll => backend.poll_syscalls + backend.register_calls + backend.update_calls +
-            backend.unregister_calls + backend.cancel_calls + backend.finish_calls +
-            backend.wake_syscalls,
-        .io_uring => backend.submit_syscalls + backend.reap_syscalls + backend.wake_syscalls,
-        else => return error.UnexpectedBackend,
-    };
-    try std.testing.expectEqual(backend.syscalls, aggregate);
-}
-
 test "Perf: backend metrics match poll, wake, cancel, and syscall counts" {
     const Loop = tempus.LoopType(support.FakeOpsBackend, *support.Clock);
     var clock: support.Clock = .{};
@@ -577,12 +508,73 @@ test "Perf: backend metrics match poll, wake, cancel, and syscall counts" {
         try std.testing.expectEqual(@as(u64, 1), lm.backend.wake_calls);
         try std.testing.expect(lm.backend.wake_syscalls >= lm.backend.wake_calls);
         try std.testing.expect(lm.backend.wake_syscalls <= lm.backend.wake_calls * 8);
-        try expect_linux_syscall_accounting(lm, linux_loop.backend.active_kind());
+        try gate.expect_linux_syscall_accounting(lm, linux_loop.backend.active_kind());
         try linux_loop.run_now(io);
         const drained = linux_loop.metrics();
         try std.testing.expectEqual(@as(u64, 4), drained.loop.iterations);
         try std.testing.expectEqual(@as(u64, 4), drained.backend.poll_calls);
         try std.testing.expect(drained.backend.wake_syscalls > drained.backend.wake_calls);
-        try expect_linux_syscall_accounting(drained, linux_loop.backend.active_kind());
+        try gate.expect_linux_syscall_accounting(drained, linux_loop.backend.active_kind());
     }
+}
+
+test "Validator: accepts a complete valid record at configured batch bounds" {
+    try validator.validate(validator_cases.valid_record());
+}
+
+test "Validator: rejects workload failures" {
+    var record = validator_cases.valid_record();
+    record.failures = 1;
+    try std.testing.expectError(error.WorkloadFailures, validator.validate(record));
+}
+
+test "Validator: rejects incomplete operations" {
+    var record = validator_cases.valid_record();
+    record.completed = 99;
+    try std.testing.expectError(error.IncompleteOperations, validator.validate(record));
+
+    record.completed = 101;
+    try std.testing.expectError(error.IncompleteOperations, validator.validate(record));
+}
+
+test "Validator: rejects unexpected byte totals" {
+    var record = validator_cases.valid_record();
+    record.bytes = 4095;
+    try std.testing.expectError(error.UnexpectedBytes, validator.validate(record));
+}
+
+test "Validator: rejects post-init allocations" {
+    var record = validator_cases.valid_record();
+    record.post_init_alloc_calls = 1;
+    try std.testing.expectError(error.PostInitAllocations, validator.validate(record));
+}
+
+test "Validator: rejects leaked bytes after deinit" {
+    var record = validator_cases.valid_record();
+    record.live_bytes_after_deinit = 64;
+    try std.testing.expectError(error.LeakedBytes, validator.validate(record));
+}
+
+test "Validator: rejects timer batch above configured bound" {
+    var record = validator_cases.valid_record();
+    record.metrics.max_timer_batch = 65;
+    try std.testing.expectError(error.TimerBatchExceeded, validator.validate(record));
+}
+
+test "Validator: rejects completion batch above configured bound" {
+    var record = validator_cases.valid_record();
+    record.metrics.max_completion_batch = 65;
+    try std.testing.expectError(error.CompletionBatchExceeded, validator.validate(record));
+}
+
+test "Validator: rejects ready batch above configured bound" {
+    var record = validator_cases.valid_record();
+    record.metrics.max_ready_batch = 129;
+    try std.testing.expectError(error.ReadyBatchExceeded, validator.validate(record));
+}
+
+test "Validator: rejects close batch above configured bound" {
+    var record = validator_cases.valid_record();
+    record.metrics.max_close_batch = 129;
+    try std.testing.expectError(error.CloseBatchExceeded, validator.validate(record));
 }

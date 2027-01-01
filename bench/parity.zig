@@ -55,6 +55,43 @@ const Measurement = struct {
     live_bytes_after_deinit: usize,
 };
 
+fn expected_bytes(workload: workloads.Workload, spec: workloads.Spec) u64 {
+    return switch (workload) {
+        .tcp_echo, .udp_exchange => 2 * @as(u64, spec.iterations) * @as(u64, spec.payload_len),
+        .timer_churn, .async_wake, .cancellation, .close_drain => 0,
+    };
+}
+
+fn validate_measurement(
+    workload: workloads.Workload,
+    spec: workloads.Spec,
+    measurement: Measurement,
+) !void {
+    const config = bench_loop_config();
+    const metrics = measurement.metrics.loop;
+    try workloads.validator.validate(.{
+        .expected_completed = spec.iterations,
+        .expected_bytes = expected_bytes(workload, spec),
+        .completed = measurement.outcome.completed,
+        .bytes = measurement.outcome.bytes,
+        .failures = measurement.outcome.failures,
+        .post_init_alloc_calls = @intCast(measurement.alloc_calls),
+        .live_bytes_after_deinit = @intCast(measurement.live_bytes_after_deinit),
+        .metrics = .{
+            .max_timer_batch = metrics.max_timer_batch,
+            .max_completion_batch = metrics.max_completion_batch,
+            .max_ready_batch = metrics.max_ready_batch,
+            .max_close_batch = metrics.max_close_batch,
+        },
+        .limits = .{
+            .timer_batch_max = config.timer_batch_max,
+            .completion_batch_max = config.completion_batch_max,
+            .ready_batch_max = config.poll_event_batch_max,
+            .close_batch_max = config.close_batch_max,
+        },
+    });
+}
+
 fn measure_initialized(
     comptime Loop: type,
     loop: *Loop,
@@ -86,13 +123,15 @@ fn measure_initialized(
         harness.current_rss_bytes(io),
     );
     loop.deinit(counting.allocator());
-    return .{
+    const measurement: Measurement = .{
         .outcome = outcome,
         .stats = stats,
         .metrics = metrics,
         .alloc_calls = alloc_calls,
         .live_bytes_after_deinit = counting.snapshot().live_bytes,
     };
+    try validate_measurement(workload, spec, measurement);
+    return measurement;
 }
 
 fn append_record(
