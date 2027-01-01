@@ -1,14 +1,23 @@
 # tempus Performance Design Guide
 
-This is a targeted design guide for performance work in tempus. M0-M12 are
-implemented, and M13 SIMD kernels, comptime layout proofs, hot-path counters,
-zero-dependency benchmarks, and measured Linux backend parity tests are
-implemented and verified on combined `main` `2f7ff24` (PR #70: 28/28 hosted CI
-checks passed including `macos-15` Apple Silicon ARM64). M14 hardening, the
-policy-gated M15 C facade, M16 candidates, and M17 downstream migration remain
-planned or future. The M13 measurements below are the recorded basis for
+This is a targeted design guide for performance work in tempus. M0-M13 are
+implemented and verified on combined `main` `2f7ff24` (PR #70), and the M14
+hardening tree is present (merged PR #72/#73/#74/#75/#77 plus Python
+release/benchmark scripts, unittest tests, and package validation). Merged PR
+#77 adds bounded sparse loop scans and pending stream/completion liveness
+tracking in `src/loop/stream_driver/liveness.zig` and `tests/loop-test/`, with
+layout entries in `tests/check-test/layout_test.zig`. Per-run
+verification evidence, merged PR results, and historical `/bench` runs live in
+[TESTING.md](TESTING.md). The M13 measurements below are the recorded basis for
 performance claims; the Global Parity Gate remains partially open for external
 throughput, latency, RSS, and kernel syscall-count gaps before M17 migration.
+`0.1.0` is unreleased; M15 is policy-gated, and M16, examples, and M17
+downstream migration remain planned or future. The M14 slice adds no new parity
+claims; a diagnostic external rerun on native Linux, including separate
+whole-process `strace` counts, is recorded after the historical M13 results and
+does not replace them. On that host every Tempus-versus-reference row failed at
+least one threshold; the historical `2f7ff24` WSL2 run remains without external
+syscall counts because `strace` was unavailable there.
 See [TESTING.md](TESTING.md) for per-run counts and guard notes. libuv is an API
 semantics guide only; it is not an implementation template, and design choices
 are optimized for Zig rather than C or ABI parity. No source is copied, vendored,
@@ -152,6 +161,43 @@ Documentation has no line-count limit. Keep imported skills unchanged.
 Once implementation exists, follow the gates in
 `CONTRIBUTING.md` and `TESTING.md`.
 
+M14 measurement validation is `tests/perf-test/validator.zig`, a pure validator
+for benchmark records. It rejects workload failures, incomplete operations,
+unexpected byte counts, post-init Tempus allocations, leaked live bytes after
+deinit, and batch maxima exceeding configured limits; `validator_cases.zig` and
+`tests/perf-test/perf_gate_test.zig` exercise the accept and rejection cases.
+`bench/parity.zig` calls the validator for every emitted measurement record
+before output, computing expected bytes for `tcp_echo`/`udp_exchange` as
+`2 * iterations * payload_len` and zero for the other workloads and checking
+timer, completion, ready, and close batch maxima against `bench_loop_config()`.
+Both `zig build bench` and `zig build check` compile the validator-backed
+benchmark path; local runs exited 0 with validation enabled.
+
+The manual/`/bench` workflow in `.github/workflows/bench.yml` is configured with
+workflow-level `permissions: {}` and runs only on `main` with trusted checkout
+at `github.sha`: an exact `/bench` pull request comment from a user with current
+`admin` or `write` permission on an open pull request, or a manual
+`workflow_dispatch` with a `pr` input, resolves and pins a full 40-char head
+SHA using `scripts/bench_authorize.py`. The authorization job has `contents:
+read` and `pull-requests: read`; the benchmark job has `contents: read` only,
+checks out the pinned revision, verifies the SHA, runs `zig build bench >
+bench-results.txt`, requires nonempty output, and uploads
+`bench-results-<pr>-<sha>` with 7-day retention. The comment job has
+`contents: read` and `pull-requests: write`, checks out trusted code at
+`github.sha`, and uses `scripts/bench_report.py` to validate the PR number,
+revision, and artifact URL and post a link rather than escaped benchmark
+output. The original live PR #74 `workflow_dispatch` and issue-comment `/bench`
+runs remain historical in [TESTING.md](TESTING.md), and the refactored workflow
+needs a new run; run IDs, artifact record results, and the SIMD record note
+live there. A passing workflow run is not a parity pass. Packaging and release
+checks (`zig build package`, `zig build verify-release`, and optional matching
+tag verification) are documented in [CONTRIBUTING.md](CONTRIBUTING.md), with
+developer-only Python unittest validation and clean package-subset tests in
+`scripts/test_verify_release.py` and benchmark script tests in
+`scripts/test_bench_authorize.py`/`scripts/test_bench_report.py`; the scripts
+and tests are excluded from fetch and not needed to build the library or run
+`zig build test`; version `0.1.0` is unreleased.
+
 ## M13 Measured Results (main `2f7ff24`)
 
 M13 PRs merged on `main`: PR #66 (`0853285`) scalar-oracle stream/UDP SIMD
@@ -163,7 +209,8 @@ skipping, O(1) per-kind active/closing counts, and io_uring userspace CQ reap
 accounting. The benchmark suite lives in `bench/{main,harness,simd_bench,parity}.zig`
 and runs with `zig build bench` (options `-Dbench-section=all|simd|backends|parity`,
 `-Dbench-workload=<name>`, `-Dbench-backend=auto|force_epoll|force_io_uring`);
-`zig build check` compiles the `bench/` executable on all 20 cross targets.
+`zig build check` compiles the `bench/` executable on all 21 cross targets,
+including compile-only `arm-linux-musleabihf`.
 
 ### Host, flags, and methodology
 
@@ -179,8 +226,8 @@ and runs with `zig build bench` (options `-Dbench-section=all|simd|backends|pari
 - SIMD table: 5-trial alternating-order median scalar versus vector comparison
   (37 records across 64/1024/16384-byte stream inputs and 8/16/128-byte UDP
   inputs), `active_isa=x86_avx2`, `active_width=32`.
-- External comparison: strictly external harnesses in WSL
-  `/home/sh1ro/m13-external-bench/harnesses/` against pinned libxev
+- External comparison: strictly external harnesses in WSL outside the
+  repository against pinned libxev
   `a8090ddf385af40c05c1d24c202646eaeed23ec8` and lalinsky/zio
   `732606d7bba70570f9482ea481b1d83f569937aa` (`zio.ev` callback layer),
   ReleaseSafe, Zig 0.17.1, 3 fresh isolated processes per workload, medians.
@@ -342,7 +389,149 @@ references at `2f7ff24`:
   collected because `strace` is unavailable in WSL Ubuntu-24.04; only Tempus
   internal syscall counters are recorded, so the syscall-per-readiness-operation
   comparison against libxev/zio.ev remains unmeasured and must not be claimed.
+- The M14 diagnostic native Linux rerun below records separate whole-process
+  `strace` counts, but they are not readiness-operation-only and it failed at
+  least one threshold on every Tempus-versus-reference row on that host. It is
+  diagnostic evidence only and does not close these gaps or replace the
+  historical M13 record.
 - These gaps are explicitly recorded open parity targets before the M17
   uWebZockets migration; M17 repeats the gate on the downstream application.
-  M14 release hardening, M15 C facade policy, M16 experiments, and examples
-  remain planned or future.
+  Verification evidence, merged PR and `/bench` results, and historical records
+  live in TESTING.md; `0.1.0` is unreleased, M15 C facade policy and M16
+  experiments remain planned or future, and examples remain planned.
+
+## M14 diagnostic external rerun (native Linux, diagnostic only)
+
+This rerun is diagnostic evidence only and makes no parity claim. It ran on
+2027-01-01 (UTC) from an external harness directory outside the repository
+using scripts that verified pinned sources, built ReleaseSafe harnesses,
+verified correctness before timing, collected separate `strace` runs, and then
+measured timing under load and busy-process guards. No repository file was
+modified by the external harness. The historical `2f7ff24` WSL2 run above is
+kept intact: its external kernel syscall counts remain unavailable because
+`strace` was not available in that environment. The current native Linux run
+has separate whole-process `strace` counts described below; those counts are
+not readiness-operation-only and do not retroactively fill or change the
+historical record.
+
+### Rerun snapshot, host, and pins
+
+- Snapshot: tempus `4679786d6e16dbe651c365c605609aeb8e415f72` with a dirty
+  working tree from concurrent M14 edits across documentation, agent
+  configuration, build files, and source files, plus untracked
+  `.github/workflows/bench.yml`, `CHANGELOG.md`, and `scripts/`; working-tree
+  diff sha256
+  `a01269bec0c73837de0ee2894dc2c0ab0abb1ba2d3330ab837a9d7e72818a4a6`.
+  The runner verified the HEAD, status, and diff snapshot unchanged across the
+  timing loop. This is not a clean commit or release snapshot.
+- Host: AMD Ryzen AI 7 350 w/ Radeon 860M (16 logical CPUs), Artix Linux,
+  Linux `7.3.10-artix1-1` x86_64; load average at metadata capture
+  `3.19 4.95 4.33 2/1784 8287`. Baseline desktop load was about 3.2; timing
+  used `TIMING_MAX_LOAD=5.0` and checked that no concurrent `zig build`/`test`
+  process was active before timing.
+- Toolchain and flags: Zig 0.17.1, `-Doptimize=ReleaseSafe` (`ReleaseSafe`).
+- Pins: libxev `a8090ddf385af40c05c1d24c202646eaeed23ec8`; lalinsky/zio
+  `732606d7bba70570f9482ea481b1d83f569937aa` (`zio.ev` callback layer).
+
+### Workloads and run protocol
+
+Workloads match `tests/perf-test/workloads.zig` `bench_spec` with the fixed
+seed `0x9e3779b97f4a7c15`: `timer_churn` 256 handles/10k iterations;
+`async_wake` 32/5k; `tcp_echo` 16 pairs/2k rounds/1024 B; `udp_exchange`
+16 pairs/5k rounds/512 B; `cancellation` 64/2k; `close_drain` 64/1k. The
+scripts verified pinned sources, built with Zig 0.17.1 ReleaseSafe, passed 30
+correctness records covering small test specs and full benchmark specs before
+timing, then ran 18 separate `strace` measurements and 54 timing processes
+(three fresh isolated processes per library/workload in rotated order).
+Record validation checked completed operations, zero failures, and exact byte
+counts; timing and `strace` runs were kept separate. External harnesses are
+separate executables built from the pinned snapshots with libc on Linux and
+are never linked into tempus; tempus was measured through its existing
+`bench/` parity entrypoint.
+
+### Diagnostic timing medians
+
+Median of three fresh isolated processes per row; p50/p99 in microseconds, CPU
+in milliseconds, RSS in KiB; `alloc` is post-loop-init reportable allocations
+(`null` when the library exposes no hook). Every row selected `io_uring`.
+
+| Workload | Library | Backend | ops/s | p50 us | p99 us | CPU ms | RSS KiB | alloc |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `timer_churn` | tempus | io_uring | 3,603,797 | 52.46 | 136.53 | 2.75 | 3376 | 0 |
+| `timer_churn` | libxev | io_uring | 4,751,162 | 48.95 | 227.19 | 1.68 | 3408 | null |
+| `timer_churn` | zio | io_uring | 7,919,531 | 28.42 | 81.78 | 1.26 | 3072 | 0 |
+| `async_wake` | tempus | io_uring | 200,760 | 3.21 | 5.65 | 31.82 | 4092 | 0 |
+| `async_wake` | libxev | io_uring | 288,390 | 1.83 | 4.61 | 16.77 | 4124 | null |
+| `async_wake` | zio | io_uring | 273,288 | 1.69 | 3.79 | 18.06 | 3792 | 0 |
+| `tcp_echo` | tempus | io_uring | 155,115 | 75.60 | 175.85 | 11.04 | 3376 | 0 |
+| `tcp_echo` | libxev | io_uring | 219,837 | 61.88 | 174.31 | 7.40 | 3408 | null |
+| `tcp_echo` | zio | io_uring | 204,687 | 60.41 | 164.71 | 7.92 | 3068 | 0 |
+| `udp_exchange` | tempus | io_uring | 229,505 | 55.43 | 169.73 | 19.36 | 3372 | 0 |
+| `udp_exchange` | libxev | io_uring | 222,343 | 78.85 | 116.78 | 18.81 | 3408 | null |
+| `udp_exchange` | zio | io_uring | 352,447 | 40.25 | 83.93 | 11.96 | 3076 | 0 |
+| `cancellation` | tempus | io_uring | 979,855 | 48.80 | 233.88 | 2.03 | 3376 | 0 |
+| `cancellation` | libxev | io_uring | 1,275,969 | 37.13 | 262.38 | 1.56 | 3408 | null |
+| `cancellation` | zio | io_uring | 1,211,135 | 47.32 | 220.54 | 1.64 | 3064 | 0 |
+| `close_drain` | tempus | io_uring | 1,085,108 | 23.81 | 52.48 | 0.92 | 3376 | 0 |
+| `close_drain` | libxev | io_uring | 2,322,060 | 15.17 | 85.13 | 0.43 | 3400 | null |
+| `close_drain` | zio | io_uring | 9,205,136 | 3.30 | 5.98 | 0.11 | 3076 | 0 |
+
+### Separate whole-process `strace` counts
+
+These runs are separate from timing and wrap only the target benchmark
+executable with `strace -f -qq -c`. Totals include process startup and teardown
+with no filtering; syscalls/op divides by completed operations. This is a
+transparent whole-process measurement, not a readiness-operation-only count
+and not a timing input.
+
+| Workload | Library | total syscalls | syscalls/op | top syscalls |
+| --- | --- | ---: | ---: | --- |
+| `timer_churn` | tempus | 134 | 0.01 | munmap=39, mmap=35, rt_sigaction=8, io_uring_register=6 |
+| `timer_churn` | libxev | 160 | 0.02 | io_uring_enter=79, mmap=18, munmap=15, rt_sigaction=8 |
+| `timer_churn` | zio | 123 | 0.01 | io_uring_enter=40, mmap=18, munmap=15, rt_sigaction=8 |
+| `async_wake` | tempus | 25,100 | 5.02 | futex=9961, write=5000, io_uring_enter=4998, read=4994 |
+| `async_wake` | libxev | 25,157 | 5.03 | futex=9992, io_uring_enter=5001, read=5001, write=5000 |
+| `async_wake` | zio | 24,376 | 4.88 | futex=10001, io_uring_enter=5014, read=4631, write=4630 |
+| `tcp_echo` | tempus | 641 | 0.32 | io_uring_enter=255, fcntl=128, close=54, munmap=39 |
+| `tcp_echo` | libxev | 430 | 0.21 | io_uring_enter=253, socket=32, mmap=18, bind=16 |
+| `tcp_echo` | zio | 416 | 0.21 | io_uring_enter=253, socket=32, mmap=18, bind=16 |
+| `udp_exchange` | tempus | 888 | 0.18 | io_uring_enter=630, munmap=39, close=38, mmap=35 |
+| `udp_exchange` | libxev | 869 | 0.17 | io_uring_enter=628, setsockopt=64, socket=32, bind=32 |
+| `udp_exchange` | zio | 807 | 0.16 | io_uring_enter=628, socket=32, bind=32, getsockname=32 |
+| `cancellation` | tempus | 357 | 0.18 | close=70, socket=64, bind=64, munmap=39 |
+| `cancellation` | libxev | 370 | 0.18 | setsockopt=128, socket=64, bind=64, io_uring_enter=33 |
+| `cancellation` | zio | 262 | 0.13 | socket=64, bind=64, io_uring_enter=51, mmap=18 |
+| `close_drain` | tempus | 134 | 0.13 | munmap=39, mmap=35, rt_sigaction=8, close=6 |
+| `close_drain` | libxev | 1,112 | 1.11 | close=505, eventfd2=500, clock_gettime=18, mmap=18 |
+| `close_drain` | zio | 83 | 0.08 | mmap=18, munmap=15, rt_sigaction=8, close=6 |
+
+### Caveats and harness differences
+
+- Dirty snapshot: the rerun measured a dirty M14 working tree rather than a
+  clean commit or release; the timing loop confirmed the snapshot did not
+  change during measurement. It does not replace the historical `2f7ff24`
+  evidence or establish release readiness.
+- Backend and allocation differences: all rows recorded `io_uring` (libxev
+  default Linux backend; zio.ev auto backend selected `io_uring`). libxev
+  exposes no allocator hook on `Loop.init`, so its allocation count is `null`;
+  zio.ev and tempus report `0` post-loop-init allocations.
+- `close_drain` API differences: tempus includes handle close-drain; libxev
+  measures cancellation completion plus async eventfd deinit without a
+  handle-close callback; zio.ev measures completion cancellation without a
+  separate handle-close callback. These rows are not identical lifecycle
+  operations.
+- `async_wake` harness difference: the external harness uses a helper thread
+  and a watchdog-free run bounded by the runner timeout, while tempus's
+  workload also registers watchdog timer/check auxiliaries for its own timeout
+  handling.
+- libxev UDP cancellation difference: its `UDPSendMsg` read callback converts
+  the received sockaddr even on a canceled receive; the harness initialized
+  that storage to a valid IPv4 address before cancellation to avoid the pinned
+  snapshot's unreachable panic.
+- `strace` is whole-process accounting, not readiness-only: it wraps startup
+  through teardown with no filtering, so the syscalls/op column is not a
+  per-readiness-operation syscall comparison.
+- No parity claims: this rerun establishes no parity gate pass. On this host
+  every Tempus-versus-reference row failed at least one `TODO.md` threshold,
+  the Global Parity Gate remains partially open, and the historical M13 status
+  above is not rewritten.

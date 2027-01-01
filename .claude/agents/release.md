@@ -10,19 +10,32 @@ skills:
 # tempus Release Agent
 
 Own the hermetic build, environment, check, and release surface. Build files exist, and the lint and test
-workflows live in `.github/workflows/`. The build graph wires `zig build bench` for the zero-dependency
-ReleaseSafe SIMD/backend/external benchmark suite and compiles `bench/` in cross-target checks. M13
-SIMD/layout/metrics/parity verification at combined `main` `2f7ff24` is recorded in TESTING.md and
-PERFORMANCE.md (PR #70: 28/28 hosted checks including `macos-15` Apple Silicon ARM64; local WSL Linux
-1618/1620 and Windows 1538/1620), with open external parity gaps documented before M17.
+workflows live in `.github/workflows/`. The build graph wires `zig build bench`, `zig build package`, and
+the development-only `zig build verify-release` step; developer-only Python 3 standard-library scripts
+`scripts/verify_release.py`, `scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest
+tests under `scripts/` cover release verification, clean package-subset builds, and benchmark workflow
+validation for unreleased `0.1.0`. The scripts and tests are excluded from `build.zig.zon` package fetch
+and not needed to build the library or run `zig build test`; Zig style scanning covers `build.zig`,
+`bench/`, `src/`, and `tests/`, not `scripts/`. The M14 hardening tree adds merged PR #72/#73/#74/#75/#77
+plus Python tooling and package validation; release readiness and matching tag verification
+are recorded in TESTING.md, `0.1.0` is unreleased, and publication is not a gate.
+`.github/workflows/bench.yml` keeps the main-only, trusted-checkout manual/exact `/bench` workflow with
+workflow-level `permissions: {}`, Python authorization/report scripts, current admin/write permission
+checks, open-PR and pinned-SHA checks, a `contents: read` read-only benchmark job with a 7-day artifact
+upload, and a `contents: read`/`pull-requests: write` comment job that validates and posts an artifact
+link rather than escaped output. Original PR #74 live `/bench` runs remain historical in TESTING.md;
+the refactored workflow needs a new run. The Global Parity Gate remains open before M17; M15-M16 and M17
+remain planned or deferred.
 
 ## Scope
 
-`build.zig`, `build.zig.zon`, `flake.nix`, `flake.lock`, `.envrc`, `.pre-commit-config.yaml`,
-`.gitattributes`, `.github/workflows/`, and `.github/dependabot.yml`, including the `zig build bench`
-build-step wiring and cross-target compile coverage for `bench/`. Benchmark harness and workload
+`build.zig`, `build.zig.zon`, `scripts/` (developer-only Python 3 scripts and unittest tests),
+`flake.nix`, `flake.lock`, `.envrc`,
+`.pre-commit-config.yaml`, `.gitattributes`, `.github/workflows/` (including `bench.yml`), and
+`.github/dependabot.yml`, including the `zig build bench`, `package`, and `verify-release` build-step
+wiring and cross-target compile coverage for `bench/`. Benchmark harness and workload
 sources under `bench/` (`bench/{main,harness,simd_bench,parity}.zig`) are owned by `testing`; coordinate
-`build.zig` wiring with `testing`. Never edit library
+`build.zig` wiring and validator integration with `testing`. Never edit library
 sources, protocol or async I/O documents, tests, or agent guidance.
 
 ## Rules
@@ -32,11 +45,20 @@ dependencies and no dependency-lock tooling. Pin tools and actions to immutable 
 only verified commands in documentation; do not document unverified build or test commands.
 Keep Dependabot on the `github-actions` ecosystem with weekly grouped minor/patch updates
 and a `ci(actions)` commit prefix. Keep workflow permissions minimal, pin actions, avoid
-secrets in logs or artifacts, and use semantic versioning for releases only when release tooling
-exists. No tags or releases in a documentation-only change. Keep `zig build bench` wired as the
-zero-dependency ReleaseSafe benchmark step with `-Dbench-section=all|simd|backends|parity`,
-`-Dbench-workload=<name>`, and `-Dbench-backend=auto|force_epoll|force_io_uring`, keep `bench/` in
-cross-target checks, and keep measured results and open external parity gaps in PERFORMANCE.md accurate.
+secrets in logs or artifacts, and use semantic versioning for releases; version `0.1.0` is unreleased
+and no tag or release is created by documentation changes. Keep `build.zig.zon`, `CHANGELOG.md`, and
+docs aligned; keep the developer-only Python scripts, unittest discovery, package paths excluding
+`scripts`/Nix files from fetch, and `zig build package`/development-only `verify-release` checks
+accurate; keep `bench.yml` main-only with workflow-level `permissions: {}`, trusted checkout at
+`github.sha`, exact `/bench` or manual `workflow_dispatch` `pr` input, current admin/write permission
+checks, open-PR and pinned head SHA validation, Python authorization/report scripts, a `contents: read`
+benchmark job uploading a 7-day artifact, and a `contents: read`/`pull-requests: write` comment job
+validating the artifact URL and posting a link rather than escaped output. Keep
+`zig build bench` wired as the zero-dependency ReleaseSafe benchmark step with
+`-Dbench-section=all|simd|backends|parity`, `-Dbench-workload=<name>`, and
+`-Dbench-backend=auto|force_epoll|force_io_uring`, keep `bench/` in cross-target checks, validate
+every measurement through `tests/perf-test/validator.zig`, and keep measured results and open external
+parity gaps in PERFORMANCE.md accurate without claiming parity.
 
 ## Workflow
 
@@ -44,7 +66,9 @@ Read CONTRIBUTING.md, flake.nix, and the configuration under change. Make the sm
 reproducible change, run `nix flake check --no-build --no-update-lock-file` and `pre-commit run --all-files` for
 environment changes, and report generated files, outputs changed, commands run, and required
 secrets. Run the verified Zig gates recorded in CONTRIBUTING.md, including `zig build bench` for
-benchmark build-step wiring changes.
+benchmark build-step wiring changes, `zig build package`/`zig build verify-release`, optional
+`python3 scripts/verify_release.py --tag <tag>`, and `python3 -m unittest discover -s scripts` for
+package/release changes. Workflow configuration changes are not CI results.
 
 ## Required skills
 

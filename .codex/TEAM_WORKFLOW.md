@@ -3,86 +3,22 @@
 Codex custom agents in `.codex/agents/` mirror the specialists in
 `.opencode/agents/`, `.claude/agents/`, and `.agents/agents/` and add the four
 workflow roles. Root project instructions remain in `AGENTS.md`; the ownership
-map remains in `AGENT_DIRECTORY.md`. tempus has M0-M5 complete and the M6 generic stream core, TCP, M7 UDP, M8
-pipes/TTY, and the M9 filesystem baseline plus `FsPoll` readiness implemented,
-including
-`src/stream/stream.zig`, `src/stream/{pipe,tty}.zig`, `src/network/tcp/*.zig`,
-`src/network/udp/udp.zig`, `src/platform/datagram.zig`,
-`src/platform/{pipe,tty}.zig`, `src/platform/windows/{pipe,stream}.zig`,
-`src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
-`src/loop/stream_driver/{pipe,attach}.zig`, `src/loop/observers.zig`,
-`src/loop/async.zig`,
-`src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`,
-`tests/observers-test/`, `tests/stream-test/`, `tests/tcp-test/`,
-`tests/udp-test/`, `tests/pipe-test/`, `tests/tty-test/`, `tests/async-test/`,
-`tests/fs-test/`,
-`FakeObserverBackend`, `BlockingWakeBackend`, `FakeStreamTransportState`,
-`FakeStreamBackend`, `stream_stubs.zig` (`support.UnsupportedStreamBackend`), and
-`socket_pair.zig`. M5 descriptor poll uses persistent Linux epoll/kqueue,
-one-shot Linux io_uring rearm, and returns `error.NotSupported` on Windows IOCP;
-`Async.send` returns typed `Closing`/`Busy`/`QueueFull` outcomes. M6 TCP uses
-per-kind ring capabilities separate from ring core with pre-acceptance fallback
-and no replay, disjoint observer/operation/stream token namespaces, late partial
-cancel progress settling once with the accepted prefix retained, accepted-socket
-SIGPIPE suppression, and Windows pre-bind validation. Limits are IPv4 only, fixed
-queue/slot bounds, no Windows readiness stream fallback, 32-bit kqueue
-`NotSupported`, and opt-in multishot/registered buffers disabled. M7 UDP
-implements bind/send/one active receive with source/truncation, stable datagram
-metadata, independent Linux SENDMSG/RECVMSG probes with direct SQEs or readiness
-fallback without replay, and Windows WSARecvFrom/WSASendTo with WSAEMSGSIZE. M8
-pipes/TTY reuse the stream core and token driver for connected/adopted Unix
-sockets, anonymous pipes, Windows overlapped named pipes, and POSIX terminal
-streams with one-shot readiness and no replay, explicit half-close `NotSupported`,
-per-thread or per-descriptor SIGPIPE protection without global changes, and capability-gated TTY/console
-controls with explicit async console `NotSupported`. Local WSL Linux Debug and
-ReleaseSafe checks on combined main `2f7ff24` passed `zig fmt --check .`,
-`zig build -j3`, `zig build check -j3`, and `zig build test -j3 --summary all`
-with 809 passed and 1 skipped per mode (1618/1620); local Windows passed
-1538/1620 (82 skipped). PR #70 hosted checks passed 28/28 including `macos-15`
-Apple Silicon ARM64, with Ubuntu x86_64/ARM each 1618/1620, macOS/FreeBSD each
-1600/1620, Windows 1542/1620, all 20 cross-checks including `bench/`, and
-Locked Nix Checks. M12 verification at `2e9b0b1` and M9-M11 at `9681053` remain
-historical in TESTING.md.
-M9 filesystem baseline, `FsPoll` descriptor readiness, M10 tree/transfer
-operations (`src/filesystem/{fs,admission,sendfile,worker}.zig`) with direct
-sequenced positional io_uring sendfile, worker cooperative cancellation and
-tagged coherent 64-bit progress, path/tree prefix and record hardening, Windows
-junction fixtures (`tests/support/fs_tree_fixture.zig`) and deterministic seams
-(`tests/support/fs_tree_seams.zig`), and native `fs_event` with executor path
-preparation, loop-completion registration, raw failure preservation,
-pending-start stop/close drain, token helpers in
-`src/loop/fs_event_driver/token.zig`, Linux mapped-flag revoked delivery, and
-Windows bounds/record parsing are implemented. The M11 DNS and OS entropy slice
-(`src/network/dns.zig`, `src/random/random.zig`, `src/platform/dns*`,
-`src/platform/random.zig`) is implemented over the bounded caller executor with
-caller storage, deterministic seams, resolver flags, queued cancel/active
-`Busy`, shutdown drain, libc and `ws2_32`/`bcrypt` linkage, and Linux native
-kernel termios controls under libc linkage. M12 process and signal watcher
-modules (`src/process/{process,handle,driver,delivery,signal}.zig`, loop
-drivers, and platform process/signal backends) are implemented, including
-bounded process cleanup with retained CleanupRecord PID/HANDLE recovery through
-cleanup_record, retry_cleanup, and take_cleanup; verified at `2e9b0b1`
-(evidence in TESTING.md; `macos-15` ARM runtime unclaimed at that run). M13
-SIMD differential kernels, comptime layout proofs, hot-path counters, Linux
-backend parity tests, and the zero-dependency benchmark suite are implemented
-and verified at `2f7ff24` (PR #70: 28/28 hosted checks including `macos-15`
-Apple Silicon ARM64): `src/core/{simd,layout}.zig`,
-`src/stream/{simd,stream_dispatch}.zig`, `src/network/udp/simd.zig`,
-`src/loop/{metrics,lifecycle}.zig`, `src/platform/io_uring/ops.zig`,
-`src/platform/linux/stream_ops.zig`, and
-`bench/{main,harness,simd_bench,parity}.zig` (`zig build bench` with
-`-Dbench-section`, `-Dbench-workload`, `-Dbench-backend`; harness/workloads
-owned by `testing`, build wiring by `release`). Recorded SIMD,
-forced-epoll-vs-io_uring, and external libxev/zio.ev results and open external
-parity gaps (throughput/latency/RSS and unavailable external `strace` syscall
-counts) are in PERFORMANCE.md before M17. M17 downstream parity remains
-deferred, and other remaining runtime layers stay planned. CI workflows
-are configured for native Linux, macOS, Windows, and FreeBSD x86_64 VM tests,
-locked Nix checks, and compile-only cross build/check targets; NetBSD and OpenBSD
-remain compile-only and DragonFly is not compile-checked because its libc is
-unavailable in the verified toolchain. Treat role scopes as ownership from
+map remains in `AGENT_DIRECTORY.md`. tempus' M0-M13 implementation and verification status lives in `TESTING.md`,
+measured results and open parity gaps in `PERFORMANCE.md`, and gates in
+`TODO.md`; the M14 hardening tree is present (merged PR #72/#73/#74/#75/#77 plus
+Python release/benchmark scripts, unittest tests, and package
+validation). Historical `/bench` runs are recorded in TESTING.md and the
+refactored workflow needs a new run. `0.1.0` is unreleased. The
+Global Parity Gate remains open before M17; the M14 native Linux diagnostic
+rerun recorded separate whole-process `strace` counts and failed at least one
+threshold on every Tempus-versus-reference row on that host without replacing
+the M13 record. M15 is policy-gated; M16, examples, and M17 migration remain
+planned or future. CI workflows cover hosted Linux, macOS, Windows, a FreeBSD
+x86_64 VM, locked Nix checks, Python release tests, a lint pre-commit job, and
+21 compile-only cross targets including `arm-linux-musleabihf`; treat role scopes as ownership from
 `CODEBASE.md`, mark unimplemented or policy-gated work as planned, and never
-claim unverified CI results or unimplemented behavior.
+claim unverified CI, `/bench`, performance parity, release results, or
+unimplemented behavior.
 
 M16 plans completion and executor experiments, lifetime checks, optional loop adapters and a
 caller-managed sharding example. M17 tracks libxev replacement in farbenbuilds/uWebZockets.

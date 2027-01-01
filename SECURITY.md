@@ -24,49 +24,20 @@ Once a private channel is established, include:
 
 ## Current State
 
-The repository contains documentation, the license, Nix development shells, the
-M0 build graph and public error surface (`src/root.zig`, `src/core/error.zig`), the M1
-loop and lifecycle layer (`src/loop/loop.zig`, `src/loop/*.zig`, `src/core/handle.zig`,
-`src/core/request.zig`, `src/core/completion.zig`, and `src/loop/timer.zig`), the M2 POSIX and
-Linux platform layer (`src/platform/platform.zig` and `src/platform/*.zig`), the M3
-kqueue and Windows IOCP backends, the M4 executor and work layer
-(`src/executor/executor.zig`, `src/executor/state.zig`, `src/executor/work.zig`), and the M5
-observer/async layer (`src/loop/observers.zig`, `src/loop/async.zig`,
-`src/loop/{drive,snapshot,observers_driver,poll_rearm,async_driver}.zig`) and
-the M6 generic stream core (`src/stream/{stream,requests,admission}.zig`), loop
-socket driver (`src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig`),
-platform socket helpers (`src/platform/{socket,posix/net,windows/net}.zig`), TCP
-(`src/network/tcp/*.zig`), M7 UDP (`src/network/udp/udp.zig`,
-`src/network/udp/requests.zig`, with datagram metadata in
-`src/platform/datagram.zig`), and M8 pipes/TTY (`src/stream/{pipe,tty}.zig`,
-`src/platform/{pipe,tty}.zig`, `src/platform/windows/{pipe,stream}.zig`, and
-`src/loop/stream_driver/{pipe,attach}.zig`) with deterministic and local live
-tests including `tests/observers-test/`, `tests/async-test/`,
-`tests/stream-test/`, `tests/tcp-test/`, `tests/udp-test/`, `tests/pipe-test/`,
-`tests/tty-test/`, fixtures `FakeObserverBackend`, `BlockingWakeBackend`,
-`FakeStreamTransportState`, `FakeStreamBackend`, `stream_stubs.zig`
-(`support.UnsupportedStreamBackend`), and `socket_pair.zig`.
-Local Linux Debug and ReleaseSafe runs verify these paths including the M9
-filesystem baseline request layer, `fs_poll` descriptor readiness, and native
-`fs_event` with async path preparation, loop-completion registration, raw
-failure preservation, and pending-start stop/close drain. Native
-Windows x86_64 Zig 0.17.1 verification on commit d7e2e76 passed 528/567 tests per
-suite with 39 skipped per suite in Debug and ReleaseSafe, covering IOCP
-stream/TCP/UDP and M8/M9 Windows paths (see
-[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
-guard limits); M8/M9 Windows/macOS/BSD cross-target compile checks pass locally,
-while macOS/BSD runtime suites remain gated. M11 DNS and OS entropy modules are
-implemented (see TESTING.md for verification status). M12 process and signal
-watcher modules are implemented and verified at `2e9b0b1` (evidence in
-TESTING.md; `macos-15` ARM runtime unclaimed at that run). M13 SIMD kernels,
-comptime layout proofs, hot-path metrics, Linux backend parity tests, and the
-zero-dependency benchmark suite are implemented and verified at `2f7ff24`
-(28/28 hosted PR #70 checks including `macos-15` Apple Silicon ARM64); M13
-measured results and open external parity gaps are in PERFORMANCE.md. M17
-downstream parity remains deferred. Code `2e9b0b1` hardens kqueue
-registration-miss recovery, termination-failure preservation, and bounded
-signal cancel teardown. Examples, packaging, and release do not exist yet. This
-policy applies to the library and tooling as they are added.
+The repository contains documentation, the license, Nix development shells, and
+the implemented M0-M13 library and test tree: loop and lifecycle modules,
+platform backends, stream core, TCP, UDP, pipe/TTY, filesystem baseline, tree and
+transfer operations, native `fs_event`, DNS and OS entropy, process and signal
+watchers, and SIMD/layout/metrics modules. The current M14 hardening tree adds
+stress and parity fixtures, benchmark measurement validation, developer-only
+Python release/benchmark scripts and package verification, merged PR #75
+embedded handle alignment, and merged PR #77 sparse-scan/liveness files with
+layout entries. Per-run verification evidence, merged PR results,
+historical `/bench` runs, historical records, and guard limits live in
+[TESTING.md](TESTING.md); measured
+results and the open Global Parity Gate live in [PERFORMANCE.md](PERFORMANCE.md).
+Version `0.1.0` is unreleased; examples and release publication do not exist
+yet. This policy applies to the library and tooling as they are added.
 
 ## Scope
 

@@ -93,9 +93,30 @@ fn begin(probe: *Probe, req: *DnsRequest) void {
     req.init_in_place(Probe.callback, probe);
 }
 
-fn wait_request(loop: *Loop, probe: *Probe) !void {
-    try support.wait_for(Loop, loop, io, probe, Probe.done, timeout_ns);
+const RetiredRequest = struct {
+    probe: *const Probe,
+    exec: *const Executor,
+
+    fn done(context: RetiredRequest) bool {
+        return context.probe.done() and context.exec.active_count() == 0;
+    }
+};
+
+fn wait_request(loop: *Loop, exec: *const Executor, probe: *Probe) !void {
+    // Executor slot release can trail callback delivery; hold the loop alive
+    // so wait_for polls until the callback and slot retirement both finish.
+    loop.ref();
+    defer loop.unref();
+    try support.wait_for(
+        Loop,
+        loop,
+        io,
+        RetiredRequest{ .probe = probe, .exec = exec },
+        RetiredRequest.done,
+        timeout_ns,
+    );
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
 }
 
 fn expect_progress(probe: *const Probe, expected: u64) !void {
@@ -153,7 +174,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
     );
     try std.testing.expectEqual(@as(usize, 0), probe.calls);
     try std.testing.expectEqual(@as(u32, 1), loop.pending_requests);
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expectEqual(tempus.DnsOp.getaddrinfo, probe.op.?);
     try std.testing.expect(probe.address_count >= 1);
@@ -173,7 +194,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
         .{ .family = .ipv4, .socket_type = .stream, .protocol = .tcp },
         &addresses,
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expect(probe.address_count >= 1);
     try std.testing.expectEqual(@as(u16, 80), addresses[0].port);
@@ -189,7 +210,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
         .{ .numeric_host = true, .numeric_service = true },
     );
     try std.testing.expectEqual(@as(usize, 0), probe.calls);
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expectEqual(tempus.DnsOp.getnameinfo, probe.op.?);
     try std.testing.expectEqualStrings("127.0.0.1", host_buffer[0..probe.host_len]);
@@ -207,7 +228,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
         &exact_service,
         .{ .numeric_host = true, .numeric_service = true },
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expectEqualStrings("127.0.0.1", exact_host[0..probe.host_len]);
     try std.testing.expectEqualStrings("80", exact_service[0..probe.service_len]);
@@ -223,7 +244,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
         &exact_service,
         .{ .numeric_host = true, .numeric_service = true },
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     const short_host_failure = try expect_failure(&probe, error.BufferTooSmall);
     try std.testing.expectEqual(tempus.OsDomain.none, short_host_failure.os.domain);
     try std.testing.expectEqual(@as(u32, 0), short_host_failure.os.value);
@@ -239,7 +260,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
         &service6,
         .{ .numeric_host = true, .numeric_service = true },
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expectEqualStrings("::1", host6[0..probe.host_len]);
     try std.testing.expectEqualStrings("443", service6[0..probe.service_len]);
@@ -260,7 +281,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
         },
         &addresses,
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     const invalid_failure = try expect_failure(&probe, error.NotFound);
     if (comptime platform.is_windows) {
         try std.testing.expectEqual(tempus.OsDomain.windows, invalid_failure.os.domain);
@@ -281,7 +302,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
         &service_buffer,
         .{ .numeric_host = true, .numeric_service = true },
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     _ = try expect_failure(&probe, error.BufferTooSmall);
 
     probe = .{};
@@ -292,7 +313,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
         &service_buffer,
         .{ .numeric_host = true, .numeric_service = true },
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expectEqualStrings("127.0.0.1", host_buffer[0..probe.host_len]);
 
@@ -349,7 +370,7 @@ test "Dns: native numeric getaddrinfo and getnameinfo round trip" {
         },
         &addresses,
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expect(probe.address_count >= 1);
     try std.testing.expectEqual(@as(u16, 8080), addresses[0].port);

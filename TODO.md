@@ -1,48 +1,19 @@
 # tempus Implementation and libxev Replacement Roadmap
 
-M0-M5 are complete. The M6 generic stream core, TCP, M7 UDP, M8 pipes/TTY, the
-M9 filesystem baseline plus `fs_poll` descriptor readiness, and the M10 tree,
-transfer slice (`readlink`, `realpath`, `walk`, `copyfile`, `sendfile`), and
-native `fs_event` are implemented. The M11 DNS and OS entropy slice is
-implemented over the bounded caller executor with caller storage and
-deterministic seams. The M12 process and signal watcher slice is implemented
-and verified on Linux, Windows, macOS Intel, and FreeBSD amd64 by combined-tree
-verification at commit `2e9b0b1`: local WSL Linux ext4 LF Nix shell checks
-(`zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
-`zig build test -j3 --summary all`, and `pre-commit run --all-files`) passed
-with each mode at 772 passed and 1 skipped (773 total; 1544/1546, 2 skipped);
-local Windows reported 732 passed and 41 skipped in each mode (773 total); PR 65
-hosted checks passed 27/28 checks at observation (lint run `52977681023`
-succeeded; test run `52977680992` included 20 successful cross-target checks
-and Locked Nix Checks, Ubuntu x86_64 and ARM each 772 passed and 1 skipped per
-mode, Windows 734 passed and 39 skipped per mode, macOS Intel and FreeBSD amd64
-each 763 passed and 10 skipped per mode), with the `macos-15` ARM test job
-queued without a runner at observation and not claimed.
-
-The M13 SIMD differential tests, comptime layout proofs, hot-path counters, and
-measured parity gates are implemented on combined `main` `2f7ff24` (PRs #66-#70:
-`0853285`, `8c1ef23`, `c2893bc`, `2bc3f3e`, `2f7ff24`) and verified by PR #70
-hosted checks: 28/28 checks passed, including `macos-15` Apple Silicon ARM64.
-Hosted test runs reported Ubuntu x86_64 and ARM each 1618/1620 passed (809 pass,
-1 skip per Debug and ReleaseSafe mode), macOS Intel/ARM and FreeBSD amd64 each
-1600/1620 passed (800 pass, 10 skip per mode), and Windows 1542/1620 passed (771
-pass, 39 skip per mode). Local PR #70 verification recorded WSL Linux ext4 LF
-Zig 0.17.1 `zig fmt --check .`, `zig build -j3`, `zig build check -j3`, and
-`zig build test -j3 --summary all` passing 1618/1620 (2 skipped), and local
-Windows x86_64 passing 1538/1620 with 82 skipped and 2 extra skips per mode (4
-total) versus CI from host symlink privileges. M13 measured SIMD
-scalar-vs-AVX2, Linux
-forced-epoll-vs-io_uring, and external libxev/zio.ev results recorded in
-[PERFORMANCE.md](PERFORMANCE.md). The Global Parity Gate is not yet fully
-passed: external throughput/latency gaps on `async_wake`, `udp_exchange`,
-`cancellation`, `tcp_echo` vs libxev, and `timer_churn`/`close_drain` vs zio.ev,
-peak RSS at approximately 1.07-1.12x, and missing external `strace` syscall
-counts remain explicitly open parity targets before M17. M14-M16, examples, and
-the uWebZockets migration remain planned or future; M17 parity remains deferred
-to the downstream repository. Earlier `2e9b0b1`, `72b3fd6`, `eadaa93`, and
-`9681053` local and hosted results remain historical in
-[TESTING.md](TESTING.md). Kqueue runtime suites run only on native kqueue
-targets. No released API exists. See [CODEBASE.md](CODEBASE.md) for implemented
+M0-M13 are implemented and verified; per-run evidence, merged PR results, and
+historical `/bench` runs and baselines live in [TESTING.md](TESTING.md), measured
+results and open parity gaps in [PERFORMANCE.md](PERFORMANCE.md), and ownership
+in [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md). The M14 hardening tree is present
+(merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
+unittest tests, and package validation). `0.1.0` is unreleased. The Global Parity Gate
+remains open before M17: historical M13 throughput/latency/RSS and external
+syscall-count gaps remain, and the M14 native Linux diagnostic rerun recorded
+separate whole-process `strace` counts while failing at least one threshold on
+every Tempus-versus-reference row on that host (diagnostic only). M15 is
+policy-gated; M16, examples, and the uWebZockets migration remain planned or
+future; M17 parity remains deferred to the downstream repository. Kqueue runtime
+suites run only on native kqueue targets. No released API exists. See
+[CODEBASE.md](CODEBASE.md) for implemented
 paths.
 
 ## Milestone guide
@@ -55,14 +26,14 @@ exercise those rules across operating systems and measure the result against the
 is complete for the verified correctness scope, including filesystem requests,
 `FsPoll` descriptor readiness, update/stop/cancel/close-drain wiring, bounded
 capacity, and no per-request Tempus allocation. [M12](#m12-process-and-signal-watchers)
-process and signal watchers are implemented and verified at commit `2e9b0b1` by
-local and hosted combined-tree evidence in TESTING.md (`macos-15` ARM runtime
-unclaimed). [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates)
-SIMD kernels, comptime layout proofs, hot-path counters, Linux backend parity
-tests, and the zero-dependency benchmark suite are implemented and verified at
-combined `main` `2f7ff24` (28/28 hosted checks including `macos-15` Apple
-Silicon ARM64), with recorded measurements in PERFORMANCE.md and open external
-parity gaps explicitly carried before M17 downstream migration. M8 pipes and
+process and signal watchers and [M13](#m13-simd-differential-tests-layout-proof-and-measured-parity-gates)
+SIMD/layout/metrics, Linux backend parity tests, and the zero-dependency
+benchmark suite are implemented and verified; evidence and historical records
+live in TESTING.md, with measured results in PERFORMANCE.md and open external
+parity gaps carried before M17 downstream migration. The M14 hardening tree adds
+merged PR #72/#73/#74/#75/#77 plus Python release/benchmark scripts,
+unittest tests, and package validation; original `/bench` runs remain historical
+in TESTING.md and the refactored workflow needs a new run. M8 pipes and
 TTY reuse the stream
 core's write queue, shutdown ordering, cancellation, and close drain over POSIX
 descriptor readiness and Windows overlapped named pipe handles.
@@ -83,7 +54,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M11](#m11-dns-and-os-random) | DNS and entropy | Verified; M17 parity deferred |
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M17 parity deferred |
 | [M13][m13-status] | Performance | Implemented at `2f7ff24`; open gaps before M17 |
-| [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Planned |
+| [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Merged |
 | [M15](#m15-future-c-facade-opaque-caller-storage-and-versioned-c11-abi) | C facade | Policy change required |
 | [M16](#m16-completion-and-executor-scaling-lifetime-checks-and-optional-loop-adapters) | Scaling | Planned |
 | [M17](#m17-replace-libxev-in-farbenbuildsuwebzockets) | Downstream migration | Planned in uWebZockets |
@@ -93,8 +64,9 @@ descriptor readiness and Windows overlapped named pipe handles.
 
 M10 and M11 are verified on Linux, Windows, macOS Intel, and FreeBSD amd64 by combined-tree
 evidence at commit `9681053` (historical); M13 is implemented and verified at `2f7ff24` with
-recorded measurements in PERFORMANCE.md, M17 parity remains deferred, and the `macos-15` ARM
-runner queued in hosted run `52817360535` is not claimed.
+recorded measurements in PERFORMANCE.md and the open Global Parity Gate retained, M17 parity
+remains deferred, and the `macos-15` ARM runner queued in hosted run `52817360535` is not
+claimed.
 
 ### How to use a milestone
 
@@ -822,17 +794,10 @@ DNS/random downstream parity remains under M17 where applicable.
   shutdown drain.
 - [x] tests/check-test/m11_surface_test.zig - root/platform M11 exports, aliases, request layout,
   and `EntropyUnavailable` error surface.
-- [x] Local standalone validation recorded in TESTING.md for tree `e9dab433` (based on `a4b1fbd`):
-  `zig build test --summary all` passed Debug and ReleaseSafe with zero failures, 583 passed and
-  41 skipped per suite on Windows, and 623 passed and 1 skipped per suite of 624 on Linux Nix.
-- [x] Hosted and combined-tree validation recorded in TESTING.md for commit `9681053`: local WSL
-  Linux Nix gate passed with 1326/1328 tests (2 skipped; Debug and ReleaseSafe each 663 passed, 1
-  skipped, 0 failed of 664); hosted GitHub Actions run `52817360535` passed 26/27 jobs (Windows
-  `windows-latest` 625 passed, 39 skipped per suite; `ubuntu-latest` and `ubuntu-24.04-arm` 663
-  passed, 1 skipped per suite; `macos-15-intel` and FreeBSD amd64 654 passed, 10 skipped per suite;
-  locked Nix checks and all 20 compile-only cross-target checks passed; `macos-15` ARM remained
-  queued without a runner and is not claimed). M13 is now implemented and measured at `2f7ff24`
-  with results in PERFORMANCE.md, and M17 downstream parity remains deferred.
+- [x] Local standalone validation for tree `e9dab433` is recorded in TESTING.md.
+- [x] Hosted and combined-tree validation for commit `9681053` is recorded in TESTING.md;
+  M13 is now implemented and measured at `2f7ff24` with results in PERFORMANCE.md, and M17
+  downstream parity remains deferred.
 
 **Implemented status:** M11 is implemented and verified on Linux, Windows, macOS Intel, and FreeBSD
 amd64 by the combined-tree evidence at commit `9681053`; the M11 modules and deterministic/native-gated
@@ -846,21 +811,12 @@ historical, and the `macos-15` ARM test job queued in `52817360535` is not claim
 Deliver process exits and signals safely through the loop, including during shutdown.
 
 **Status:** Implemented and verified on Linux, Windows, macOS Intel, and FreeBSD
-amd64 by combined-tree verification at commit `2e9b0b1`: local WSL ext4 LF Nix
-shell `zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
-`zig build test -j3 --summary all` (each mode 772 passed, 1 skipped; 773 total),
-and `pre-commit run --all-files` passed; local Windows each mode reported 732
-passed and 41 skipped (773 total); PR 65 hosted checks at observation passed
-27/28 (lint run `52977681023` success; test run `52977680992` included 20
-cross-checks and Locked Nix Checks, Ubuntu x86_64 and ARM each 772 passed and 1
-skipped per mode, Windows 734 passed and 39 skipped per mode, macOS Intel and
-FreeBSD amd64 each 763 passed and 10 skipped per mode). The `macos-15` ARM test
-job remained queued without a runner at observation and is not claimed;
-M13 is now implemented and measured at `2f7ff24` with results in PERFORMANCE.md,
-and M17 parity remains deferred. Code `2e9b0b1` hardens
-kqueue registration-miss recovery, termination-failure preservation, and
-bounded signal cancel teardown; `72b3fd6` resolved the `eadaa93` hosted
-regressions.
+amd64 by combined-tree verification at commit `2e9b0b1`; per-run counts, run
+IDs, and historical results live in TESTING.md. M13 is now implemented and
+measured at `2f7ff24` with results in PERFORMANCE.md, and M17 parity remains
+deferred. Code `2e9b0b1` hardens kqueue registration-miss recovery,
+termination-failure preservation, and bounded signal cancel teardown; `72b3fd6`
+resolved the `eadaa93` hosted regressions.
 
 **Depends on:** M4 concurrency fallback; M5 async/observers; M2/M3 platform event mechanisms.
 
@@ -953,21 +909,10 @@ Combined-tree verification at `2e9b0b1` passed local and hosted gates recorded i
   deterministic and live self-owned signal arm/rearm/stop/order/cancel/drain, bounded cancel retry
   exhaustion, forced kqueue slot/guard release, mask ownership/pending preservation, fallback slices,
   kqueue/Windows cases, and no external signals.
-- [x] Historical local combined verification recorded in TESTING.md for commit `eadaa93`:
-  WSL ext4 LF Nix shell `zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
-  `zig build test -j3 --summary all` (Debug and ReleaseSafe each 746 passed, 1 skipped), and
-  `pre-commit run --all-files` passed; Windows x86_64 each suite reported 706 passed, 41 skipped.
-  Hosted run `52965583350` failures for the `x86-linux-musl` atomic and `macos-15-intel` immediate
+- [x] Historical local combined verification for commit `eadaa93` is recorded in TESTING.md;
+  hosted run `52965583350` failures for the `x86-linux-musl` atomic and `macos-15-intel` immediate
   child exit cases were resolved by `72b3fd6`.
-- [x] Combined-tree verification recorded in TESTING.md for commit `2e9b0b1`: local WSL Linux ext4
-  LF pinned Nix shell `zig fmt --check .`, `zig build -j3`, `zig build check -j3`,
-  `zig build test -j3 --summary all` (each mode 772 passed, 1 skipped; 773 total; 1544/1546, 2
-  skipped), and `pre-commit run --all-files` passed; local Windows each mode reported 732 passed, 41
-  skipped (773 total); PR 65 hosted checks passed 27/28 at observation (lint run `52977681023`
-  success; test run `52977680992` included 20 successful cross-checks and Locked Nix Checks; Ubuntu
-  x86_64 and ARM each 772 passed and 1 skipped per mode; Windows 734 passed and 39 skipped per mode;
-  macOS Intel and FreeBSD amd64 each 763 passed and 10 skipped per mode), with `macos-15` ARM queued
-  without a runner at observation and not claimed.
+- [x] Combined-tree verification for commit `2e9b0b1` is recorded in TESTING.md.
 - [x] Final M12 verification gate - verified at `2e9b0b1` on Linux, Windows, macOS Intel, and
   FreeBSD amd64 by local and hosted evidence in TESTING.md; `macos-15` ARM runtime remains
   unclaimed at that run; M13 is now verified at `2f7ff24` with results in PERFORMANCE.md, and
@@ -977,17 +922,19 @@ Combined-tree verification at `2e9b0b1` passed local and hosted gates recorded i
 
 Establish comparable costs and prove vectorized paths agree with the scalar implementation.
 
-**Status:** Implemented and measured on combined `main` `2f7ff24` across PRs #66 (`0853285`),
-#67 (`8c1ef23`), #68 (`c2893bc`), #69 (`2bc3f3e`), and #70 (`2f7ff24`). PR #70 hosted checks
-passed 28/28 including `macos-15` Apple Silicon ARM64: Linux x86_64/ARM 1618/1620 (2 skipped),
-macOS/FreeBSD 1600/1620 (20 skipped), Windows 1542/1620 (78 skipped), all 20 cross-target checks,
-and Locked Nix Checks; local PR #70 WSL Linux passed 1618/1620 and local Windows 1538/1620 with 2
-extra skips per mode (4 total) versus CI from host symlink privileges. Recorded SIMD, Linux
-epoll-vs-io_uring, and external libxev/zio.ev measurements
-live in [PERFORMANCE.md](PERFORMANCE.md). The Global Parity Gate is not fully passed: external
-throughput/latency gaps on `async_wake`, `udp_exchange`, `cancellation`, `tcp_echo` vs libxev, and
-`timer_churn`/`close_drain` vs `zio.ev`, peak RSS at approximately 1.07-1.12x, and unavailable
-external `strace` syscall counts remain open parity targets before M17 migration.
+**Status:** Implemented and measured on combined `main` `2f7ff24` across PRs
+#66 (`0853285`), #67 (`8c1ef23`), #68 (`c2893bc`), #69 (`2bc3f3e`), and #70
+(`2f7ff24`). Hosted and local verification counts live in TESTING.md.
+Recorded SIMD, Linux epoll-vs-io_uring, and external libxev/zio.ev measurements
+live in [PERFORMANCE.md](PERFORMANCE.md). The Global Parity Gate remains open:
+external throughput/latency gaps on `async_wake`, `udp_exchange`,
+`cancellation`, `tcp_echo` vs libxev, and `timer_churn`/`close_drain` vs
+`zio.ev`, peak RSS at approximately 1.07-1.12x, and missing external
+readiness-operation syscall counts remain open parity targets before M17
+migration. The M14 native Linux diagnostic rerun recorded separate whole-process
+`strace` counts and failed at least one threshold on every
+Tempus-versus-reference row on that host; it is diagnostic only and does not
+close the gate or replace historical M13 results.
 
 **Depends on:** M2 and M6-M12 behavior and M1/M4/M5 layout instrumentation; all correctness suites green.
 
@@ -1007,11 +954,12 @@ measure libxev, lalinsky/zio, and tempus under the Global Measurable Performance
 epoll is benchmarked against io_uring on identical fixed-seed workloads, recording throughput, p50/p99
 latency, CPU time, syscall counts, and memory; no speed claim is made before recorded results.
 
-**Gate:** the global thresholds above plus zero Tempus allocations per accepted request, measured
-layout offsets, and recorded forced-epoll versus ring results; any regression rejects the change and
-keeps the scalar path. M13 implementation verifies zero post-init Tempus allocations, comptime layout
-proofs, bounded batch counters, and O(log n) timer operations; the external throughput/latency/RSS
-and external syscall-count portions of the global gate remain open and must not be claimed passed.
+**Gate (OPEN):** the global thresholds above plus zero Tempus allocations per accepted request,
+measured layout offsets, and recorded forced-epoll versus ring results; any regression rejects the
+change and keeps the scalar path. M13 implementation verifies zero post-init Tempus allocations,
+comptime layout proofs, bounded batch counters, and O(log n) timer operations; the external
+throughput/latency/RSS and external syscall-count portions of the global gate remain open and must
+not be claimed passed, including after the diagnostic M14 rerun.
 
 **Implementation notes:** `src/core/simd.zig` (`tempus.simd`) provides comptime ISA gating (`Isa`,
 `active_isa`, `active_width`, `vector_enabled`), aligned/unaligned `@Vector` helpers, and zero
@@ -1032,8 +980,9 @@ userspace CQ reaping so `reap_syscalls` stays 0 for ready CQEs. Line-budget extr
 `src/platform/io_uring/ops.zig` and `src/platform/linux/stream_ops.zig`. `bench/{main,harness,simd_bench,parity}.zig`
 is the zero-dependency ReleaseSafe benchmark suite wired through `zig build bench`
 (`-Dbench-section=all|simd|backends|parity`, `-Dbench-workload=<name>`,
-`-Dbench-backend=auto|force_epoll|force_io_uring`) and compiled by `zig build check` on all 20 cross
-targets. Tests include `tests/simd-test/{differential_test,simd_cases}.zig`,
+`-Dbench-backend=auto|force_epoll|force_io_uring`) and compiled by `zig build check` on all 21
+cross targets including `arm-linux-musleabihf`. Tests include
+`tests/simd-test/{differential_test,simd_cases}.zig`,
 `tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
   `tests/perf-test/{workloads,workload_helpers,workload_core_helpers}.zig`,
   `tests/perf-test/{workload_lifecycle_helpers,workload_tcp_helpers,workload_udp_helpers}.zig`,
@@ -1061,13 +1010,41 @@ extended to scan `bench/`.
   measured SIMD/backend/external outputs recorded in PERFORMANCE.md, and cross-target check coverage.
 - [x] tests/check-test/{m13_surface_test,m13_perf_surface_test}.zig, tests/loop-test/kind_count_test.zig,
   tests/support/{counting_allocator,fake_backends}.zig, and bench scanning in `style_tree.zig`.
-- [x] PR #70 hosted and local combined verification recorded in TESTING.md for `2f7ff24` (28/28
-  hosted checks including `macos-15` Apple Silicon ARM64; local WSL Linux 1618/1620 and Windows
-  1538/1620), with open external parity gaps recorded in PERFORMANCE.md.
+- [x] PR #70 hosted and local combined verification for `2f7ff24` is recorded in TESTING.md,
+  with open external parity gaps recorded in PERFORMANCE.md.
 
 ## M14: Cross-Platform Matrix, Stress, Packaging, CI, and Release Readiness
 
 Distinguish tested runtime support from compile coverage before making release claims.
+
+**Status:** Merged PR #72 (`413dbf7`), PR #74 (`5115013`), PR #73 (`5addf75`),
+and PR #75 (`57e8f9a` as merge `3a14e4b`) cover the stress/parity fixtures,
+fixture setup regression tests, Linux backend parity, validator-backed
+benchmark validation, manual/`/bench` workflow, and 32-bit ARM embedded handle
+alignment. The current branch adds developer-only Python 3
+standard-library scripts `scripts/verify_release.py`,
+`scripts/bench_authorize.py`, and `scripts/bench_report.py` with unittest tests
+under `scripts/` (excluded from `build.zig.zon` package paths and not needed to
+build the library or run `zig build test`), manifest dependency/path and
+semver/README/tag/archive/library/installed-metadata validation, clean-source
+package-subset builds without scripts or Python, package metadata installation,
+`build.zig.zon` version `0.1.0` aligned with `CHANGELOG.md`, the 21-target
+compile matrix including `arm-linux-musleabihf`, Python release test jobs, and
+`verify-release` CI steps. Pre-refactor local package/verify-release, matching
+tag verification (`v0.1.0` and `0.1.0` accepted; a mismatch rejected),
+Debug/ReleaseSafe, `zig build bench`, and `pre-commit run --all-files` results
+remain historical in TESTING.md, along with original PR #74 `/bench` workflow
+runs and 18 backend/parity artifact records with zero failures. Hosted check
+details for merged PR #72/#73/#74/#75 are also recorded in TESTING.md; merged
+PR #77 adds bounded sparse loop scans and pending stream/completion liveness
+tracking in `src/loop/stream_driver/liveness.zig` and
+`tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+with entries in `tests/check-test/layout_test.zig`.
+**Open gates:** the M13 Global Parity Gate remains open (the M14 diagnostic
+rerun does not close it); hosted CI results for the current branch
+additions and a new `/bench` run for the refactored workflow are not claimed;
+`0.1.0` remains unreleased. Release readiness and matching tag verification are
+tracked, while release publication is not a gate.
 
 **Depends on:** M1-M13; M3 platform backends; M9/M10 filesystem; M12 process/signal.
 
@@ -1089,15 +1066,63 @@ verification using only verified commands; package
 manifest has no third-party dependencies; release process is semantic-versioned with aligned manifest,
 tag, documentation, and changelog; development tooling remains outside the library.
 
-**Gate:** all suite, cross-target, stress, and M13 parity gates pass; no platform support claim beyond
-actual runtime evidence; no unverified command documented.
+**Gate (OPEN):** all suite, cross-target, stress, and M13 parity gates pass; no platform support
+claim beyond actual runtime evidence; no unverified command documented. Release readiness and
+matching tag verification are part of the gate; release publication is not. The gate remains open
+for the M13 Global Parity Gate, hosted verification of the current branch additions, and a
+new run of the refactored `/bench` workflow, while merged PR #75 and original PR #74 `/bench` runs
+are recorded as historical in TESTING.md.
 
 ### File tasks for M14
 
-- [ ] build.zig - cross-target check/test overrides, runtime gates, package/release build steps.
-- [ ] tests/main.zig - wire all categories, stress, contract, SIMD, platform without filters.
-- [ ] tests/stress-test/cancellation_close_stress_test.zig - seeded cancel/close race invariants.
-- [ ] tests/contract-test/platform_parity_test.zig - cross-backend close/cancel/buffer/error parity.
+- [x] build.zig - cross-target check/test overrides, runtime gates, `package` metadata install, and
+  development-only Python `verify-release` step wiring (pre-refactor local package/verify-release
+  remains historical in TESTING.md).
+- [x] build.zig.zon and CHANGELOG.md - version `0.1.0` aligned with `[0.1.0] - Unreleased`; manifest
+  package paths are `build.zig`, `build.zig.zon`, `src`, `CHANGELOG.md`, `LICENSE`, and `README.md`,
+  excluding `scripts`, `flake.nix`, and `flake.lock` from fetch; no release published.
+- [x] tests/main.zig - wire all categories including stress and contract tests without filters.
+- [x] tests/stress-test/cancellation_close_stress_test.zig - fixed-seed cancel/close race invariants,
+  deterministic timer order/boundary cases, zero queue/timer capacity rejection, and fixture setup
+  regression coverage.
+- [x] tests/contract-test/platform_parity_test.zig and tests/support/tcp_session.zig - native runtime
+  close/cancel/buffer/error invariants and Linux forced epoll/io_uring parity.
+- [x] tests/perf-test/validator.zig, validator_cases.zig, perf_gate_helpers.zig, and bench/parity.zig -
+  pure measurement validation cases and per-record bench validation.
+- [x] scripts/test_verify_release.py, scripts/test_bench_authorize.py, and
+  scripts/test_bench_report.py - unittest coverage for option/manifest/semver/README/tag/
+  archive/library/package-metadata validation, clean-source package-subset builds without
+  scripts or Python, and benchmark workflow authorization/report validation. Zig style
+  scanning covers `build.zig`, `bench/`, `src/`, and `tests/`, not `scripts/`.
+- [x] src/stream/stream.zig, src/network/tcp/listener.zig, src/loop/observers.zig,
+  src/filesystem/fs_event.zig, and loop drivers - pin embedded `handle.Handle` fields at offset 0
+  with `align(16)` and use aligned/offset-0 parent recovery (`@alignCast`, `Stream.from_handle`,
+  listener parent casts) (merged in PR #75).
+- [x] scripts/{verify_release,bench_authorize,bench_report}.py - developer-only Python 3
+  standard-library scripts with unittest discovery; verify_release checks manifest/changelog/README/
+  optional-tag alignment and static-library archive plus installed package metadata, and the
+  benchmark scripts validate `/bench` authorization and result-link reporting. Scripts and tests
+  are excluded from fetch and not needed for library builds or `zig build test`.
+- [x] .github/workflows/{lint,test,bench}.yml - 21 compile-only cross targets including
+  `arm-linux-musleabihf`, pre-commit and Python release test jobs, `verify-release` steps, and a
+  main-only least-privilege manual/`/bench` benchmark workflow with trusted checkout, Python
+  authorization/report scripts, permission checks, pinned revisions, 7-day artifact retention, and
+  a validated artifact link comment.
+- [x] PR #75 hosted CI and configured platform checks - PR #75 (`57e8f9a`) merged as `3a14e4b`;
+  merged PR #72/#74/#73/#75 hosted checks and original PR #74 live `/bench` runs are recorded as
+  historical in TESTING.md; the refactored `/bench` workflow needs a new run.
+- [x] PR #77 sparse scans and pending liveness - merged `bfb7a17` adds
+  `src/loop/stream_driver/liveness.zig`,
+  `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
+  and `tests/check-test/layout_test.zig` entries.
+- [ ] Current-branch hosted checks - observe and record hosted CI for the M14 branch
+  Python release/benchmark tooling and package-validation additions before claiming M14
+  verification, and run the refactored `/bench` workflow once; the M13 Global Parity Gate remains
+  open before M17.
+- [x] Release readiness and matching tag verification - pre-refactor local package/verify-release
+  and candidate tag checks (`v0.1.0` and `0.1.0` accepted; mismatch rejected) remain historical in
+  TESTING.md; `0.1.0` remains unreleased, publication is not a gate, and Python tooling needs new
+  local and hosted verification.
 
 ## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
 

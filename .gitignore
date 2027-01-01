@@ -14,7 +14,10 @@ zig-pkg/
 
 # python
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # build artifacts
 *.o

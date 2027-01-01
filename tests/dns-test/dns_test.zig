@@ -174,9 +174,30 @@ fn begin_fake(probe: *Probe, req: *DnsRequest, state: *FakeState) void {
     req.init_in_place(Probe.callback, probe);
 }
 
-fn wait_request(loop: *Loop, probe: *Probe) !void {
-    try support.wait_for(Loop, loop, io, probe, Probe.done, timeout_ns);
+const RetiredRequest = struct {
+    probe: *const Probe,
+    exec: *const Executor,
+
+    fn done(context: RetiredRequest) bool {
+        return context.probe.done() and context.exec.active_count() == 0;
+    }
+};
+
+fn wait_request(loop: *Loop, exec: *const Executor, probe: *Probe) !void {
+    // Executor slot release can trail callback delivery; hold the loop alive
+    // so wait_for polls until the callback and slot retirement both finish.
+    loop.ref();
+    defer loop.unref();
+    try support.wait_for(
+        Loop,
+        loop,
+        io,
+        RetiredRequest{ .probe = probe, .exec = exec },
+        RetiredRequest.done,
+        timeout_ns,
+    );
     try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expectEqual(@as(u32, 0), exec.active_count());
 }
 
 fn expect_progress(probe: *const Probe, expected: u64) !void {
@@ -224,7 +245,7 @@ test "Dns: deterministic seam resolves hostnames and reports capacity" {
         &addresses,
     );
     try std.testing.expectEqual(@as(usize, 0), probe.calls);
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expectEqual(@as(usize, 2), probe.address_count);
     try std.testing.expectEqualStrings("example.invalid", state.last_host[0..state.last_host_len]);
@@ -238,7 +259,7 @@ test "Dns: deterministic seam resolves hostnames and reports capacity" {
     var one_address: [1]DnsAddress = @splat(.{});
     begin_fake(&probe, &req, &state);
     try dns.getaddrinfo(&req, "example.invalid", "8080", .{}, &one_address);
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     const capacity_failure = try expect_failure(&probe, error.BufferTooSmall);
     try std.testing.expectEqual(tempus.OsDomain.none, capacity_failure.os.domain);
     try std.testing.expectEqual(@as(u32, 0), capacity_failure.os.value);
@@ -247,7 +268,7 @@ test "Dns: deterministic seam resolves hostnames and reports capacity" {
     state.mode = .resolve;
     probe = .{ .fake_state = &state };
     try dns.getaddrinfo(&req, "example.invalid", "8080", .{}, &addresses);
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expectEqual(@as(usize, 2), probe.address_count);
 
@@ -257,7 +278,7 @@ test "Dns: deterministic seam resolves hostnames and reports capacity" {
     };
     probe = .{ .fake_state = &state };
     try dns.getaddrinfo(&req, "example.invalid", "8080", .{}, &addresses);
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     const seam_failure = try expect_failure(&probe, error.NotFound);
     try std.testing.expectEqual(tempus.OsDomain.posix, seam_failure.os.domain);
     try std.testing.expectEqual(@as(u32, 0xffff_fffe), seam_failure.os.value);
@@ -274,7 +295,7 @@ test "Dns: deterministic seam resolves hostnames and reports capacity" {
         &service_buffer,
         .{ .numeric_host = false, .numeric_service = false },
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expectEqualStrings("localhost", host_buffer[0..probe.host_len]);
     try std.testing.expectEqualStrings("http", service_buffer[0..probe.service_len]);
@@ -288,7 +309,7 @@ test "Dns: deterministic seam resolves hostnames and reports capacity" {
         &service_buffer,
         .{ .numeric_host = true, .numeric_service = true },
     );
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     _ = try expect_failure(&probe, error.BufferTooSmall);
 }
 
@@ -437,7 +458,7 @@ test "Dns: gated worker defers results and callback to loop thread" {
     try std.testing.expectEqual(@as(u16, 9999), addresses[0].port);
 
     release.open(io);
-    try wait_request(&loop, &probe);
+    try wait_request(&loop, &exec, &probe);
     try expect_progress(&probe, 0);
     try std.testing.expectEqual(@as(usize, 2), probe.address_count);
     try std.testing.expectEqual(@as(u16, 80), addresses[0].port);

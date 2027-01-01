@@ -14,27 +14,14 @@ The M6 generic stream core, TCP, M7 UDP, and M8 pipes/TTY are implemented in
 `src/stream/stream.zig`, `src/network/tcp/tcp.zig`, `src/network/udp/udp.zig`,
 and `src/stream/{pipe,tty}.zig`, driven by loop-owned
 `src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
-`src/loop/stream_driver/pipe.zig`, and `src/loop/stream_driver/attach.zig`. UDP
+`src/loop/stream_driver/pipe.zig`, `src/loop/stream_driver/attach.zig`, and
+`src/loop/stream_driver/liveness.zig`. UDP
 reuses driver slots, tokens, budgets, shared one-shot waiters, cancel/close drain,
 and distinct sendmsg/recvmsg kinds; pipes and TTY share the same waiter and token
 driver for one-shot POSIX descriptor readiness and Windows IOCP named pipe slots.
-Local WSL Linux Debug and ReleaseSafe checks on combined main `2f7ff24` passed
-`zig fmt --check .`, `zig build -j3`, `zig build check -j3`, and `zig build test
--j3 --summary all` with 809 passed and 1 skipped per mode (1618/1620); local
-Windows passed 1538/1620 (82 skipped). PR #70 hosted checks passed 28/28
-including `macos-15` Apple Silicon ARM64, with all 20 cross-checks and Locked
-Nix Checks. M12 verification at `2e9b0b1` and M9-M11 at `9681053` remain
-historical in TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event suites
-remain gated to native targets. `src/root.zig` re-exports Work, Executor, M5
-observer/async, stream core, TCP, UDP, pipe, TTY, filesystem baseline, `FsPoll`,
-fs_event, M11 DNS/entropy, M12 process/signal types, and M13 `simd`, `layout`,
-`metrics`, `stream_simd`, and `udp_simd` modules. The M9
-filesystem baseline and descriptor `FsPoll` readiness share the M5 poll
-registry/driver via comptime specialization; M12 process and signal watchers
-are implemented and verified at `2e9b0b1`, and M13 SIMD/layout/metrics and
-O(1) handle-kind counts are implemented and verified at `2f7ff24` with recorded
-measurements and open external parity gaps in PERFORMANCE.md before M17; later
-work stays planned.
+Verification evidence, historical baselines, and `/bench` results live in
+TESTING.md; measured results and the open Global Parity Gate live in
+PERFORMANCE.md. Later work stays planned or deferred.
 
 ## Scope
 
@@ -43,7 +30,7 @@ work stays planned.
 `src/loop/observers_driver.zig`, `src/loop/poll_rearm.zig`, `src/loop/async_driver.zig`,
 `src/loop/stream_driver.zig`, `src/loop/stream_driver/types.zig`,
 `src/loop/stream_driver/pipe.zig`, `src/loop/stream_driver/attach.zig`,
-`src/loop/fs_event_driver/token.zig`,
+`src/loop/stream_driver/liveness.zig`, `src/loop/fs_event_driver/token.zig`,
 `src/core/handle.zig`, `src/core/request.zig`, `src/core/error.zig`, `src/core/completion.zig`,
 `src/core/simd.zig`, `src/core/layout.zig`, `src/loop/metrics.zig`,
 `src/loop/lifecycle.zig`, `src/loop/timer.zig`, `src/loop/observers.zig`, and
@@ -51,6 +38,8 @@ work stays planned.
 `tempus.layout` ABI/offset/cache-line proofs, zero-allocation `tempus.metrics`
 counters, O(1) active/closing per-kind handle counts, empty-kind phase fast
 paths, and loop-thread completion posting without redundant wake syscalls.
+Merged PR #77 adds bounded sparse scans and pending stream/completion liveness
+tracking through `src/loop/stream_driver/liveness.zig`.
 Tests belong to the `testing` agent; hand test changes there instead of editing `tests/`. Never edit
 platform modules, streams, filesystem, executor, process/signal, build, or CI files.
 

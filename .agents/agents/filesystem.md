@@ -33,7 +33,7 @@ linkage; M10 sendfile preselects sequenced positional direct io_uring chunks and
 replay, worker copyfile/sendfile use cooperative `CancelCheck` cancellation and portable tagged 32-bit-slot 64-bit
 progress, and path/tree/fs_event hardening covers prefix preservation, Windows reparse and UTF-16 bounds, Linux dirent
 validation, mapped-flag revoked delivery, token helpers in `src/loop/fs_event_driver/token.zig`, and Windows fs_event
-transfer/record bounds; M11 verification status is tracked in TESTING.md (combined main 9681053).
+transfer/record bounds; M11 verification evidence and historical records live in TESTING.md.
 
 ## Scope
 

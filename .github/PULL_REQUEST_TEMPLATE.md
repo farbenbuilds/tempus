@@ -16,7 +16,8 @@ Describe the change and why it should be merged.
 - [ ] I have read the [Contributing Guidelines](../CONTRIBUTING.md)
 - [ ] The change follows the [Coding Conventions](../CODING_CONVENTION.md)
 - [ ] I have run the checks that apply to this change and listed them below
-- [ ] I did not claim unverified commands, implemented behavior, or platform support
+- [ ] I did not claim unverified commands, implemented behavior, platform support,
+  CI, performance parity, or release status
 - [ ] I have added or updated tests under `tests/` for behavior changes
 - [ ] I have updated documentation for contract or planning changes
 - [ ] I have not committed generated output, payload dumps, or secrets

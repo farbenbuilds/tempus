@@ -51,6 +51,7 @@
               pkgs.zls
               pkgs.pre-commit
               pkgs.ripgrep
+              pkgs.python3
             ];
           };
       in {

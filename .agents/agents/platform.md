@@ -44,18 +44,12 @@ cross-platform pipe/terminal descriptor and handle helpers, nonblocking POSIX
 descriptor readiness with per-thread or per-descriptor SIGPIPE-safe writes without global changes, Windows
 overlapped named-pipe validation and IOCP read/write hooks, and console
 capability/mode/window wrappers with explicit NotSupported for unsupported async
-consoles. Local WSL Linux Debug and ReleaseSafe checks on combined main `2f7ff24`
-passed `zig fmt --check .`, `zig build -j3`, `zig build check -j3`, and `zig
-build test -j3 --summary all` with 809 passed and 1 skipped per mode
-(1618/1620); local Windows passed 1538/1620 (82 skipped). PR #70 hosted checks
-passed 28/28 including `macos-15` Apple Silicon ARM64, all 20 cross-checks, and
-Locked Nix Checks. M12 verification at `2e9b0b1` and M9-M11 at `9681053` remain
-historical in TESTING.md. Kqueue stream, UDP, pipe/TTY, and fs_event suites
-remain gated to native targets. M13 adds Linux syscall/ready-event metrics,
-userspace CQ reap accounting (`reap_syscalls` = 0 for ready CQEs), and
-line-budget extractions in `src/platform/io_uring/ops.zig` and
-`src/platform/linux/stream_ops.zig`; measured forced-epoll vs forced-io_uring
-results and open external parity gaps are in PERFORMANCE.md before M17.
+consoles. Verification evidence, historical baselines, and `/bench` results live in
+TESTING.md; measured results and the open Global Parity Gate live in
+PERFORMANCE.md. Later work stays planned or deferred.
+M13 adds Linux syscall/ready-event metrics, userspace CQ reap accounting
+(`reap_syscalls` = 0 for ready CQEs), and line-budget extractions in
+`src/platform/io_uring/ops.zig` and `src/platform/linux/stream_ops.zig`.
 M10 platform hardening preserves truncated native path prefixes on Windows and
 POSIX, validates Windows reparse record lengths/units and long UTF-16/surrogate
 boundaries, validates Linux dirent alignment/records, maps Linux inotify flags so
@@ -69,8 +63,8 @@ platform modules (`src/platform/process.zig`, `src/platform/process/*.zig`,
 registration-miss reap cleanup, shared Linux per-signal ownership,
 platform-default scope, kqueue filters and the disposition guard, Windows process
 wait/duplicate-handle and nonblocking retained cleanup paths, and the bounded
-console registry; verified at `2e9b0b1` (evidence in TESTING.md; `macos-15` ARM
-runtime unclaimed).
+console registry; verification evidence and historical records live in
+TESTING.md.
 
 ## Scope
 

@@ -296,29 +296,32 @@ scenarios.
 
 ## 11. Verification
 
-The M0-M13 tree provides the verified Zig baseline, with M13 SIMD differential
-tests, comptime layout proofs, hot-path counters, Linux backend parity tests,
-and the zero-dependency benchmark suite implemented and verified on combined
-`main` `2f7ff24` (PR #70: 28/28 hosted checks passed including `macos-15` Apple
-Silicon ARM64; local WSL Linux 1618/1620, 2 skipped; local Windows 1538/1620,
-82 skipped). M13 measured SIMD, forced-epoll-versus-io_uring, and external
-libxev/zio.ev results are recorded in [PERFORMANCE.md](PERFORMANCE.md), with
-open external throughput/latency/RSS and `strace` syscall-count gaps documented
-before M17. Local Linux Debug and ReleaseSafe coverage spans the stream core,
-loopback TCP and UDP, pipe/Unix-socket/TTY lifecycle, filesystem requests,
-`fs_poll` readiness/update/stop/close drain, `fs_event` delivery and hardening,
-DNS/entropy seams, process/signal watchers, deterministic
-capability/fallback/token/teardown cases, accepted-socket and pipe SIGPIPE
-handling, UDP datagram bounds/truncation, SIMD differential cases, layout and
-counter surfaces, O(1) kind counts, and backend parity workloads, plus native
-Windows x86_64 verification recorded at PR #70 and historical commits (see
-[TESTING.md](TESTING.md#local-verification-evidence) for central evidence and
-guard notes), and cross-target compile checks including `bench/` for all 20
-targets. macOS/BSD runtime suites remain gated to native targets where noted.
-The syntactic style scanner in `tests/check-test/style_test.zig` scans
-`build.zig`, `bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig`; keep
-Tempus-authored files within 120 columns and non-documentation files at 600
-lines or fewer. The repository includes
+The M0-M13 tree provides the verified Zig baseline, and the M14 hardening tree
+adds merged PR #72/#73/#74/#75/#77 plus Python release/benchmark
+scripts, unittest tests, and package validation. Per-run counts, merged PR
+results, and historical `/bench` runs live in
+[TESTING.md](TESTING.md#local-verification-evidence). `0.1.0` is unreleased.
+M13 measured results and the open Global Parity Gate (including the M14 native
+Linux diagnostic rerun's separate whole-process `strace` counts, which do not
+replace M13 evidence) are recorded in [PERFORMANCE.md](PERFORMANCE.md). Local Linux Debug and ReleaseSafe
+coverage spans the stream core, loopback TCP and UDP, pipe/Unix-socket/TTY
+lifecycle, filesystem requests, `fs_poll` readiness/update/stop/close drain,
+`fs_event` delivery and hardening, DNS/entropy seams, process/signal watchers,
+deterministic capability/fallback/token/teardown cases, accepted-socket and
+pipe SIGPIPE handling, UDP datagram bounds/truncation, SIMD differential cases,
+layout and counter surfaces, O(1) kind counts, and backend parity workloads,
+plus cross-target compile checks including `bench/` for all 21 targets.
+macOS/BSD runtime suites remain gated to native targets where noted. The
+syntactic style scanner in `tests/check-test/style_test.zig` scans `build.zig`,
+`bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig` (not `scripts/`);
+keep Tempus-authored files within 120 columns and non-documentation files at
+600 lines or fewer. Developer-only Python 3 standard-library scripts and
+unittest tests under `scripts/` are excluded from package fetch and not needed
+to build the library or run `zig build test`; `zig build verify-release` runs
+`scripts/verify_release.py`. Merged PR #77 adds bounded sparse scans and
+pending stream/completion liveness tracking in
+`src/loop/stream_driver/liveness.zig` and `tests/loop-test/` with layout
+entries in `tests/check-test/layout_test.zig`. The repository includes
 `.pre-commit-config.yaml` with hooks for staged whitespace and conflict markers,
 the 600-line limit for non-documentation text files,
 `zig fmt --check` on `.zig`
@@ -341,7 +344,7 @@ zig build bench
 
 `zig build bench` runs the ReleaseSafe benchmark suite (`-Dbench-section`,
 `-Dbench-workload`, and `-Dbench-backend` options are supported) and is verified
-at `2f7ff24`; `zig build check` compiles `bench/` on all 20 cross targets.
+at `2f7ff24`; `zig build check` compiles `bench/` on all 21 cross targets.
 Reviewers verify that a change does not weaken these gates, remove coverage, or
 hide a failure. Keep [CONTRIBUTING.md](CONTRIBUTING.md) in sync with the
 verified commands; do not document unverified commands.

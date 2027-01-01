@@ -129,6 +129,11 @@ const implemented_paths = [_][]const u8{
     "src/network/udp/requests.zig",
     "src/network/dns.zig",
     "src/random/random.zig",
+    "scripts/verify_release.py",
+};
+
+const implemented_root_paths = [_][]const u8{
+    "CHANGELOG.md",
 };
 
 const implemented_test_paths = [_][]const u8{
@@ -183,8 +188,12 @@ const implemented_test_paths = [_][]const u8{
     "tests/perf-test/workload_tcp_helpers.zig",
     "tests/perf-test/workload_udp_helpers.zig",
     "tests/perf-test/perf_gate_test.zig",
+    "tests/perf-test/perf_gate_helpers.zig",
     "tests/perf-test/perf_fixtures.zig",
     "tests/perf-test/perf_live_fixtures.zig",
+    "tests/perf-test/validator.zig",
+    "tests/perf-test/validator_cases.zig",
+    "scripts/test_verify_release.py",
     "bench/main.zig",
     "bench/harness.zig",
     "bench/simd_bench.zig",
@@ -258,6 +267,8 @@ const removed_paths = [_][]const u8{
     "src/platform/fs/windows_path.zig",
     "src/platform/fs/windows_tree.zig",
     "src/platform/fs/windows_transfer.zig",
+    "scripts/verify_release.zig",
+    "tests/check-test/release_test.zig",
 };
 
 fn path_exists(io: std.Io, path: []const u8) bool {
@@ -280,6 +291,13 @@ test "Layout: implemented sources use subsystem directories" {
         if (path_exists(io, path)) {
             std.debug.print("removed source path still exists: {s}\n", .{path});
             return error.RemovedSourceStillExists;
+        }
+    }
+
+    for (implemented_root_paths) |path| {
+        if (!path_exists(io, path)) {
+            std.debug.print("missing implemented root path: {s}\n", .{path});
+            return error.MissingImplementedRootPath;
         }
     }
 }

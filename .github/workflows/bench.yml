@@ -2,138 +2,63 @@ name: bench
 
 on:
   issue_comment:
-    types:
-      - created
+    types: [created]
   workflow_dispatch:
     inputs:
-      pr:
-        description: Pull request number to benchmark
-        required: true
-        type: string
+      pr: {description: Pull request number to benchmark, required: true, type: string}
 
 permissions: {}
 
 jobs:
   authorize:
-    name: Authorize benchmark request
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'issue_comment' &&
-      github.event.issue.pull_request != null &&
-      github.event.comment.body == '/bench')
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null &&
+      github.event.comment.body == '/bench'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
+    permissions: {contents: read, pull-requests: read}
     outputs:
       allowed: ${{ steps.request.outputs.allowed }}
       pr: ${{ steps.request.outputs.pr }}
       sha: ${{ steps.request.outputs.sha }}
     steps:
-      - name: Validate request and resolve pull request revision
+      - &trusted-checkout
+        name: Checkout trusted workflow code
+        uses: &checkout actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          ref: ${{ github.sha }}
+      - name: Validate request and resolve revision
         id: request
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          COMMENT_BODY: ${{ github.event.comment.body || '' }}
-          ISSUE_NUMBER: ${{ github.event.issue.number || '' }}
-          ACTOR: ${{ github.actor }}
-          INPUT_PR: ${{ inputs.pr || '' }}
-        run: |
-          set -euo pipefail
-          allowed=false
-          pr=""
-          sha=""
-          requester="$ACTOR"
-          if [ "$EVENT_NAME" = "issue_comment" ]; then
-            if [ "$COMMENT_BODY" != "/bench" ]; then
-              echo "Ignoring comment that is not an exact /bench command."
-              printf 'allowed=%s\npr=%s\nsha=%s\n' "$allowed" "$pr" "$sha" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            pr="$ISSUE_NUMBER"
-          else
-            pr="$INPUT_PR"
-          fi
-          case "$pr" in
-            ''|*[!0-9]*)
-              echo "Invalid pull request number: $pr" >&2
-              exit 1
-              ;;
-          esac
-          permission="$(gh api \
-            "repos/${REPOSITORY}/collaborators/${requester}/permission" \
-            --jq '.permission' 2>/dev/null || true)"
-          permission="${permission:-none}"
-          case "$permission" in
-            admin|write) ;;
-            *)
-              echo "Ignoring request from ${requester} without current write permission (${permission})."
-              printf 'allowed=%s\npr=%s\nsha=%s\n' "$allowed" "$pr" "$sha" >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-          esac
-          read -r pr_state pr_sha <<<"$(gh api "repos/${REPOSITORY}/pulls/${pr}" --jq '.state + " " + .head.sha')"
-          if [ "$pr_state" != "open" ]; then
-            echo "Ignoring pull request ${pr} with state ${pr_state}."
-            printf 'allowed=%s\npr=%s\nsha=%s\n' "$allowed" "$pr" "$sha" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if ! printf '%s\n' "$pr_sha" | grep -Eq '^[0-9a-f]{40}$'; then
-            echo "Resolved revision is not a full commit SHA: ${pr_sha}" >&2
-            exit 1
-          fi
-          allowed=true
-          sha="$pr_sha"
-          printf 'allowed=%s\npr=%s\nsha=%s\n' "$allowed" "$pr" "$sha" >> "$GITHUB_OUTPUT"
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: python3 scripts/bench_authorize.py
 
   bench:
-    name: Run ReleaseSafe benchmarks
     needs: authorize
     if: needs.authorize.outputs.allowed == 'true'
-    concurrency:
-      group: bench-${{ needs.authorize.outputs.pr }}
-      cancel-in-progress: false
+    concurrency: {group: 'bench-${{ needs.authorize.outputs.pr }}', cancel-in-progress: false}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: read
-    outputs:
-      artifact_url: ${{ steps.upload.outputs.artifact-url }}
+    permissions: {contents: read}
+    outputs: {artifact_url: '${{ steps.upload.outputs.artifact-url }}'}
     steps:
       - name: Checkout pinned pull request revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: *checkout
         with:
           persist-credentials: false
           fetch-depth: 1
           ref: ${{ needs.authorize.outputs.sha }}
-
-      - name: Verify immutable pull request revision
-        env:
-          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
-        run: |
-          set -euo pipefail
-          actual_sha="$(git rev-parse HEAD)"
-          if [ "$actual_sha" != "$EXPECTED_SHA" ]; then
-            echo "Checked out ${actual_sha}, expected ${EXPECTED_SHA}." >&2
-            exit 1
-          fi
-
       - name: Setup Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
-        with:
-          version: 0.17.1
-          use-cache: false
-          use-tool-cache: false
-
-      - name: Run read-only benchmarks
+        with: {version: 0.17.1, use-cache: false, use-tool-cache: false}
+      - name: Verify revision and run read-only benchmarks
+        env: {EXPECTED_SHA: '${{ needs.authorize.outputs.sha }}'}
         run: |
-          set -euo pipefail
-          zig build bench > bench-results.txt
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA" &&
+          zig build bench > bench-results.txt &&
           test -s bench-results.txt
-
       - name: Upload benchmark results
         id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -144,16 +69,14 @@ jobs:
           retention-days: 7
 
   comment:
-    name: Report benchmark link
-    needs:
-      - authorize
-      - bench
-    if: needs.authorize.outputs.allowed == 'true' && needs.authorize.outputs.pr != ''
+    needs: [authorize, bench]
+    if: >-
+      github.ref == 'refs/heads/main' && needs.authorize.outputs.allowed == 'true' && needs.authorize.outputs.pr != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      pull-requests: write
+    permissions: {contents: read, pull-requests: write}
     steps:
+      - *trusted-checkout
       - name: Post benchmark link
         env:
           GH_TOKEN: ${{ github.token }}
@@ -162,41 +85,4 @@ jobs:
           REVISION: ${{ needs.authorize.outputs.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ARTIFACT_URL: ${{ needs.bench.outputs.artifact_url }}
-        run: |
-          set -euo pipefail
-          case "$PR_NUMBER" in
-            ''|*[!0-9]*)
-              echo "Invalid pull request number: ${PR_NUMBER}" >&2
-              exit 1
-              ;;
-          esac
-          if [ "${#REVISION}" -ne 40 ]; then
-            echo "Invalid revision: ${REVISION}" >&2
-            exit 1
-          fi
-          case "$REVISION" in
-            *[!0-9a-f]*)
-              echo "Invalid revision: ${REVISION}" >&2
-              exit 1
-              ;;
-          esac
-          case "$ARTIFACT_URL" in
-            "${RUN_URL}/artifacts/"*)
-              artifact_id="${ARTIFACT_URL##*/}"
-              case "$artifact_id" in
-                ''|*[!0-9]*)
-                  echo "Invalid artifact URL: ${ARTIFACT_URL}" >&2
-                  exit 1
-                  ;;
-              esac
-              ;;
-            *)
-              echo "Invalid artifact URL: ${ARTIFACT_URL}" >&2
-              exit 1
-              ;;
-          esac
-          printf '## Benchmark results for PR #%s\n\nRevision: %s\n\nRun: %s\n\n' \
-            "$PR_NUMBER" "$REVISION" "$RUN_URL" > benchmark-comment.md
-          printf 'Artifact: [bench-results-%s-%s](%s)\n' \
-            "$PR_NUMBER" "$REVISION" "$ARTIFACT_URL" >> benchmark-comment.md
-          gh pr comment "$PR_NUMBER" --body-file benchmark-comment.md
+        run: python3 scripts/bench_report.py

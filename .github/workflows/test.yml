@@ -28,21 +28,29 @@ jobs:
         include:
           - os: ubuntu-latest
             timeout_minutes: 15
+            python: python3
           - os: ubuntu-24.04-arm
             timeout_minutes: 15
+            python: python3
           # Hosted macOS runners can queue long enough to expire a 15-minute job.
           - os: macos-15-intel
             timeout_minutes: 60
+            python: python3
           - os: macos-15
             timeout_minutes: 60
+            python: python3
           - os: windows-latest
             timeout_minutes: 15
+            python: python
 
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Check Python
+        run: ${{ matrix.python }} --version
 
       - name: Setup Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
@@ -58,6 +66,12 @@ jobs:
 
       - name: Run Zig tests
         run: zig build test --summary all
+
+      - name: Verify package and release artifacts
+        run: zig build verify-release
+
+      - name: Run Python tests and clean package check
+        run: ${{ matrix.python }} -m unittest discover -s scripts
 
   # Compile-only cross-target gate: foreign binaries cannot run on the runner.
   cross-check:
@@ -133,14 +147,11 @@ jobs:
           test "$(nix develop --no-update-lock-file -c zig version)" = "0.17.1"
           test "$(nix develop --no-update-lock-file .#musl -c zig version)" = "0.17.1"
 
-      - name: Run pre-commit hooks
-        run: nix develop --no-update-lock-file -c pre-commit run --all-files
-
       - name: Build with locked development shell
         run: nix develop --no-update-lock-file -c zig build
 
-      - name: Verify static library artifact
-        run: test -s zig-out/lib/libtempus.a
+      - name: Verify package and release artifacts
+        run: nix develop --no-update-lock-file -c zig build verify-release
 
       - name: Type-check with locked development shell
         run: nix develop --no-update-lock-file -c zig build check
@@ -150,6 +161,9 @@ jobs:
 
       - name: Run explicit musl target tests
         run: nix develop --no-update-lock-file .#musl -c zig build test -Dtarget=x86_64-linux-musl --summary all
+
+      - name: Run Python tests and clean package check
+        run: nix develop --no-update-lock-file -c python3 -m unittest discover -s scripts
 
   freebsd:
     name: FreeBSD VM Tests (amd64)
@@ -186,6 +200,10 @@ jobs:
               echo "Expected Zig 0.17.1, got $actual_zig_version" >&2
               exit 1
             fi
+            command -v python3 >/dev/null 2>&1 || pkg install -y python3
+            python3 --version
             zig build
             zig build check
             zig build test --summary all
+            zig build verify-release
+            python3 -m unittest discover -s scripts

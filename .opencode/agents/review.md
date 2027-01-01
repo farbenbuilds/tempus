@@ -13,16 +13,21 @@ Act as the independent read-only review gate. Review any changed file; never edi
 ## Rules
 
 Check status accuracy: no claimed unimplemented runtime behavior, platform
-support, CI, or unverified commands, keep local Linux and native Windows x86_64
-evidence distinct from Windows CI and gated kqueue suites, verify M9/M10/M11
-filesystem, FsPoll, transfer, DNS, entropy, and fs_event
-claims against tests without path polling or descriptor ownership, keep combined
-main `2f7ff24` local/hosted evidence distinct from historical `2e9b0b1` and
-`9681053` baselines, verify M13 SIMD/layout/metrics/benchmark claims against
-recorded results in PERFORMANCE.md, never claim the open Global Parity Gate is
-fully passed (external throughput/latency/RSS gaps and unavailable external
-`strace` syscall counts remain open before M17), and never claim the cancelled
-macos-15 arm64 job as passed or the queued `2e9b0b1` run as passed.
+support, CI, or unverified commands; keep historical evidence distinct as recorded in TESTING.md; verify
+status claims against TESTING.md (merged PRs, historical `/bench` runs,
+current branch additions, local checks, and historical records); never
+claim the open Global Parity Gate passed or cancelled/queued historical jobs
+passed; verify `0.1.0` unreleased status, Python 3 standard-library release
+scripts and unittest discovery under `scripts/` (developer-only, excluded from
+fetch, no Python needed for library builds or `zig build test`), manifest paths
+excluding `scripts`/Nix files, package/verify-release and matching tag checks,
+21-target compile matrix including `arm-linux-musleabihf`, and `/bench`
+permission/command accuracy (main-only trusted checkout at `github.sha`, exact
+`/bench` comment or manual `pr` dispatch, current admin/write permission, open
+PR, pinned SHA, `contents: read` benchmark job with 7-day artifact retention,
+`contents: read`/`pull-requests: write` comment job posting a validated
+artifact link, not escaped output, and refactored workflow needing a new run
+beyond historical PR #74 results).
 Check loop-thread callback rules, caller-owned stable handles and
 requests, borrowed buffers through cancellation, asynchronous close ordering, exactly-once
 delivery, bounded queues and batches, caller-supplied `std.Io` with no second pool, explicit

@@ -85,6 +85,10 @@ pub fn build(b: *std.Build) void {
         .root_module = mod,
     });
     b.installArtifact(lib);
+    b.installFile("build.zig.zon", "share/tempus/build.zig.zon");
+    b.installFile("CHANGELOG.md", "share/tempus/CHANGELOG.md");
+    b.installFile("LICENSE", "share/tempus/LICENSE");
+    b.installFile("README.md", "share/tempus/README.md");
 
     const test_debug = b.addTest(.{
         .name = "tempus-test-debug",
@@ -159,4 +163,23 @@ pub fn build(b: *std.Build) void {
     check_step.dependOn(&test_debug.step);
     check_step.dependOn(&test_safe.step);
     check_step.dependOn(&bench_exe.step);
+
+    const package_step = b.step("package", "Build the library and install package metadata");
+    package_step.dependOn(b.getInstallStep());
+
+    const verify_python = if (b.graph.host.result.os.tag == .windows) "python" else "python3";
+    const verify_run = b.addSystemCommand(&.{ verify_python, "scripts/verify_release.py" });
+    verify_run.setCwd(b.path("."));
+    const install_prefix: std.Build.LazyPath = .{
+        .relative = .{ .base = .install_prefix },
+    };
+    verify_run.addDirectoryArg2(install_prefix, .{ .prefix = "--prefix=" });
+    const library_name = if (target.result.os.tag == .windows) "tempus.lib" else "libtempus.a";
+    verify_run.addArg(b.fmt("--library-name={s}", .{library_name}));
+    verify_run.step.dependOn(package_step);
+    const verify_step = b.step(
+        "verify-release",
+        "Verify semantic version consistency and installed release artifacts (development only)",
+    );
+    verify_step.dependOn(&verify_run.step);
 }
