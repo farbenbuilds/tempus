@@ -78,10 +78,15 @@ test "Timer: HotEntry layout matches the fixed 24-byte hot record" {
 test "Timer: init_in_place resets caller-owned fields and EffectSet tracks bits" {
     var marker: usize = 17;
     var t: Timer = undefined;
+    var previous_timer: Timer = .{};
+    var next_timer: Timer = .{};
     t.deadline_ns = 99;
     t.repeat_ns = 88;
     t.sequence = 77;
     t.heap_index = 4;
+    t.pending_prev = &previous_timer;
+    t.pending_next = &next_timer;
+    t.pending_queued = true;
     t.callback = null;
     t.userdata = null;
     t.handle.slot = .{ .index = 2, .generation = 5 };
@@ -95,6 +100,9 @@ test "Timer: init_in_place resets caller-owned fields and EffectSet tracks bits"
     try std.testing.expectEqual(@as(u64, 0), t.repeat_ns);
     try std.testing.expectEqual(@as(u64, 0), t.sequence);
     try std.testing.expectEqual(timer.no_index, t.heap_index);
+    try std.testing.expect(t.pending_prev == null);
+    try std.testing.expect(t.pending_next == null);
+    try std.testing.expect(!t.pending_queued);
     try std.testing.expect(!t.is_armed());
     try std.testing.expectEqual(handle.HandleKind.timer, t.handle.kind);
     try std.testing.expectEqualDeep(handle.SlotId.invalid, t.handle.slot);
