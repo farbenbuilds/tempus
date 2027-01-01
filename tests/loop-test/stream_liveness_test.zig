@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const tempus = @import("tempus");
 const support = @import("support");
 const fake = @import("../support/fake_stream_backend.zig");
+const socket_pair = @import("../support/socket_pair.zig");
 
 const io = std.testing.io;
 const gpa = std.testing.allocator;
@@ -450,6 +451,16 @@ test "Stream liveness: readiness immediate syscall completion enters pending sta
     );
     defer support.close_fd_quiet(sender);
     try send_loopback_udp(sender, endpoint.port, "ping");
+    // macOS may deliver loopback UDP asynchronously after sendto; wait for the
+    // kernel to mark the receiver readable before submitting the immediate path.
+    const receiver_fd: Platform.posix.Fd = .{ .value = @intCast(socket.socket.raw()) };
+    const ready = try socket_pair.wait_fd(
+        io,
+        receiver_fd,
+        std.posix.POLL.IN,
+        socket_pair.wait_timeout_ns,
+    );
+    try std.testing.expect((ready & std.posix.POLL.IN) != 0);
 
     var recv_req: ReceiveRequest = undefined;
     recv_req.init_in_place(Probe.on_recv, &probe);
