@@ -97,6 +97,7 @@ const implemented_paths = [_][]const u8{
     "src/platform/pipe.zig",
     "src/platform/tty.zig",
     "src/platform/epoll.zig",
+    "src/platform/epoll_fault.zig",
     "src/platform/io_uring.zig",
     "src/platform/io_uring/sys.zig",
     "src/platform/io_uring/datagram.zig",

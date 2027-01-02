@@ -604,6 +604,18 @@ backend syscalls dropped from `15,001` baseline to `9,693` (-35.4%),
 `15,577 ops/s` over its `15,001`-syscall, `11,533 ops/s` baseline. These are
 local internal-counter measurements, not a hosted run and not a parity pass.
 
+## Priority 2 persistent epoll stream registration (post-PR 8 backlog)
+
+The persistent Linux epoll stream registration slice and its deterministic
+fault, close-gate, fd-reuse, reclamation, and one-shot preservation tests are
+recorded in [bench/perf-epoll.md](bench/perf-epoll.md). On the rebased tree
+preserving the compact P4 profile, ReleaseFast whole-process `epoll_ctl` counts
+are `113` (`tcp_echo`), `65` (`udp_exchange`), and `129` (`cancellation`) versus
+baseline `8097`/`20033`/`4001`, backend syscall totals are `364`/`691`/`160`
+with unchanged `poll_syscalls` (`252`/`627`/`32`), and combined compact init
+allocation is `54,016 B` epoll / `54,088 B` io_uring. Timing remains provisional
+single-host diagnostic data and does not close the Global Parity Gate.
+
 ## Priority 4 RSS capacity profile (post-PR 8 backlog)
 
 The benchmark init-time attribution and compact capacity profile are recorded in

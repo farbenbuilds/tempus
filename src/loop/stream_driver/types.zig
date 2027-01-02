@@ -329,11 +329,17 @@ comptime {
 pub const WaitSlot = struct {
     token: u64 = 0,
     generation: u32 = 0,
+    waiters: u32 = 0,
     active: bool = false,
     socket: ?*socket_mod.Socket = null,
     pipe: ?*pipe_mod.Handle = null,
+    bound_handle: ?*handle.Handle = null,
     interest: contract.Interest = .{},
+    persistent: bool = false,
     needs_rearm: bool = false,
+    teardown: bool = false,
+    needs_retry: bool = false,
+    retry_attempts: u8 = 0,
 };
 
 /// Closes an accepted descriptor that was never handed to a completion callback.

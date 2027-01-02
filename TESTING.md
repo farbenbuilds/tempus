@@ -397,6 +397,16 @@ M17 and `0.1.0` remains unreleased.
   ReleaseFast all-workload backend runs on both forced Linux backends; the
   measurement tables, scope rules, and reproducible commands live in
   [bench/perf-rss.md](bench/perf-rss.md).
+- Priority 2 persistent epoll local verification on the rebased tree preserving
+  `df271ba` passed `zig fmt --check .`, `zig build`, `zig build check`,
+  `zig build test --summary all` (`1850/1852`, `925` passed and `1` skipped in
+  each of Debug and ReleaseSafe), 21 cross-target build/check pairs,
+  `zig build bench -Dbench-optimize=fast` on all six workloads and both forced
+  Linux backends (combined init `54,016 B` epoll / `54,088 B` io_uring), and
+  ReleaseFast `strace -f -qq -c` counts `113`/`65`/`129` for
+  `tcp_echo`/`udp_exchange`/`cancellation`; deterministic MOD/DEL fault,
+  callback-close, fd-reuse, reclamation, and one-shot coverage live in
+  [bench/perf-epoll.md](bench/perf-epoll.md).
 - The M14 gate remains open solely for the M13 Global Parity Gate; performance
   parity and release publication are not claimed, and the M13 parity gaps,
   M14 diagnostic rerun, and hosted ReleaseFast comparison gaps remain open.

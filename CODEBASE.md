@@ -265,14 +265,35 @@ release handle memory only after that callback.
 ### TCP and socket driver
 
 `src/loop/stream_driver.zig` and `src/loop/stream_driver/types.zig` hold bounded
-generation-tagged socket operation slots and one shared one-shot readiness waiter
-per socket. Direct submissions use stable operation storage until the terminal
+generation-tagged socket operation slots and one shared readiness waiter per
+socket. Direct submissions use stable operation storage until the terminal
 completion; readiness submissions try nonblocking syscalls immediately, merge
 read/write interest on the shared waiter, rearm after would-block, and check
 `SO_ERROR` for connect. Observer, operation, and stream tokens use disjoint
 bits in `contract.TokenNamespace` (observer bit 63, stream bit 62, core
 operations in namespace 0), a shared 30-bit generation mask, and a stream wait
 flag; decoders reject forged namespace combinations and stale generations.
+
+On Linux epoll, stream socket waits use one persistent edge-triggered
+registration per active socket lifecycle (`src/platform/epoll.zig`,
+`register_stream_fd`; `EPOLLET`, no `EPOLLONESHOT`): `EPOLL_CTL_ADD` once,
+`EPOLL_CTL_MOD` only for a read/write direction delta, and `EPOLL_CTL_DEL` on
+teardown. Idle persistent waits keep sticky edge interest between round trips to
+suppress readiness spin; when wait slots or epoll registrations are full, the
+driver reclaims an idle persistent wait with `DEL` before returning `QueueFull`
+while never reclaiming a wait with active slots. `attach.zig` tracks per-wait
+waiters, teardown, retry dirties, and bounded retry attempts; `liveness.zig`
+tracks `retry_waits`, `teardown_waits`, and the last raw `Failure` so clean loop
+iterations skip wait scans instead of scanning waits times slots. On close,
+`cancel_for_handle` marks bound waits for teardown, skips intermediate persistent
+`MOD` before the shared wait `DEL`, gates `drive.zig` close callbacks and
+descriptor release on `close_pending_count`, retries failed `MOD`/`DEL` with a
+bounded eight-attempt limit before force-clearing the epoll token for reuse
+safety, and never issues a late `DEL` after the driver wait is cleared.
+`src/platform/epoll_fault.zig` is the deterministic fault seam for injected
+raw-errno `MOD`/`DEL` failures. Pipes, observers, kqueue, io_uring, and Windows
+paths retain their one-shot or overlapped behavior. Measurements and
+verification live in [bench/perf-epoll.md](bench/perf-epoll.md).
 
 `src/network/tcp/{tcp,listener,transport,requests}.zig` provide IPv4 listen,
 accept, connect, read, write, shutdown, socket adoption, caller-owned stable
@@ -284,8 +305,9 @@ support is queried separately. A supported kind uses direct io_uring SQEs, while
 an unsupported kind selects readiness before acceptance with no replay or staged
 SQE; a direct submission for a missing kind returns `NotSupported` without
 staging an SQE.
-Epoll and kqueue use one-shot readiness with nonblocking syscalls and rearm.
-Windows IOCP uses overlapped AcceptEx/ConnectEx and send/recv, validates accept
+Epoll stream sockets use persistent edge readiness; kqueue, epoll pipes and
+observers, and other readiness paths use one-shot readiness with nonblocking
+syscalls and rearm. Windows IOCP uses overlapped AcceptEx/ConnectEx and send/recv, validates accept
 state and address length and probes extension functions before binding so
 pre-bind rejections leave the wrapper unbound and rebindable, and keeps slots
 and accepted sockets live through cancellation until the matching completion
@@ -843,7 +865,8 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/contract.zig` | Shared events, selection policy | uv uv.h; xev backend.zig; zio ev/backend.zig |
 | `src/platform/posix.zig` | POSIX helpers and mapping | uv unix/internal.h; xev posix.zig; zio os/posix.zig |
 | `src/platform/wake_gate.zig` | Cache-line `WakeGate`, `WakeMetrics`, `WakeHint` records | tempus wake contract |
-| `src/platform/epoll.zig` | Epoll fallback, gated wake metrics | uv unix/linux.c; xev epoll.zig; zio linux/epoll.zig |
+| `src/platform/epoll.zig` | Epoll persistent streams, wake metrics | uv unix/linux.c; xev epoll; zio epoll |
+| `src/platform/epoll_fault.zig` | Epoll MOD/DEL fault seam, raw capture | tempus epoll tests |
 | `src/platform/io_uring.zig` | Ring SQ/CQ, cancel | uv unix/linux.c; xev io_uring.zig; zio linux/io_uring.zig |
 | `src/platform/io_uring/sys.zig` | Ring syscalls and probes | uv unix/linux.c; xev io_uring.zig; zio linux/ |
 | `src/platform/io_uring/datagram.zig` | sendmsg/recvmsg SQEs | xev io_uring.zig; zio linux/io_uring.zig |
@@ -904,7 +927,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/loop/metrics.zig` | Zero-allocation loop/backend/timer counters | uv metrics.rst; xev |
 | `src/loop/lifecycle.zig` | Loop storage init/deinit extraction | xev loop; zio loop |
 | `src/platform/io_uring/ops.zig` | Line-budget Linux op extraction | xev io_uring; zio |
-| `src/platform/linux/stream_ops.zig` | Line-budget Linux stream extraction | xev io_uring; zio |
+| `src/platform/linux/stream_ops.zig` | Linux stream watch/rearm/finish, fault capture | xev io_uring; zio |
 | `bench/*.zig` | Zero-dependency ReleaseSafe benchmark suite | xev src/bench; zio ev/test |
 | `bench/README.md`, `bench/charts/*.svg` | Generated comparison summary and pure-SVG charts | tachyon benches |
 | `scripts/bench_compare/*` | Stdlib-only ReleaseFast comparison runner, report, charts | tempus release tooling |
@@ -935,7 +958,8 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/windows/pipe.zig` | Named-pipe validation, console wrappers | uv win/pipe.c; xev windows.zig |
 | `src/platform/windows/stream.zig` | Stream/pipe IOCP submission helpers | uv win/stream.c, win/pipe.c; xev iocp.zig |
 | `src/loop/stream_driver/pipe.zig` | Pipe submission over loop token driver | uv unix/stream.c; xev backend ops |
-| `src/loop/stream_driver/attach.zig` | Shared socket/pipe one-shot waiter attach | uv unix/stream.c; xev backend ops |
+| `src/loop/stream_driver/attach.zig` | Waiter attach, sync, retry, reclaim, close | uv stream.c; xev backend ops |
+| `tests/platform-test/epoll_persistent*_test.zig` | Epoll persistent, fault, and reclaim tests | tempus epoll tests |
 | `tests/main.zig`, `tests/support.zig`, `tests/support/*` | Harness and fixtures | uv test/run-tests.c; xev/zio tests |
 | `tests/support/fake_stream_backend.zig` | Deterministic direct/readiness stream backend | tempus stream driver tests |
 | `tests/support/socket_pair.zig` | Connected nonblocking loopback socket pair | tempus readiness stream tests |
@@ -1254,8 +1278,9 @@ acceptance and callback contracts.
 
 TCP uses direct accept/connect/send/recv SQEs with stable operation storage
 through terminal CQEs when the selected ring supports that operation kind, and
-one-shot readiness with nonblocking EAGAIN rearm otherwise (including epoll,
-kqueue, and a selected ring missing that kind). Pipe, Unix socket, TTY, and
+one-shot readiness with nonblocking EAGAIN rearm otherwise (including kqueue and
+a selected ring missing that kind; Linux epoll stream sockets use persistent edge
+registration instead). Pipe, Unix socket, TTY, and
 terminal descriptors always use one-shot readiness through epoll or poll_add
 with EAGAIN rearm and no direct pipe SQE or replay. The ring submits bounded SQ
 batches in submission order and drains bounded CQ
@@ -1288,7 +1313,11 @@ Capabilities are probed, not inferred from kernel release numbers; unsupported
 features return `NotSupported` or use the documented fallback.
 
 When epoll is selected, it supplies readiness for descriptors, with eventfd as
-the wake source. Nonblocking syscalls execute ready operations directly, and
+the wake source. Stream sockets and listeners use persistent edge-triggered
+slots with interest-delta `MOD`, close-gated `DEL`/bounded retry, idle-wait
+reclamation under capacity pressure, and raw MOD/DEL failure capture; one-shot
+pipes, observers, and non-epoll targets keep their existing semantics.
+Nonblocking syscalls execute ready operations directly, and
 filesystem requests use bounded concurrency on the supplied `std.Io` executor.
 Linux io_uring filesystem reads, writes, and sequential positioned `sendfile`
 chunks select direct loop read/write ops with borrowed buffers and terminal

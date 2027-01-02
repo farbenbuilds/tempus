@@ -231,6 +231,7 @@ fn poll_and_process(
     const cancel_retry = loop.poll_registry.needs_cancel_retry();
     const rearm_pending = loop.poll_registry.needs_rearm();
     const close_progress = cancel_retry or rearm_pending or
+        loop.stream_ops.close_pending_count() > 0 or
         async_driver.has_closing_progress(Loop, loop) or
         fs_event_driver.has_pending_work(Loop, loop) or
         process_driver.has_pending_work(Loop, loop) or
@@ -425,6 +426,7 @@ fn run_closes(
         if (loop.backend.pending_cancel_count() > 0) return;
     }
     if (loop.poll_registry.close_pending_count() > 0) return;
+    if (loop.stream_ops.close_pending_count() > 0) return;
     if (fs_event_driver.close_pending_count(Loop, loop) > 0) return;
     if (process_driver.close_pending_count(Loop, loop) > 0) return;
     if (signal_driver.close_pending_count(Loop, loop) > 0) return;

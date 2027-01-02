@@ -70,6 +70,10 @@ test {
     _ = @import("pipe-test/readiness_test.zig");
     _ = @import("pipe-test/sigpipe_test.zig");
     _ = @import("platform-test/epoll_test.zig");
+    _ = @import("platform-test/epoll_persistent_fault_test.zig");
+    _ = @import("platform-test/epoll_persistent_reclaim_test.zig");
+    _ = @import("platform-test/epoll_persistent_shared_test.zig");
+    _ = @import("platform-test/epoll_persistent_test.zig");
     _ = @import("platform-test/epoll_wake_gate_test.zig");
     _ = @import("platform-test/iocp_binding_test.zig");
     _ = @import("platform-test/iocp_fs_event_test.zig");

@@ -184,7 +184,13 @@ fn stream_watch_fd(
     token: u64,
 ) errors.Error!void {
     switch (self.impl) {
-        .epoll => return self.watch_fd(fd, interest, token),
+        .epoll => |*backend| {
+            if (interest.oneshot) {
+                _ = try backend.register_fd(fd, interest, token);
+                return;
+            }
+            _ = try backend.register_stream_fd(fd, interest, token);
+        },
         .io_uring => |*backend| {
             if (find_stream_wait(Self, self, token) != null) return error.AlreadyExists;
             const wait = find_free_stream_wait(Self, self) orelse return error.QueueFull;
@@ -222,14 +228,31 @@ pub fn stream_rearm(
     token: u64,
     interest: contract.Interest,
 ) errors.Error!void {
-    return switch (self.impl) {
-        .epoll => |*backend| backend.rearm_token(token, interest),
+    var failure: ?errors.Failure = null;
+    return stream_rearm_failure(Self, self, token, interest, &failure);
+}
+
+pub fn stream_rearm_failure(
+    comptime Self: type,
+    self: *Self,
+    token: u64,
+    interest: contract.Interest,
+    failure: *?errors.Failure,
+) errors.Error!void {
+    switch (self.impl) {
+        .epoll => |*backend| {
+            backend.faults.last_failure = null;
+            backend.rearm_token(token, interest) catch |err| {
+                failure.* = backend.faults.last_failure;
+                return err;
+            };
+        },
         .io_uring => |*backend| {
             const wait = find_stream_wait(Self, self, token) orelse return error.InvalidArgument;
             try discard_poll(backend, token);
             _ = try backend.submit_poll_add(wait.fd, interest, token);
         },
-    };
+    }
 }
 
 pub fn stream_cancel(comptime Self: type, self: *Self, token: u64) errors.Error!void {
@@ -237,13 +260,36 @@ pub fn stream_cancel(comptime Self: type, self: *Self, token: u64) errors.Error!
 }
 
 pub fn stream_finish(comptime Self: type, self: *Self, token: u64) errors.Error!void {
+    var failure: ?errors.Failure = null;
+    return stream_finish_failure(Self, self, token, &failure);
+}
+
+pub fn stream_finish_failure(
+    comptime Self: type,
+    self: *Self,
+    token: u64,
+    failure: *?errors.Failure,
+) errors.Error!void {
     switch (self.impl) {
-        .epoll => return self.finish_token(token),
+        .epoll => |*backend| {
+            backend.faults.last_failure = null;
+            backend.finish_token_strict(token) catch |err| {
+                failure.* = backend.faults.last_failure;
+                return err;
+            };
+        },
         .io_uring => |*backend| {
             if ((token & contract.TokenNamespace.wait_flag) == 0) return;
             const wait = find_stream_wait(Self, self, token) orelse return error.InvalidArgument;
             try discard_poll(backend, token);
             wait.* = .{};
         },
+    }
+}
+
+pub fn stream_force_finish(comptime Self: type, self: *Self, token: u64) void {
+    switch (self.impl) {
+        .epoll => |*backend| backend.finish_token_force(token),
+        .io_uring => {},
     }
 }
