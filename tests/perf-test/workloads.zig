@@ -10,6 +10,7 @@ const tcp = @import("workload_tcp_helpers.zig");
 const udp = @import("workload_udp_helpers.zig");
 const common = @import("workload_helpers.zig");
 
+pub const bench_config = @import("perf_bench_config.zig");
 pub const validator = @import("validator.zig");
 pub const Workload = common.Workload;
 pub const Spec = common.Spec;
