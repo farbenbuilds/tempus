@@ -1,20 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="898" viewBox="0 0 960 898"
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1038" viewBox="0 0 960 1038"
      role="img" aria-labelledby="chart-title chart-desc"
      font-family="-apple-system, BlinkMacSystemFont, &apos;Segoe UI&apos;, Roboto, sans-serif">
   <title id="chart-title">Latency Comparison (p50 / p99)</title>
   <desc id="chart-desc">Latency Comparison (p50 / p99). Grouped horizontal bars
     comparing latency; p50 is drawn solid over a translucent p99
     bar; lower is better. Series: tempus (io_uring), tempus (epoll),
-    libxev, libuv, zio. Workloads: timer_churn, async_wake,
-    tcp_echo, udp_exchange, cancellation, close_drain. Host CPU:
-    Intel(R) Xeon(R) 6973P-C; kernel 7.0.0-1020-azure; Zig 0.17.1;
-    ReleaseFast; seed 0x9e3779b97f4a7c15; median of 3 trials.
-    Skipped rows have no measured value and n/a rows have no
+    libxev, libuv, zio, zix. Workloads: timer_churn, async_wake,
+    tcp_echo, udp_exchange, cancellation, close_drain. Host CPU: AMD
+    EPYC 9V74 80-Core Processor; kernel 7.0.0-1020-azure; Zig
+    0.17.1; ReleaseFast; seed 0x9e3779b97f4a7c15; median of 3
+    trials. Skipped rows have no measured value and n/a rows have no
     collected value. Deterministic offline SVG with no scripts,
-    foreignObject, or external resources.</desc>
+    foreignObject, or external resources. Topology caveat: zix uses
+    one in-process pinned .URING server worker and a shared server
+    endpoint; zix rows are not directly rank-comparable.</desc>
   <rect width="100%" height="100%" fill="#ffffff"/>
-  <rect x="0.5" y="0.5" width="959" height="897" fill="none" stroke="#e5e7eb" rx="12"/>
+  <rect x="0.5" y="0.5" width="959" height="1037" fill="none" stroke="#e5e7eb" rx="12"/>
   <g font-size="20" font-weight="600" fill="#111827">
     <text x="32" y="38">Latency Comparison (p50 / p99)</text>
   </g>
@@ -22,146 +24,166 @@
     <text x="32" y="60">Lower is better - ReleaseFast - median of 3 trials</text>
     <text x="32" y="76">seed 0x9e3779b97f4a7c15 - Zig 0.17.1 - strace available</text>
     <text x="32" y="92">linux/x86_64 - kernel 7.0.0-1020-azure</text>
+    <text x="32" y="108">Topology caveat: zix uses one in-process pinned .URING server worker and a shared</text>
+    <text x="32" y="124">server endpoint; zix rows are not directly rank-comparable.</text>
   </g>
-  <rect x="32" y="107" width="12" height="12" rx="3" fill="#4e79a7"/>
-  <text x="50" y="116" font-size="11" fill="#374151">tempus (io_uring)</text>
-  <rect x="189" y="107" width="12" height="12" rx="3" fill="#76b7b2"/>
-  <text x="207" y="116" font-size="11" fill="#374151">tempus (epoll)</text>
-  <rect x="325" y="107" width="12" height="12" rx="3" fill="#f28e2b"/>
-  <text x="343" y="116" font-size="11" fill="#374151">libxev</text>
-  <rect x="405" y="107" width="12" height="12" rx="3" fill="#59a14f"/>
-  <text x="423" y="116" font-size="11" fill="#374151">libuv</text>
-  <rect x="478" y="107" width="12" height="12" rx="3" fill="#e15759"/>
-  <text x="496" y="116" font-size="11" fill="#374151">zio</text>
-  <line x1="32" y1="122" x2="928" y2="122" stroke="#e5e7eb" stroke-width="1"/>
-  <text x="32" y="154" font-size="12" font-weight="600" fill="#374151">timer_churn (256 h, 10000 it, 0 B)</text>
-  <rect x="200" y="164" width="21.6" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
-  <rect x="200" y="164" width="5.1" height="13" rx="3" fill="#4e79a7"/>
-  <text x="48" y="174" font-size="11" fill="#374151">tempus (io_uring)</text>
-  <text x="928" y="174" text-anchor="end" font-size="11" fill="#374151">12.0 / 50.8 us</text>
-  <rect x="200" y="182" width="17.9" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
-  <rect x="200" y="182" width="5.3" height="13" rx="3" fill="#76b7b2"/>
-  <text x="48" y="192" font-size="11" fill="#374151">tempus (epoll)</text>
-  <text x="928" y="192" text-anchor="end" font-size="11" fill="#374151">12.4 / 42.0 us</text>
-  <rect x="200" y="200" width="520.0" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
-  <rect x="200" y="200" width="337.4" height="13" rx="3" fill="#f28e2b"/>
-  <text x="48" y="210" font-size="11" fill="#374151">libxev</text>
-  <text x="928" y="210" text-anchor="end" font-size="11" fill="#374151">792.5 us / 1.22 ms</text>
-  <rect x="200" y="218" width="17.7" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
-  <rect x="200" y="218" width="8.6" height="13" rx="3" fill="#59a14f"/>
-  <text x="48" y="228" font-size="11" fill="#374151">libuv</text>
-  <text x="928" y="228" text-anchor="end" font-size="11" fill="#374151">20.1 / 41.7 us</text>
-  <rect x="200" y="236" width="12.2" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
-  <rect x="200" y="236" width="7.1" height="13" rx="3" fill="#e15759"/>
-  <text x="48" y="246" font-size="11" fill="#374151">zio</text>
-  <text x="928" y="246" text-anchor="end" font-size="11" fill="#374151">16.8 / 28.7 us</text>
-  <line x1="32" y1="256" x2="928" y2="256" stroke="#e5e7eb" stroke-width="1"/>
-  <text x="32" y="278" font-size="12" font-weight="600" fill="#374151">async_wake (32 h, 5000 it, 0 B)</text>
-  <rect x="200" y="288" width="8.0" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
-  <rect x="200" y="288" width="4.5" height="13" rx="3" fill="#4e79a7"/>
-  <text x="48" y="298" font-size="11" fill="#374151">tempus (io_uring)</text>
-  <text x="928" y="298" text-anchor="end" font-size="11" fill="#374151">10.7 / 18.7 us</text>
-  <rect x="200" y="306" width="6.0" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
-  <rect x="200" y="306" width="4.3" height="13" rx="3" fill="#76b7b2"/>
-  <text x="48" y="316" font-size="11" fill="#374151">tempus (epoll)</text>
-  <text x="928" y="316" text-anchor="end" font-size="11" fill="#374151">10.0 / 14.2 us</text>
-  <rect x="200" y="324" width="2.0" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
-  <rect x="200" y="324" width="2.0" height="13" rx="3" fill="#f28e2b"/>
-  <text x="48" y="334" font-size="11" fill="#374151">libxev</text>
-  <text x="928" y="334" text-anchor="end" font-size="11" fill="#374151">3.0 / 3.7 us</text>
-  <rect x="200" y="342" width="2.0" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
-  <rect x="200" y="342" width="2.0" height="13" rx="3" fill="#59a14f"/>
-  <text x="48" y="352" font-size="11" fill="#374151">libuv</text>
-  <text x="928" y="352" text-anchor="end" font-size="11" fill="#374151">1.2 / 1.6 us</text>
-  <rect x="200" y="360" width="11.7" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
-  <rect x="200" y="360" width="4.2" height="13" rx="3" fill="#e15759"/>
-  <text x="48" y="370" font-size="11" fill="#374151">zio</text>
-  <text x="928" y="370" text-anchor="end" font-size="11" fill="#374151">10.0 / 27.6 us</text>
-  <line x1="32" y1="380" x2="928" y2="380" stroke="#e5e7eb" stroke-width="1"/>
-  <text x="32" y="402" font-size="12" font-weight="600" fill="#374151">tcp_echo (16 pairs, 2000 it, 1024 B)</text>
-  <rect x="200" y="412" width="51.0" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
-  <rect x="200" y="412" width="30.8" height="13" rx="3" fill="#4e79a7"/>
-  <text x="48" y="422" font-size="11" fill="#374151">tempus (io_uring)</text>
-  <text x="928" y="422" text-anchor="end" font-size="11" fill="#374151">72.4 / 119.7 us</text>
-  <rect x="200" y="430" width="81.7" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
-  <rect x="200" y="430" width="54.2" height="13" rx="3" fill="#76b7b2"/>
-  <text x="48" y="440" font-size="11" fill="#374151">tempus (epoll)</text>
-  <text x="928" y="440" text-anchor="end" font-size="11" fill="#374151">127.4 / 191.8 us</text>
-  <rect x="200" y="448" width="48.7" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
-  <rect x="200" y="448" width="28.4" height="13" rx="3" fill="#f28e2b"/>
-  <text x="48" y="458" font-size="11" fill="#374151">libxev</text>
-  <text x="928" y="458" text-anchor="end" font-size="11" fill="#374151">66.8 / 114.3 us</text>
-  <rect x="200" y="466" width="60.5" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
-  <rect x="200" y="466" width="37.1" height="13" rx="3" fill="#59a14f"/>
-  <text x="48" y="476" font-size="11" fill="#374151">libuv</text>
-  <text x="928" y="476" text-anchor="end" font-size="11" fill="#374151">87.0 / 142.1 us</text>
-  <rect x="200" y="484" width="50.3" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
-  <rect x="200" y="484" width="28.7" height="13" rx="3" fill="#e15759"/>
-  <text x="48" y="494" font-size="11" fill="#374151">zio</text>
-  <text x="928" y="494" text-anchor="end" font-size="11" fill="#374151">67.4 / 118.1 us</text>
-  <line x1="32" y1="504" x2="928" y2="504" stroke="#e5e7eb" stroke-width="1"/>
-  <text x="32" y="526" font-size="12" font-weight="600" fill="#374151">udp_exchange (16 pairs, 5000 it, 512 B)</text>
-  <rect x="200" y="536" width="41.6" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
-  <rect x="200" y="536" width="31.1" height="13" rx="3" fill="#4e79a7"/>
-  <text x="48" y="546" font-size="11" fill="#374151">tempus (io_uring)</text>
-  <text x="928" y="546" text-anchor="end" font-size="11" fill="#374151">73.1 / 97.6 us</text>
-  <rect x="200" y="554" width="70.9" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
-  <rect x="200" y="554" width="57.5" height="13" rx="3" fill="#76b7b2"/>
-  <text x="48" y="564" font-size="11" fill="#374151">tempus (epoll)</text>
-  <text x="928" y="564" text-anchor="end" font-size="11" fill="#374151">135.1 / 166.5 us</text>
-  <rect x="200" y="572" width="40.9" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
-  <rect x="200" y="572" width="28.8" height="13" rx="3" fill="#f28e2b"/>
-  <text x="48" y="582" font-size="11" fill="#374151">libxev</text>
-  <text x="928" y="582" text-anchor="end" font-size="11" fill="#374151">67.7 / 96.0 us</text>
-  <rect x="200" y="590" width="43.9" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
-  <rect x="200" y="590" width="36.2" height="13" rx="3" fill="#59a14f"/>
-  <text x="48" y="600" font-size="11" fill="#374151">libuv</text>
-  <text x="928" y="600" text-anchor="end" font-size="11" fill="#374151">85.0 / 103.1 us</text>
-  <rect x="200" y="608" width="35.3" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
-  <rect x="200" y="608" width="28.7" height="13" rx="3" fill="#e15759"/>
-  <text x="48" y="618" font-size="11" fill="#374151">zio</text>
-  <text x="928" y="618" text-anchor="end" font-size="11" fill="#374151">67.5 / 83.0 us</text>
-  <line x1="32" y1="628" x2="928" y2="628" stroke="#e5e7eb" stroke-width="1"/>
-  <text x="32" y="650" font-size="12" font-weight="600" fill="#374151">cancellation (64 h, 2000 it, 0 B)</text>
-  <rect x="200" y="660" width="67.9" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
-  <rect x="200" y="660" width="17.3" height="13" rx="3" fill="#4e79a7"/>
-  <text x="48" y="670" font-size="11" fill="#374151">tempus (io_uring)</text>
-  <text x="928" y="670" text-anchor="end" font-size="11" fill="#374151">40.6 / 159.6 us</text>
-  <rect x="200" y="678" width="84.8" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
-  <rect x="200" y="678" width="43.0" height="13" rx="3" fill="#76b7b2"/>
-  <text x="48" y="688" font-size="11" fill="#374151">tempus (epoll)</text>
-  <text x="928" y="688" text-anchor="end" font-size="11" fill="#374151">100.9 / 199.1 us</text>
-  <rect x="200" y="696" width="78.5" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
-  <rect x="200" y="696" width="13.6" height="13" rx="3" fill="#f28e2b"/>
-  <text x="48" y="706" font-size="11" fill="#374151">libxev</text>
-  <text x="928" y="706" text-anchor="end" font-size="11" fill="#374151">31.9 / 184.3 us</text>
-  <text x="48" y="724" font-size="11" fill="#374151">libuv</text>
-  <text x="928" y="724" text-anchor="end" font-size="11" fill="#9ca3af">skipped</text>
-  <rect x="200" y="732" width="35.8" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
-  <rect x="200" y="732" width="9.2" height="13" rx="3" fill="#e15759"/>
-  <text x="48" y="742" font-size="11" fill="#374151">zio</text>
-  <text x="928" y="742" text-anchor="end" font-size="11" fill="#374151">21.5 / 84.0 us</text>
-  <line x1="32" y1="752" x2="928" y2="752" stroke="#e5e7eb" stroke-width="1"/>
-  <text x="32" y="774" font-size="12" font-weight="600" fill="#374151">close_drain (64 h, 1000 it, 0 B)</text>
-  <rect x="200" y="784" width="2.5" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
-  <rect x="200" y="784" width="2.0" height="13" rx="3" fill="#4e79a7"/>
-  <text x="48" y="794" font-size="11" fill="#374151">tempus (io_uring)</text>
-  <text x="928" y="794" text-anchor="end" font-size="11" fill="#374151">3.3 / 5.8 us</text>
-  <rect x="200" y="802" width="2.6" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
-  <rect x="200" y="802" width="2.0" height="13" rx="3" fill="#76b7b2"/>
-  <text x="48" y="812" font-size="11" fill="#374151">tempus (epoll)</text>
-  <text x="928" y="812" text-anchor="end" font-size="11" fill="#374151">3.4 / 6.2 us</text>
-  <rect x="200" y="820" width="21.9" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
-  <rect x="200" y="820" width="11.6" height="13" rx="3" fill="#f28e2b"/>
-  <text x="48" y="830" font-size="11" fill="#374151">libxev</text>
-  <text x="928" y="830" text-anchor="end" font-size="11" fill="#374151">27.3 / 51.3 us</text>
-  <rect x="200" y="838" width="4.5" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
-  <rect x="200" y="838" width="2.0" height="13" rx="3" fill="#59a14f"/>
-  <text x="48" y="848" font-size="11" fill="#374151">libuv</text>
-  <text x="928" y="848" text-anchor="end" font-size="11" fill="#374151">1.9 / 10.6 us</text>
-  <rect x="200" y="856" width="2.3" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
-  <rect x="200" y="856" width="2.0" height="13" rx="3" fill="#e15759"/>
-  <text x="48" y="866" font-size="11" fill="#374151">zio</text>
-  <text x="928" y="866" text-anchor="end" font-size="11" fill="#374151">3.0 / 5.5 us</text>
-  <line x1="32" y1="876" x2="928" y2="876" stroke="#e5e7eb" stroke-width="1"/>
+  <rect x="32" y="139" width="12" height="12" rx="3" fill="#4e79a7"/>
+  <text x="50" y="148" font-size="11" fill="#374151">tempus (io_uring)</text>
+  <rect x="189" y="139" width="12" height="12" rx="3" fill="#76b7b2"/>
+  <text x="207" y="148" font-size="11" fill="#374151">tempus (epoll)</text>
+  <rect x="325" y="139" width="12" height="12" rx="3" fill="#f28e2b"/>
+  <text x="343" y="148" font-size="11" fill="#374151">libxev</text>
+  <rect x="405" y="139" width="12" height="12" rx="3" fill="#59a14f"/>
+  <text x="423" y="148" font-size="11" fill="#374151">libuv</text>
+  <rect x="478" y="139" width="12" height="12" rx="3" fill="#e15759"/>
+  <text x="496" y="148" font-size="11" fill="#374151">zio</text>
+  <rect x="537" y="139" width="12" height="12" rx="3" fill="#b07aa1"/>
+  <text x="555" y="148" font-size="11" fill="#374151">zix</text>
+  <line x1="32" y1="154" x2="928" y2="154" stroke="#e5e7eb" stroke-width="1"/>
+  <text x="32" y="186" font-size="12" font-weight="600" fill="#374151">timer_churn (256 h, 10000 it, 0 B)</text>
+  <rect x="200" y="196" width="14.2" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
+  <rect x="200" y="196" width="5.1" height="13" rx="3" fill="#4e79a7"/>
+  <text x="48" y="206" font-size="11" fill="#374151">tempus (io_uring)</text>
+  <text x="928" y="206" text-anchor="end" font-size="11" fill="#374151">14.9 / 40.9 us</text>
+  <rect x="200" y="214" width="14.7" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
+  <rect x="200" y="214" width="5.6" height="13" rx="3" fill="#76b7b2"/>
+  <text x="48" y="224" font-size="11" fill="#374151">tempus (epoll)</text>
+  <text x="928" y="224" text-anchor="end" font-size="11" fill="#374151">16.2 / 42.3 us</text>
+  <rect x="200" y="232" width="520.0" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
+  <rect x="200" y="232" width="336.2" height="13" rx="3" fill="#f28e2b"/>
+  <text x="48" y="242" font-size="11" fill="#374151">libxev</text>
+  <text x="928" y="242" text-anchor="end" font-size="11" fill="#374151">970.4 us / 1.50 ms</text>
+  <rect x="200" y="250" width="18.5" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
+  <rect x="200" y="250" width="8.0" height="13" rx="3" fill="#59a14f"/>
+  <text x="48" y="260" font-size="11" fill="#374151">libuv</text>
+  <text x="928" y="260" text-anchor="end" font-size="11" fill="#374151">23.1 / 53.4 us</text>
+  <rect x="200" y="268" width="11.2" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
+  <rect x="200" y="268" width="4.8" height="13" rx="3" fill="#e15759"/>
+  <text x="48" y="278" font-size="11" fill="#374151">zio</text>
+  <text x="928" y="278" text-anchor="end" font-size="11" fill="#374151">14.0 / 32.4 us</text>
+  <text x="48" y="296" font-size="11" fill="#374151">zix</text>
+  <text x="928" y="296" text-anchor="end" font-size="11" fill="#9ca3af">skipped</text>
+  <line x1="32" y1="306" x2="928" y2="306" stroke="#e5e7eb" stroke-width="1"/>
+  <text x="32" y="328" font-size="12" font-weight="600" fill="#374151">async_wake (32 h, 5000 it, 0 B)</text>
+  <rect x="200" y="338" width="4.9" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
+  <rect x="200" y="338" width="3.1" height="13" rx="3" fill="#4e79a7"/>
+  <text x="48" y="348" font-size="11" fill="#374151">tempus (io_uring)</text>
+  <text x="928" y="348" text-anchor="end" font-size="11" fill="#374151">9.0 / 14.3 us</text>
+  <rect x="200" y="356" width="4.1" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
+  <rect x="200" y="356" width="2.9" height="13" rx="3" fill="#76b7b2"/>
+  <text x="48" y="366" font-size="11" fill="#374151">tempus (epoll)</text>
+  <text x="928" y="366" text-anchor="end" font-size="11" fill="#374151">8.3 / 11.8 us</text>
+  <rect x="200" y="374" width="2.0" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
+  <rect x="200" y="374" width="2.0" height="13" rx="3" fill="#f28e2b"/>
+  <text x="48" y="384" font-size="11" fill="#374151">libxev</text>
+  <text x="928" y="384" text-anchor="end" font-size="11" fill="#374151">2.9 / 4.1 us</text>
+  <rect x="200" y="392" width="2.0" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
+  <rect x="200" y="392" width="2.0" height="13" rx="3" fill="#59a14f"/>
+  <text x="48" y="402" font-size="11" fill="#374151">libuv</text>
+  <text x="928" y="402" text-anchor="end" font-size="11" fill="#374151">1.1 / 2.0 us</text>
+  <rect x="200" y="410" width="3.9" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
+  <rect x="200" y="410" width="2.6" height="13" rx="3" fill="#e15759"/>
+  <text x="48" y="420" font-size="11" fill="#374151">zio</text>
+  <text x="928" y="420" text-anchor="end" font-size="11" fill="#374151">7.5 / 11.3 us</text>
+  <text x="48" y="438" font-size="11" fill="#374151">zix</text>
+  <text x="928" y="438" text-anchor="end" font-size="11" fill="#9ca3af">skipped</text>
+  <line x1="32" y1="448" x2="928" y2="448" stroke="#e5e7eb" stroke-width="1"/>
+  <text x="32" y="470" font-size="12" font-weight="600" fill="#374151">tcp_echo (16 pairs, 2000 it, 1024 B)</text>
+  <rect x="200" y="480" width="106.0" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
+  <rect x="200" y="480" width="68.7" height="13" rx="3" fill="#4e79a7"/>
+  <text x="48" y="490" font-size="11" fill="#374151">tempus (io_uring)</text>
+  <text x="928" y="490" text-anchor="end" font-size="11" fill="#374151">198.2 / 306.1 us</text>
+  <rect x="200" y="498" width="104.7" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
+  <rect x="200" y="498" width="79.0" height="13" rx="3" fill="#76b7b2"/>
+  <text x="48" y="508" font-size="11" fill="#374151">tempus (epoll)</text>
+  <text x="928" y="508" text-anchor="end" font-size="11" fill="#374151">228.0 / 302.3 us</text>
+  <rect x="200" y="516" width="99.4" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
+  <rect x="200" y="516" width="66.6" height="13" rx="3" fill="#f28e2b"/>
+  <text x="48" y="526" font-size="11" fill="#374151">libxev</text>
+  <text x="928" y="526" text-anchor="end" font-size="11" fill="#374151">192.2 / 286.9 us</text>
+  <rect x="200" y="534" width="109.6" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
+  <rect x="200" y="534" width="77.5" height="13" rx="3" fill="#59a14f"/>
+  <text x="48" y="544" font-size="11" fill="#374151">libuv</text>
+  <text x="928" y="544" text-anchor="end" font-size="11" fill="#374151">223.7 / 316.4 us</text>
+  <rect x="200" y="552" width="101.1" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
+  <rect x="200" y="552" width="66.8" height="13" rx="3" fill="#e15759"/>
+  <text x="48" y="562" font-size="11" fill="#374151">zio</text>
+  <text x="928" y="562" text-anchor="end" font-size="11" fill="#374151">192.9 / 291.9 us</text>
+  <rect x="200" y="570" width="71.6" height="13" rx="3" fill="#b07aa1" fill-opacity="0.35"/>
+  <rect x="200" y="570" width="50.2" height="13" rx="3" fill="#b07aa1"/>
+  <text x="48" y="580" font-size="11" fill="#374151">zix</text>
+  <text x="928" y="580" text-anchor="end" font-size="11" fill="#374151">145.0 / 206.7 us</text>
+  <line x1="32" y1="590" x2="928" y2="590" stroke="#e5e7eb" stroke-width="1"/>
+  <text x="32" y="612" font-size="12" font-weight="600" fill="#374151">udp_exchange (16 pairs, 5000 it, 512 B)</text>
+  <rect x="200" y="622" width="69.2" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
+  <rect x="200" y="622" width="62.4" height="13" rx="3" fill="#4e79a7"/>
+  <text x="48" y="632" font-size="11" fill="#374151">tempus (io_uring)</text>
+  <text x="928" y="632" text-anchor="end" font-size="11" fill="#374151">180.2 / 199.8 us</text>
+  <rect x="200" y="640" width="83.1" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
+  <rect x="200" y="640" width="75.6" height="13" rx="3" fill="#76b7b2"/>
+  <text x="48" y="650" font-size="11" fill="#374151">tempus (epoll)</text>
+  <text x="928" y="650" text-anchor="end" font-size="11" fill="#374151">218.3 / 239.8 us</text>
+  <rect x="200" y="658" width="68.9" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
+  <rect x="200" y="658" width="61.0" height="13" rx="3" fill="#f28e2b"/>
+  <text x="48" y="668" font-size="11" fill="#374151">libxev</text>
+  <text x="928" y="668" text-anchor="end" font-size="11" fill="#374151">175.9 / 198.9 us</text>
+  <rect x="200" y="676" width="84.2" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
+  <rect x="200" y="676" width="76.0" height="13" rx="3" fill="#59a14f"/>
+  <text x="48" y="686" font-size="11" fill="#374151">libuv</text>
+  <text x="928" y="686" text-anchor="end" font-size="11" fill="#374151">219.4 / 242.9 us</text>
+  <rect x="200" y="694" width="70.4" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
+  <rect x="200" y="694" width="60.6" height="13" rx="3" fill="#e15759"/>
+  <text x="48" y="704" font-size="11" fill="#374151">zio</text>
+  <text x="928" y="704" text-anchor="end" font-size="11" fill="#374151">174.9 / 203.3 us</text>
+  <rect x="200" y="712" width="86.3" height="13" rx="3" fill="#b07aa1" fill-opacity="0.35"/>
+  <rect x="200" y="712" width="40.8" height="13" rx="3" fill="#b07aa1"/>
+  <text x="48" y="722" font-size="11" fill="#374151">zix</text>
+  <text x="928" y="722" text-anchor="end" font-size="11" fill="#374151">117.6 / 249.1 us</text>
+  <line x1="32" y1="732" x2="928" y2="732" stroke="#e5e7eb" stroke-width="1"/>
+  <text x="32" y="754" font-size="12" font-weight="600" fill="#374151">cancellation (64 h, 2000 it, 0 B)</text>
+  <rect x="200" y="764" width="79.5" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
+  <rect x="200" y="764" width="26.6" height="13" rx="3" fill="#4e79a7"/>
+  <text x="48" y="774" font-size="11" fill="#374151">tempus (io_uring)</text>
+  <text x="928" y="774" text-anchor="end" font-size="11" fill="#374151">76.8 / 229.4 us</text>
+  <rect x="200" y="782" width="96.7" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
+  <rect x="200" y="782" width="18.9" height="13" rx="3" fill="#76b7b2"/>
+  <text x="48" y="792" font-size="11" fill="#374151">tempus (epoll)</text>
+  <text x="928" y="792" text-anchor="end" font-size="11" fill="#374151">54.6 / 279.0 us</text>
+  <rect x="200" y="800" width="99.5" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
+  <rect x="200" y="800" width="24.0" height="13" rx="3" fill="#f28e2b"/>
+  <text x="48" y="810" font-size="11" fill="#374151">libxev</text>
+  <text x="928" y="810" text-anchor="end" font-size="11" fill="#374151">69.3 / 287.3 us</text>
+  <text x="48" y="828" font-size="11" fill="#374151">libuv</text>
+  <text x="928" y="828" text-anchor="end" font-size="11" fill="#9ca3af">skipped</text>
+  <rect x="200" y="836" width="44.0" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
+  <rect x="200" y="836" width="15.7" height="13" rx="3" fill="#e15759"/>
+  <text x="48" y="846" font-size="11" fill="#374151">zio</text>
+  <text x="928" y="846" text-anchor="end" font-size="11" fill="#374151">45.4 / 127.0 us</text>
+  <text x="48" y="864" font-size="11" fill="#374151">zix</text>
+  <text x="928" y="864" text-anchor="end" font-size="11" fill="#9ca3af">skipped</text>
+  <line x1="32" y1="874" x2="928" y2="874" stroke="#e5e7eb" stroke-width="1"/>
+  <text x="32" y="896" font-size="12" font-weight="600" fill="#374151">close_drain (64 h, 1000 it, 0 B)</text>
+  <rect x="200" y="906" width="2.0" height="13" rx="3" fill="#4e79a7" fill-opacity="0.35"/>
+  <rect x="200" y="906" width="2.0" height="13" rx="3" fill="#4e79a7"/>
+  <text x="48" y="916" font-size="11" fill="#374151">tempus (io_uring)</text>
+  <text x="928" y="916" text-anchor="end" font-size="11" fill="#374151">3.8 / 5.5 us</text>
+  <rect x="200" y="924" width="2.0" height="13" rx="3" fill="#76b7b2" fill-opacity="0.35"/>
+  <rect x="200" y="924" width="2.0" height="13" rx="3" fill="#76b7b2"/>
+  <text x="48" y="934" font-size="11" fill="#374151">tempus (epoll)</text>
+  <text x="928" y="934" text-anchor="end" font-size="11" fill="#374151">4.1 / 5.9 us</text>
+  <rect x="200" y="942" width="33.7" height="13" rx="3" fill="#f28e2b" fill-opacity="0.35"/>
+  <rect x="200" y="942" width="24.9" height="13" rx="3" fill="#f28e2b"/>
+  <text x="48" y="952" font-size="11" fill="#374151">libxev</text>
+  <text x="928" y="952" text-anchor="end" font-size="11" fill="#374151">71.9 / 97.1 us</text>
+  <rect x="200" y="960" width="4.1" height="13" rx="3" fill="#59a14f" fill-opacity="0.35"/>
+  <rect x="200" y="960" width="2.0" height="13" rx="3" fill="#59a14f"/>
+  <text x="48" y="970" font-size="11" fill="#374151">libuv</text>
+  <text x="928" y="970" text-anchor="end" font-size="11" fill="#374151">2.5 / 11.7 us</text>
+  <rect x="200" y="978" width="2.0" height="13" rx="3" fill="#e15759" fill-opacity="0.35"/>
+  <rect x="200" y="978" width="2.0" height="13" rx="3" fill="#e15759"/>
+  <text x="48" y="988" font-size="11" fill="#374151">zio</text>
+  <text x="928" y="988" text-anchor="end" font-size="11" fill="#374151">2.6 / 4.1 us</text>
+  <text x="48" y="1006" font-size="11" fill="#374151">zix</text>
+  <text x="928" y="1006" text-anchor="end" font-size="11" fill="#9ca3af">skipped</text>
+  <line x1="32" y1="1016" x2="928" y2="1016" stroke="#e5e7eb" stroke-width="1"/>
 </svg>
