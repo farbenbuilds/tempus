@@ -34,8 +34,8 @@ comparison at `a6145b9` still shows open `async_wake` throughput/latency and
 Peak RSS gaps, and the M14 native
 Linux diagnostic rerun recorded separate whole-process `strace` counts while
 failing at least one threshold on every Tempus-versus-reference row on that host
-(diagnostic only). M15 is
-policy-gated; M16, examples, and the uWebZockets migration remain planned or
+(diagnostic only). M15 tracks performance follow-up. Its C API remains
+policy-gated. M16, examples, and the uWebZockets migration remain planned or
 future; M17 parity remains deferred to the downstream repository. Kqueue runtime
 suites run only on native kqueue targets. No released API exists. See
 [CODEBASE.md](CODEBASE.md) for implemented
@@ -84,7 +84,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M17 parity deferred |
 | [M13][m13-status] | Performance | Implemented at `2f7ff24` and `db85413`; open gaps before M17 |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Merged; M13 open |
-| [M15](#m15-future-c-facade-opaque-caller-storage-and-versioned-c11-abi) | C facade | Policy change required |
+| [M15](#m15-performance-and-production-readiness) | Performance follow-up | C facade deferred |
 | [M16](#m16-completion-and-executor-scaling-lifetime-checks-and-optional-loop-adapters) | Scaling | Planned |
 | [M17](#m17-replace-libxev-in-farbenbuildsuwebzockets) | Downstream migration | Planned in uWebZockets |
 
@@ -100,7 +100,7 @@ the `macos-15` ARM runner queued in hosted run `52817360535` is not claimed.
 ### How to use a milestone
 
 - **Choosing work** - Read the intended outcome and dependencies first. A milestone number indicates
-  roadmap order. M15 requires a separate policy decision and does not block M16 or M17.
+  roadmap order. The M15 C API requires a separate policy decision and does not block M16 or M17.
 - **Implementing a slice** - Match the checklist path to the [source map](CODEBASE.md#source-layout)
   and [owner](AGENT_DIRECTORY.md#roster). Use [TESTING.md](TESTING.md) to demonstrate the failure
   before changing the implementation. For completed milestones these failures describe regression cases.
@@ -1995,7 +1995,61 @@ Observed: `tempus` `VmHWM` Peak RSS is `2.68-3.41 MiB` versus `zio`
   backends keep zero post-init allocations and zero live bytes after deinit;
   see [bench/perf-rss.md](bench/perf-rss.md).
 
-## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
+## M15: Performance and Production Readiness
+
+Prioritize the Zig library work below. The optional C API remains deferred under its existing policy gate.
+These tasks can proceed independently of that decision. The Global Parity Gate remains open before M17.
+
+### Where is Tempus competitive?
+
+[Run 53260651276](https://github.com/farbenbuilds/tempus/actions/runs/53260651276) measured
+`07c173b` on Linux x86_64 (AMD EPYC 9V74, Zig 0.17.1, ReleaseFast). The table uses median ops/s from
+three fresh processes and selects the faster Tempus backend per workload. See the
+[full comparison](bench/README.md) and [measurement limits](PERFORMANCE.md).
+
+| Workload | Tempus | Backend | libxev | libuv | zio |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Timer churn | 15.61M | io_uring | 262.4k | 9.00M | 15.91M |
+| Async wake | 63.3k | epoll | 116.6k | 245.8k | 67.9k |
+| TCP echo | 75.4k | io_uring | 77.7k | 67.3k | 74.4k |
+| UDP exchange | 87.3k | io_uring | 89.4k | 71.7k | 89.7k |
+| Cancellation | 895.0k | epoll | 743.4k | skipped | 777.7k |
+| Close drain | 8.27M | io_uring | 568.8k | 5.49M | 7.09M |
+
+Tempus led cancellation and close drain among measured peers. Timers, TCP and UDP were within 3% of the
+fastest peer in this table. Keep regression coverage for these strengths. Zix measured 96.8k TCP and
+114.8k UDP ops/s. Its shared endpoint, pinned server worker and TCP framing limit direct comparisons.
+It lacks equivalent primitives for the other four workloads. Avoid inferring speedups from the older Intel run.
+
+### What should we measure and improve next?
+
+- [ ] **Cross-thread wakeups first.** Libuv delivered about 3.9 times the throughput of Tempus epoll,
+  with p50/p99 of 1.1/2.0 us versus 8.3/11.8 us. Use the [wake diagnostics](bench/perf-wake.md) to
+  isolate producer contention, sender tracking, scheduler handoff, executor completions and loop phases
+  under matched blocking and timeout conditions. Test single and multiple producers, lost wakes and close races.
+- [ ] **Peak memory.** Whole-process peak RSS ranged from 2.65–3.39 MiB for Tempus, 0.88–1.03 MiB for
+  libxev, 2.21–2.37 MiB for libuv and 2.29–3.01 MiB for zio. Extend [init attribution](bench/perf-rss.md)
+  with demand-paged storage, compact slots and cold-field experiments at equal capacities. Separate resident
+  pages from allocator bytes and measure the latency cost of first use.
+- [ ] **Socket batching and syscall costs.** Profile SQE submission, CQE dispatch and driver bookkeeping.
+  Separate whole-process `strace` totals from backend counters. For TCP, UDP and cancellation respectively,
+  io_uring used 598/845/314 calls, epoll 12,773/30,908/2,425, libxev 417/862/354 and zio 391/788.
+  Compare [persistent epoll](bench/perf-epoll.md) and [ring variants](bench/perf-ring.md) at equal load.
+  Multishot receive and registered buffers remain opt-in backend experiments. Require CPU, latency, RSS
+  and cancellation evidence before adapter integration or default changes.
+- [ ] **Scale and tail latency.** Test 10,000–100,000 connections, idle-heavy sets, contended producers,
+  sustained backpressure and long-running memory pressure. Record resource limits, throughput, CPU, RSS,
+  p99, p99.9 and p99.99 with sufficient samples. Repeat on native platforms before generalizing Linux results.
+- [ ] **Application evidence.** Plan a same-host Tempus versus libxev comparison under
+  `farbenbuilds/uWebZockets` with identical payloads, concurrency and connection churn. Keep migration
+  subject to M17. Track IPv4-only TCP/UDP, process control limits, active DNS cancellation, deployment
+  experience and the unreleased API as adoption gaps.
+
+For each change, start with deterministic tests and rerun Debug and ReleaseSafe. Preserve caller ownership,
+bounded backpressure, loop-thread callbacks, cancellation and close ordering, zero post-init allocations
+and zero live bytes after deinit in the measured workloads.
+
+### Deferred C API with opaque caller storage and versioned C11 ABI
 
 Allow C callers to supply stable storage and detect ABI mismatches if the project adopts a C API.
 
@@ -2035,7 +2089,7 @@ accepted-request or close callbacks, repeated observer callbacks allowed, no opa
 close, and zero third-party dependencies; no C ABI lands before the prerequisite policy change and
 CODEBASE path/ownership updates are approved.
 
-### File tasks for M15
+### Deferred C API file tasks
 
 - [ ] include/tempus.h - C11 header, ABI version, opaque storage size/align, native sizes/pointers, fixed-width status.
 - [ ] src/c_api/c_api.zig - export ABI; typed/raw errors, once-per-request/close callback, observer repeat, async close.
@@ -2047,7 +2101,7 @@ CODEBASE path/ownership updates are approved.
 Reduce contention and callback bookkeeping without weakening ownership or admission guarantees.
 
 **Depends on:** M1-M5 lifecycle contracts, M13 baselines and M14 stress coverage.
-M15 remains optional. The six proposals below can be evaluated separately.
+The M15 C API remains optional. The six proposals below can be evaluated separately.
 
 **Test first (red):** reproduce the specific failure for each slice with deterministic tests.
 For an optimization, measure the current path before implementing a candidate.
@@ -2158,9 +2212,9 @@ The work belongs in farbenbuilds/uWebZockets. Its baseline commit
 3. On failure, revert the migration slices to restore the baseline pin. After a squash merge,
    revert the squash commit. Remote changes require explicit authorization.
 
-**Depends on:** M1-M14 passing and M16 decisions recorded, independent of optional M15; especially loop/backend close
-and cancellation contracts, M4 caller-supplied std.Io integration, M13 measured parity gates, and
-M14 cross-platform matrix.
+**Depends on:** M1-M14 passing and M16 decisions recorded, independent of the optional M15 C API.
+Verify loop/backend close and cancellation contracts, M4 caller-supplied std.Io integration, M13 measured
+parity gates, and the M14 cross-platform matrix.
 
 **Test first (red):** updated `uWebZockets/src/core/xev.zig` facade and
 `uWebZockets/tests/core-test/xev_tests.zig` contract tests import a tempus-backed module and fail on
