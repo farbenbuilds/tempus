@@ -196,11 +196,60 @@ pub fn build(b: *std.Build) void {
     );
     bench_install_step.dependOn(&bench_install_artifact.step);
 
+    const optional_bench_root = b.createModule(.{
+        .root_source_file = b.path("bench/io_uring_optional_bench.zig"),
+        .target = target,
+        .optimize = bench_optimize,
+        .imports = &.{
+            .{ .name = "tempus", .module = bench_tempus },
+        },
+    });
+    link_platform(optional_bench_root, target);
+    const optional_bench_exe = b.addExecutable(.{
+        .name = "tempus-io-uring-optional-bench",
+        .root_module = optional_bench_root,
+    });
+    const optional_bench_step = b.step(
+        "bench-optional",
+        "Run the Linux io_uring optional-feature benchmark (ReleaseSafe by default)",
+    );
+    const optional_bench_run = b.addRunArtifact(optional_bench_exe);
+    optional_bench_step.dependOn(&optional_bench_run.step);
+    const optional_bench_install_artifact = b.addInstallArtifact(optional_bench_exe, .{});
+    const optional_bench_install_step = b.step(
+        "bench-optional-install",
+        "Install the io_uring optional benchmark executable without altering package metadata",
+    );
+    optional_bench_install_step.dependOn(&optional_bench_install_artifact.step);
+
+    const profile_root = b.createModule(.{
+        .root_source_file = b.path("bench/io_uring_profile.zig"),
+        .target = target,
+        .optimize = bench_optimize,
+        .imports = &.{
+            .{ .name = "tempus", .module = bench_tempus },
+            .{ .name = "perf_workloads", .module = bench_workloads },
+        },
+    });
+    link_platform(profile_root, target);
+    const profile_exe = b.addExecutable(.{
+        .name = "tempus-io-uring-profile",
+        .root_module = profile_root,
+    });
+    const profile_install_artifact = b.addInstallArtifact(profile_exe, .{});
+    const profile_install_step = b.step(
+        "profile-install",
+        "Install the io_uring perf_event profile executable without altering package metadata",
+    );
+    profile_install_step.dependOn(&profile_install_artifact.step);
+
     const check_step = b.step("check", "Type-check the library and tests");
     check_step.dependOn(&lib.step);
     check_step.dependOn(&test_debug.step);
     check_step.dependOn(&test_safe.step);
     check_step.dependOn(&bench_exe.step);
+    check_step.dependOn(&optional_bench_exe.step);
+    check_step.dependOn(&profile_exe.step);
 
     const package_step = b.step("package", "Build the library and install package metadata");
     package_step.dependOn(b.getInstallStep());

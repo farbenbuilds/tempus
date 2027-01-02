@@ -72,7 +72,37 @@ test "IO uring state: layout constants and budget validation" {
     try std.testing.expectEqual(@as(u8, 3), @as(u8, @backingInt(state.OneshotState.cancel_requested)));
     try std.testing.expectEqual(@as(u8, 10), @as(u8, @backingInt(OpKind.recv_multishot)));
     try (BudgetConfig{}).validate();
-    try (BudgetConfig{ .max_oneshot = (1 << 24) - 1, .max_multishot = 1 }).validate();
+    const boundary: BudgetConfig = .{
+        .sq_entries = 4,
+        .cq_entries = 11,
+        .cq_cancel_reserve = 2,
+        .max_oneshot = 4,
+        .max_multishot = 4,
+        .max_provided_buffers = 1,
+    };
+    try boundary.validate();
+    try expect_invalid(.{
+        .sq_entries = 4,
+        .cq_entries = 10,
+        .cq_cancel_reserve = 2,
+        .max_oneshot = 4,
+        .max_multishot = 4,
+        .max_provided_buffers = 1,
+    });
+    try (BudgetConfig{ .cq_entries = 97 }).validate();
+    try expect_invalid(.{ .cq_entries = 96 });
+    try (BudgetConfig{
+        .max_oneshot = (1 << 24) - 1,
+        .max_multishot = 1,
+        .cq_entries = (1 << 24) + 17,
+    }).validate();
+    try expect_invalid(.{ .max_oneshot = 1 << 24, .max_multishot = 1, .cq_entries = (1 << 24) + 17 });
+    try expect_invalid(.{
+        .max_oneshot = std.math.maxInt(u32),
+        .max_multishot = std.math.maxInt(u32),
+        .cq_cancel_reserve = std.math.maxInt(u32),
+        .cq_entries = std.math.maxInt(u32),
+    });
     try expect_invalid(.{ .sq_entries = 0 });
     try expect_invalid(.{ .cq_entries = 16, .cq_cancel_reserve = 16 });
     try expect_invalid(.{ .cq_cancel_reserve = 0 });
@@ -257,38 +287,51 @@ test "IO uring state: reserved CQ headroom keeps control SQEs accepted" {
     const gpa = std.testing.allocator;
     const config: BudgetConfig = .{
         .sq_entries = 8,
-        .cq_entries = 4,
+        .cq_entries = 9,
         .cq_cancel_reserve = 2,
         .max_oneshot = 4,
         .max_multishot = 2,
         .max_provided_buffers = 4,
     };
+    try std.testing.expectEqual(
+        @as(u64, config.cq_entries),
+        @as(u64, config.max_oneshot) + config.max_multishot + config.cq_cancel_reserve + 1,
+    );
 
     var ring = try new_ring(config);
     defer ring.deinit(gpa);
-    try std.testing.expectEqual(@as(u32, 2), ring.user_cq_limit());
+    try std.testing.expectEqual(@as(u32, 7), ring.user_cq_limit());
 
-    const first = try ring.stage_oneshot(3, .read, 0x1, false);
-    const second = try ring.stage_oneshot(4, .write, 0x2, true);
-    try std.testing.expectEqual(@as(u32, 2), ring.used_user_cq());
-    try std.testing.expectError(error.QueueFull, ring.stage_oneshot(5, .poll_add, 0x3, false));
-    try std.testing.expectError(error.QueueFull, ring.stage_multishot(6, .accept_multishot, 1, 0x4));
+    var oneshots: [4]state.StageResult = undefined;
+    for (&oneshots, 0..) |*staged, index| {
+        staged.* = try ring.stage_oneshot(3 + @as(i32, @intCast(index)), .read, 0x10 + index, false);
+    }
+    const multi_a = try ring.stage_multishot(7, .accept_multishot, 1, 0x20);
+    const multi_b = try ring.stage_multishot(8, .accept_multishot, 1, 0x21);
+    try std.testing.expectEqual(@as(u32, 6), ring.used_user_cq());
+    try std.testing.expectError(error.QueueFull, ring.stage_oneshot(9, .poll_add, 0x22, false));
+    try std.testing.expectError(error.QueueFull, ring.stage_multishot(9, .accept_multishot, 1, 0x23));
 
-    const cancel = try ring.begin_cancel_oneshot(first.id);
+    const cancel = try ring.begin_cancel_oneshot(oneshots[0].id);
     const wake = try ring.arm_wake();
     try std.testing.expectError(error.Busy, ring.arm_wake());
-    try std.testing.expectError(error.QueueFull, ring.begin_cancel_oneshot(second.id));
-    ring.mark_submitted(4);
+    try std.testing.expectError(error.QueueFull, ring.begin_cancel_oneshot(oneshots[1].id));
+    ring.mark_submitted(8);
     try std.testing.expect(ring.has_in_flight_work());
 
     try expect_wake_rearm(ring.classify_cqe(wake, 8, 0, ecanceled));
     try expect_cancel_reaped(ring.classify_cqe(cancel.cancel_user_data, ecanceled, 0, ecanceled));
-    _ = try expect_oneshot_complete(&ring, first.user_data, ecanceled);
-    _ = try expect_oneshot_complete(&ring, second.user_data, 6);
+    _ = try expect_oneshot_complete(&ring, oneshots[0].user_data, ecanceled);
+    for (oneshots[1..]) |staged| {
+        _ = try expect_oneshot_complete(&ring, staged.user_data, 6);
+    }
+    for ([_]state.StageResult{ multi_a, multi_b }) |staged| {
+        _ = try expect_multishot_event(&ring, staged.user_data, 0, 0);
+    }
     try std.testing.expectEqual(@as(u32, 0), ring.used_user_cq());
     try std.testing.expect(!ring.has_in_flight_work());
 
-    const recovered = try ring.stage_multishot(8, .accept_multishot, 2, 0x5);
+    const recovered = try ring.stage_multishot(8, .accept_multishot, 2, 0x24);
     ring.mark_submitted(1);
     _ = try expect_multishot_event(&ring, recovered.user_data, 0, 0);
     try std.testing.expect(!ring.has_in_flight_work());
@@ -298,7 +341,7 @@ test "IO uring state: SQ staging capacity returns QueueFull" {
     const gpa = std.testing.allocator;
     const config: BudgetConfig = .{
         .sq_entries = 2,
-        .cq_entries = 8,
+        .cq_entries = 9,
         .cq_cancel_reserve = 2,
         .max_oneshot = 4,
         .max_multishot = 2,

@@ -290,18 +290,7 @@ pub const Backend = struct {
                     return;
                 }
             },
-            .io_uring => |*backend| {
-                for (backend.state.oneshots, 0..) |slot, index| {
-                    if (slot.get_state() == .unused or slot.token != token) continue;
-                    if (slot.get_state() == .cancel_requested) return;
-                    const id: io_uring_state.OpId = .{
-                        .index = @intCast(index),
-                        .generation = slot.generation,
-                    };
-                    try backend.cancel_oneshot(id);
-                    return;
-                }
-            },
+            .io_uring => |*backend| try backend.cancel_stream_token(token),
         }
     }
 

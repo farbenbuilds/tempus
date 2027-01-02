@@ -493,6 +493,37 @@ fn loop_regular_file_write() !void {
     try std.testing.expectEqualStrings("0123abc789", unchanged[0..]);
 }
 
+fn cancel_stream_token_skips_stale_matches() !void {
+    const gpa = std.testing.allocator;
+    var backend = try open_ring(gpa, .{});
+    defer backend.deinit();
+    const first = try posix.Runtime.pipe_nonblocking();
+    defer support.close_fd_quiet(first[0]);
+    defer support.close_fd_quiet(first[1]);
+    const second = try posix.Runtime.pipe_nonblocking();
+    defer support.close_fd_quiet(second[0]);
+    defer support.close_fd_quiet(second[1]);
+    var first_buf: [8]u8 = @splat(0);
+    var second_buf: [8]u8 = @splat(0);
+    _ = try backend.submit_read(first[0], &first_buf, 0, 0x901);
+    _ = try backend.submit_read(second[0], &second_buf, 0, 0x901);
+    try backend.cancel_stream_token(0x901);
+    try backend.cancel_stream_token(0x901);
+    try backend.cancel_stream_token(0x901);
+    var canceled: usize = 0;
+    var attempts: usize = 0;
+    while (attempts < 200 and canceled < 2) : (attempts += 1) {
+        for (try backend.poll(1_000_000)) |event| {
+            if (event.token != 0x901) continue;
+            try std.testing.expect(event.get_flags().canceled);
+            try std.testing.expectEqual(ecanceled, event.result_code);
+            canceled += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), canceled);
+    try std.testing.expect(!backend.has_user_work());
+}
+
 test "Platform io_uring: nop, timeouts, coalesced wake, and cross-thread wake" {
     if (comptime platform.is_linux) {
         try nop_timeouts_and_wake();
@@ -526,5 +557,11 @@ test "Platform io_uring: standalone regular file read and write use terminal CQE
 test "Platform io_uring: cleanup cancels rearmed wake generation after consumed wakes" {
     if (comptime platform.is_linux) {
         try cleanup_cancels_rearmed_wake_generation();
+    }
+}
+
+test "Platform io_uring: stream token cancel skips stale matches and stays idempotent" {
+    if (comptime platform.is_linux) {
+        try cancel_stream_token_skips_stale_matches();
     }
 }
