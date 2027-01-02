@@ -19,14 +19,18 @@ scripts, unittest tests, and package validation); PR #76 passed all 31 hosted
 checks. Merged PR #82-#89 add cache-line-isolated `WakeGate` wake gating,
 Linux io_uring in-ring wake drain, kqueue/IOCP parity, the ReleaseFast
 head-to-head comparison runner and charts in [bench/README.md](bench/README.md),
-and `.github/workflows/bench-compare.yml`; live run `53169994833` passed both
-compare and refresh jobs and PR #89 merged the refreshed files at `d84a213`
-(workflow evidence only, not a parity pass). Merged PR #92-#95 add the
-benchmark RSS capacity profile, pinned zix TCP/UDP harness, Linux epoll
-persistent stream registration, and Linux io_uring slot/cancel polish with
-optional-feature benchmarks; local Priority 1 wake-path diagnostics and tests
-are recorded in `bench/perf-wake.md`, while committed hosted comparison output
-remains the `d84a213` snapshot until refresh. See
+and `.github/workflows/bench-compare.yml`; historical live run `53169994833`
+passed both compare and refresh jobs and PR #89 merged the refreshed files at
+`d84a213` (workflow evidence only, not a parity pass). Merged PR #92
+(`82207c0`), #93 (`df271ba`), #95 (`4a333f3`), #94 (`d811174`), and #96
+(`07c173b`) add the benchmark RSS capacity profile and init-memory attribution,
+pinned zix TCP/UDP comparison harness, persistent Linux epoll stream
+registration, Linux io_uring slot/cancel polish with optional-feature
+benchmarks, and Priority 1 wake-path diagnostics and scan fast paths; each
+recorded 31 checks passed and 2 skipped on its final head. Run `53260651276`
+at `07c173b` passed both compare and refresh jobs and PR #97 (`a6145b9`,
+`[skip ci]`) merged refreshed `bench/README.md` and charts verified with
+`report.py --check` on the downloaded artifact. See
 [CODEBASE.md](CODEBASE.md#source-layout) for module boundaries and paths,
 [TESTING.md](TESTING.md#local-verification-evidence) for central verification
 evidence including merged PR results and historical `/bench` runs, and
@@ -63,8 +67,11 @@ macOS (Intel and arm64), Windows, a FreeBSD x86_64 VM, locked Nix checks, a lint
 workflow with pre-commit and Python release tests, 21
 compile-only cross build/check targets including `arm-linux-musleabihf`, and
 `.github/workflows/bench-compare.yml`; PR #76 passed all 31 hosted checks, PR
-#83-#88 each recorded 31/31 pull-request checks green, and live
-`bench-compare` run `53169994833` passed compare and refresh. NetBSD, OpenBSD,
+#83-#88 each recorded 31/31 pull-request checks green, PR #92/#93/#94/#95/#96
+each recorded 31 checks passed and 2 skipped on final heads, historical
+`bench-compare` run `53169994833` passed compare and refresh, and final run
+`53260651276` at `07c173b` passed both jobs before PR #97 (`a6145b9`,
+`[skip ci]`) merged the refreshed charts. NetBSD, OpenBSD,
 and `arm-linux-musleabihf` remain
 compile-only and DragonFly is
 not compile-checked because its libc is unavailable in the verified toolchain.
@@ -297,12 +304,19 @@ downloads only that artifact, rewrites only the five allowlisted files
 uploads the `bench-refresh-<sha>` artifact before attempting a direct push. When
 the default branch rejects direct pushes it falls back to `bench/refresh-charts`,
 first attempts `gh pr create`, and logs the compare URL when repository settings
-block Actions pull-request creation. On merge of PR #88 (`3b6e21b`), live run `53169994833` passed both
-`Compare ReleaseFast Benchmarks` (`164649680910`) and `Refresh Bench Charts and
-Summary` (`164650605275`); `refresh` fell back to `bench/refresh-charts` and PR
-#89 (`d84a213`) squash-merged the refreshed hosted `ubuntu-24.04` charts and
-summary table. This is workflow evidence only and does not declare the Global
-Parity Gate passed; version `0.1.0` remains unreleased.
+block Actions pull-request creation. Historical run `53169994833` on merge of PR
+#88 (`3b6e21b`) passed both `Compare ReleaseFast Benchmarks` (`164649680910`)
+and `Refresh Bench Charts and Summary` (`164650605275`); `refresh` fell back to
+`bench/refresh-charts` and PR #89 (`d84a213`) squash-merged the refreshed hosted
+`ubuntu-24.04` charts and summary table. Later run `53260651276` at `07c173b`
+passed both jobs and PR #97 (`a6145b9`, `[skip ci]`) merged the refreshed files;
+the downloaded compare artifact passes `report.py --check`. The report records
+pinned zix TCP/UDP rows with explicit skipped reasons for four absent public
+primitives. Zix uses one in-process pinned `.URING` server worker, one shared
+endpoint, one nonblocking client loop, and 4-byte TCP framing, so its rows are
+observed results rather than a like-for-like ranking; no cross-library ranking
+or parity claim is made. This is workflow evidence only and does not declare the
+Global Parity Gate passed; version `0.1.0` remains unreleased.
 
 ## Pre-commit Hooks
 

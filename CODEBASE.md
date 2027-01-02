@@ -26,15 +26,19 @@ artifact and zero failures (workflow evidence only, not a parity pass).
 Merged PR #82-#89 add cache-line-isolated `WakeGate` wake gating across Linux
 epoll/io_uring, kqueue, and IOCP with io_uring in-ring wake drain, the
 ReleaseFast head-to-head comparison runner and SVG charts in `bench/README.md`,
-and `.github/workflows/bench-compare.yml`; live run `53169994833` passed compare
-and refresh and PR #89 merged the refreshed files at `d84a213` (workflow
-evidence only, not a parity pass). Merged PR #92 adds the benchmark RSS
-capacity profile and init-memory attribution, PR #93 the pinned zix TCP/UDP
-comparison harness, PR #94 Linux io_uring slot/cancel polish with
-optional-feature benchmarks, and PR #95 persistent Linux epoll stream
-registration. Local Priority 1 wake-path diagnostics and tests live in
-`bench/diagnostics/` and `bench/perf-wake.md`; committed hosted comparison
-output remains the `d84a213` snapshot until refresh.
+and `.github/workflows/bench-compare.yml`; historical live run `53169994833`
+passed compare and refresh and PR #89 merged the refreshed files at `d84a213`
+(workflow evidence only, not a parity pass). Merged PR #92 (`82207c0`), #93
+(`df271ba`), #95 (`4a333f3`), #94 (`d811174`), and #96 (`07c173b`) add the
+benchmark RSS capacity profile and init-memory attribution, pinned zix TCP/UDP
+comparison harness, persistent Linux epoll stream registration, Linux io_uring
+slot/cancel polish with optional-feature benchmarks, and Priority 1 wake-path
+diagnostics and scan fast paths; each recorded 31 checks passed and 2 skipped
+on its final head. Run `53260651276` at `07c173b` passed both compare and
+refresh jobs and PR #97 (`a6145b9`, `[skip ci]`) merged refreshed `bench/README.md`
+and charts verified with `report.py --check` on the downloaded artifact.
+Priority 1 diagnostics and tests live in
+`bench/diagnostics/` and `bench/perf-wake.md`.
 Per-run evidence, merged PR results,
 and historical `/bench` runs, counts, run IDs, and baselines live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
@@ -1180,9 +1184,12 @@ there without a publication gate.
   `.github/workflows/bench-compare.yml` sets `permissions: {}`, runs a read-only
   `ubuntu-24.04` compare job and a trusted-checkout default-branch-guarded
   refresh job, aligns Peak RSS on Linux via `/proc/self/status` `VmHWM` with a
-  `getrusage` fallback, and writes only the five allowlisted files; live run
-  `53169994833` passed both jobs and PR #89 merged the refreshed files at
-  `d84a213` (workflow evidence only, not a parity pass).
+  `getrusage` fallback, and writes only the five allowlisted files; historical
+  live run `53169994833` passed both jobs and PR #89 merged the refreshed files
+  at `d84a213`; run `53260651276` at `07c173b` passed both jobs and PR #97
+  (`a6145b9`, `[skip ci]`) merged the refreshed files, verified with
+  `report.py --check` on the downloaded artifact (workflow evidence only, not a
+  parity pass).
 - `bench/diagnostics/` provides the opt-in `zig build diagnostics` drivers
   (`phase`, `producer`, `gate`, `variants`) with `-Ddiagnostics-optimize=safe|fast`
   (default `fast`), and `zig build check` compiles the diagnostic drivers on
@@ -1549,7 +1556,9 @@ authorization/report scripts, a `contents: read` benchmark job running read-only
 a `contents: read`/`pull-requests: write` comment job that validates the
 artifact URL and posts a link rather than escaped output. Original PR #74 live
 `/bench` runs remain historical in TESTING.md with PR #72/#74/#73/#75/#76 hosted
-check results (PR #76 passed all 31 hosted checks), merged PR #77
+check results (PR #76 passed all 31 hosted checks), PR #92/#93/#94/#95/#96 each
+recorded 31 checks passed and 2 skipped on final heads with the refreshed charts
+merged by PR #97 (`a6145b9`), merged PR #77
 sparse-scan/liveness layout entries, and refactored `/bench` run `53107901809`
 on PR #78 head `546c3479d9486ac552c04b01d86ec7ad39834ef6` (12 backend and 6
 parity records, zero failures; workflow evidence only, not a parity pass).

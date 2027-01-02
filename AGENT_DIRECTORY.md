@@ -9,14 +9,17 @@ Merged PR #82-#89 add cache-line-isolated `WakeGate` wake gating across Linux
 epoll/io_uring, kqueue, and IOCP with io_uring in-ring wake drain, the
 ReleaseFast head-to-head comparison runner and charts in
 [bench/README.md](bench/README.md), and `.github/workflows/bench-compare.yml`;
-live run `53169994833` passed compare and refresh and PR #89 merged the
-refreshed files at `d84a213` (workflow evidence only, not a parity pass).
-Merged PR #92-#95 add the benchmark RSS capacity profile, pinned zix TCP/UDP
-harness, Linux epoll persistent stream registration, and Linux io_uring
-slot/cancel polish with optional-feature benchmarks; local Priority 1
-wake-path diagnostics and tests live in `bench/perf-wake.md` and committed
-hosted comparison output stays at `d84a213` until refresh.
-Verification evidence, merged PR
+historical live run `53169994833` passed compare and refresh and PR #89 merged
+the refreshed files at `d84a213` (workflow evidence only, not a parity pass).
+Merged PR #92 (`82207c0`), #93 (`df271ba`), #95 (`4a333f3`), #94 (`d811174`),
+and #96 (`07c173b`) add the benchmark RSS capacity profile and init-memory
+attribution, pinned zix TCP/UDP comparison harness, persistent Linux epoll
+stream registration, Linux io_uring slot/cancel polish with optional-feature
+benchmarks, and Priority 1 wake-path diagnostics and scan fast paths; each
+recorded 31 checks passed and 2 skipped on its final head. Run `53260651276`
+at `07c173b` passed both compare and refresh jobs and PR #97 (`a6145b9`,
+`[skip ci]`) merged refreshed `bench/README.md` and charts verified with
+`report.py --check` on the downloaded artifact. Verification evidence, merged PR
 results, and historical `/bench` runs live in [TESTING.md](TESTING.md); measured
 performance and open parity gaps live in [PERFORMANCE.md](PERFORMANCE.md);
 gates live in [TODO.md](TODO.md). `0.1.0` is unreleased; M15 is policy-gated and
@@ -354,7 +357,9 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `tests/check-test/{m13_surface,m13_perf_surface}_test.zig`,
   `tests/support/{counting_allocator,fake_backends}.zig`, benchmark
   harness/workload sources in
-  `bench/{main,harness,simd_bench,parity,io_uring_optional_bench,io_uring_optional_support,io_uring_profile}.zig`, M14
+  `bench/{main,harness,simd_bench,parity,memory_profile}.zig` and
+  `bench/io_uring_{optional_bench,optional_support,profile}.zig`,
+  `bench/diagnostics/*.zig`, M14
   stress/parity/validator sources
   `tests/stress-test/cancellation_close_stress_test.zig`,
   `tests/contract-test/platform_parity_test.zig`,
@@ -365,7 +370,11 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `tests/platform-test/winsock_startup_test.zig` deterministic Winsock startup
   state checks, merged PR #82-#89 wake-gate coverage in
   `tests/platform-test/{wake_gate,epoll_wake_gate,io_uring_wake_gate,kqueue_wake_gate,iocp_wake_gate}_test.zig`
-  and `tests/perf-test/perf_validator_gate_test.zig`, and
+  and `tests/perf-test/perf_validator_gate_test.zig`, merged PR #92-#96 cases
+  such as `bench/memory_profile.zig`, `tests/perf-test/{perf_bench_config,linux_async_controls_test}.zig`,
+  `tests/platform-test/epoll_persistent*_test.zig`,
+  `tests/platform-test/io_uring_{optional,state_extra}_test.zig`, and
+  `bench/diagnostics/*.zig`, and
   stream core, TCP loopback, capability/fallback/no-replay, token isolation,
   teardown/rearm rollback, synthetic no-OS-code and late partial cancellation,
   close-drain, accepted-socket adoption/SIGPIPE suppression, Windows pre-bind
@@ -406,10 +415,12 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `scripts/test_bench_compare_{release,report,workflow,zix}.py` (116 Python
   tests total on Windows and Linux), `bench/README.md` markers and
   `bench/charts/*.svg`, and split-permission `.github/workflows/bench-compare.yml`;
-  live run `53169994833` passed compare and refresh and PR #89 (`d84a213`)
-  merged the refreshed hosted charts (workflow evidence only, not a parity
-  pass). Keep commands verified and never document unverified commands,
-  CI runs, releases, or performance parity.
+  historical live run `53169994833` passed compare and refresh and PR #89
+  (`d84a213`) merged the refreshed hosted charts (workflow evidence only, not a
+  parity pass); final run `53260651276` at `07c173b` passed both jobs and PR #97
+  (`a6145b9`, `[skip ci]`) merged the refreshed charts after `report.py --check`
+  on the downloaded artifact. Keep commands verified and never document
+  unverified commands, CI runs, releases, or performance parity.
 - `docs` owns human and agent documentation, GitHub templates, the roster, and
   client agent configuration, including `bench/README.md` prose outside the
   generated `<!-- bench-results:start -->`/`<!-- bench-results:end -->` markers.
@@ -463,9 +474,13 @@ evidence only, not a parity pass). Merged PR #82-#89 add the wake-gate modules
 and tests, `-Dbench-optimize=safe|fast` and `bench-install` bench wiring,
 comparison scripts/harnesses and unittest modules (116 Python tests total),
 `bench/README.md` and `bench/charts/*.svg`, and `.github/workflows/bench-compare.yml`
-(PR #83-#88 each recorded 31/31 hosted checks green; live run `53169994833`
-passed compare and refresh and PR #89 merged the refreshed files at `d84a213`,
-workflow evidence only, not a parity pass). Verification evidence, merged PR results,
+(PR #83-#88 each recorded 31/31 hosted checks green; historical live run
+`53169994833` passed compare and refresh and PR #89 merged the refreshed files
+at `d84a213`; PR #92 (`82207c0`), #93 (`df271ba`), #95 (`4a333f3`), #94
+(`d811174`), and #96 (`07c173b`) each recorded 31 checks passed and 2 skipped
+on final heads; run `53260651276` at `07c173b` passed both jobs and PR #97
+`a6145b9` merged the refreshed files; all workflow evidence only, not a parity
+pass). Verification evidence, merged PR results,
 local M14 checks, and
 historical `/bench` runs and baselines live in TESTING.md; measured results and the
 open Global Parity Gate live in PERFORMANCE.md. Kqueue stream, UDP, pipe/TTY,
@@ -489,7 +504,7 @@ git status --short
 
 Package and workflow changes also run `zig build package`, `zig build
 verify-release` (Python 3 development step), and
-`python3 -m unittest discover -s scripts` (104 tests covering release,
+`python3 -m unittest discover -s scripts` (116 tests covering release,
 `/bench`, and ReleaseFast comparison tooling); `zig build bench` accepts
 `-Dbench-optimize=safe|fast`, `zig build bench-install -Dbench-optimize=fast`
 installs bench artifacts, and `scripts/bench_compare/{setup_competitors,runner,report}.py`

@@ -40,24 +40,27 @@ Merged PR #82-#89 add cache-line-isolated `WakeGate` wake gating across Linux
 epoll/io_uring, kqueue, and IOCP with io_uring in-ring wake drain, the
 ReleaseFast head-to-head comparison runner and SVG charts in
 [bench/README.md](bench/README.md), and `.github/workflows/bench-compare.yml`;
-live run `53169994833` passed both compare and refresh jobs and PR #89 merged
-the refreshed charts at `d84a213` (workflow evidence only, not a parity pass).
-Merged PR #92-#95 add the benchmark RSS capacity profile, pinned zix TCP/UDP
-comparison harness, Linux epoll persistent stream registration, and Linux
-io_uring slot/cancel polish with optional-feature benchmarks; local Priority 1
-wake-path diagnostics and tests are recorded in `bench/perf-wake.md`, and the
-committed comparison tables/charts remain the hosted `d84a213` snapshot until
-the hosted refresh workflow runs.
-See [TESTING.md](TESTING.md) for
+historical live run `53169994833` passed both compare and refresh jobs and PR
+#89 merged the refreshed charts at `d84a213` (workflow evidence only, not a
+parity pass). Merged PR #92 (`82207c0`), #93 (`df271ba`), #95 (`4a333f3`), #94
+(`d811174`), and #96 (`07c173b`) add the benchmark RSS capacity profile and
+init-memory attribution, pinned zix TCP/UDP comparison harness, Linux epoll
+persistent stream registration, Linux io_uring slot/cancel polish with
+optional-feature benchmarks, and Priority 1 wake-path diagnostics and scan fast
+paths; each recorded 31 checks passed and 2 skipped on its final head. Run
+`53260651276` at `07c173b` passed both compare and refresh jobs and PR #97
+(`a6145b9`, `[skip ci]`) merged the refreshed comparison tables and charts,
+verified with `report.py --check` on the downloaded artifact. See
+[TESTING.md](TESTING.md) for
 per-run verification evidence, merged PR results, and historical `/bench` runs
 and records,
 and [PERFORMANCE.md](PERFORMANCE.md) for measured results and open parity gaps.
 `0.1.0` is unreleased. The Global Parity Gate remains open before M17: M13
-throughput/latency/RSS and syscall-accounting gaps remain, the hosted
-`ubuntu-24.04` ReleaseFast comparison shows open `async_wake` throughput/latency
-and Peak RSS gaps, and the M14 diagnostic native Linux rerun failed at least one
-threshold on every Tempus-versus-reference row on that host without replacing
-the M13 record. M15 is policy-gated; M16,
+throughput/latency/RSS and syscall-accounting gaps remain, the final hosted
+`ubuntu-24.04` ReleaseFast comparison at `a6145b9` shows open `async_wake`
+throughput/latency and Peak RSS gaps, and the M14 diagnostic native Linux rerun
+failed at least one threshold on every Tempus-versus-reference row on that host
+without replacing the M13 record. M15 is policy-gated; M16,
 examples, and M17 downstream migration remain planned or deferred. Kqueue
 runtime suites run only on native kqueue targets. The repository contains the
 architecture and policy documents, the MIT license, Nix development shells pinned
@@ -245,9 +248,16 @@ and TTY/console transports:
   `IORING_OP_READ` wake drain with `POLL_ADD` init-probe fallback, ReleaseFast
   comparison build options `-Dbench-optimize=safe|fast` and `bench-install`,
   `scripts/bench_compare/*` with pinned competitor harnesses, and
-  `bench/README.md` plus `bench/charts/*.svg`; `.github/workflows/bench-compare.yml`
-  ran live as run `53169994833` and PR #89 merged the refreshed charts at
-  `d84a213` (workflow evidence only, not a parity pass),
+  `bench/README.md` plus `bench/charts/*.svg`; historical live run
+  `53169994833` passed both jobs and PR #89 merged refreshed charts at
+  `d84a213`, final run `53260651276` at `07c173b` passed both jobs and PR #97
+  (`a6145b9`, `[skip ci]`) merged the refreshed charts after `report.py --check`
+  on the downloaded artifact (workflow evidence only, not a parity pass),
+- merged PR #92-#96 add `bench/memory_profile.zig`,
+  `bench/io_uring_{optional_bench,optional_support,profile}.zig`,
+  `bench/diagnostics/*.zig`, epoll persistent tests, io_uring optional/state
+  tests, and Priority 1 diagnostics and tests; each recorded 31 checks passed
+  and 2 skipped on its final head,
 - deterministic tests under `tests/` (`tests/check-test/`, `tests/error-test/`,
   `tests/handle-test/`, `tests/request-test/`, `tests/completion-test/`,
   `tests/timer-test/`, `tests/loop-test/`, `tests/observers-test/`,
@@ -316,12 +326,15 @@ and TTY/console transports:
 
 M0-M13 are implemented and verified, and the M14 hardening tree is merged
 (PR #72/#73/#74/#75/#76/#77); PR #76 passed all 31 hosted checks.
-Merged PR #82-#95 add WakeGate/kqueue/IOCP parity, the ReleaseFast comparison
+Merged PR #82-#96 add WakeGate/kqueue/IOCP parity, the ReleaseFast comparison
 runner, benchmark RSS capacity profile, pinned zix harness, Linux epoll
-persistent stream registration, and Linux io_uring slot/cancel polish with
-optional-feature benchmarks; local Priority 1 wake-path diagnostics and tests
-live in `bench/perf-wake.md`, and hosted charts stay at `d84a213` until refresh.
-Per-run counts, merged PR results, historical `/bench` runs, and guard notes are
+persistent stream registration, Linux io_uring slot/cancel polish with
+optional-feature benchmarks, and Priority 1 wake-path diagnostics and scan fast
+paths; each PR #92-#96 recorded 31 checks passed and 2 skipped on its final
+head, and PR #97 (`a6145b9`, `[skip ci]`) merged the refreshed hosted charts
+after run `53260651276` at `07c173b` passed both jobs and `report.py --check`
+verified the downloaded artifact. Per-run counts, merged PR results, historical
+`/bench` runs, and guard notes are
 in [TESTING.md](TESTING.md#local-verification-evidence); measured results and
 open external parity gaps are in [PERFORMANCE.md](PERFORMANCE.md).
 The policy-gated M15 C facade, M16 experiments/adapters, and M17 downstream
@@ -337,9 +350,12 @@ build/check on 21 targets including `arm-linux-musleabihf`, the main-only
 trusted-checkout manual/`/bench` benchmark workflow with Python authorization
 and report scripts, 7-day artifact retention, and a validated artifact link
 comment, and the split-permission `.github/workflows/bench-compare.yml`
-ReleaseFast head-to-head comparison and chart-refresh workflow whose live run
-`53169994833` passed both jobs before PR #89 merged the refreshed files at
-`d84a213` (workflow evidence only, not a parity pass). Original PR #74 live
+ReleaseFast head-to-head comparison and chart-refresh workflow whose historical
+run `53169994833` passed both jobs before PR #89 merged the refreshed files at
+`d84a213`; final run `53260651276` at `07c173b` passed both jobs before PR #97
+(`a6145b9`, `[skip ci]`) merged the refreshed files, with `report.py --check`
+passing on the downloaded artifact (workflow evidence only, not a parity pass).
+Original PR #74 live
 `/bench` runs remain historical; refactored
 `/bench` run `53107901809` on PR #78 head
 `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and

@@ -203,9 +203,14 @@ tooling stays separate from the library.
   Merged PR #82-#89 add wake-gate tests
   `tests/platform-test/{wake_gate,epoll_wake_gate,io_uring_wake_gate,kqueue_wake_gate,iocp_wake_gate}_test.zig`,
   `tests/perf-test/perf_validator_gate_test.zig`, and comparison unittest
-  modules `scripts/test_bench_compare_{release,report,workflow}.py` (104 Python
-  tests total), with `bench/README.md`, `bench/charts/*.svg`, and
-  `.github/workflows/bench-compare.yml`.
+  modules `scripts/test_bench_compare_{release,report,workflow,zix}.py` (116
+  Python tests total), with `bench/README.md`, `bench/charts/*.svg`, and
+  `.github/workflows/bench-compare.yml`. Merged PR #92 (`82207c0`), #93
+  (`df271ba`), #95 (`4a333f3`), #94 (`d811174`), and #96 (`07c173b`) add the
+  RSS capacity/attribution profile, pinned zix harness, Linux epoll persistent
+  registration, io_uring slot/cancel polish with optional benchmarks, and
+  Priority 1 wake diagnostics/scan fast paths; each recorded 31 checks passed
+  and 2 skipped on its final head.
   The Python scripts and
   tests cover manifest
   dependency/path and semver/README/tag/archive/library/installed-metadata
@@ -279,11 +284,34 @@ tooling stays separate from the library.
 
 ## Local verification evidence
 
-Integrated local verification of the unpublished Priority 1 branch rebased
-onto local main `d811174` (which includes merged PR #92-#95: benchmark RSS
-capacity profile, pinned zix harness, Linux epoll persistent stream
-registration, and io_uring slot/cancel polish with optional-feature
-benchmarks), Linux x86_64 Zig 0.17.1 in the pinned Nix shell, passed:
+Final merged PR and hosted refresh evidence: merged PR #92 (`82207c0`,
+Priority 4 RSS capacity profile and init-memory attribution), #93 (`df271ba`,
+pinned zix TCP/UDP comparison harness), #95 (`4a333f3`, persistent Linux epoll
+stream registration), #94 (`d811174`, io_uring slot/cancel polish with optional
+benchmarks), and #96 (`07c173b`, Priority 1 wake diagnostics and scan fast
+paths) each recorded 31 checks passed and 2 skipped on final heads. Run
+`53260651276` at `07c173b` passed both `Compare ReleaseFast Benchmarks` and
+`Refresh Bench Charts and Summary`, and PR #97 (`a6145b9`, `[skip ci]`) merged
+`bench/README.md` and the four charts. Running `python3
+scripts/bench_compare/report.py --check` on the downloaded
+`bench-compare-07c173be...` artifact reports `bench/README.md` and all four
+charts match generated output (36 records: 31 measured, 5 skipped). The final
+hosted run used an AMD EPYC 9V74 host; historical run `53169994833` used an
+Intel Xeon 6973P-C host, so absolute cross-run differences are not rankings.
+Final docs-only integration verification on `a6145b9` with these documentation
+edits passed `nix develop --no-update-lock-file -c sh -c 'zig build && zig build
+test --summary all'` (`5/5` steps, `1888/1890` tests passed with `2` skipped:
+Debug and ReleaseSafe each `944 pass, 1 skip`), `nix develop
+--no-update-lock-file -c python3 -m unittest discover -s scripts` (`116` tests
+`OK`), `report.py --check` on the downloaded artifact, relative-link and
+balanced-fence checks, a 120-column audit, `git diff --check`, and
+`pre-commit run --all-files`.
+
+Historical pre-merge local verification of the Priority 1 branch rebased onto
+local main `d811174` (which includes merged PR #92-#95: benchmark RSS capacity
+profile, pinned zix harness, Linux epoll persistent stream registration, and
+io_uring slot/cancel polish with optional-feature benchmarks), later merged as
+PR #96, Linux x86_64 Zig 0.17.1 in the pinned Nix shell, passed:
 `nix develop --no-update-lock-file -c zig fmt --check .`, `nix develop
 --no-update-lock-file -c zig build`, `nix develop --no-update-lock-file -c zig
 build check` (library, tests, bench, optional/profile executables, and Linux
@@ -298,10 +326,10 @@ records (six workloads on forced epoll and io_uring) completed with zero
 failures, `alloc_calls == 0` post-init, `live_bytes_after_deinit == 0`, and
 compact init totals `54,016 B` epoll / `54,088 B` io_uring, and `nix develop
 --no-update-lock-file -c python3 -m unittest discover -s scripts` with
-`116` tests `OK`. The committed `bench/README.md` tables and charts remain the
-hosted `d84a213` snapshot; these local runs do not refresh hosted output or
-close the Global Parity Gate. Earlier pre-integration local evidence stays
-distinct below.
+`116` tests `OK`. At that pre-merge point, committed `bench/README.md` tables
+and charts were still the hosted `d84a213` snapshot; the later PR #97 hosted
+refresh is recorded above, and these local runs did not close the Global Parity
+Gate. Earlier pre-integration local evidence stays distinct below.
 
 Historical local Priority 1 wake-path follow-up rebased onto main `df271ba`
 before the P2/P3 merge (Linux x86_64 Zig 0.17.1 in the pinned Nix shell) passed:
@@ -397,9 +425,13 @@ isolated trials) and `Refresh Bench Charts and Summary` (`164650605275`, 9s);
 because `main` has review protection and Actions pull-request creation is
 disabled, `refresh` fell back to pushing the five refreshed files to
 `bench/refresh-charts` and PR #89 (`d84a213`) squash-merged the refreshed
-hosted `ubuntu-24.04` charts and summary table onto `main`. This is workflow
-evidence only and not a parity pass: the Global Parity Gate remains open before
-M17 and `0.1.0` remains unreleased.
+hosted `ubuntu-24.04` charts and summary table onto `main`. Later final run
+`53260651276` at `07c173b` passed both `Compare ReleaseFast Benchmarks` and
+`Refresh Bench Charts and Summary`; PR #97 (`a6145b9`, `[skip ci]`) merged the
+refreshed files, and `report.py --check` on the downloaded artifact confirmed
+`bench/README.md` and all four charts match. This is workflow evidence only and
+not a parity pass: the Global Parity Gate remains open before M17 and `0.1.0`
+remains unreleased.
 
 - Pre-refactor local Linux x86_64 Zig 0.17.1 runs used the earlier Zig release
   tooling and release test suite; their results remain historical. The tree
@@ -467,10 +499,14 @@ M17 and `0.1.0` remains unreleased.
   M14 diagnostic rerun, and hosted ReleaseFast comparison gaps remain open.
   Release readiness and pre-refactor matching tag verification are recorded
   above; version `0.1.0` remains `Unreleased` in `CHANGELOG.md` and no release
-  exists. Hosted checks were observed on pull requests through PR #88, the
-  refactored `/bench` run on PR #78, and live `bench-compare` run `53169994833`;
-  the post-merge `main` push test run `53113021143` at `83f0a30` completed
-  successfully, and historical local results are not CI evidence.
+  exists. Hosted checks were observed on pull requests through PR #96
+  (including PR #92/#93/#94/#95/#96 with 31 checks passed and 2 skipped on final
+  heads), the refactored `/bench` run on PR #78, historical live
+  `bench-compare` run `53169994833`, and final live `bench-compare` run
+  `53260651276` at `07c173b`, with PR #97 (`a6145b9`, `[skip ci]`) merging the
+  refreshed charts verified by `report.py --check`; the post-merge `main` push
+  test run `53113021143` at `83f0a30` completed successfully, and historical
+  local results are not CI evidence.
 
 Combined-tree verification at commit `2f7ff24` (PR #70) covers M13 SIMD
 differential tests, comptime layout proofs, hot-path counters, Linux backend
@@ -1430,11 +1466,16 @@ and PR #80 (`83f0a30`) each recorded 31/31 hosted checks green on their pull
 requests; merged PR #82 (`be94f67`) recorded passing test/lint runs
 `53121786318` / `53121786255`, merged PR #83 (`e660e3f`), PR #84 (`9eac93c`),
 PR #85 (`c5a50eb`), PR #86 (`9fe9fb0`), PR #87 (`a724e41`), and PR #88
-(`3b6e21b`) each recorded 31/31 pull-request checks green, and live
+(`3b6e21b`) each recorded 31/31 pull-request checks green; historical live
 `bench-compare.yml` run `53169994833` passed compare and refresh before PR #89
-(`d84a213`) merged the refreshed charts; the post-merge `main` push test run
-`53113021143` at `83f0a30` completed successfully. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full check list.
+(`d84a213`) merged the refreshed charts; merged PR #92 (`82207c0`), #93
+(`df271ba`), #95 (`4a333f3`), #94 (`d811174`), and #96 (`07c173b`) each recorded
+31 checks passed and 2 skipped on final heads; final run `53260651276` at
+`07c173b` passed both jobs before PR #97 (`a6145b9`, `[skip ci]`) merged the
+refreshed charts verified with `report.py --check` on the downloaded artifact;
+the post-merge `main` push test run `53113021143` at `83f0a30` completed
+successfully. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the full
+check list.
 
 ## CI workflow rationale
 
