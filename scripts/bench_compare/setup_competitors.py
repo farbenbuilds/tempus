@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -276,6 +277,120 @@ def zio_build_command(zig, source_dir, harness_dir, output, cache_dir):
     ]
 
 
+ZIX_OPTIONS_TEMPLATE = """pub const version = "{version}";
+pub const user_agent = "{user_agent}";
+"""
+
+
+def zix_build_dir(cache_dir):
+    return Path(cache_dir) / "build" / "zix"
+
+
+def zix_options_path(cache_dir):
+    return zix_build_dir(cache_dir) / "zon_options.zig"
+
+
+def zix_dictionary_path(cache_dir):
+    return zix_build_dir(cache_dir) / "brotli_dictionary.bin"
+
+
+def read_zix_metadata(source_dir):
+    zon_path = Path(source_dir) / "build.zig.zon"
+    try:
+        text = zon_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SetupError("missing_zix_metadata", str(zon_path)) from exc
+    version = re.search(r'\.version\s*=\s*"([^"]+)"', text)
+    user_agent = re.search(r'\.user_agent\s*=\s*"([^"]+)"', text)
+    if version is None or user_agent is None:
+        raise SetupError("invalid_zix_metadata", str(zon_path))
+    return version.group(1), user_agent.group(1)
+
+
+def write_zix_options(source_dir, cache_dir):
+    version, user_agent = read_zix_metadata(source_dir)
+    path = zix_options_path(cache_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        ZIX_OPTIONS_TEMPLATE.format(version=version, user_agent=user_agent),
+        encoding="ascii",
+    )
+    return path
+
+
+def zix_dictionary_gen_command(zig, source_dir, cache_dir, output):
+    generator = (
+        Path(source_dir) / "src" / "utils" / "compression" / "brotli_dictionary.gen.zig"
+    ).as_posix()
+    return [
+        zig,
+        "build-exe",
+        "-O",
+        "ReleaseFast",
+        f"-Mroot={generator}",
+        "--cache-dir",
+        (Path(cache_dir) / "zig-cache").as_posix(),
+        f"-femit-bin={Path(output).as_posix()}",
+    ]
+
+
+def prepare_zix_build(source_dir, cache_dir, zig, run=None, env=None):
+    if run is None:
+        run = subprocess.run
+    cache_dir = Path(cache_dir)
+    write_zix_options(source_dir, cache_dir)
+    output = zix_dictionary_path(cache_dir)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.is_file() and output.stat().st_size > 0:
+        return output
+    name = "brotli_dictionary_gen.exe" if os.name == "nt" else "brotli_dictionary_gen"
+    generator_binary = zix_build_dir(cache_dir) / name
+    _run_build(
+        zix_dictionary_gen_command(zig, source_dir, cache_dir, generator_binary),
+        None,
+        run,
+        env=env,
+    )
+    _run_build([str(generator_binary), str(output)], None, run, env=env)
+    if not output.is_file():
+        raise SetupError("missing_artifact", str(output))
+    return output
+
+
+def zix_build_command(zig, source_dir, harness_dir, output, cache_dir):
+    root = (Path(harness_dir) / "zix_bench.zig").as_posix()
+    zix = (Path(source_dir) / "src" / "lib.zig").as_posix()
+    options = zix_options_path(cache_dir).as_posix()
+    dictionary = zix_dictionary_path(cache_dir).as_posix()
+    cache = (Path(cache_dir) / "zig-cache").as_posix()
+    binary = Path(output).as_posix()
+    return [
+        zig,
+        "build-exe",
+        "-O",
+        "ReleaseFast",
+        "--dep",
+        "zix",
+        f"-Mroot={root}",
+        "-O",
+        "ReleaseFast",
+        "--dep",
+        "zon_options",
+        "--dep",
+        "brotli_dictionary.bin",
+        f"-Mzix={zix}",
+        "-O",
+        "ReleaseFast",
+        f"-Mzon_options={options}",
+        "-O",
+        "ReleaseFast",
+        f"-Mbrotli_dictionary.bin={dictionary}",
+        "--cache-dir",
+        cache,
+        f"-femit-bin={binary}",
+    ]
+
+
 def _run_build(command, cwd, run, env=None):
     result = _capture(command, run, cwd=cwd, env=env)
     _require_success(result, "build_failed")
@@ -313,6 +428,9 @@ def build_competitor(name, zig, source_dir, cache_dir, run=None, env=None):
     elif name == "zio":
         write_zio_options(cache_dir)
         command = zio_build_command(zig, source_dir, HARNESS_DIR, output, cache_dir)
+    elif name == "zix":
+        prepare_zix_build(source_dir, cache_dir, zig, run=run, env=env)
+        command = zix_build_command(zig, source_dir, HARNESS_DIR, output, cache_dir)
     else:
         raise SetupError("unknown_library", name)
     _run_build(command, None, run, env=env)

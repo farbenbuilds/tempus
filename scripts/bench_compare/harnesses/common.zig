@@ -41,6 +41,7 @@ pub const Outcome = struct {
 pub const RunResult = struct {
     outcome: Outcome,
     sample_count: usize,
+    setup_ns: ?u64 = null,
 };
 
 pub const Stats = struct {
@@ -49,6 +50,8 @@ pub const Stats = struct {
     p50_ns: u64,
     p99_ns: u64,
     peak_rss_bytes: u64,
+    setup_ns: ?u64 = null,
+    probe_ns: ?u64 = null,
 };
 
 pub fn default_spec(workload: Workload) Spec {
@@ -369,7 +372,7 @@ pub fn print_result(
         ",\"spec\":{{\"handles\":{d},\"iterations\":{d},\"payload_len\":{d},\"seed\":{d}}}," ++
             "\"outcome\":{{\"completed\":{d},\"bytes\":{d},\"failures\":{d}}}," ++
             "\"stats\":{{\"elapsed_ns\":{d},\"throughput_ops_per_sec\":{d},\"p50_ns\":{d}," ++
-            "\"p99_ns\":{d},\"peak_rss_bytes\":{d}}},\"skipped\":{}",
+            "\"p99_ns\":{d},\"peak_rss_bytes\":{d}",
         .{
             options.spec.handles,
             options.spec.iterations,
@@ -383,9 +386,16 @@ pub fn print_result(
             stats.p50_ns,
             stats.p99_ns,
             stats.peak_rss_bytes,
-            skipped,
         },
     );
+    if (stats.setup_ns) |value| {
+        try append_fmt(&out, gpa, ",\"setup_ns\":{d}", .{value});
+    }
+    if (stats.probe_ns) |value| {
+        try append_fmt(&out, gpa, ",\"probe_ns\":{d}", .{value});
+    }
+    try out.appendSlice(gpa, "},\"skipped\":");
+    try out.appendSlice(gpa, if (skipped) "true" else "false");
     try out.appendSlice(gpa, ",\"reason\":");
     try append_string(&out, gpa, reason);
     try out.appendSlice(gpa, "}\n");

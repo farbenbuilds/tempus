@@ -15,7 +15,7 @@ WORKLOAD_ORDER = (
     "cancellation",
     "close_drain",
 )
-DEFAULT_LIBRARIES = ("tempus", "libxev", "libuv", "zio")
+DEFAULT_LIBRARIES = ("tempus", "libxev", "libuv", "zio", "zix")
 TEMPUS_BACKENDS = ("auto", "force_epoll", "force_io_uring")
 
 COMPETITORS = {
@@ -39,6 +39,13 @@ COMPETITORS = {
         "binary": "zio-bench",
         "backend": "io_uring",
         "source_env": "BENCH_ZIO_DIR",
+    },
+    "zix": {
+        "repo": "https://github.com/prothegee/zix",
+        "revision": "22b9d1c8e16e8ca0364bb8b860f6f20ebeb1a3ed",
+        "binary": "zix-bench",
+        "backend": "io_uring",
+        "source_env": "BENCH_ZIX_DIR",
     },
 }
 
@@ -83,6 +90,10 @@ WORKLOAD_SPECS = {
 
 SKIPPED_REASONS = {
     ("libuv", "cancellation"): "no_async_udp_recv_cancel_callback",
+    ("zix", "timer_churn"): "no_timer_primitive",
+    ("zix", "async_wake"): "no_async_wake_primitive",
+    ("zix", "cancellation"): "no_request_cancellation_primitive",
+    ("zix", "close_drain"): "no_close_drain_primitive",
 }
 
 

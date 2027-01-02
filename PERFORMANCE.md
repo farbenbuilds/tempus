@@ -22,7 +22,20 @@ syscall counts because `strace` was unavailable there. Later sections record
 the PR #82-#85 cross-thread wakeup optimization and the hosted `ubuntu-24.04`
 ReleaseFast head-to-head comparison (live workflow run `53169994833`, charts
 and table in [bench/README.md](bench/README.md) at `d84a213`); both add
-observed evidence without declaring the Global Parity Gate passed.
+observed evidence without declaring the Global Parity Gate passed. The
+comparison tooling also includes pinned prothegee/zix
+`22b9d1c8e16e8ca0364bb8b860f6f20ebeb1a3ed` as a TCP/UDP competitor in
+`scripts/bench_compare/harnesses/zix_*.zig`: measured `tcp_echo` and
+`udp_exchange` preserve the full requested pair count with per-pair quotas on
+one `.URING` server worker and one nonblocking client loop, an io_uring
+capability probe runs outside the timed region with `probe_ns`/`setup_ns`
+reported separately, and both runtime fallback warnings and traced-pass fallback
+records are detected so epoll fallback is never labelled `io_uring`. The
+generated report labels the unavoidable topology/affinity difference (one
+in-process pinned server worker and shared endpoint versus one unpinned loop
+thread with per-pair endpoints) and treats zix rows as not directly
+rank-comparable. Four absent public zix primitives emit explicit skipped
+records. Generated results remain owned by the hosted refresh workflow.
 See [TESTING.md](TESTING.md) for per-run counts and guard notes. libuv is an API
 semantics guide only; it is not an implementation template, and design choices
 are optimized for Zig rather than C or ABI parity. No source is copied, vendored,

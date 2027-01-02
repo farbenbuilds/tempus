@@ -1,10 +1,10 @@
 # tempus Benchmarks
 
 This directory holds the release-mode head-to-head benchmark comparison of
-`tempus` against pinned `libxev`, `libuv`, and `zio` harnesses. The generated
-results between the markers below are refreshed from a machine-readable JSON
-artifact produced by `scripts/bench_compare/runner.py`; everything outside the
-markers is manual documentation.
+`tempus` against pinned `libxev`, `libuv`, `zio`, and `zix` harnesses. The
+generated results between the markers below are refreshed from a
+machine-readable JSON artifact produced by `scripts/bench_compare/runner.py`;
+everything outside the markers is manual documentation.
 
 <!-- bench-results:start -->
 ## Head-to-Head Comparison
@@ -87,11 +87,38 @@ Global Parity Gate pass.
 - All six workloads (`timer_churn`, `async_wake`, `tcp_echo`, `udp_exchange`,
   `cancellation`, `close_drain`) run with the same fixed specs and seed
   `0x9e3779b97f4a7c15` (11400714819323198485) as the in-tree `bench/` suite.
+  Pinned `zix` measures `tcp_echo` and `udp_exchange`; its other four workloads
+  emit explicit skipped records for absent public primitives.
 - `tempus` is built with `-Dbench-optimize=fast` (ReleaseFast) and measured
   through both Linux backends: `io_uring` (`--backend=force_io_uring`) and
   `epoll` (`--backend=force_epoll`). Each external competitor harness is built
   with Zig 0.17.1 in ReleaseFast from its pinned revision and stays outside the
-  repository and external to the library.
+  repository and external to the library. The pinned `zix` harness uses its
+  native `.URING` single-worker dispatch (`workers = 1`) for one `Tcp.Server`
+  and one `Udp.Raw` server endpoint. TCP `tcp_echo` uses zix's framed server and
+  4-byte big-endian length-prefixed frames; UDP `udp_exchange` uses the raw
+  `recvmmsg`/`sendmmsg` server and nonblocking Linux datagram sockets like the
+  raw echo test pattern. `zix.Udp.Client(Packet)` requires a comptime-fixed
+  packet size, so it cannot serve runtime `--payload-len` specs. The harness
+  drives all requested pairs with one nonblocking client loop thread, preserving
+  the full requested pair count and per-pair quotas without per-pair blocking
+  client threads.
+- Topology and affinity differ from the other series and are labeled in the
+  generated results: the zix rows run one in-process zix `.URING` server worker
+  (upstream zix pins it to a CPU slot) serving one shared server endpoint, while
+  the other series run one unpinned loop thread with independent per-pair server
+  endpoints. zix rows are observed zix results, not a like-for-like topology
+  ranking. The in-process server stays live until the fresh trial exits, so
+  Peak RSS includes it; no process CPU metric is collected or claimed.
+- The zix capability probe runs before the timed region, and the remaining zix
+  setup stays inside the timed region to match peer harness boundaries such as
+  `zio_bench.zig`. `setup_ns` and `probe_ns` are recorded separately in the
+  artifact and rendered in the generated report. The separate traced pass reuses
+  timing-trial probe availability and skips the repeat preflight so probe
+  syscalls do not bias whole-process syscall totals. Runtime fallback warnings
+  are captured from zix `std.log` and also checked in successful-run stderr by
+  the runner, including the traced pass; a post-probe fallback is never
+  recorded as `io_uring`.
 - Every timing trial is a fresh isolated process. Throughput, p50, p99, and
   peak RSS are medians of three fresh-process trials per series and workload,
   while syscall counts come from one separate `strace -f -qq -c` pass per series
@@ -117,11 +144,27 @@ Global Parity Gate pass.
   `no_async_udp_recv_cancel_callback`: libuv has no asynchronous UDP receive
   cancellation callback, so the harness emits a skipped record instead of a
   number.
+- `zix` skips `timer_churn` (`no_timer_primitive`), `async_wake`
+  (`no_async_wake_primitive`), `cancellation`
+  (`no_request_cancellation_primitive`), and `close_drain`
+  (`no_close_drain_primitive`) because its public surface has server dispatch
+  engines and blocking clients, not a public loop/timer/async/cancel/close
+  handle API. The pinned harness probes both io_uring ring sizes before the
+  timed region; if io_uring is unavailable it emits a skipped record with
+  reason `io_uring_unavailable`. If a server later falls back to epoll after
+  the probe passed, the captured warning or the runner stderr scan rejects it as
+  skipped reason `io_uring_fallback_detected` (including in the traced pass)
+  rather than reporting epoll fallback under the io_uring label. zix `run()` has
+  no shutdown API, so the fresh per-trial process flushes its result and exits
+  to bound teardown while the in-process server stays accounted in Peak RSS
+  until exit. zix TCP framing adds its 4-byte length prefix, its single server
+  endpoint serves all pairs, and the upstream server worker pins itself to a
+  CPU slot while the harness client loop and peer series are unpinned.
 - If a Linux kernel blocks `io_uring`, the forced `tempus (io_uring)` rows are
-  recorded as skipped with reason `io_uring_unavailable`. `libxev` and `zio`
-  default to `io_uring` on Linux as well, so hosts that block `io_uring` affect
-  `tempus (io_uring)`, `libxev`, and `zio`; `tempus (epoll)` and `libuv` use
-  `epoll`.
+  recorded as skipped with reason `io_uring_unavailable`. `libxev`, `zio`, and
+  `zix` use `io_uring` on Linux as well, so hosts that block `io_uring` affect
+  `tempus (io_uring)`, `libxev`, `zio`, and `zix`; `tempus (epoll)` and `libuv`
+  use `epoll`.
 - `async_wake` uses a helper thread in the external harness and is bounded by
   the runner timeout without a watchdog; Tempus additionally registers
   watchdog timer and check auxiliaries for its own timeout handling.
@@ -134,12 +177,13 @@ Global Parity Gate pass.
   before cancellation.
 - `backend_syscalls` values in the generated table come from Tempus internal
   loop counters and describe only Tempus rows.
-- Peak RSS is read from `VmHWM` in `/proc/self/status` by all four harnesses on
+- Peak RSS is read from `VmHWM` in `/proc/self/status` by all harnesses on
   Linux (`tempus` in `bench/harness.zig`, competitors via
   `scripts/bench_compare/harnesses/common.zig` and `libuv_bench.c`), with
   `getrusage(RUSAGE_SELF).ru_maxrss` only as a fallback when `/proc/self/status`
-  is unavailable. This keeps peak RSS apples-to-apples across every library
-  without inheriting the Python runner's RSS.
+  is unavailable. Peak RSS includes the in-process zix server and client
+  sockets until trial exit; no cross-library process CPU metric is part of the
+  schema or charts.
 
 ## Regeneration
 

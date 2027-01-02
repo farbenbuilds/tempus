@@ -203,8 +203,8 @@ and TTY/console transports:
   `tests/perf-test/validator.zig`; `-Dbench-optimize=safe|fast` defaults to
   `safe` and `bench-install` installs bench artifacts without changing package
   metadata, while `scripts/bench_compare/` runs the pinned competitor
-  comparison in ReleaseFast and regenerates `bench/README.md` and
-  `bench/charts/*.svg`,
+  comparison in ReleaseFast (libxev, libuv, zio, and zix) and regenerates
+  `bench/README.md` and `bench/charts/*.svg`,
 - M14 hardening: merged PR #72/#73/#74/#75 add
   `tests/stress-test/cancellation_close_stress_test.zig` (including three
   fixture setup regression tests),
@@ -995,8 +995,9 @@ For a change to an existing component, find its [source path](CODEBASE.md#source
 
 - [CODEBASE.md](CODEBASE.md): architecture, ownership, loop and executor flow,
   source layout, platform backends, and compatibility notes.
-- [COUNTERPARTS.md](COUNTERPARTS.md): pinned libuv, libxev, lalinsky/zio, and
-  c-ares/c-ares snapshots, source counterparts (implemented and planned), and behavioral differences.
+- [COUNTERPARTS.md](COUNTERPARTS.md): pinned libuv, libxev, lalinsky/zio,
+  prothegee/zix, and c-ares/c-ares snapshots, source counterparts (implemented
+  and planned), and behavioral differences.
 - [AGENT_DIRECTORY.md](AGENT_DIRECTORY.md): agent roster, ownership map,
   handoff workflow, and per-client subagent definitions.
 - [CODING_CONVENTION.md](CODING_CONVENTION.md): Linux kernel and TigerBeetle

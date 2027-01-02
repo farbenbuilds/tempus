@@ -98,9 +98,9 @@ via `src/platform/windows/{readiness,wake}.zig`. `build.zig` adds
 `-Dbench-optimize=safe|fast` (default `safe`) and a separate `bench-install`
 step without changing `build.zig.zon`; ReleaseFast comparison tooling lives in
 `scripts/bench_compare/*` with pinned external harnesses under
-`scripts/bench_compare/harnesses/`, unittest modules
-`scripts/test_bench_compare_{release,report,workflow}.py`, generated
-`bench/README.md` with charts in `bench/charts/*.svg`, and
+`scripts/bench_compare/harnesses/` (including pinned zix TCP/UDP harnesses),
+unittest modules `scripts/test_bench_compare_{release,report,workflow,zix}.py`,
+generated `bench/README.md` with charts in `bench/charts/*.svg`, and
 `.github/workflows/bench-compare.yml`.
 
 TCP lives in `src/network/tcp/{tcp,listener,transport,requests}.zig`: listen,
@@ -389,7 +389,7 @@ with `tests/check-test/layout_test.zig` entries. Merged PR #82-#89 add
 wake-gate tests under `tests/platform-test/`, `tests/perf-test/perf_validator_gate_test.zig`,
 comparison scripts `scripts/bench_compare/*` and harnesses
 `scripts/bench_compare/harnesses/*`, unittest modules
-`scripts/test_bench_compare_{release,report,workflow}.py`, `bench/README.md`,
+`scripts/test_bench_compare_{release,report,workflow,zix}.py`, `bench/README.md`,
 `bench/charts/*.svg`, and `.github/workflows/bench-compare.yml`; live run
 `53169994833` passed compare and refresh and PR #89 merged the refreshed charts
 at `d84a213`. Zig style scanning

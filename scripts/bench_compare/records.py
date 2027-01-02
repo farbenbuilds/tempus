@@ -62,6 +62,12 @@ SERIES = (
         "backend": "io_uring",
         "color": "#e15759",
     },
+    {
+        "name": "zix",
+        "library": "zix",
+        "backend": "io_uring",
+        "color": "#b07aa1",
+    },
 )
 SERIES_ORDER = tuple(entry["name"] for entry in SERIES)
 SERIES_BY_NAME = {entry["name"]: entry for entry in SERIES}
@@ -165,6 +171,9 @@ def validate_trial(trial, series_name, workload, optimize_mode=DEFAULT_OPTIMIZE_
         "peak_rss_bytes",
     ):
         _require_int(stats.get(key), f"stats.{key}")
+    for key in ("setup_ns", "probe_ns"):
+        if key in stats:
+            _require_int(stats.get(key), f"stats.{key}")
     backend_syscalls = _require_int(
         trial.get("backend_syscalls"), "backend_syscalls", allow_none=True
     )
@@ -214,6 +223,8 @@ def validate_record(record):
             "peak_rss_bytes",
             "syscalls",
             "backend_syscalls",
+            "setup_ns",
+            "probe_ns",
         ):
             if record.get(key) is not None:
                 raise ValidationError(f"skipped record must not report {key}")
@@ -224,6 +235,9 @@ def validate_record(record):
         raise ValidationError("non-skipped record must have an empty reason")
     for key in ("throughput_ops_per_sec", "p50_ns", "p99_ns", "peak_rss_bytes"):
         _require_int(record.get(key), key)
+    for key in ("setup_ns", "probe_ns"):
+        if key in record:
+            _require_int(record.get(key), key)
     if record["p50_ns"] > record["p99_ns"]:
         raise ValidationError("p50_ns must not exceed p99_ns")
     syscalls = _require_int(record.get("syscalls"), "syscalls", allow_none=True)
@@ -377,6 +391,10 @@ def aggregate_record(
         "syscalls_source": syscalls_source,
         "backend_syscalls": backend_syscalls,
     }
+    for key in ("setup_ns", "probe_ns"):
+        values = [item.get(key) for item in stats]
+        if all(_is_int(value) for value in values):
+            record[key] = median_int(values)
     return validate_record(record)
 
 
@@ -422,6 +440,47 @@ def collect_host_metadata(zig="zig", strace_available=False, run=None):
         "strace_available": bool(strace_available),
     }
 
+
+
+ZIX_FALLBACK_MARKERS = (
+    "falling back to epoll",
+    "falls back to epoll",
+    "io_uring unavailable",
+)
+
+
+def competitor_fallback_reason(series_name, stderr):
+    entry = SERIES_BY_NAME.get(series_name)
+    if entry is None or entry["library"] != "zix":
+        return None
+    text = (stderr or "").lower()
+    for marker in ZIX_FALLBACK_MARKERS:
+        if marker in text:
+            return "io_uring_fallback_detected"
+    return None
+
+
+def last_json_object(stdout):
+    lines = [line for line in (stdout or "").splitlines() if line.strip()]
+    if not lines:
+        return None
+    try:
+        payload = json.loads(lines[-1])
+    except json.JSONDecodeError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def normalized_stats(stats):
+    if not isinstance(stats, dict):
+        return stats
+    keys = ("elapsed_ns", "throughput_ops_per_sec", "p50_ns", "p99_ns",
+            "peak_rss_bytes")
+    result = {key: stats.get(key) for key in keys}
+    for key in ("setup_ns", "probe_ns"):
+        if key in stats:
+            result[key] = stats.get(key)
+    return result
 
 def write_json(path, payload):
     path = Path(path)
