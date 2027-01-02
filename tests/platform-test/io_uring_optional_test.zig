@@ -68,6 +68,20 @@ fn connected_tcp_pair(backend: *io_uring.IoUringBackend) ![2]posix.Fd {
     return .{ client, .{ .value = event.result_code } };
 }
 
+fn poll_terminal(
+    backend: *io_uring.IoUringBackend,
+    token: u64,
+    attempts_max: usize,
+) !contract.ReadyEvent {
+    var attempts: usize = 0;
+    while (attempts < attempts_max) : (attempts += 1) {
+        for (try backend.poll(1_000_000)) |event| {
+            if (event.token == token and !event.get_flags().more) return event;
+        }
+    }
+    return error.ExpectedTerminalEvent;
+}
+
 fn disabled_by_default() !void {
     const gpa = std.testing.allocator;
     var backend = try open_backend(gpa, .{});
@@ -233,6 +247,113 @@ fn multishot_recv_provided_buffers() !void {
     try std.testing.expect(!backend.has_user_work());
 }
 
+fn multishot_recv_exhaustion_release_and_resubmit() !void {
+    const gpa = std.testing.allocator;
+    var backend = try open_backend(gpa, .{ .enable_multishot = true, .max_provided_buffers = 4 });
+    defer backend.deinit();
+    try require_capability(backend.capabilities().multishot_recv);
+    const pair = try connected_tcp_pair(&backend);
+    defer close_valid(&pair);
+    var buf_ring = optional.ProvidedBufferRing.init(&backend, gpa, 32, 2, 0) catch |err| {
+        return map_optional(err);
+    };
+    defer buf_ring.deinit(&backend);
+    const first_id = optional.submit_recv_multishot(&backend, &buf_ring, pair[1], 0, 0xB01) catch |err| {
+        return map_optional(err);
+    };
+    try std.testing.expect(first_id.is_valid());
+    try std.testing.expectEqual(@as(usize, 0), (try backend.poll(0)).len);
+    const chunks = [_][]const u8{ "one!", "two!" };
+    var buffer_ids: [2]u16 = .{ 0, 0 };
+    for (chunks, 0..) |chunk, index| {
+        _ = try posix.Runtime.send_nonblocking(pair[0], chunk);
+        const event = try poll_token(&backend, 0xB01, 200);
+        try std.testing.expectEqual(@as(i32, @intCast(chunk.len)), event.result_code);
+        try std.testing.expect(event.get_flags().more);
+        try std.testing.expect(event.get_flags().buffer_selected);
+        try std.testing.expect(!event.get_flags().canceled);
+        const buffer_id: u16 = @intCast(event.reserved);
+        try std.testing.expect(buffer_id < 2);
+        buffer_ids[index] = buffer_id;
+        const slice = try optional.buffer_slice(&buf_ring, buffer_id, @intCast(event.result_code));
+        try std.testing.expectEqualStrings(chunk, slice);
+        try std.testing.expectEqual(
+            io_uring_state.ProvidedBufferOwner.consumer,
+            backend.state.provided_buffers.owner(0, buffer_id).?,
+        );
+    }
+    _ = try posix.Runtime.send_nonblocking(pair[0], "thr!");
+    const exhausted = try poll_terminal(&backend, 0xB01, 200);
+    try std.testing.expect(!exhausted.get_flags().more);
+    try std.testing.expect(!exhausted.get_flags().buffer_selected);
+    try std.testing.expect(!exhausted.get_flags().canceled);
+    const enobufs: i32 = -@as(i32, @intCast(@backingInt(std.posix.E.NOBUFS)));
+    try std.testing.expectEqual(enobufs, exhausted.result_code);
+    try std.testing.expect(!backend.has_user_work());
+    for (buffer_ids) |buffer_id| {
+        try buf_ring.release_buffer(&backend, buffer_id);
+        try std.testing.expectEqual(
+            io_uring_state.ProvidedBufferOwner.kernel,
+            backend.state.provided_buffers.owner(0, buffer_id).?,
+        );
+    }
+
+    const second_id = optional.submit_recv_multishot(&backend, &buf_ring, pair[1], 0, 0xB02) catch |err| {
+        return map_optional(err);
+    };
+    try std.testing.expect(second_id.is_valid());
+    const leftover = try poll_token(&backend, 0xB02, 200);
+    try std.testing.expectEqual(@as(i32, 4), leftover.result_code);
+    try std.testing.expect(leftover.get_flags().more);
+    try std.testing.expect(leftover.get_flags().buffer_selected);
+    const leftover_id: u16 = @intCast(leftover.reserved);
+    try std.testing.expectEqualStrings(
+        "thr!",
+        try optional.buffer_slice(&buf_ring, leftover_id, 4),
+    );
+    try buf_ring.release_buffer(&backend, leftover_id);
+    _ = try posix.Runtime.send_nonblocking(pair[0], "new!");
+    const reused = try poll_token(&backend, 0xB02, 200);
+    try std.testing.expectEqual(@as(i32, 4), reused.result_code);
+    try std.testing.expect(reused.get_flags().more);
+    try std.testing.expect(reused.get_flags().buffer_selected);
+    const reused_id: u16 = @intCast(reused.reserved);
+    try std.testing.expectEqualStrings(
+        "new!",
+        try optional.buffer_slice(&buf_ring, reused_id, 4),
+    );
+    try buf_ring.release_buffer(&backend, reused_id);
+    try backend.cancel_multishot(second_id);
+    const canceled = try poll_terminal(&backend, 0xB02, 200);
+    try std.testing.expect(canceled.get_flags().canceled);
+    try std.testing.expectEqual(ecanceled, canceled.result_code);
+    try std.testing.expect(!backend.has_user_work());
+}
+
+fn registered_buffers_unregister_waits_for_reap() !void {
+    const gpa = std.testing.allocator;
+    var backend = try open_backend(gpa, .{ .enable_registered_buffers = true });
+    defer backend.deinit();
+    try require_capability(backend.capabilities().registered_buffers);
+    const pair = try posix.Runtime.pipe_nonblocking();
+    defer close_valid(&pair);
+    var destination: [8]u8 = @splat(0);
+    const iovecs = [_]std.posix.iovec{
+        .{ .base = &destination, .len = destination.len },
+    };
+    optional.register_buffers(&backend, &iovecs) catch |err| return map_optional(err);
+    const read_id = try optional.submit_read_fixed(&backend, pair[0], &destination, 0, 0, 0xB11);
+    try std.testing.expect(backend.is_buffer_pinned(read_id));
+    try std.testing.expectError(error.Busy, optional.unregister_buffers(&backend));
+    try backend.cancel_oneshot(read_id);
+    const canceled = try poll_token(&backend, 0xB11, 200);
+    try std.testing.expect(canceled.get_flags().canceled);
+    try std.testing.expectEqual(ecanceled, canceled.result_code);
+    try std.testing.expect(!backend.is_buffer_pinned(read_id));
+    try optional.unregister_buffers(&backend);
+    try std.testing.expectError(error.InvalidArgument, optional.unregister_buffers(&backend));
+}
+
 fn provided_buffer_groups_are_independent() !void {
     const gpa = std.testing.allocator;
     var backend = try open_backend(gpa, .{ .enable_multishot = true, .max_provided_buffers = 8 });
@@ -288,6 +409,18 @@ test "Platform io_uring optional: multishot accept delivers multiple connections
 test "Platform io_uring optional: multishot recv with provided buffer ring lifecycle" {
     if (comptime platform.is_linux) {
         try multishot_recv_provided_buffers();
+    }
+}
+
+test "Platform io_uring optional: multishot recv exhaustion releases buffers and allows resubmit" {
+    if (comptime platform.is_linux) {
+        try multishot_recv_exhaustion_release_and_resubmit();
+    }
+}
+
+test "Platform io_uring optional: registered buffers unregister waits for fixed CQE reap" {
+    if (comptime platform.is_linux) {
+        try registered_buffers_unregister_waits_for_reap();
     }
 }
 

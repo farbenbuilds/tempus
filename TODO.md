@@ -1882,12 +1882,27 @@ Observed: `tempus (io_uring)` trails the fastest reference by ~6.7%-14.5% on
 (`213.5k` vs `zio` `231.2k` / `libxev` `230.1k`), and `cancellation` (`1.30M`
 vs `zio` `1.52M` / `libxev` `1.45M`).
 
-- [ ] src/platform/io_uring.zig - profile SQE submission batching, CQE dispatch,
+- [x] src/platform/io_uring.zig - profile SQE submission batching, CQE dispatch,
   and stream/datagram driver bookkeeping across `src/platform/io_uring.zig`,
   `src/loop/stream_driver.zig`, `src/network/tcp/`, and `src/network/udp/`.
-- [ ] src/platform/io_uring/optional.zig - measure opt-in capability-gated
+  Evidence is in `bench/perf-ring.md`: deterministic slot free lists, staged
+  wrap, duplicate stale-token lookup and CQ-headroom bounds in
+  `src/platform/io_uring/{state,types,cqe,ops}.zig`, actual `perf_event_open`
+  IP samples from `bench/io_uring_profile.zig`, backend counters, and separate
+  whole-process `strace -f -qq -c` counts. On this host the default-payload
+  TCP/UDP samples showed workload payload validation dominating user-space CPU,
+  while small-payload and cancellation profiles isolated request atomics,
+  handle transitions, mutex locking, and CQE classification; SQE batching stayed
+  32 SQEs/submit for TCP/UDP and 128 for cancellation, and no extra syscall was
+  added. No default behavior or P4 memory budget was changed.
+- [x] src/platform/io_uring/optional.zig - measure opt-in capability-gated
   multishot `recv` and registered buffers against the scalar/default path
   before deciding whether any opt-in or default change is justified.
+  `bench/io_uring_optional_bench.zig` and its support module compare the
+  default-disabled scalar path with multishot recv and default/fixed
+  registered-buffer I/O under spin and bounded-block waits, with full payload
+  validation, CPU p50/p99, backend syscalls, and separate `strace` totals in
+  `bench/perf-ring.md`; all optional flags remain disabled by default.
 
 #### Priority 4: Peak RSS (`VmHWM`) memory footprint reduction
 

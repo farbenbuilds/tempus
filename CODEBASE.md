@@ -847,7 +847,8 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/io_uring.zig` | Ring SQ/CQ, cancel | uv unix/linux.c; xev io_uring.zig; zio linux/io_uring.zig |
 | `src/platform/io_uring/sys.zig` | Ring syscalls and probes | uv unix/linux.c; xev io_uring.zig; zio linux/ |
 | `src/platform/io_uring/datagram.zig` | sendmsg/recvmsg SQEs | xev io_uring.zig; zio linux/io_uring.zig |
-| `src/platform/io_uring/state.zig` | Budget, IDs, CQE classifier | uv unix/linux.c; xev io_uring.zig |
+| `src/platform/io_uring/state.zig` | Budget, IDs, slot free lists, staged order | uv unix/linux.c; xev io_uring.zig |
+| `src/platform/io_uring/cqe.zig` | Pure CQE classification and ownership | uv unix/linux.c; xev io_uring.zig |
 | `src/platform/io_uring/types.zig` | Shared ring types and layout | uv unix/linux.c; xev io_uring.zig |
 | `src/platform/io_uring/optional.zig` | Opt-in files, buffers, multishot | xev io_uring.zig; zio linux/ |
 | `src/platform/linux.zig` | Probe and epoll fallback | uv unix/linux.c; xev epoll.zig; zio backends/linux.zig |
@@ -1012,12 +1013,16 @@ and `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_livenes
 listed in `tests/check-test/layout_test.zig`; Linux io_uring accounts userspace CQ reaping so
 `reap_syscalls` is 0 when ready CQEs are reaped without an extra syscall.
 `src/stream/stream_dispatch.zig`, `src/loop/lifecycle.zig`,
-`src/platform/io_uring/ops.zig`, and `src/platform/linux/stream_ops.zig` are
+`src/platform/io_uring/{ops,cqe}.zig`, and `src/platform/linux/stream_ops.zig` are
 line-budget extractions; `zig build bench` runs the ReleaseSafe
 `bench/{main,harness,simd_bench,parity}.zig` suite with `-Dbench-section`,
-`-Dbench-workload`, and `-Dbench-backend` options, and `zig build check`
-compiles it on all 21 cross targets including compile-only
-`arm-linux-musleabihf`. The syntactic style scanner in
+`-Dbench-workload`, and `-Dbench-backend` options, `zig build bench-optional`
+runs `bench/{io_uring_optional_bench,io_uring_optional_support}.zig` for
+capability-gated multishot/registered-buffer spin and bounded-block comparison
+with payload checks and CPU p99, and `zig build profile-install` builds
+`bench/io_uring_profile.zig` for reproducible `perf_event_open` IP sampling plus
+backend counters. `zig build check` compiles these executables on all 21 cross
+targets including compile-only `arm-linux-musleabihf`. The syntactic style scanner in
 `tests/check-test/style_test.zig` with helpers `style_core.zig`,
 `style_naming.zig`, `style_rules.zig`, and `style_tree.zig` scans `build.zig`,
 `bench/**/*.zig`, `src/**/*.zig`, and `tests/**/*.zig` (not `scripts/`) for
@@ -1275,7 +1280,13 @@ completion.
 
 Optional multishot accept/recv, registered files, and registered buffers are
 implemented in `src/platform/io_uring/optional.zig` as opt-in, capability-gated
-enhancements behind the same contract; they are disabled by default. M13
+enhancements behind the same contract; they are disabled by default.
+`unregister_buffers` returns `Busy` while a fixed-buffer operation remains
+staged or in flight. `BudgetConfig.validate` requires CQ headroom for all
+oneshot and multishot user slots plus the cancel/control reserve and the wake
+CQE (`cq_entries >= max_oneshot + max_multishot + cq_cancel_reserve + 1`), and
+stream-token cancellation skips cancel-requested or discarded stale matches to
+reach a live same-token operation while repeated calls remain idempotent. M13
 benchmark results cover baseline stream/backend workloads and are recorded in
 PERFORMANCE.md; they make no claim that multishot or registered buffers are
 enabled by default or faster, and those options remain measurement-gated.

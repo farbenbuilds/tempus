@@ -83,9 +83,9 @@ tools only.
 `flake.nix`, `flake.lock`, `.envrc`, `.pre-commit-config.yaml`, `.gitattributes`,
 `.github/workflows/` (including `bench.yml` and `bench-compare.yml`), and
 `.github/dependabot.yml`, including the `zig build bench` (with
-`-Dbench-optimize=safe|fast` and `bench-install`), `package`, and
-development-only `verify-release` build-step wiring and cross-target compile
-coverage. `release` also owns `scripts/bench_compare/*`,
+`-Dbench-optimize=safe|fast` and `bench-install`), `bench-optional`/
+`bench-optional-install`, `profile-install`, `package`, and development-only
+`verify-release` build-step wiring and cross-target compile coverage. `release` also owns `scripts/bench_compare/*`,
 `scripts/bench_compare/harnesses/*`, `scripts/test_bench_compare_*.py`,
 `.github/workflows/bench-compare.yml`, and the generated marker region of
 `bench/README.md` plus `bench/charts/*.svg`. Benchmark harness and workload
@@ -278,8 +278,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   accounting. Do not downgrade `.seq_cst` gate transitions or remove the
   io_uring fallback without the required proof. M13 adds Linux syscall and
   ready-event metrics, userspace CQ reap accounting with `reap_syscalls` = 0 for
-  ready CQEs, and line-budget extractions in `src/platform/io_uring/ops.zig` and
-  `src/platform/linux/stream_ops.zig`. It uses compile-time dispatch, per-loop Linux
+  ready CQEs, line-budget extractions in `src/platform/io_uring/{ops,cqe}.zig`,
+  and `src/platform/linux/stream_ops.zig`. It uses compile-time dispatch, per-loop Linux
   ring setup and opcode probes with typed forced selection and documented epoll
   fallback, bounded SQ/CQ batches, stable target storage until the terminal
   target CQE, and distinct cancellation CQEs and callbacks. Ring core
@@ -348,7 +348,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
   `tests/check-test/{m13_surface,m13_perf_surface}_test.zig`,
   `tests/support/{counting_allocator,fake_backends}.zig`, benchmark
-  harness/workload sources in `bench/{main,harness,simd_bench,parity}.zig`, M14
+  harness/workload sources in
+  `bench/{main,harness,simd_bench,parity,io_uring_optional_bench,io_uring_optional_support,io_uring_profile}.zig`, M14
   stress/parity/validator sources
   `tests/stress-test/cancellation_close_stress_test.zig`,
   `tests/contract-test/platform_parity_test.zig`,

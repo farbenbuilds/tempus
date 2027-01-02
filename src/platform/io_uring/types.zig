@@ -104,7 +104,8 @@ pub const OneshotFlags = packed struct(u8) {
     buffer_pinned: bool = false,
     cancel_cqe_seen: bool = false,
     discard_completion: bool = false,
-    reserved: u5 = 0,
+    registered_buffer: bool = false,
+    reserved: u4 = 0,
 };
 
 pub const OneshotSlot = extern struct {
@@ -305,9 +306,12 @@ pub const BudgetConfig = struct {
 
     pub fn validate(self: BudgetConfig) Err!void {
         const user_slots: u64 = @as(u64, self.max_oneshot) + @as(u64, self.max_multishot);
+        // User CQEs, the wake CQE, and the reserved control CQEs must all fit.
+        const required_cq: u64 = user_slots + @as(u64, self.cq_cancel_reserve) + 1;
         const valid = self.sq_entries > 0 and self.cq_cancel_reserve > 0 and
-            self.cq_entries > self.cq_cancel_reserve and self.max_oneshot > 0 and
-            self.max_multishot > 0 and user_slots <= @as(u64, cancel_namespace_limit) and
+            self.max_oneshot > 0 and self.max_multishot > 0 and
+            user_slots <= @as(u64, cancel_namespace_limit) and
+            @as(u64, self.cq_entries) >= required_cq and
             self.max_provided_buffers > 0;
 
         if (!valid) return error.InvalidArgument;

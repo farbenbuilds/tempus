@@ -10,7 +10,6 @@ const sys = @import("sys.zig");
 const linux = std.os.linux;
 const Err = errors.Error;
 const OpId = io_uring_state.OpId;
-const OneshotState = io_uring_state.OneshotState;
 
 fn rollback_sqe(comptime Self: type, self: *Self, id: OpId) Err {
     self.state.rollback_oneshot(id);
@@ -150,17 +149,13 @@ pub fn submit_close(comptime Self: type, self: *Self, fd: posix.Fd, token: u64) 
 
 pub fn cancel_oneshot(comptime Self: type, self: *Self, id: OpId) Err!void {
     self.counters.cancel_calls += 1;
-    var rollback_state: OneshotState = .submitted;
-    if (id.is_valid() and @as(usize, id.index) < self.state.oneshots.len) {
-        const slot = self.state.oneshots[@intCast(id.index)];
-        if (slot.generation == id.generation and slot.get_state() == .staged) {
-            rollback_state = .staged;
-        }
-    }
-
-    const cancel = try self.state.begin_cancel_oneshot(id);
-    _ = self.ring.cancel(cancel.cancel_user_data, cancel.target_user_data, 0) catch {
-        self.state.rollback_cancel_oneshot(id, rollback_state);
+    const pending = try self.state.begin_cancel_oneshot_detail(id);
+    _ = self.ring.cancel(
+        pending.request.cancel_user_data,
+        pending.request.target_user_data,
+        0,
+    ) catch {
+        self.state.rollback_cancel_oneshot(id, pending.prior_state);
         return error.QueueFull;
     };
 }

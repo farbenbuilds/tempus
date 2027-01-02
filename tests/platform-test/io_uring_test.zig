@@ -153,6 +153,27 @@ fn selection_matrix() !void {
 fn config_validation() !void {
     try (io_uring.Config{}).validate();
     try (io_uring.Config{ .sq_entries = 32768, .cq_entries = 32768 }).validate();
+    try (io_uring.Config{ .cq_entries = 97 }).validate();
+    try std.testing.expectError(error.InvalidArgument, (io_uring.Config{ .cq_entries = 96 }).validate());
+    const boundary: io_uring.Config = .{
+        .sq_entries = 4,
+        .cq_entries = 11,
+        .cq_cancel_reserve = 2,
+        .cq_batch_max = 4,
+        .max_oneshot = 4,
+        .max_multishot = 4,
+        .max_provided_buffers = 1,
+    };
+    try boundary.validate();
+    try std.testing.expectError(error.InvalidArgument, (io_uring.Config{
+        .sq_entries = 4,
+        .cq_entries = 10,
+        .cq_cancel_reserve = 2,
+        .cq_batch_max = 4,
+        .max_oneshot = 4,
+        .max_multishot = 4,
+        .max_provided_buffers = 1,
+    }).validate());
     try std.testing.expectError(error.InvalidArgument, (io_uring.Config{ .sq_entries = 0 }).validate());
     try std.testing.expectError(error.InvalidArgument, (io_uring.Config{ .sq_entries = 3 }).validate());
     try std.testing.expectError(

@@ -5,12 +5,9 @@ const std = @import("std");
 const errors = @import("../../core/error.zig");
 const contract = @import("../contract.zig");
 const types = @import("types.zig");
+const cqe = @import("cqe.zig");
 
 const Err = errors.Error;
-
-const Event = contract.ReadyEvent;
-
-const Decoded = contract.UserData.Decoded;
 
 pub const cqe_flag_buffer = types.cqe_flag_buffer;
 
@@ -40,6 +37,11 @@ pub const StageResult = types.StageResult;
 
 pub const CancelRequest = types.CancelRequest;
 
+pub const CancelBegin = struct {
+    request: CancelRequest,
+    prior_state: OneshotState,
+};
+
 pub const MultishotEvent = types.MultishotEvent;
 
 pub const CqeAction = types.CqeAction;
@@ -53,6 +55,9 @@ pub const RingState = struct {
     multishots: []MultishotSlot,
     provided_buffers: types.ProvidedBuffers,
     staged_order: []u32,
+    oneshots_free_head: u32 = types.no_oneshot_slot,
+    multishots_free_head: u32 = types.no_oneshot_slot,
+    last_oneshot_index: u32 = 0,
     staged_order_head: u32 = 0,
     staged_order_len: u32 = 0,
     staged_sqes: u32 = 0,
@@ -76,8 +81,20 @@ pub const RingState = struct {
         const staged_order = try gpa.alloc(u32, @intCast(config.sq_entries));
         errdefer gpa.free(staged_order);
 
-        for (oneshots) |*slot| slot.* = .{};
-        for (multishots) |*slot| slot.* = .{};
+        for (oneshots, 0..) |*slot, index| {
+            slot.* = .{};
+            slot.token = if (index + 1 < oneshots.len)
+                @intCast(index + 1)
+            else
+                @as(u64, types.no_oneshot_slot);
+        }
+        for (multishots, 0..) |*slot, index| {
+            slot.* = .{};
+            slot.token = if (index + 1 < multishots.len)
+                @intCast(index + 1)
+            else
+                @as(u64, types.no_oneshot_slot);
+        }
 
         self.* = .{
             .config = config,
@@ -85,6 +102,8 @@ pub const RingState = struct {
             .multishots = multishots,
             .provided_buffers = buffers,
             .staged_order = staged_order,
+            .oneshots_free_head = 0,
+            .multishots_free_head = 0,
         };
     }
 
@@ -109,7 +128,8 @@ pub const RingState = struct {
         std.debug.assert(self.staged_order_len < capacity);
         const offset: usize = @as(usize, self.staged_order_head) +
             @as(usize, self.staged_order_len);
-        self.staged_order[offset % capacity] = entry;
+        const index = if (offset >= capacity) offset - capacity else offset;
+        self.staged_order[index] = entry;
         self.staged_order_len += 1;
     }
 
@@ -118,7 +138,8 @@ pub const RingState = struct {
         const capacity = self.staged_order.len;
         const head: usize = @intCast(self.staged_order_head);
         const entry = self.staged_order[head];
-        self.staged_order_head = @intCast((head + 1) % capacity);
+        const next = head + 1;
+        self.staged_order_head = @intCast(if (next == capacity) 0 else next);
         self.staged_order_len -= 1;
         return entry;
     }
@@ -128,22 +149,83 @@ pub const RingState = struct {
         const capacity = self.staged_order.len;
         const offset: usize = @as(usize, self.staged_order_head) +
             @as(usize, self.staged_order_len) - 1;
+        const index = if (offset >= capacity) offset - capacity else offset;
         self.staged_order_len -= 1;
-        return self.staged_order[offset % capacity];
+        return self.staged_order[index];
     }
 
-    fn find_free_oneshot(self: *const RingState) ?usize {
+    fn find_free_oneshot(self: *RingState) ?usize {
+        if (self.oneshots_free_head == types.no_oneshot_slot) return null;
+        const index: usize = @intCast(self.oneshots_free_head);
+        const slot = &self.oneshots[index];
         const unused: u8 = @backingInt(OneshotState.unused);
-        for (self.oneshots, 0..) |slot, index| {
-            if (slot.state == unused) return index;
-        }
-        return null;
+        std.debug.assert(slot.state == unused);
+        self.oneshots_free_head = @intCast(slot.token);
+        return index;
     }
 
-    fn find_free_multishot(self: *const RingState) ?usize {
+    fn find_free_multishot(self: *RingState) ?usize {
+        if (self.multishots_free_head == types.no_oneshot_slot) return null;
+        const index: usize = @intCast(self.multishots_free_head);
+        const slot = &self.multishots[index];
         const unused: u8 = @backingInt(MultishotState.unused);
-        for (self.multishots, 0..) |slot, index| {
-            if (slot.state == unused) return index;
+        std.debug.assert(slot.state == unused);
+        self.multishots_free_head = @intCast(slot.token);
+        return index;
+    }
+
+    pub fn release_oneshot_slot(self: *RingState, index: usize) void {
+        std.debug.assert(index < self.oneshots.len);
+        const slot = &self.oneshots[index];
+        slot.clear();
+        slot.token = @as(u64, self.oneshots_free_head);
+        self.oneshots_free_head = @intCast(index);
+    }
+
+    pub fn release_multishot_slot(self: *RingState, index: usize) void {
+        std.debug.assert(index < self.multishots.len);
+        const slot = &self.multishots[index];
+        slot.clear();
+        slot.token = @as(u64, self.multishots_free_head);
+        self.multishots_free_head = @intCast(index);
+    }
+
+    pub fn mark_registered_buffer(self: *RingState, id: OpId) void {
+        std.debug.assert(id.is_valid());
+        std.debug.assert(id.index < self.oneshots.len);
+        const slot = &self.oneshots[@as(usize, @intCast(id.index))];
+        std.debug.assert(slot.generation == id.generation and slot.get_state() == .staged);
+        var flags = slot.get_flags();
+        flags.registered_buffer = true;
+        slot.set_flags(flags);
+    }
+
+    pub fn has_registered_buffer_work(self: *const RingState) bool {
+        const unused: u8 = @backingInt(OneshotState.unused);
+        for (self.oneshots) |slot| {
+            if (slot.state == unused) continue;
+            if (slot.get_flags().registered_buffer) return true;
+        }
+        return false;
+    }
+
+    fn is_cancelable_oneshot(slot: OneshotSlot, token: u64) bool {
+        if (slot.token != token) return false;
+        const slot_state = slot.get_state();
+        if (slot_state != .staged and slot_state != .submitted) return false;
+        return !slot.get_flags().discard_completion;
+    }
+
+    pub fn find_oneshot_by_token(self: *const RingState, token: u64) ?OpId {
+        if (self.last_oneshot_index < self.oneshots.len) {
+            const hinted = self.oneshots[self.last_oneshot_index];
+            if (is_cancelable_oneshot(hinted, token)) {
+                return .{ .index = self.last_oneshot_index, .generation = hinted.generation };
+            }
+        }
+        for (self.oneshots, 0..) |slot, index| {
+            if (!is_cancelable_oneshot(slot, token)) continue;
+            return .{ .index = @intCast(index), .generation = slot.generation };
         }
         return null;
     }
@@ -275,6 +357,7 @@ pub const RingState = struct {
             .reserved = 0,
         };
 
+        self.last_oneshot_index = @intCast(index);
         self.in_flight_oneshot += 1;
         self.staged_sqes += 1;
         self.push_staged(@intCast(index));
@@ -298,7 +381,7 @@ pub const RingState = struct {
         std.debug.assert(slot.get_state() == .staged);
         std.debug.assert(slot.generation == id.generation);
 
-        slot.clear();
+        self.release_oneshot_slot(index);
         self.in_flight_oneshot -= 1;
         self.staged_sqes -= 1;
         std.debug.assert(self.staged_order_len == self.staged_sqes);
@@ -342,10 +425,12 @@ pub const RingState = struct {
         return slot;
     }
 
-    pub fn begin_cancel_oneshot(self: *RingState, id: OpId) Err!CancelRequest {
+    pub fn begin_cancel_oneshot_detail(self: *RingState, id: OpId) Err!CancelBegin {
         const slot = try self.resolve_oneshot(id);
         if (slot.state == @backingInt(OneshotState.cancel_requested)) return error.Busy;
         if (!self.can_accept_control_sqe()) return error.QueueFull;
+        const prior_state = slot.get_state();
+        std.debug.assert(prior_state == .staged or prior_state == .submitted);
 
         slot.set_state(.cancel_requested);
         self.in_flight_cancels += 1;
@@ -356,9 +441,16 @@ pub const RingState = struct {
 
         const index: u24 = @intCast(id.index);
         return .{
-            .target_user_data = contract.UserData.encode(index, id.generation, .oneshot),
-            .cancel_user_data = contract.UserData.encode(index, id.generation, .cancel),
+            .request = .{
+                .target_user_data = contract.UserData.encode(index, id.generation, .oneshot),
+                .cancel_user_data = contract.UserData.encode(index, id.generation, .cancel),
+            },
+            .prior_state = prior_state,
         };
+    }
+
+    pub fn begin_cancel_oneshot(self: *RingState, id: OpId) Err!CancelRequest {
+        return (try self.begin_cancel_oneshot_detail(id)).request;
     }
 
     pub fn rollback_cancel_oneshot(self: *RingState, id: OpId, prior_state: OneshotState) void {
@@ -430,7 +522,7 @@ pub const RingState = struct {
         std.debug.assert(slot.get_state() == .active);
         std.debug.assert(slot.generation == id.generation);
 
-        slot.clear();
+        self.release_multishot_slot(index);
         self.active_multishot -= 1;
         self.staged_sqes -= 1;
         std.debug.assert(self.staged_order_len == self.staged_sqes);
@@ -475,113 +567,11 @@ pub const RingState = struct {
     }
 
     pub fn classify_cqe(self: *RingState, user_data: u64, res: i32, flags: u32, ec: i32) CqeAction {
-        return self.classify_cqe_mode(user_data, res, flags, ec, .read_in_ring);
+        return cqe.classify_cqe(self, user_data, res, flags, ec);
     }
 
     pub fn classify_cqe_mode(self: *RingState, data: u64, res: i32, flags: u32, ec: i32, mode: WakeMode) CqeAction {
-        const decoded = contract.UserData.decode(data) orelse return .ignore;
-        return switch (decoded.tag) {
-            .timeout => self.classify_timeout(),
-            .wake => self.classify_wake(decoded, res, ec, mode),
-            .cancel => self.classify_cancel(decoded),
-            .oneshot => self.classify_oneshot(decoded, res, ec),
-            .multishot => self.classify_multishot(decoded, res, flags, ec),
-        };
-    }
-
-    fn classify_timeout(self: *RingState) CqeAction {
-        if (self.in_flight_timeouts == 0) return .ignore;
-        self.in_flight_timeouts -= 1;
-        return .ignore;
-    }
-
-    fn classify_wake(self: *RingState, decoded: Decoded, res: i32, ec: i32, mode: WakeMode) CqeAction {
-        if (!self.wake_armed) return .ignore;
-        if (decoded.generation != self.wake_generation) return .ignore;
-        self.wake_armed = false;
-        self.wake_generation = OpId.next_generation(self.wake_generation);
-        return types.classify_wake_result(mode, res, ec);
-    }
-
-    fn classify_cancel(self: *RingState, decoded: Decoded) CqeAction {
-        if (self.in_flight_cancels == 0) return .ignore;
-        const index: usize = @intCast(decoded.index);
-        if (index < self.oneshots.len) {
-            const slot = &self.oneshots[index];
-            const live = slot.state != @backingInt(OneshotState.unused) and
-                slot.generation == decoded.generation;
-            if (live) {
-                if (slot.get_state() != .cancel_requested) return .ignore;
-                var flags = slot.get_flags();
-                if (flags.cancel_cqe_seen) return .ignore;
-                flags.cancel_cqe_seen = true;
-                slot.set_flags(flags);
-            }
-        }
-
-        self.in_flight_cancels -= 1;
-        return .cancel_reaped;
-    }
-
-    fn classify_oneshot(self: *RingState, decoded: Decoded, res: i32, ec: i32) CqeAction {
-        const index: usize = @intCast(decoded.index);
-        if (index >= self.oneshots.len) return .ignore;
-        const slot = &self.oneshots[index];
-        if (slot.state == @backingInt(OneshotState.unused)) return .ignore;
-        if (slot.generation != decoded.generation) return .ignore;
-
-        const token = slot.token;
-        const poll_add = slot.op_kind == @backingInt(OpKind.poll_add);
-        const discard = slot.get_flags().discard_completion;
-        slot.clear();
-        std.debug.assert(self.in_flight_oneshot > 0);
-        self.in_flight_oneshot -= 1;
-        if (discard) return .ignore;
-
-        var event: Event = .{ .token = token, .result_code = res };
-        if (poll_add and res >= 0) event.set_interest(types.translate_poll_mask(@intCast(res)));
-        event.set_flags(.{ .canceled = res == ec });
-        return .{ .oneshot_complete = event };
-    }
-
-    fn release_multishot(self: *RingState, slot: *MultishotSlot) void {
-        slot.clear();
-        std.debug.assert(self.active_multishot > 0);
-        self.active_multishot -= 1;
-    }
-
-    fn classify_multishot(self: *RingState, decoded: Decoded, res: i32, flags: u32, ec: i32) CqeAction {
-        const index: usize = @intCast(decoded.index);
-        if (index >= self.multishots.len) return .ignore;
-        const slot = &self.multishots[index];
-        if (slot.state == @backingInt(MultishotState.unused)) return .ignore;
-        if (slot.generation != decoded.generation) return .ignore;
-
-        const has_more = (flags & cqe_flag_more) != 0;
-        const has_buf = (flags & cqe_flag_buffer) != 0;
-        var buf_id: u16 = 0;
-        if (has_buf) {
-            buf_id = @truncate(flags >> cqe_buffer_shift);
-            // A kernel-reported buffer id must already be kernel-owned; release terminal slots anyway.
-            self.provided_buffers.checkout(slot.group_id, buf_id) catch {
-                if (!has_more) self.release_multishot(slot);
-                return .ignore;
-            };
-        }
-
-        const token = slot.token;
-        slot.deliveries +|= 1;
-        var event: Event = .{ .token = token, .result_code = res };
-        event.set_flags(.{ .canceled = res == ec, .more = has_more, .buffer_selected = has_buf });
-        const terminal = !has_more;
-        if (terminal) self.release_multishot(slot);
-
-        const multishot_event: MultishotEvent = .{
-            .event = event,
-            .terminal = terminal,
-            .buffer_id = if (has_buf) buf_id else null,
-        };
-        return .{ .multishot_event = multishot_event };
+        return cqe.classify_cqe_mode(self, data, res, flags, ec, mode);
     }
 
     pub fn has_in_flight_work(self: *const RingState) bool {

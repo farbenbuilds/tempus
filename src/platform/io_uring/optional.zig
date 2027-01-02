@@ -129,6 +129,7 @@ pub fn register_buffers(backend: *Backend, buffers: []const std.posix.iovec) Err
 
 pub fn unregister_buffers(backend: *Backend) Err!void {
     try require_registered_buffers(backend);
+    if (backend.state.has_registered_buffer_work()) return error.Busy;
     const res = linux.io_uring_register(backend.ring.fd, .UNREGISTER_BUFFERS, null, 0);
     try check_register_result(res, true);
 }
@@ -144,6 +145,7 @@ pub fn submit_read_fixed(
     try require_registered_buffers(backend);
     if (!fd.is_valid() or buf.len == 0) return error.InvalidArgument;
     const staged = try backend.state.stage_oneshot(fd.raw(), .read, token, true);
+    backend.state.mark_registered_buffer(staged.id);
     var iovec: std.posix.iovec = .{ .base = buf.ptr, .len = buf.len };
     _ = backend.ring.read_fixed(staged.user_data, fd.raw(), &iovec, offset, buffer_index) catch {
         backend.state.rollback_oneshot(staged.id);
@@ -163,6 +165,7 @@ pub fn submit_write_fixed(
     try require_registered_buffers(backend);
     if (!fd.is_valid() or buf.len == 0) return error.InvalidArgument;
     const staged = try backend.state.stage_oneshot(fd.raw(), .write, token, true);
+    backend.state.mark_registered_buffer(staged.id);
     var iovec: std.posix.iovec = .{ .base = @constCast(buf.ptr), .len = buf.len };
     _ = backend.ring.write_fixed(staged.user_data, fd.raw(), &iovec, offset, buffer_index) catch {
         backend.state.rollback_oneshot(staged.id);

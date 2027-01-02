@@ -536,6 +536,13 @@ pub const IoUringBackend = struct {
         return ops.submit_close(IoUringBackend, self, fd, token);
     }
 
+    pub fn cancel_stream_token(self: *IoUringBackend, token: u64) Err!void {
+        // Stale cancel-requested or discarded matches are skipped so a live
+        // same-token operation is still canceled; a second call stays a no-op.
+        const id = self.state.find_oneshot_by_token(token) orelse return;
+        try self.cancel_oneshot(id);
+    }
+
     pub fn cancel_oneshot(self: *IoUringBackend, id: OpId) Err!void {
         return ops.cancel_oneshot(IoUringBackend, self, id);
     }
