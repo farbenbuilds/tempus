@@ -75,6 +75,6 @@ pub fn submit(
         liveness.set_slot_state(slot, .pending_complete);
         return token;
     }
-    try attach.attach_wait(waits, Loop, loop, slot, true, liveness);
+    try attach.attach_wait(slots, waits, Loop, loop, slot, true, liveness);
     return token;
 }

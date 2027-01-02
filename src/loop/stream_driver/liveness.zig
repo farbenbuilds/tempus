@@ -4,6 +4,7 @@
 //! can skip full slot scans and never mutate diagnostics.
 
 const std = @import("std");
+const errors = @import("../../core/error.zig");
 const types = @import("types.zig");
 const Slot = types.Slot;
 const SlotState = types.SlotState;
@@ -14,11 +15,58 @@ pub const Liveness = struct {
     pending_complete_count: u32 = 0,
     cancel_pending_count: u32 = 0,
     cancel_retry_count: u32 = 0,
+    retry_waits: u32 = 0,
+    teardown_waits: u32 = 0,
+    last_failure: ?errors.Failure = null,
 
     pub fn has_pending_cancels(self: *const Liveness) bool {
         return self.pending_complete_count != 0 or
             self.cancel_pending_count != 0 or
-            self.cancel_retry_count != 0;
+            self.cancel_retry_count != 0 or
+            self.retry_waits != 0 or
+            self.teardown_waits != 0;
+    }
+
+    pub fn mark_wait_teardown(self: *Liveness, wait: *types.WaitSlot) void {
+        if (wait.teardown) return;
+        std.debug.assert(self.teardown_waits < std.math.maxInt(u32));
+        wait.teardown = true;
+        self.teardown_waits += 1;
+        assert_counters(self);
+    }
+
+    pub fn mark_wait_retry(self: *Liveness, wait: *types.WaitSlot) void {
+        if (wait.needs_retry) return;
+        std.debug.assert(self.retry_waits < std.math.maxInt(u32));
+        wait.needs_retry = true;
+        self.retry_waits += 1;
+        assert_counters(self);
+    }
+
+    pub fn clear_wait_retry(self: *Liveness, wait: *types.WaitSlot) void {
+        if (!wait.needs_retry) return;
+        std.debug.assert(self.retry_waits > 0);
+        wait.needs_retry = false;
+        self.retry_waits -= 1;
+        assert_counters(self);
+    }
+
+    pub fn release_wait(self: *Liveness, wait: *types.WaitSlot) void {
+        if (wait.needs_retry) {
+            std.debug.assert(self.retry_waits > 0);
+            self.retry_waits -= 1;
+        }
+        if (wait.teardown) {
+            std.debug.assert(self.teardown_waits > 0);
+            self.teardown_waits -= 1;
+        }
+        std.debug.assert(self.live_waits > 0);
+        self.live_waits -= 1;
+        assert_counters(self);
+    }
+
+    pub fn record_failure(self: *Liveness, failure: errors.Failure) void {
+        self.last_failure = failure;
     }
 
     pub fn has_pending_complete(self: *const Liveness) bool {
@@ -112,5 +160,7 @@ pub const Liveness = struct {
         const pending: u64 = @as(u64, self.pending_complete_count) +
             self.cancel_pending_count + self.cancel_retry_count;
         std.debug.assert(pending <= self.live_slots);
+        std.debug.assert(self.retry_waits <= self.live_waits);
+        std.debug.assert(self.teardown_waits <= self.live_waits);
     }
 };

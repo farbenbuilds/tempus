@@ -80,6 +80,7 @@ pub fn Driver(comptime Backend: type) type {
         /// Frees driver storage; requires no active slots or waiters.
         pub fn deinit(self: *Self, gpa: std.mem.Allocator) void {
             std.debug.assert(self.liveness.live_slots == 0 and self.liveness.live_waits == 0);
+            std.debug.assert(self.liveness.retry_waits == 0 and self.liveness.teardown_waits == 0);
             self.liveness.assert_consistent(self.slots);
             for (self.waits) |wait| std.debug.assert(!wait.active);
             if (self.waits.len > 0) gpa.free(self.waits);
@@ -92,6 +93,9 @@ pub fn Driver(comptime Backend: type) type {
         }
         pub fn has_pending_cancels(self: *const Self) bool {
             return self.liveness.has_pending_cancels();
+        }
+        pub fn close_pending_count(self: *const Self) u32 {
+            return self.liveness.teardown_waits;
         }
 
         fn find_free(self: *Self) ?*Slot {
@@ -110,28 +114,16 @@ pub fn Driver(comptime Backend: type) type {
         }
 
         fn is_waiting(slot: *const Slot, wait: *const WaitSlot) bool {
-            return slot.waiting and slot.wait == wait and
-                (slot.state == .active or slot.state == .cancel_retry);
+            return attach.slot_waits_on(slot, wait);
         }
 
-        fn combine_interest(self: *const Self, wait: *const WaitSlot) contract.Interest {
-            var merged = contract.Interest{ .oneshot = true };
-            if (self.liveness.live_slots == 0) return merged;
-            for (self.slots) |*slot| {
-                if (!is_waiting(slot, wait)) continue;
-                const dir = direction_interest(slot.kind);
-                if (dir.readable) merged.readable = true;
-                if (dir.writable) merged.writable = true;
-            }
-            return merged;
-        }
-
-        fn has_waiters(self: *const Self, wait: *const WaitSlot) bool {
-            if (self.liveness.live_slots == 0) return false;
-            for (self.slots) |*slot| {
-                if (is_waiting(slot, wait)) return true;
-            }
-            return false;
+        fn finish_wait(
+            self: *Self,
+            comptime Loop: type,
+            loop: *Loop,
+            wait: *WaitSlot,
+        ) errors.Error!void {
+            return attach.finish_wait(Loop, loop, &self.liveness, wait);
         }
 
         const direct_supported = types.direct_supported;
@@ -193,6 +185,7 @@ pub fn Driver(comptime Backend: type) type {
                     return token;
                 }
                 return attach.submit_readiness(
+                    self.slots,
                     self.waits,
                     Loop,
                     loop,
@@ -242,20 +235,7 @@ pub fn Driver(comptime Backend: type) type {
             wait: *WaitSlot,
             force_rearm: bool,
         ) errors.Error!void {
-            if (!self.has_waiters(wait)) {
-                try Backend.stream_finish(&loop.backend, wait.token);
-                std.debug.assert(self.liveness.live_waits > 0);
-                self.liveness.live_waits -= 1;
-                clear_wait(wait);
-                return;
-            }
-            const merged = self.combine_interest(wait);
-            const changed = @backingInt(merged) != @backingInt(wait.interest);
-            if (!force_rearm and !wait.needs_rearm and !changed) return;
-            wait.needs_rearm = true;
-            try Backend.stream_rearm(&loop.backend, wait.token, merged);
-            wait.interest = merged;
-            wait.needs_rearm = false;
+            return attach.sync_wait(self.slots, Loop, loop, &self.liveness, wait, force_rearm);
         }
 
         fn fail_wait(
@@ -265,10 +245,7 @@ pub fn Driver(comptime Backend: type) type {
             wait: *WaitSlot,
             err: errors.Error,
         ) errors.Error!void {
-            try Backend.stream_finish(&loop.backend, wait.token);
-            std.debug.assert(self.liveness.live_waits > 0);
-            self.liveness.live_waits -= 1;
-            clear_wait(wait);
+            try self.finish_wait(Loop, loop, wait);
             var index: usize = 0;
             while (index < self.slots.len) : (index += 1) {
                 const slot = &self.slots[index];
@@ -286,11 +263,14 @@ pub fn Driver(comptime Backend: type) type {
             slot: *Slot,
         ) errors.Error!void {
             const wait = slot.wait orelse return;
+            std.debug.assert(wait.waiters > 0);
             slot.waiting = false;
             slot.wait = null;
+            wait.waiters -= 1;
             self.sync_wait(Loop, loop, wait, false) catch |err| {
                 slot.waiting = true;
                 slot.wait = wait;
+                wait.waiters += 1;
                 return err;
             };
         }
@@ -329,7 +309,7 @@ pub fn Driver(comptime Backend: type) type {
             } else return error.NotSupported;
         }
 
-        /// Best-effort close cancellation for every slot bound to a handle.
+        /// Best-effort close cancellation for every slot and persistent wait bound to a handle.
         pub fn cancel_for_handle(
             self: *Self,
             comptime Loop: type,
@@ -338,12 +318,29 @@ pub fn Driver(comptime Backend: type) type {
         ) void {
             if (comptime !has_stream) return;
             if (comptime has_stream) {
-                if (self.liveness.live_slots == 0) return;
-                for (self.slots) |*slot| {
-                    if (slot.state == .unused or slot.bound_handle != h) continue;
-                    if (slot.state == .pending_complete) continue;
-                    if (slot.state != .active and slot.state != .cancel_retry) continue;
-                    self.cancel_slot_for_handle(Loop, loop, slot);
+                if (self.liveness.live_waits != 0) {
+                    for (self.waits) |*wait| {
+                        if (!wait.active or wait.bound_handle != h) continue;
+                        self.liveness.mark_wait_teardown(wait);
+                    }
+                }
+                if (self.liveness.live_slots != 0) {
+                    for (self.slots) |*slot| {
+                        if (slot.state == .unused or slot.bound_handle != h) continue;
+                        if (slot.state == .pending_complete) continue;
+                        if (slot.state != .active and slot.state != .cancel_retry) continue;
+                        self.cancel_slot_for_handle(Loop, loop, slot);
+                    }
+                }
+                if (self.liveness.live_waits != 0) {
+                    for (self.waits) |*wait| {
+                        if (!wait.active or wait.bound_handle != h) continue;
+                        if (attach.wait_has_waiters(wait)) continue;
+                        self.finish_wait(Loop, loop, wait) catch {
+                            // Record for retry_cancels; close stays gated on this wait.
+                            attach.note_wait_failure(&self.liveness, wait);
+                        };
+                    }
                 }
             }
         }
@@ -382,31 +379,18 @@ pub fn Driver(comptime Backend: type) type {
             self.liveness.set_slot_state(slot, .cancel_pending);
         }
 
-        /// Retries pending close cancellations and waiter rearms; loop-thread-only.
+        /// Retries pending close cancellations and dirty waits; loop-thread-only.
         pub fn retry_cancels(self: *Self, comptime Loop: type, loop: *Loop) errors.Error!void {
             if (comptime !has_stream) return;
             if (comptime has_stream) {
-                if (self.liveness.live_waits != 0) try self.retry_waits(Loop, loop);
+                if (self.liveness.retry_waits != 0) {
+                    try attach.retry_waits(self.slots, self.waits, Loop, loop, &self.liveness);
+                }
                 if (self.liveness.live_slots == 0) return;
                 if (!self.liveness.has_cancel_retry()) return;
                 for (self.slots) |*slot| {
                     if (slot.state != .cancel_retry) continue;
                     try self.retry_cancel_slot(Loop, loop, slot);
-                }
-            }
-        }
-
-        fn retry_waits(self: *Self, comptime Loop: type, loop: *Loop) errors.Error!void {
-            if (self.liveness.live_waits == 0) return;
-            for (self.waits) |*wait| {
-                if (!wait.active) continue;
-                if (!self.has_waiters(wait)) {
-                    try self.sync_wait(Loop, loop, wait, false);
-                    continue;
-                }
-                const merged = self.combine_interest(wait);
-                if (wait.needs_rearm or @backingInt(merged) != @backingInt(wait.interest)) {
-                    try self.sync_wait(Loop, loop, wait, false);
                 }
             }
         }
@@ -418,7 +402,22 @@ pub fn Driver(comptime Backend: type) type {
             slot: *Slot,
         ) errors.Error!void {
             if (slot.mode == .readiness) {
-                if (slot.waiting) try self.detach_wait_slot(Loop, loop, slot);
+                if (slot.waiting) {
+                    self.detach_wait_slot(Loop, loop, slot) catch |err| {
+                        if (slot.wait) |wait| {
+                            if (wait.teardown and wait.retry_attempts >= attach.max_wait_retries) {
+                                attach.force_teardown_wait(
+                                    self.slots,
+                                    Loop,
+                                    loop,
+                                    &self.liveness,
+                                    wait,
+                                );
+                            }
+                        }
+                        return err;
+                    };
+                }
                 slot.result = canceled_result();
                 self.liveness.set_slot_state(slot, .pending_complete);
                 return;
@@ -501,6 +500,8 @@ pub fn Driver(comptime Backend: type) type {
                 }
                 slot.waiting = false;
                 slot.wait = null;
+                std.debug.assert(wait.waiters > 0);
+                wait.waiters -= 1;
                 try deliver(Loop, slot, slot.result, slot.accepted_raw, &self.liveness);
             }
             try self.sync_wait(Loop, loop, wait, true);

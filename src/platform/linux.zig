@@ -146,6 +146,14 @@ pub const Backend = struct {
         };
     }
 
+    /// Epoll stream sockets keep one persistent edge registration per lifecycle.
+    pub fn stream_persistent_supported(self: *const Backend) bool {
+        return switch (self.impl) {
+            .io_uring => false,
+            .epoll => true,
+        };
+    }
+
     pub fn capabilities(self: *const Backend) contract.RingCapabilities {
         return switch (self.impl) {
             .io_uring => |backend| backend.capabilities(),
@@ -445,12 +453,33 @@ pub const Backend = struct {
         return stream_ops.stream_rearm(Backend, self, token, interest);
     }
 
+    pub fn stream_rearm_failure(
+        self: *Backend,
+        token: u64,
+        interest: Interest,
+        failure: *?errors.Failure,
+    ) errors.Error!void {
+        return stream_ops.stream_rearm_failure(Backend, self, token, interest, failure);
+    }
+
     pub fn stream_cancel(self: *Backend, token: u64) errors.Error!void {
         return stream_ops.stream_cancel(Backend, self, token);
     }
 
     pub fn stream_finish(self: *Backend, token: u64) errors.Error!void {
         return stream_ops.stream_finish(Backend, self, token);
+    }
+
+    pub fn stream_finish_failure(
+        self: *Backend,
+        token: u64,
+        failure: *?errors.Failure,
+    ) errors.Error!void {
+        return stream_ops.stream_finish_failure(Backend, self, token, failure);
+    }
+
+    pub fn stream_force_finish(self: *Backend, token: u64) void {
+        return stream_ops.stream_force_finish(Backend, self, token);
     }
 
     pub fn poll_event_limit(self: *const Backend) u32 {

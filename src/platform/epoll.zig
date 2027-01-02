@@ -9,6 +9,7 @@ const errors = @import("../core/error.zig");
 const contract = @import("contract.zig");
 const posix = @import("posix.zig");
 const wake_gate_mod = @import("wake_gate.zig");
+const fault_mod = @import("epoll_fault.zig");
 const metrics_mod = @import("../loop/metrics.zig");
 
 const linux = std.os.linux;
@@ -45,7 +46,9 @@ pub const HotSlot = extern struct {
     fd: i32,
     interest: u8,
     state: u8,
-    reserved: u16,
+    /// Persistent stream sockets use edge-triggered registration without oneshot.
+    edge: bool,
+    reserved: u8,
 };
 
 comptime {
@@ -56,7 +59,8 @@ comptime {
     std.debug.assert(@offsetOf(HotSlot, "fd") == 12);
     std.debug.assert(@offsetOf(HotSlot, "interest") == 16);
     std.debug.assert(@offsetOf(HotSlot, "state") == 17);
-    std.debug.assert(@offsetOf(HotSlot, "reserved") == 18);
+    std.debug.assert(@offsetOf(HotSlot, "edge") == 18);
+    std.debug.assert(@offsetOf(HotSlot, "reserved") == 19);
 }
 
 fn close_internal(fd: linux.fd_t) void {
@@ -71,12 +75,17 @@ fn validate_interest(interest: contract.Interest) errors.Error!void {
     if (!interest.readable and !interest.writable) return error.InvalidArgument;
 }
 
-fn epoll_mask(interest: contract.Interest) u32 {
+fn epoll_mask(interest: contract.Interest, edge: bool) u32 {
     var mask: u32 = 0;
     if (interest.readable) mask |= linux.EPOLL.IN;
     if (interest.writable) mask |= linux.EPOLL.OUT;
     if (interest.rdhup) mask |= linux.EPOLL.RDHUP;
-    if (interest.oneshot) mask |= linux.EPOLL.ONESHOT;
+    if (edge) {
+        std.debug.assert(!interest.oneshot);
+        mask |= linux.EPOLL.ET;
+    } else if (interest.oneshot) {
+        mask |= linux.EPOLL.ONESHOT;
+    }
     return mask;
 }
 
@@ -99,6 +108,7 @@ fn clear_slot(slot: *HotSlot) void {
         .fd = -1,
         .interest = 0,
         .state = slot_unused,
+        .edge = false,
         .reserved = 0,
     };
 }
@@ -121,6 +131,7 @@ pub const EpollBackend = struct {
     counters: metrics_mod.BackendCounters = .{},
     wake_gate: wake_gate_mod.WakeGate = .{},
     wake_metrics: wake_gate_mod.WakeMetrics = .{},
+    faults: fault_mod.Faults = .{},
 
     pub fn init(gpa: std.mem.Allocator) errors.Error!EpollBackend {
         return init_with_config(gpa, .{});
@@ -168,6 +179,7 @@ pub const EpollBackend = struct {
                 .fd = -1,
                 .interest = 0,
                 .state = slot_unused,
+                .edge = false,
                 .reserved = 0,
             };
         }
@@ -233,11 +245,12 @@ pub const EpollBackend = struct {
 
     fn delete_fd(self: *EpollBackend, fd: linux.fd_t) errors.Error!void {
         self.counters.syscalls += 1;
+        if (fault_mod.take_finish(self)) return self.faults.last_failure.?.kind;
         const rc = linux.epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_DEL, fd, null);
         const errno = linux.errno(rc);
         switch (errno) {
             .SUCCESS, .NOENT, .BADF => return,
-            else => return posix.map_errno(errno),
+            else => return fault_mod.map_errno(self, errno),
         }
     }
 
@@ -255,7 +268,7 @@ pub const EpollBackend = struct {
         token: u64,
     ) errors.Error!RegistrationId {
         var ignored: ?errors.Failure = null;
-        return self.register_fd_failure(fd, interest, token, &ignored);
+        return self.register_fd_mode(fd, interest, token, &ignored, false);
     }
 
     pub fn register_fd_failure(
@@ -265,9 +278,32 @@ pub const EpollBackend = struct {
         token: u64,
         failure: *?errors.Failure,
     ) errors.Error!RegistrationId {
+        return self.register_fd_mode(fd, interest, token, failure, false);
+    }
+
+    /// Registers a persistent edge-triggered stream socket; one add per lifecycle.
+    pub fn register_stream_fd(
+        self: *EpollBackend,
+        fd: posix.Fd,
+        interest: contract.Interest,
+        token: u64,
+    ) errors.Error!RegistrationId {
+        var ignored: ?errors.Failure = null;
+        return self.register_fd_mode(fd, interest, token, &ignored, true);
+    }
+
+    fn register_fd_mode(
+        self: *EpollBackend,
+        fd: posix.Fd,
+        interest: contract.Interest,
+        token: u64,
+        failure: *?errors.Failure,
+        edge: bool,
+    ) errors.Error!RegistrationId {
         failure.* = null;
         if (!fd.is_valid()) return error.InvalidArgument;
         try validate_interest(interest);
+        if (edge and interest.oneshot) return error.InvalidArgument;
         if (self.token_in_use(token)) return error.AlreadyExists;
         // Active slots plus undelivered cancels are bounded by max_registrations.
         const used: usize = @as(usize, self.active_registrations) + @as(usize, self.cancel_len);
@@ -278,7 +314,7 @@ pub const EpollBackend = struct {
         const generation = RegistrationId.next_generation(slot.generation);
         const index_u24: u24 = @intCast(index);
         var event: linux.epoll_event = .{
-            .events = epoll_mask(interest),
+            .events = epoll_mask(interest, edge),
             .data = .{ .u64 = contract.UserData.encode(index_u24, generation, .oneshot) },
         };
 
@@ -297,6 +333,7 @@ pub const EpollBackend = struct {
             .fd = fd.raw(),
             .interest = @backingInt(interest),
             .state = slot_registered,
+            .edge = edge,
             .reserved = 0,
         };
         self.active_registrations += 1;
@@ -307,8 +344,13 @@ pub const EpollBackend = struct {
     pub fn update_fd(self: *EpollBackend, id: RegistrationId, interest: contract.Interest) errors.Error!void {
         try validate_interest(interest);
         const slot = try self.resolve_slot(id);
+        if (slot.edge) {
+            if (interest.oneshot) return error.InvalidArgument;
+            // Persistent edge slots only touch the kernel on an interest delta.
+            if (@backingInt(interest) == slot.interest) return;
+        }
         var event: linux.epoll_event = .{
-            .events = epoll_mask(interest),
+            .events = epoll_mask(interest, slot.edge),
             .data = .{
                 .u64 = contract.UserData.encode(@intCast(id.index), id.generation, .oneshot),
             },
@@ -316,9 +358,10 @@ pub const EpollBackend = struct {
 
         self.counters.update_calls += 1;
         self.counters.syscalls += 1;
+        if (fault_mod.take_rearm(self)) return self.faults.last_failure.?.kind;
         const rc = linux.epoll_ctl(self.epoll_fd, linux.EPOLL.CTL_MOD, slot.fd, &event);
         const errno = linux.errno(rc);
-        if (errno != .SUCCESS) return posix.map_errno(errno);
+        if (errno != .SUCCESS) return fault_mod.map_errno(self, errno);
         slot.interest = @backingInt(interest);
     }
 
@@ -539,6 +582,10 @@ pub const EpollBackend = struct {
             return self.update_fd(id, interest);
         }
         return error.InvalidArgument;
+    }
+
+    pub fn finish_token_force(self: *EpollBackend, token: u64) void {
+        fault_mod.finish_token_force(self, token, slot_registered);
     }
 
     pub fn pending_cancel_count(self: *const EpollBackend) u32 {

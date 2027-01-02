@@ -1833,8 +1833,9 @@ and workload) comparison in [bench/README.md](bench/README.md), live
 whole-process syscalls on `io_uring` (`14,703` vs `23,785-25,776` for
 `libuv`/`zio`/`libxev`), and `tcp_echo`/`udp_exchange` over `libuv` when
 running `io_uring`. The Global Parity Gate remains explicitly open before M17
-and `0.1.0` remains unreleased; none of the tracks below is implemented,
-measured as fixed, or a parity pass.
+and `0.1.0` remains unreleased. Priority 2 is implemented and locally verified
+in [bench/perf-epoll.md](bench/perf-epoll.md) but remains unmerged and is not a
+parity pass; Priorities 1, 3, and 4 remain unimplemented.
 
 #### Priority 1: `async_wake` per-iteration latency and throughput
 
@@ -1865,15 +1866,29 @@ Observed: `tempus (epoll)` `117.6k ops/s` / `20,742` syscalls (`tcp_echo`),
 `9,057` syscalls (`tcp_echo`) and `184.3k ops/s` / `27,090` syscalls
 (`udp_exchange`).
 
-- [ ] src/platform/epoll.zig - evaluate persistent `epoll` stream/socket
-  registration (`EPOLL_CTL_ADD` once per active socket lifecycle with
-  interest-delta `EPOLL_CTL_MOD` only when read/write interest changes) instead
-  of one-shot readiness re-arming per round trip in `src/platform/epoll.zig`
-  and `src/loop/stream_driver.zig`.
-- [ ] tests/platform-test/epoll_test.zig - prove cancellation, stale-token
-  rejection, close-drain ordering, and shared-waiter teardown remain
-  deterministic across `tests/tcp-test/`, `tests/udp-test/`, and
-  `tests/platform-test/epoll_test.zig` before adoption.
+- [x] src/platform/epoll.zig - persistent edge-triggered stream registration
+  (`EPOLL_CTL_ADD` once per active lifecycle, interest-delta `EPOLL_CTL_MOD`,
+  close-gated `EPOLL_CTL_DEL`, bounded retry, raw-error capture, idle-wait
+  reclamation, and forced token clear) landed with `src/platform/epoll_fault.zig`,
+  `src/loop/stream_driver/attach.zig`, `src/loop/stream_driver.zig`,
+  `src/loop/stream_driver/liveness.zig`, and `src/loop/drive.zig` close gating.
+  Local evidence: deterministic MOD/DEL fault, callback-close, fd-reuse,
+  independent wait-slot/epoll-registration pressure, and no redundant shared
+  close MOD tests; Debug and ReleaseSafe `zig build test --summary all` passed
+  `1850/1852` after rebase onto `df271ba` preserving the P4 compact profile,
+  combined init allocation is `54,016 B` (epoll) and `54,088 B` (io_uring),
+  full ReleaseFast bench passed all workloads, and `strace -f -qq -c` reproduced
+  whole-process `epoll_ctl` counts `113`/`65`/`129` for `tcp_echo`/
+  `udp_exchange`/`cancellation` versus baseline `8097`/`20033`/`4001` (backend
+  metrics `112`/`64`/`128`); see `bench/perf-epoll.md`.
+- [x] tests/platform-test/epoll_test.zig - cancellation, stale-token rejection,
+  close-drain ordering, shared-waiter teardown, deterministic persistent
+  MOD/DEL failure retries with raw errno and fd reuse, callback-initiated close,
+  idle-wait reclamation under independent limits, and preserved one-shot paths
+  are covered by `tests/platform-test/epoll_persistent_test.zig`,
+  `epoll_persistent_shared_test.zig`, `epoll_persistent_fault_test.zig`,
+  `epoll_persistent_reclaim_test.zig`, and existing `epoll_test.zig`, TCP, UDP,
+  and liveness suites in Debug and ReleaseSafe; see `bench/perf-epoll.md`.
 
 #### Priority 3: Linux `io_uring` socket and cancellation throughput/latency polish
 
