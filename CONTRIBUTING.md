@@ -43,8 +43,8 @@ Merged PR #82-#89 add `src/platform/wake_gate.zig`,
 `src/platform/kqueue/{events,wake}.zig`, `src/platform/windows/{readiness,wake}.zig`,
 comparison tooling in `scripts/bench_compare/*` with pinned external harnesses
 under `scripts/bench_compare/harnesses/`, unittest modules
-`scripts/test_bench_compare_{release,report,workflow}.py` (104 Python tests
-total), `bench/README.md`, `bench/charts/*.svg`, and
+`scripts/test_bench_compare_{release,report,workflow,zix}.py` (116 Python
+tests total), `bench/README.md`, `bench/charts/*.svg`, and
 `.github/workflows/bench-compare.yml`. Merged PR #77 adds bounded sparse loop
 scans and pending stream/completion
 liveness tracking in `src/loop/stream_driver/liveness.zig` and
@@ -256,17 +256,19 @@ python3 scripts/bench_compare/report.py --input bench-compare.json \
 python3 -m unittest discover -s scripts
 ```
 
-`setup_competitors.py` verifies and materializes the pinned libxev, libuv, and
-zio revisions outside the worktree; `runner.py` runs the six-workload matrix
-with timing medians and separate whole-process `strace` passes, recording
-skipped rows only with explicit reasons; `report.py` rewrites only the region
+`setup_competitors.py` verifies and materializes the pinned libxev, libuv,
+zio, and zix revisions outside the worktree; the zix build generates the
+upstream `zon_options` module and `brotli_dictionary.bin` from the pinned
+source's own generator and supplies both to the zix module; `runner.py` runs
+the six-workload matrix with timing medians and separate whole-process `strace`
+passes, recording skipped rows only with explicit reasons; `report.py` rewrites only the region
 between `<!-- bench-results:start -->` and `<!-- bench-results:end -->` in
 `bench/README.md` and regenerates deterministic pure-SVG
 `bench/charts/{throughput,latency,rss,syscalls}-chart.svg`, while `--check`
 verifies the generated output matches without writing. All tooling uses only
 the Python 3 standard library and the unittest modules
-`scripts/test_bench_compare_{release,report,workflow}.py` (104 Python tests
-total) run on Windows and Linux.
+`scripts/test_bench_compare_{release,report,workflow,zix}.py` (116 Python
+tests total) run on Windows and Linux.
 
 `.github/workflows/bench-compare.yml` sets workflow-level `permissions: {}` and
 splits two trust-separated jobs. The read-only `compare` job (`ubuntu-24.04`,
@@ -420,7 +422,8 @@ scenarios. These rules apply as tests and implementation are added:
   validates every emitted measurement record. Developer-only Python unittest
   tests under `scripts/` (`test_verify_release.py`, `test_bench_authorize.py`,
   `test_bench_report.py`, `test_bench_compare_release.py`,
-  `test_bench_compare_report.py`, and `test_bench_compare_workflow.py`) cover
+  `test_bench_compare_report.py`, `test_bench_compare_workflow.py`, and
+  `test_bench_compare_zix.py`) cover
   release verification, clean package-subset builds without scripts or Python,
   benchmark authorization/report validation, comparison harness/cache checks,
   report markers/escaping/median/ratio/path cases, and workflow permissions and
@@ -492,7 +495,8 @@ Release verification tooling exists:
   `bench_authorize.py`, `bench_report.py`, and `bench_compare/*`) and their
   unittest modules (`test_verify_release.py`, `test_bench_authorize.py`,
   `test_bench_report.py`, `test_bench_compare_release.py`,
-  `test_bench_compare_report.py`, `test_bench_compare_workflow.py`) are
+  `test_bench_compare_report.py`, `test_bench_compare_workflow.py`,
+  `test_bench_compare_zix.py`) are
   developer-only, excluded from `build.zig.zon` package paths/fetch, and not
   needed to build the library or run `zig build test`. Run the tests with
   `python3 -m unittest discover -s scripts`.
@@ -505,8 +509,9 @@ validation and clean-source package-subset builds without `scripts/` or Python;
 `scripts/test_bench_authorize.py` and `scripts/test_bench_report.py` cover
 benchmark workflow authorization and report validation, and
 `scripts/test_bench_compare_release.py`, `scripts/test_bench_compare_report.py`,
-and `scripts/test_bench_compare_workflow.py` cover the ReleaseFast comparison
-tooling, chart/report generation, and split-permission workflow guards. Before
+`scripts/test_bench_compare_workflow.py`, and `scripts/test_bench_compare_zix.py`
+cover the ReleaseFast comparison tooling, chart/report generation, zix fallback
+guards, and split-permission workflow guards. Before
 any publication,
 run the complete local gates (`zig fmt --check .`, `zig build`, `zig build
 check`, `zig build test --summary all`, `zig build package`, `zig build

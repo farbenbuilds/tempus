@@ -1,12 +1,15 @@
 # tempus Upstream Counterparts
 
 This map shows where to read the original counterparts of tempus components
-in libuv, libxev, lalinsky/zio, and c-ares/c-ares (DNS) so structure and
-behavior can be compared without copying them. The request calls
+in libuv, libxev, lalinsky/zio, prothegee/zix, and c-ares/c-ares (DNS) so
+structure and behavior can be compared without copying them. The request calls
 the third reference `dusty/zio`; dusty is the HTTP stack built on zio and
 benchmarks label that stack `dusty/zio`. The async I/O counterpart is canonical
 `lalinsky/zio`. c-ares/c-ares is the DNS design and API reference only, just
-like libuv, libxev, and zio.
+like libuv, libxev, and zio. prothegee/zix is a pinned benchmark comparison
+competitor only, not a tempus architecture source; its TCP/UDP servers are
+measured externally and its absent public loop primitives are explicit skipped
+rows.
 
 Reference rule: paths below point into pinned snapshots. Tempus does not copy,
 vendor, translate, or link reference source. libuv is the API semantics guide
@@ -34,6 +37,7 @@ deliberately in a documentation change; they are never build dependencies.
 | libuv | https://github.com/libuv/libuv | `3d2c5a560f3a20c56a88efdcac93be21fe740596` (v1.53.1, 2026-12-16) |
 | libxev | https://github.com/mitchellh/libxev | `a8090ddf385af40c05c1d24c202646eaeed23ec8` (2026-12-13) |
 | zio | https://github.com/lalinsky/zio | `732606d7bba70570f9482ea481b1d83f569937aa` (2026-12-18) |
+| zix | https://github.com/prothegee/zix | `22b9d1c8e16e8ca0364bb8b860f6f20ebeb1a3ed` (2026-11-06) |
 | c-ares | https://github.com/c-ares/c-ares | `bc91829cce983a35ec01f5dbc05465858a3df469` (v1.34.9, 2026-10-20) |
 
 The libxev pin matches the farbenbuilds/libxev revision pinned by the
@@ -65,6 +69,19 @@ https://lalinsky.github.io/zio/.
   `src/random.zig`, `src/runtime.zig`, `src/task.zig`, `src/coro/`, and
   `src/io.zig` show the higher-level runtime and `std.Io` layer tempus does not
   recreate. Compare tempus with `zio.ev` first.
+- zix: `README-en.md` and `docs/` describe the TCP/UDP server dispatch models
+  and clients. The measured comparison surfaces are the servers and engines in
+  `src/tcp/{server,config}.zig`, `src/tcp/dispatch/uring.zig`,
+  `src/udp/{raw,config,datagram}.zig`, and `src/udp/dispatch/uring.zig`, with
+  `examples/tcp_server.zig` and `examples/udp_server_raw.zig` showing usage.
+  `src/tcp/client.zig` documents the 4-byte big-endian length-prefixed wire
+  format, but the harness drives its own single-thread nonblocking client loop
+  rather than 16 blocking client threads. `src/udp/client.zig` is not used
+  because `Udp.Client(Packet)` requires a comptime-fixed packet size that cannot
+  serve runtime `--payload-len` specs; UDP uses harness-owned nonblocking
+  datagram sockets like zix's own raw runner. zix has no public loop, timer, async-wake,
+  request cancellation, or handle close-drain API, so those comparison rows are
+  explicitly skipped.
 - c-ares: `include/ares.h`, `include/ares_dns.h`, and `include/ares_dns_record.h`
   define the resolver API and DNS record types; `src/lib/ares_getaddrinfo.c`,
   `src/lib/ares_getnameinfo.c`, `src/lib/ares_init.c`, `src/lib/ares_process.c`,

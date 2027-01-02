@@ -62,6 +62,7 @@ counterpart map for every module live in
 | [libuv](https://docs.libuv.org/en/v1.x/design.html) | API semantics guide only for lifecycle and loop |
 | [libxev](https://github.com/mitchellh/libxev) | Comptime backend and Zig-native organization reference |
 | [lalinsky/zio](https://github.com/lalinsky/zio) | Completion-oriented design reference |
+| [prothegee/zix](https://github.com/prothegee/zix) | Benchmark comparison competitor only (TCP/UDP) |
 | [c-ares/c-ares](https://github.com/c-ares/c-ares) | DNS design and API reference only, like libuv, libxev, and zio |
 
 No source is copied, vendored, or linked. libuv is a semantics guide only, not
@@ -907,7 +908,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `bench/*.zig` | Zero-dependency ReleaseSafe benchmark suite | xev src/bench; zio ev/test |
 | `bench/README.md`, `bench/charts/*.svg` | Generated comparison summary and pure-SVG charts | tachyon benches |
 | `scripts/bench_compare/*` | Stdlib-only ReleaseFast comparison runner, report, charts | tempus release tooling |
-| `scripts/bench_compare/harnesses/*` | Pinned external competitor harnesses (not linked) | libuv; libxev; zio |
+| `scripts/bench_compare/harnesses/*` | Pinned external competitor harnesses (not linked) | libuv; libxev; zio; zix |
 | `.github/workflows/bench-compare.yml` | Split-permission comparison and refresh workflow | tempus release tooling |
 | `tests/platform-test/wake_gate_test.zig` | Gate transitions, RMW, contention | tempus tests |
 | `tests/platform-test/{epoll,io_uring,kqueue,iocp}_wake_gate_test.zig` | Backend wake-gate parity | tempus tests |

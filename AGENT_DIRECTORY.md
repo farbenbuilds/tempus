@@ -397,8 +397,8 @@ documentation change; imported upstream skills stay byte-for-byte identical.
   `safe`) and separate `bench-install` in `build.zig` without changing
   `build.zig.zon`, `scripts/bench_compare/*` with pinned external harnesses
   under `scripts/bench_compare/harnesses/`, unittest modules
-  `scripts/test_bench_compare_{release,report,workflow}.py` (104 Python tests
-  total on Windows and Linux), `bench/README.md` markers and
+  `scripts/test_bench_compare_{release,report,workflow,zix}.py` (116 Python
+  tests total on Windows and Linux), `bench/README.md` markers and
   `bench/charts/*.svg`, and split-permission `.github/workflows/bench-compare.yml`;
   live run `53169994833` passed compare and refresh and PR #89 (`d84a213`)
   merged the refreshed hosted charts (workflow evidence only, not a parity
@@ -455,7 +455,7 @@ link comment; PR #76 passed all 31 hosted checks and refactored `/bench` run
 with 12 backend and 6 parity artifact records and zero failures (workflow
 evidence only, not a parity pass). Merged PR #82-#89 add the wake-gate modules
 and tests, `-Dbench-optimize=safe|fast` and `bench-install` bench wiring,
-comparison scripts/harnesses and unittest modules (104 Python tests total),
+comparison scripts/harnesses and unittest modules (116 Python tests total),
 `bench/README.md` and `bench/charts/*.svg`, and `.github/workflows/bench-compare.yml`
 (PR #83-#88 each recorded 31/31 hosted checks green; live run `53169994833`
 passed compare and refresh and PR #89 merged the refreshed files at `d84a213`,

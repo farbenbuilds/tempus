@@ -34,8 +34,7 @@ def make_trial(series=TEMPUS_IO, workload=TIMER, skipped=False, reason="", **ove
         "workload": workload, "spec": spec, "optimize_mode": "ReleaseFast",
         "skipped": skipped, "reason": reason,
         "outcome": {"completed": 0 if skipped else spec["iterations"], "failures": 0,
-                    "bytes": 0 if skipped
-                    else bench_compare.expected_bytes(workload, spec)},
+                    "bytes": 0 if skipped else bench_compare.expected_bytes(workload, spec)},
         "stats": {"elapsed_ns": 0 if skipped else 1000,
                   "throughput_ops_per_sec": 0 if skipped else 1000,
                   "p50_ns": 0 if skipped else 100, "p99_ns": 0 if skipped else 200,
@@ -69,7 +68,7 @@ def make_artifact(records_list=None, host_overrides=None, **overrides):
     if host_overrides:
         host.update(host_overrides)
     revisions = {"tempus": TEMPUS_SHA}
-    for name in ("libxev", "libuv", "zio"):
+    for name in ("libxev", "libuv", "zio", "zix"):
         revisions[name] = bench_compare.COMPETITORS[name]["revision"]
     artifact = {"schema_version": 1, "optimize_mode": "ReleaseFast", "trials": 3,
                 "seed": bench_compare.DEFAULT_SEED, "host": host,
@@ -82,9 +81,10 @@ def full_artifact(strace_available=True):
     recs = []
     for workload in bench_compare.WORKLOAD_ORDER:
         for entry in records.SERIES:
-            skipped = entry["name"] == "libuv" and workload == "cancellation"
-            reason = "no_async_udp_recv_cancel_callback" if skipped else ""
-            recs.append(make_record(entry["name"], workload, skipped=skipped, reason=reason))
+            reason = bench_compare.skip_reason_for(entry["library"], workload)
+            recs.append(make_record(
+                entry["name"], workload, skipped=reason is not None,
+                reason=reason or ""))
     artifact = make_artifact(recs, {"strace_available": strace_available})
     for index, record in enumerate(artifact["records"]):
         if not record["skipped"]:
@@ -101,7 +101,8 @@ def write_ascii(path, text):
 def make_cache(directory):
     bin_dir = pathlib.Path(directory) / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    for name in (runner.tempus_binary_name(), "libxev-bench", "libuv-bench", "zio-bench"):
+    for name in (runner.tempus_binary_name(), "libxev-bench", "libuv-bench",
+                 "zio-bench", "zix-bench"):
         write_ascii(bin_dir / name, "")
     return pathlib.Path(directory)
 
@@ -114,7 +115,7 @@ class FakeBench:
         if name.startswith("tempus-bench"):
             backend = [a for a in args if a.startswith("--backend=")][0].split("=", 1)[1]
             return TEMPUS_IO if backend == "force_io_uring" else TEMPUS_EPOLL
-        for library in ("libxev", "libuv", "zio"):
+        for library in ("libxev", "libuv", "zio", "zix"):
             if name.startswith(library + "-bench"):
                 return library
         raise AssertionError(binary)
@@ -144,12 +145,12 @@ class FakeBench:
     def _payload(self, series, workload, n):
         entry = records.SERIES_BY_NAME[series]
         spec = dict(bench_compare.WORKLOAD_SPECS[workload])
-        skipped = (entry["name"] == "libuv" and workload == "cancellation") or (
+        skip_reason = bench_compare.skip_reason_for(entry["library"], workload)
+        skipped = skip_reason is not None or (
             entry["name"] == TEMPUS_IO and self.skipped_io_uring)
         reason = ""
         if skipped:
-            reason = ("no_async_udp_recv_cancel_callback"
-                      if entry["library"] == "libuv" else "io_uring_unavailable")
+            reason = skip_reason or "io_uring_unavailable"
             outcome = {"completed": 0, "bytes": 0, "failures": 0}
             stats = {"elapsed_ns": 0, "throughput_ops_per_sec": 0, "p50_ns": 0,
                      "p99_ns": 0, "peak_rss_bytes": 0}
@@ -187,7 +188,7 @@ class RecordsValidationTest(unittest.TestCase):
         self.assertIs(records.validate_artifact(artifact), artifact)
         self.assertEqual(records.SERIES_COLORS, {
             TEMPUS_IO: "#4e79a7", TEMPUS_EPOLL: "#76b7b2", "libxev": "#f28e2b",
-            "libuv": "#59a14f", "zio": "#e15759"})
+            "libuv": "#59a14f", "zio": "#e15759", "zix": "#b07aa1"})
     def test_trial_rejects_bad_outcome_spec_and_metrics(self):
         mutations = [
             lambda t: t["spec"].update(seed=1), lambda t: t["outcome"].update(completed=0),
@@ -520,6 +521,7 @@ class ReportTest(unittest.TestCase):
             self.assertIn("(charts/throughput-chart.svg)", text)
             self.assertIn("0x9e3779b97f4a7c15", text)
             self.assertIn("libuv `cancellation`: no_async_udp_recv_cancel_callback", text)
+            self.assertIn("zix `timer_churn`: no_timer_primitive", text)
             self.assertIn("Timing: medians of 3 fresh isolated processes", text)
             self.assertIn("backend_syscalls=10", text)
             for line in text.splitlines():

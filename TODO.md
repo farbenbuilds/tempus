@@ -12,10 +12,17 @@ with `POLL_ADD` fallback, kqueue/IOCP parity), the ReleaseFast head-to-head
 comparison runner and charts in `bench/README.md`, and the split-permission
 `.github/workflows/bench-compare.yml`; live run `53169994833` passed both
 compare and refresh jobs and PR #89 merged the refreshed charts at `d84a213`
-(workflow evidence only, not a parity pass). The Global Parity Gate
+(workflow evidence only, not a parity pass). Merged PR #92 adds the Priority 4
+benchmark RSS capacity profile and init-memory attribution in
+[bench/perf-rss.md](bench/perf-rss.md) as local diagnostic evidence without
+changing library defaults. The pinned zix comparison harness and manual
+documentation are added here, while the committed `bench/README.md` results and
+`bench/charts/*.svg` remain the hosted `d84a213` snapshot until the hosted
+refresh workflow runs after merge. The Global Parity Gate
 remains open before M17: historical M13 throughput/latency/RSS and external
-syscall-count gaps remain, the hosted `ubuntu-24.04` ReleaseFast comparison
-shows open `async_wake` throughput/latency and Peak RSS gaps, and the M14 native
+syscall-count gaps remain, the historical hosted `ubuntu-24.04` ReleaseFast
+comparison at `d84a213` still shows open `async_wake` throughput/latency and
+Peak RSS gaps, and the M14 native
 Linux diagnostic rerun recorded separate whole-process `strace` counts while
 failing at least one threshold on every Tempus-versus-reference row on that host
 (diagnostic only). M15 is
@@ -1725,11 +1732,13 @@ targets, `python3 -m unittest discover -s scripts`, `git diff --check`,
 - [x] bench/parity.zig - comparison record schema and fixed-spec validation fields.
 - [x] bench/harness.zig - comparison measurement harness support and Portable Peak RSS (`VmHWM`).
 - [x] scripts/bench_compare/__init__.py - package initialization and shared pinned revisions/cache paths.
-- [x] scripts/bench_compare/setup_competitors.py - pinned libxev/libuv/zio revision
-  verification and external-cache materialization without vendored competitor source.
+- [x] scripts/bench_compare/setup_competitors.py - pinned libxev/libuv/zio/zix
+  revision verification and external-cache materialization without vendored
+  competitor source.
 - [x] scripts/bench_compare/harnesses/* - standalone ReleaseFast competitor harnesses
   (`common.zig`, `libuv_bench.c` and `libuv_{common.h,core.c,tcp.c,udp.c}`,
-  `libxev_{bench,core,tcp,udp}.zig`, and `zio_{bench,core,tcp,udp}.zig`).
+  `libxev_{bench,core,tcp,udp}.zig`, `zio_{bench,core,tcp,udp}.zig`, and
+  `zix_{bench,common,tcp,udp}.zig`).
 - [x] scripts/bench_compare/runner.py - six-workload matrix, timing vs separate `strace`, skipped reasons.
 - [x] scripts/test_bench_compare_release.py - stdlib mocked subprocess/cache/pin/skip tests.
 
@@ -1773,6 +1782,8 @@ with actual CI evidence recorded only after dispatch or push.
 - [x] .github/workflows/bench-compare.yml - split-permission default-branch-guarded comparison refresh workflow
   (live run `53169994833` passed `compare` and `refresh`).
 - [x] scripts/test_bench_compare_workflow.py - optional guard, permission, artifact, and path-safety tests.
+- [x] scripts/test_bench_compare_zix.py - zix runtime fallback, traced-pass
+  rejection, setup metrics, topology report caveat, and build support guards.
 
 #### PR 8 - Repository documentation sync (`docs`)
 

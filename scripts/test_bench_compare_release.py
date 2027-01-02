@@ -11,7 +11,7 @@ import bench_compare
 from bench_compare import setup_competitors
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PIN_NAMES = ("libuv", "libxev", "zio")
+PIN_NAMES = ("libuv", "libxev", "zio", "zix")
 SHA = "a" * 40
 
 
@@ -68,6 +68,11 @@ class PinnedMetadataTest(unittest.TestCase):
                 "732606d7bba70570f9482ea481b1d83f569937aa",
                 "io_uring",
             ),
+            "zix": (
+                "https://github.com/prothegee/zix",
+                "22b9d1c8e16e8ca0364bb8b860f6f20ebeb1a3ed",
+                "io_uring",
+            ),
         }
         for name, (repo, revision, backend) in expected.items():
             with self.subTest(name=name):
@@ -79,7 +84,8 @@ class PinnedMetadataTest(unittest.TestCase):
 
     def test_default_library_order_and_seed(self):
         self.assertEqual(
-            bench_compare.DEFAULT_LIBRARIES, ("tempus", "libxev", "libuv", "zio")
+            bench_compare.DEFAULT_LIBRARIES,
+            ("tempus", "libxev", "libuv", "zio", "zix"),
         )
         self.assertEqual(bench_compare.DEFAULT_SEED, 11400714819323198485)
         self.assertEqual(
@@ -368,6 +374,46 @@ class BuildCommandTest(unittest.TestCase):
         self.assertIn(options_arg, command)
         self.assertIn(f"-femit-bin={binary}", command)
 
+    def test_zix_build_command_uses_release_fast_module(self):
+        command = setup_competitors.zix_build_command(
+            "zig17", "/src/zix", "/harness", "/out/zix-bench", "/cache"
+        )
+        root = pathlib.Path("/harness/zix_bench.zig").as_posix()
+        zix = pathlib.Path("/src/zix/src/lib.zig").as_posix()
+        binary = pathlib.Path("/out/zix-bench").as_posix()
+        self.assertIn("build-exe", command)
+        self.assertIn("-O", command)
+        self.assertEqual(command[command.index("-O") + 1], "ReleaseFast")
+        self.assertIn("--dep", command)
+        self.assertIn("zix", command)
+        self.assertIn(f"-Mroot={root}", command)
+        self.assertIn(f"-Mzix={zix}", command)
+        self.assertIn("zon_options", command)
+        self.assertIn("brotli_dictionary.bin", command)
+        self.assertIn("--cache-dir", command)
+        self.assertIn(f"-femit-bin={binary}", command)
+
+    def test_zix_harness_sources_use_pinned_revision_and_native_apis(self):
+        harness_dir = setup_competitors.HARNESS_DIR
+        bench = (harness_dir / "zix_bench.zig").read_text(encoding="ascii")
+        revision = bench_compare.COMPETITORS["zix"]["revision"]
+        self.assertIn(f'revision = "{revision}";', bench)
+        tcp = (harness_dir / "zix_tcp.zig").read_text(encoding="ascii")
+        self.assertIn("zix.Tcp.Server.initFramed", tcp)
+        self.assertIn("zix.Tcp.frameRespond", tcp)
+        self.assertIn("socket_impl.send", tcp)
+        self.assertIn("socket_impl.recv", tcp)
+        common = (harness_dir / "zix_common.zig").read_text(encoding="ascii")
+        self.assertIn("pub fn io_uring_available", common)
+        self.assertIn("log_capture", common)
+        self.assertIn("error.ZixIoUringFallback", tcp)
+        udp = (harness_dir / "zix_udp.zig").read_text(encoding="ascii")
+        self.assertIn("error.ZixIoUringFallback", udp)
+        self.assertIn("zix.Udp.Raw", udp)
+        self.assertIn("sink.reply", udp)
+        self.assertIn('"io_uring_unavailable"', bench)
+        self.assertIn('"io_uring_fallback_detected"', bench)
+
     def test_build_failure_reports_exact_diagnostics(self):
         def failing_run(command, **kwargs):
             return _completed(stderr="error: undefined symbol", returncode=1)
@@ -393,15 +439,20 @@ class BuildCommandTest(unittest.TestCase):
 
 class SkipAndCliArgsTest(unittest.TestCase):
     def test_skip_reason_matrix(self):
-        self.assertEqual(
-            bench_compare.skip_reason_for("libuv", "cancellation"),
-            "no_async_udp_recv_cancel_callback",
-        )
+        expected = {
+            ("libuv", "cancellation"): "no_async_udp_recv_cancel_callback",
+            ("zix", "timer_churn"): "no_timer_primitive",
+            ("zix", "async_wake"): "no_async_wake_primitive",
+            ("zix", "cancellation"): "no_request_cancellation_primitive",
+            ("zix", "close_drain"): "no_close_drain_primitive",
+        }
         for library in PIN_NAMES:
             for workload in bench_compare.WORKLOAD_ORDER:
-                if (library, workload) == ("libuv", "cancellation"):
-                    continue
-                self.assertIsNone(bench_compare.skip_reason_for(library, workload))
+                with self.subTest(library=library, workload=workload):
+                    self.assertEqual(
+                        bench_compare.skip_reason_for(library, workload),
+                        expected.get((library, workload)),
+                    )
 
     def test_skipped_record_shape_and_copy_isolation(self):
         revision = bench_compare.COMPETITORS["libuv"]["revision"]
@@ -431,6 +482,13 @@ class SkipAndCliArgsTest(unittest.TestCase):
         self.assertEqual(bench_compare.WORKLOAD_SPECS["cancellation"]["handles"], 64)
         self.assertIsNone(bench_compare.skipped_record("zio", "cancellation", revision))
         self.assertIsNone(bench_compare.skipped_record("libuv", "timer_churn", revision))
+        zix_revision = bench_compare.COMPETITORS["zix"]["revision"]
+        zix_record = bench_compare.skipped_record("zix", "timer_churn", zix_revision)
+        self.assertEqual(zix_record["library"], "zix")
+        self.assertEqual(zix_record["backend"], "io_uring")
+        self.assertEqual(zix_record["reason"], "no_timer_primitive")
+        self.assertIsNone(bench_compare.skipped_record("zix", "tcp_echo", zix_revision))
+        self.assertIsNone(bench_compare.skipped_record("zix", "udp_exchange", zix_revision))
 
     def test_tempus_cli_args_for_all_workloads_and_backends(self):
         for workload in bench_compare.WORKLOAD_ORDER:
@@ -519,6 +577,10 @@ class SourceConstraintTest(unittest.TestCase):
             "zio_core.zig",
             "zio_tcp.zig",
             "zio_udp.zig",
+            "zix_bench.zig",
+            "zix_common.zig",
+            "zix_tcp.zig",
+            "zix_udp.zig",
         }
         self.assertEqual(names, expected)
         self.assertTrue((ROOT / "build.zig.zon").is_file())

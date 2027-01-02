@@ -224,6 +224,16 @@ def _bar_width(value, scale_max):
     return max(2.0, (float(value) / float(scale_max)) * BAR_MAX_WIDTH)
 
 
+ZIX_CAVEAT = (
+    "Topology caveat: zix uses one in-process pinned .URING server worker "
+    "and a shared server endpoint; zix rows are not directly rank-comparable."
+)
+
+
+def _has_zix(series_entries):
+    return any(entry["library"] == "zix" for entry in series_entries)
+
+
 def _desc_text(artifact, config, workloads, series_entries):
     host = artifact["host"]
     cpu = records.ascii_text(host["cpu"])
@@ -232,6 +242,7 @@ def _desc_text(artifact, config, workloads, series_entries):
     optimize_mode = records.ascii_text(artifact["optimize_mode"])
     series_names = ", ".join(entry["name"] for entry in series_entries)
     workload_names = ", ".join(workloads)
+    caveat = f" {ZIX_CAVEAT}" if _has_zix(series_entries) else ""
     return (
         f"{config['title']}. {config['desc']} "
         f"Series: {series_names}. Workloads: {workload_names}. "
@@ -240,6 +251,7 @@ def _desc_text(artifact, config, workloads, series_entries):
         f"seed 0x{artifact['seed']:x}; median of {artifact['trials']} trials. "
         "Skipped rows have no measured value and n/a rows have no collected value. "
         "Deterministic offline SVG with no scripts, foreignObject, or external resources."
+        f"{caveat}"
     )
 
 
@@ -276,6 +288,8 @@ def _render(artifact, metric, scale):
             f"kernel {records.ascii_text(host['kernel'])}"
         ),
     ]
+    if _has_zix(series_entries):
+        subtitle_texts.append(ZIX_CAVEAT)
     subtitle_lines = []
     for text in subtitle_texts:
         subtitle_lines.extend(_wrap_escaped(text, 84))

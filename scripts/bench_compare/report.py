@@ -36,7 +36,15 @@ CHART_ORDER = (
         "Whole-process syscall comparison (lower is better)",
     ),
 )
-REVISION_ORDER = ("tempus", "libxev", "libuv", "zio")
+REVISION_ORDER = ("tempus", "libxev", "libuv", "zio", "zix")
+ZIX_TOPOLOGY_CAVEAT = (
+    "Comparability caveat: zix rows are not a like-for-like topology ranking. "
+    "The zix harness uses one in-process zix .URING server worker (pinned to a "
+    "CPU slot by pinned zix) serving one shared server endpoint, plus a "
+    "single-thread nonblocking client loop. The other series run one unpinned "
+    "loop thread with one independent server endpoint per pair. Treat zix rows "
+    "as observed zix results, not directly rank-comparable with the other series."
+)
 
 
 class ReportError(RuntimeError):
@@ -149,6 +157,31 @@ def _table_row(record):
     )
 
 
+def _setup_notes(artifact):
+    parts = []
+    for record in artifact["records"]:
+        if record["skipped"]:
+            continue
+        setup = record.get("setup_ns")
+        probe = record.get("probe_ns")
+        if setup is None and probe is None:
+            continue
+        label = f"{record['library']} `{record['workload']}`"
+        details = []
+        if setup is not None:
+            details.append(f"setup={charts.format_latency(setup)}")
+        if probe is not None:
+            details.append(f"probe={charts.format_latency(probe)}")
+        parts.append(label + " " + ", ".join(details))
+    if not parts:
+        return None
+    return (
+        "Setup timing (median across trials; included in throughput elapsed to "
+        "match peer harness boundaries, while the zix capability probe runs "
+        "outside the timer): " + "; ".join(parts) + "."
+    )
+
+
 def render_markdown(artifact):
     try:
         records.validate_artifact(artifact)
@@ -220,6 +253,11 @@ def render_markdown(artifact):
         lines.append("Skipped rows:")
         lines.extend(skipped_items)
         lines.append("")
+    setup_notes = _setup_notes(artifact)
+    if setup_notes is not None:
+        _append_paragraph(lines, setup_notes)
+    if any(record["library"] == "zix" for record in artifact["records"]):
+        _append_paragraph(lines, ZIX_TOPOLOGY_CAVEAT)
     _append_paragraph(
         lines,
         "Syscalls are whole-process `strace -f -qq -c` totals collected in a "

@@ -111,17 +111,19 @@ def command_for(series_name, workload, binary):
     return [str(binary)] + list(args)
 
 
-def run_process(command, timeout, run=None):
+def run_process(command, timeout, run=None, env=None):
     if run is None:
         run = subprocess.run
+    kwargs = {
+        "capture_output": True,
+        "text": True,
+        "timeout": timeout,
+        "check": False,
+    }
+    if env is not None:
+        kwargs["env"] = env
     try:
-        result = run(
-            list(command),
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        result = run(list(command), **kwargs)
     except subprocess.TimeoutExpired as exc:
         raise RunnerError(
             f"timed out after {timeout}s: {' '.join(command)}"
@@ -196,13 +198,8 @@ def parse_tempus_output(series_name, workload, stdout):
         )
     if match.get("skipped") is True:
         zeros = {"completed": 0, "bytes": 0, "failures": 0}
-        zero_stats = {
-            "elapsed_ns": 0,
-            "throughput_ops_per_sec": 0,
-            "p50_ns": 0,
-            "p99_ns": 0,
-            "peak_rss_bytes": 0,
-        }
+        zero_stats = dict.fromkeys(
+            ("elapsed_ns", "throughput_ops_per_sec", "p50_ns", "p99_ns", "peak_rss_bytes"), 0)
         return _normalized(
             entry,
             workload,
@@ -246,9 +243,12 @@ def parse_tempus_output(series_name, workload, stdout):
     )
 
 
-def parse_competitor_output(series_name, workload, stdout):
+competitor_fallback_reason = records.competitor_fallback_reason
+
+
+def parse_competitor_output(series_name, workload, stdout, stderr=""):
     entry = records.SERIES_BY_NAME[series_name]
-    lines = [line for line in stdout.splitlines() if line.strip()]
+    lines = [line for line in (stdout or "").splitlines() if line.strip()]
     if not lines:
         raise RunnerError(
             f"empty output from {entry['library']} for {workload}"
@@ -268,6 +268,23 @@ def parse_competitor_output(series_name, workload, stdout):
         raise RunnerError(f"unexpected library name from {entry['library']} binary")
     if payload.get("backend") != entry["backend"]:
         raise RunnerError(f"unexpected backend from {entry['library']} binary")
+    fallback_reason = records.competitor_fallback_reason(series_name, stderr)
+    if fallback_reason is not None and payload.get("skipped") is not True:
+        zero_outcome = {"completed": 0, "bytes": 0, "failures": 0}
+        zero_stats = dict.fromkeys(
+            ("elapsed_ns", "throughput_ops_per_sec", "p50_ns", "p99_ns", "peak_rss_bytes"), 0)
+        return _normalized(
+            entry,
+            workload,
+            payload.get("optimize_mode"),
+            True,
+            fallback_reason,
+            zero_outcome,
+            zero_stats,
+            None,
+            dict(WORKLOAD_SPECS[workload]),
+        )
+    stats = records.normalized_stats(payload.get("stats"))
     return _normalized(
         entry,
         workload,
@@ -275,17 +292,17 @@ def parse_competitor_output(series_name, workload, stdout):
         payload.get("skipped"),
         payload.get("reason"),
         payload.get("outcome"),
-        payload.get("stats"),
+        stats,
         None,
         payload.get("spec"),
     )
 
 
-def parse_trial_output(series_name, workload, stdout):
+def parse_trial_output(series_name, workload, stdout, stderr=""):
     entry = records.SERIES_BY_NAME[series_name]
     if entry["library"] == "tempus":
         return parse_tempus_output(series_name, workload, stdout)
-    return parse_competitor_output(series_name, workload, stdout)
+    return parse_competitor_output(series_name, workload, stdout, stderr=stderr)
 
 
 def strace_available(strace="strace", run=None, timeout=STRACE_PROBE_TIMEOUT):
@@ -332,8 +349,27 @@ def collect_strace_total(series_name, workload, binary, strace, timeout, run=Non
     command = [strace, "-f", "-qq", "-c", "--"] + command_for(
         series_name, workload, binary
     )
-    result = run_process(command, timeout, run)
-    value = parse_strace_total(getattr(result, "stderr", "") or "")
+    env = None
+    if records.SERIES_BY_NAME[series_name]["library"] == "zix":
+        # Timing trials already proved the capability probe; skip the repeat
+        # probe in the traced pass so preflight syscalls do not bias the total.
+        env = os.environ.copy()
+        env["BENCH_ZIX_SKIP_PROBE"] = "1"
+    result = run_process(command, timeout, run, env=env)
+    stderr = getattr(result, "stderr", "") or ""
+    fallback_reason = records.competitor_fallback_reason(series_name, stderr)
+    if fallback_reason is not None:
+        raise RunnerError(
+            f"{series_name}/{workload} fallback detected during strace pass: "
+            f"{fallback_reason}"
+        )
+    payload = records.last_json_object(getattr(result, "stdout", "") or "")
+    if payload is not None and payload.get("skipped") is True:
+        reason = payload.get("reason") or "skipped"
+        raise RunnerError(
+            f"{series_name}/{workload} skipped during strace pass: {reason}"
+        )
+    value = parse_strace_total(stderr)
     if value is None:
         raise RunnerError(
             f"could not parse strace total for {series_name}/{workload}"
@@ -345,7 +381,7 @@ def collect_revisions(libraries, repo_root, run=None):
     if run is None:
         run = subprocess.run
     revisions = {}
-    for library in ("tempus", "libxev", "libuv", "zio"):
+    for library in ("tempus", "libxev", "libuv", "zio", "zix"):
         if library not in libraries:
             continue
         if library == "tempus":
@@ -461,7 +497,12 @@ def run_comparison(
                 binary = binaries[entry["library"]]
                 command = command_for(series_name, workload, binary)
                 result = run_process(command, timeout, run)
-                trial = parse_trial_output(series_name, workload, result.stdout)
+                trial = parse_trial_output(
+                    series_name,
+                    workload,
+                    result.stdout,
+                    stderr=getattr(result, "stderr", "") or "",
+                )
                 _validate_trial_or_raise(trial, series_name, workload)
                 trial_results.setdefault((series_name, workload), []).append(trial)
     output_records = []
