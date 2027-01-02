@@ -34,7 +34,7 @@ comparison at `a6145b9` still shows open `async_wake` throughput/latency and
 Peak RSS gaps, and the M14 native
 Linux diagnostic rerun recorded separate whole-process `strace` counts while
 failing at least one threshold on every Tempus-versus-reference row on that host
-(diagnostic only). M15 covers performance follow-up and a C11 API, starting with a scoped policy change
+(diagnostic only). M15 covers performance follow-up and a C17 API, starting with a scoped policy change
 for the C boundary. M16, examples, and the uWebZockets migration remain planned or
 future; M17 parity remains deferred to the downstream repository. Kqueue runtime
 suites run only on native kqueue targets. No released API exists. See
@@ -84,7 +84,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M17 parity deferred |
 | [M13][m13-status] | Performance | Implemented at `2f7ff24` and `db85413`; open gaps before M17 |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Merged; M13 open |
-| [M15](#m15-performance-and-c11-api) | Performance and C11 API | Planned, policy update first for C |
+| [M15](#m15-performance-and-c17-api) | Performance and C17 API | Planned, policy update first for C |
 | [M16](#m16-completion-and-executor-scaling-lifetime-checks-and-optional-loop-adapters) | Scaling | Planned |
 | [M17](#m17-replace-libxev-in-farbenbuildsuwebzockets) | Downstream migration | Planned in uWebZockets |
 
@@ -1995,9 +1995,9 @@ Observed: `tempus` `VmHWM` Peak RSS is `2.68-3.41 MiB` versus `zio`
   backends keep zero post-init allocations and zero live bytes after deinit;
   see [bench/perf-rss.md](bench/perf-rss.md).
 
-## M15: Performance and C11 API
+## M15: Performance and C17 API
 
-M15 has two deliverables. Improve and measure the Zig runtime, and ship a versioned C11 facade over
+M15 has two deliverables. Improve and measure the Zig runtime, and ship a versioned C17 facade over
 the same runtime. Performance work can proceed while the C boundary is reviewed. Close M15 only after
 both tracks have verification evidence. The Global Parity Gate remains open before M17.
 
@@ -2050,15 +2050,17 @@ For each change, start with deterministic tests and rerun Debug and ReleaseSafe.
 bounded backpressure, loop-thread callbacks, cancellation and close ordering, zero post-init allocations
 and zero live bytes after deinit in the measured workloads.
 
-### C API with opaque caller storage and versioned C11 ABI
+### C API with opaque caller storage and versioned C ABI
 
 Allow C callers to supply stable storage and detect ABI mismatches before submitting work.
+Use C17 as the required source standard. Keep the header usable from C11 where practical and test C23
+consumers against the same library. Version the binary ABI independently of the consumer language mode.
 
 #### First M15 C API task: approve the boundary
 
 - [ ] Amend AGENTS.md, CODEBASE.md, CODING_CONVENTION.md, CONTRIBUTING.md, README.md, TESTING.md,
   COUNTERPARTS.md and AGENT_DIRECTORY.md together before landing C declarations, exports or tests.
-  Specify owners and limit the exception to the public header, Zig facade, C11 conformance tests and
+  Specify owners and limit the exception to the public header, Zig facade, C17 conformance tests and
   build/package wiring listed below. The existing C ABI prohibition applies until this change lands.
 - [ ] Define the first supported surface and map each entry point to its Zig operation, capability,
   lifetime and failure behavior. Keep the Zig core independent of the facade. Use Tempus names and
@@ -2072,15 +2074,15 @@ Allow C callers to supply stable storage and detect ABI mismatches before submit
 **Depends on:** M1-M14 passing, especially loop ownership, accepted-request and close callback
 exactly once, cancellation and close drain, caller-owned storage, typed errors, and M14 packaging.
 
-**Test first (red):** C11 compile/link/run tests under `tests/c-api-test/` fail because
+**Test first (red):** C17 compile/link/run tests under `tests/c-api-test/` fail because
 `include/tempus.h` and `src/c_api/c_api.zig` exports are absent; they must fail for missing facade behavior,
-not C11 setup.
+not C17 setup.
 
 **Failure evidence:** opaque storage size or alignment mismatch, public size, callback result,
 status, or ABI version mismatch, inline callback, duplicate accepted-request or close callback,
 wrong loop affinity, callback after close, or raw OS code lost.
 
-**Acceptance:** `include/tempus.h` is strict C11 and `src/c_api/c_api.zig` exports a versioned stable C ABI
+**Acceptance:** `include/tempus.h` is strict C17 and `src/c_api/c_api.zig` exports a versioned stable C ABI
 over the Zig API. Handles, requests, and loop state use caller-owned opaque storage with exported
 size and alignment. Public sizes use `size_t`, callback byte results use `ptrdiff_t`, pointers use
 native pointer types, and status, error, and ABI fields use fixed-width integer types (tachyon-style,
@@ -2095,18 +2097,20 @@ and raw OS codes stay separate. ABI version and struct size checks reject mismat
 behavior is parity-checked against the Zig API and backend contracts on supported targets. Packaging
 exports the header, static library, and versioned ABI metadata with zero third-party dependencies.
 
-**Gate:** C11 conformance, compile/link/run and ABI layout/version tests, no inline or duplicate
+**Gate:** C17 conformance, compile/link/run and ABI layout/version tests, no inline or duplicate
 accepted-request or close callbacks, repeated observer callbacks allowed, no opaque-storage leak on
 close, and zero third-party dependencies; no C ABI lands before the prerequisite policy change and
 CODEBASE path/ownership updates are approved.
 
 #### C API file tasks
 
-- [ ] include/tempus.h - C11 header, ABI version, opaque storage size/align, native sizes/pointers, fixed-width status.
+- [ ] include/tempus.h - C17 header, ABI version, opaque storage size/align, native sizes/pointers, fixed-width status.
 - [ ] src/c_api/c_api.zig - export ABI; typed/raw errors, once-per-request/close callback, observer repeat, async close.
-- [ ] tests/c-api-test/c_api_test.c - C11 tests for layout, ABI version, errors, once request/close, observer repeat.
-- [ ] build.zig - package header, static library, and versioned ABI metadata with C11 test step, no third-party deps.
-- [ ] Compare C11 and Zig callers on identical workloads and capacities. Check callback order, queue
+- [ ] tests/c-api-test/c_api_test.c - C17 tests for layout, ABI version, errors, once request/close, observer repeat.
+- [ ] build.zig - package header, static library, and versioned ABI metadata with C17 test step, no third-party deps.
+- [ ] Compile, link and run a C23 consumer where supported. Check C11 compatibility on a best-effort basis.
+  Record compiler versions, unsupported modes and any C11 limitations alongside the required C17 results.
+- [ ] Compare C17 and Zig callers on identical workloads and capacities. Check callback order, queue
   saturation, cancellation, close drain, raw errors and zero post-init Tempus allocations. Measure
   facade overhead separately from backend costs and record the supported platform matrix in TESTING.md.
 
