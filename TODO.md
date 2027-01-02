@@ -34,8 +34,8 @@ comparison at `a6145b9` still shows open `async_wake` throughput/latency and
 Peak RSS gaps, and the M14 native
 Linux diagnostic rerun recorded separate whole-process `strace` counts while
 failing at least one threshold on every Tempus-versus-reference row on that host
-(diagnostic only). M15 is
-policy-gated; M16, examples, and the uWebZockets migration remain planned or
+(diagnostic only). M15 covers performance follow-up and a C17 API, starting with a scoped policy change
+for the C boundary. M16, examples, and the uWebZockets migration remain planned or
 future; M17 parity remains deferred to the downstream repository. Kqueue runtime
 suites run only on native kqueue targets. No released API exists. See
 [CODEBASE.md](CODEBASE.md) for implemented
@@ -84,7 +84,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M17 parity deferred |
 | [M13][m13-status] | Performance | Implemented at `2f7ff24` and `db85413`; open gaps before M17 |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Merged; M13 open |
-| [M15](#m15-future-c-facade-opaque-caller-storage-and-versioned-c11-abi) | C facade | Policy change required |
+| [M15](#m15-performance-and-c17-api) | Performance and C17 API | Planned, policy update first for C |
 | [M16](#m16-completion-and-executor-scaling-lifetime-checks-and-optional-loop-adapters) | Scaling | Planned |
 | [M17](#m17-replace-libxev-in-farbenbuildsuwebzockets) | Downstream migration | Planned in uWebZockets |
 
@@ -100,7 +100,7 @@ the `macos-15` ARM runner queued in hosted run `52817360535` is not claimed.
 ### How to use a milestone
 
 - **Choosing work** - Read the intended outcome and dependencies first. A milestone number indicates
-  roadmap order. M15 requires a separate policy decision and does not block M16 or M17.
+  roadmap order. M15 includes the C API policy decision. The C API does not block M16 or M17.
 - **Implementing a slice** - Match the checklist path to the [source map](CODEBASE.md#source-layout)
   and [owner](AGENT_DIRECTORY.md#roster). Use [TESTING.md](TESTING.md) to demonstrate the failure
   before changing the implementation. For completed milestones these failures describe regression cases.
@@ -1995,28 +1995,94 @@ Observed: `tempus` `VmHWM` Peak RSS is `2.68-3.41 MiB` versus `zio`
   backends keep zero post-init allocations and zero live bytes after deinit;
   see [bench/perf-rss.md](bench/perf-rss.md).
 
-## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
+## M15: Performance and C17 API
 
-Allow C callers to supply stable storage and detect ABI mismatches if the project adopts a C API.
+M15 has two deliverables. Improve and measure the Zig runtime, and ship a versioned C17 facade over
+the same runtime. Performance work can proceed while the C boundary is reviewed. Close M15 only after
+both tracks have verification evidence. The Global Parity Gate remains open before M17.
 
-**Prerequisite:** an explicit future policy change amending AGENTS.md, CODEBASE.md,
-CODING_CONVENTION.md, CONTRIBUTING.md, README.md, TESTING.md, COUNTERPARTS.md, and
-AGENT_DIRECTORY.md must approve a C facade before implementation, including the planned paths and
-ownership. No C ABI, C header, C callback shim, or libuv/libxev compatibility ABI exists now or is
-authorized by this roadmap entry; never reproduce `uv_*` or libxev ABI.
+### Where is Tempus competitive?
+
+[Run 53260651276](https://github.com/farbenbuilds/tempus/actions/runs/53260651276) measured
+`07c173b` on Linux x86_64 (AMD EPYC 9V74, Zig 0.17.1, ReleaseFast). The table uses median ops/s from
+three fresh processes and selects the faster Tempus backend per workload. See the
+[full comparison](bench/README.md) and [measurement limits](PERFORMANCE.md).
+
+| Workload | Tempus | Backend | libxev | libuv | zio |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Timer churn | 15.61M | io_uring | 262.4k | 9.00M | 15.91M |
+| Async wake | 63.3k | epoll | 116.6k | 245.8k | 67.9k |
+| TCP echo | 75.4k | io_uring | 77.7k | 67.3k | 74.4k |
+| UDP exchange | 87.3k | io_uring | 89.4k | 71.7k | 89.7k |
+| Cancellation | 895.0k | epoll | 743.4k | skipped | 777.7k |
+| Close drain | 8.27M | io_uring | 568.8k | 5.49M | 7.09M |
+
+Tempus led cancellation and close drain among measured peers. Timers, TCP and UDP were within 3% of the
+fastest peer in this table. Keep regression coverage for these strengths. Zix measured 96.8k TCP and
+114.8k UDP ops/s. Its shared endpoint, pinned server worker and TCP framing limit direct comparisons.
+It lacks equivalent primitives for the other four workloads. Avoid inferring speedups from the older Intel run.
+
+### What should we measure and improve next?
+
+- [ ] **Cross-thread wakeups first.** Libuv delivered about 3.9 times the throughput of Tempus epoll,
+  with p50/p99 of 1.1/2.0 us versus 8.3/11.8 us. Use the [wake diagnostics](bench/perf-wake.md) to
+  isolate producer contention, sender tracking, scheduler handoff, executor completions and loop phases
+  under matched blocking and timeout conditions. Test single and multiple producers, lost wakes and close races.
+- [ ] **Peak memory.** Whole-process peak RSS ranged from 2.65–3.39 MiB for Tempus, 0.88–1.03 MiB for
+  libxev, 2.21–2.37 MiB for libuv and 2.29–3.01 MiB for zio. Extend [init attribution](bench/perf-rss.md)
+  with demand-paged storage, compact slots and cold-field experiments at equal capacities. Separate resident
+  pages from allocator bytes and measure the latency cost of first use.
+- [ ] **Socket batching and syscall costs.** Profile SQE submission, CQE dispatch and driver bookkeeping.
+  Separate whole-process `strace` totals from backend counters. For TCP, UDP and cancellation respectively,
+  io_uring used 598/845/314 calls, epoll 12,773/30,908/2,425, libxev 417/862/354 and zio 391/788.
+  Compare [persistent epoll](bench/perf-epoll.md) and [ring variants](bench/perf-ring.md) at equal load.
+  Multishot receive and registered buffers remain opt-in backend experiments. Require CPU, latency, RSS
+  and cancellation evidence before adapter integration or default changes.
+- [ ] **Scale and tail latency.** Test 10,000–100,000 connections, idle-heavy sets, contended producers,
+  sustained backpressure and long-running memory pressure. Record resource limits, throughput, CPU, RSS,
+  p99, p99.9 and p99.99 with sufficient samples. Repeat on native platforms before generalizing Linux results.
+- [ ] **Application evidence.** Plan a same-host Tempus versus libxev comparison under
+  `farbenbuilds/uWebZockets` with identical payloads, concurrency and connection churn. Keep migration
+  subject to M17. Track IPv4-only TCP/UDP, process control limits, active DNS cancellation, deployment
+  experience and the unreleased API as adoption gaps.
+
+For each change, start with deterministic tests and rerun Debug and ReleaseSafe. Preserve caller ownership,
+bounded backpressure, loop-thread callbacks, cancellation and close ordering, zero post-init allocations
+and zero live bytes after deinit in the measured workloads.
+
+### C API with opaque caller storage and versioned C ABI
+
+Allow C callers to supply stable storage and detect ABI mismatches before submitting work.
+Use C17 as the required source standard. Keep the header usable from C11 where practical and test C23
+consumers against the same library. Version the binary ABI independently of the consumer language mode.
+
+#### First M15 C API task: approve the boundary
+
+- [ ] Amend AGENTS.md, CODEBASE.md, CODING_CONVENTION.md, CONTRIBUTING.md, README.md, TESTING.md,
+  COUNTERPARTS.md and AGENT_DIRECTORY.md together before landing C declarations, exports or tests.
+  Specify owners and limit the exception to the public header, Zig facade, C17 conformance tests and
+  build/package wiring listed below. The existing C ABI prohibition applies until this change lands.
+- [ ] Define the first supported surface and map each entry point to its Zig operation, capability,
+  lifetime and failure behavior. Keep the Zig core independent of the facade. Use Tempus names and
+  never reproduce the libuv or libxev ABI.
+- [ ] Specify how C callers supply loop storage, capacities and execution resources. Reuse the same
+  bounded queues, caller-supplied executor and native backends. For operations needing an executor,
+  reject missing resources before acceptance. Never create another pool or replay accepted work.
+
+#### Implementation and verification in M15
 
 **Depends on:** M1-M14 passing, especially loop ownership, accepted-request and close callback
 exactly once, cancellation and close drain, caller-owned storage, typed errors, and M14 packaging.
 
-**Test first (red):** C11 compile/link/run tests under `tests/c-api-test/` fail because
+**Test first (red):** C17 compile/link/run tests under `tests/c-api-test/` fail because
 `include/tempus.h` and `src/c_api/c_api.zig` exports are absent; they must fail for missing facade behavior,
-not C11 setup.
+not C17 setup.
 
 **Failure evidence:** opaque storage size or alignment mismatch, public size, callback result,
 status, or ABI version mismatch, inline callback, duplicate accepted-request or close callback,
 wrong loop affinity, callback after close, or raw OS code lost.
 
-**Acceptance:** `include/tempus.h` is strict C11 and `src/c_api/c_api.zig` exports a versioned stable C ABI
+**Acceptance:** `include/tempus.h` is strict C17 and `src/c_api/c_api.zig` exports a versioned stable C ABI
 over the Zig API. Handles, requests, and loop state use caller-owned opaque storage with exported
 size and alignment. Public sizes use `size_t`, callback byte results use `ptrdiff_t`, pointers use
 native pointer types, and status, error, and ABI fields use fixed-width integer types (tachyon-style,
@@ -2024,30 +2090,36 @@ no platform `long` ABI fields). Accepted-request and close callbacks carry calle
 exactly once and only on the loop thread, never inline from submit, cancel, or close, and keep
 caller-owned opaque storage and borrowed buffers valid through cancellation until the callback
 returns. Documented observer and timer callbacks may repeat on the loop thread, never inline. Loop
-affinity matches the Zig loop, with only documented async send and cancel crossing threads. Close
+affinity matches the Zig loop. Permit cross-thread calls only where the underlying Zig API explicitly
+guarantees them for that operation. Close
 is asynchronous and ordered after pending work settles before its callback. Typed error categories
 and raw OS codes stay separate. ABI version and struct size checks reject mismatches, and facade
 behavior is parity-checked against the Zig API and backend contracts on supported targets. Packaging
 exports the header, static library, and versioned ABI metadata with zero third-party dependencies.
 
-**Gate:** C11 conformance, compile/link/run and ABI layout/version tests, no inline or duplicate
+**Gate:** C17 conformance, compile/link/run and ABI layout/version tests, no inline or duplicate
 accepted-request or close callbacks, repeated observer callbacks allowed, no opaque-storage leak on
 close, and zero third-party dependencies; no C ABI lands before the prerequisite policy change and
 CODEBASE path/ownership updates are approved.
 
-### File tasks for M15
+#### C API file tasks
 
-- [ ] include/tempus.h - C11 header, ABI version, opaque storage size/align, native sizes/pointers, fixed-width status.
+- [ ] include/tempus.h - C17 header, ABI version, opaque storage size/align, native sizes/pointers, fixed-width status.
 - [ ] src/c_api/c_api.zig - export ABI; typed/raw errors, once-per-request/close callback, observer repeat, async close.
-- [ ] tests/c-api-test/c_api_test.c - C11 tests for layout, ABI version, errors, once request/close, observer repeat.
-- [ ] build.zig - package header, static library, and versioned ABI metadata with C11 test step, no third-party deps.
+- [ ] tests/c-api-test/c_api_test.c - C17 tests for layout, ABI version, errors, once request/close, observer repeat.
+- [ ] build.zig - package header, static library, and versioned ABI metadata with C17 test step, no third-party deps.
+- [ ] Compile, link and run a C23 consumer where supported. Check C11 compatibility on a best-effort basis.
+  Record compiler versions, unsupported modes and any C11 limitations alongside the required C17 results.
+- [ ] Compare C17 and Zig callers on identical workloads and capacities. Check callback order, queue
+  saturation, cancellation, close drain, raw errors and zero post-init Tempus allocations. Measure
+  facade overhead separately from backend costs and record the supported platform matrix in TESTING.md.
 
 ## M16: Completion and executor scaling, lifetime checks and optional loop adapters
 
 Reduce contention and callback bookkeeping without weakening ownership or admission guarantees.
 
 **Depends on:** M1-M5 lifecycle contracts, M13 baselines and M14 stress coverage.
-M15 remains optional. The six proposals below can be evaluated separately.
+M16 can proceed independently of the M15 C API. The six proposals below can be evaluated separately.
 
 **Test first (red):** reproduce the specific failure for each slice with deterministic tests.
 For an optimization, measure the current path before implementing a candidate.
@@ -2158,9 +2230,9 @@ The work belongs in farbenbuilds/uWebZockets. Its baseline commit
 3. On failure, revert the migration slices to restore the baseline pin. After a squash merge,
    revert the squash commit. Remote changes require explicit authorization.
 
-**Depends on:** M1-M14 passing and M16 decisions recorded, independent of optional M15; especially loop/backend close
-and cancellation contracts, M4 caller-supplied std.Io integration, M13 measured parity gates, and
-M14 cross-platform matrix.
+**Depends on:** M1-M14 passing and M16 decisions recorded, independent of the M15 C API.
+Verify loop/backend close and cancellation contracts, M4 caller-supplied std.Io integration, M13 measured
+parity gates, and the M14 cross-platform matrix.
 
 **Test first (red):** updated `uWebZockets/src/core/xev.zig` facade and
 `uWebZockets/tests/core-test/xev_tests.zig` contract tests import a tempus-backed module and fail on
