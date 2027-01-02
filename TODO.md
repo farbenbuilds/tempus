@@ -10,25 +10,27 @@ unittest tests, and package validation); PR #76 passed all 31 hosted checks.
 optimization (`WakeGate`, Linux io_uring in-ring `IORING_OP_READ` wake drain
 with `POLL_ADD` fallback, kqueue/IOCP parity), the ReleaseFast head-to-head
 comparison runner and charts in `bench/README.md`, and the split-permission
-`.github/workflows/bench-compare.yml`; live run `53169994833` passed both
-compare and refresh jobs and PR #89 merged the refreshed charts at `d84a213`
-(workflow evidence only, not a parity pass). Merged PR #92 adds the Priority 4
-benchmark RSS capacity profile and init-memory attribution in
-[bench/perf-rss.md](bench/perf-rss.md) as local diagnostic evidence without
-changing library defaults. Merged PR #93 adds the pinned prothegee/zix TCP/UDP
-comparison harness and manual documentation. Merged PR #95 adds Priority 2
-persistent Linux epoll stream registration, and merged PR #94 adds Priority 3
-Linux io_uring slot/cancel polish plus optional-feature benchmarks; their
-local evidence is recorded in [bench/perf-epoll.md](bench/perf-epoll.md) and
-[bench/perf-ring.md](bench/perf-ring.md). Priority 1 local profiling,
-diagnostics, and test follow-up on the unpublished branch are recorded in
-[bench/perf-wake.md](bench/perf-wake.md). The committed `bench/README.md`
-results and `bench/charts/*.svg` remain the hosted `d84a213` snapshot until the
-hosted refresh workflow runs after merge; none of the local tracks is a parity
-pass. The Global Parity Gate
+`.github/workflows/bench-compare.yml`; historical live run `53169994833`
+passed both compare and refresh jobs and PR #89 merged the refreshed charts at
+`d84a213` (workflow evidence only, not a parity pass). Merged PR #92
+(`82207c0`) adds the Priority 4 benchmark RSS capacity profile and init-memory
+attribution in [bench/perf-rss.md](bench/perf-rss.md) without changing library
+defaults; merged PR #93 (`df271ba`) adds the pinned prothegee/zix TCP/UDP
+comparison harness; merged PR #95 (`4a333f3`) adds Priority 2 persistent Linux
+epoll stream registration; merged PR #94 (`d811174`) adds Priority 3 Linux
+io_uring slot/cancel polish plus optional-feature benchmarks; merged PR #96
+(`07c173b`) adds Priority 1 wake-path diagnostics, scan fast paths, and tests.
+Each PR #92-#96 recorded 31 checks passed and 2 skipped on its final head.
+Their local evidence is recorded in [bench/perf-rss.md](bench/perf-rss.md),
+[bench/perf-epoll.md](bench/perf-epoll.md), [bench/perf-ring.md](bench/perf-ring.md),
+and [bench/perf-wake.md](bench/perf-wake.md). Run `53260651276` at `07c173b`
+passed both compare and refresh jobs and PR #97 (`a6145b9`, `[skip ci]`)
+merged the final `bench/README.md` results and `bench/charts/*.svg`, verified
+with `report.py --check` on the downloaded artifact; none of the tracks is a
+parity pass. The Global Parity Gate
 remains open before M17: historical M13 throughput/latency/RSS and external
-syscall-count gaps remain, the historical hosted `ubuntu-24.04` ReleaseFast
-comparison at `d84a213` still shows open `async_wake` throughput/latency and
+syscall-count gaps remain, the final hosted `ubuntu-24.04` ReleaseFast
+comparison at `a6145b9` still shows open `async_wake` throughput/latency and
 Peak RSS gaps, and the M14 native
 Linux diagnostic rerun recorded separate whole-process `strace` counts while
 failing at least one threshold on every Tempus-versus-reference row on that host
@@ -1195,12 +1197,16 @@ test run `53113021143` at `83f0a30` completed successfully.
 ## Wakeup Path Optimization and ReleaseFast Comparison
 
 **Status:** Landed in PR #82-#89 (`be94f67`, `e660e3f`, `9eac93c`, `c5a50eb`,
-`9fe9fb0`, `a724e41`, `3b6e21b`, and PR #89 `d84a213`). The wake gate and Linux
+`9fe9fb0`, `a724e41`, `3b6e21b`, PR #89 `d84a213`, PR #92 `82207c0`, PR #93
+`df271ba`, PR #95 `4a333f3`, PR #94 `d811174`, PR #96 `07c173b`, and PR #97
+`a6145b9`). The wake gate and Linux
 io_uring in-ring wake drain are implemented with WSL2 ReleaseSafe measurements
 recorded in [PERFORMANCE.md](PERFORMANCE.md); the ReleaseFast comparison runner,
-SVG charts, and `bench/README.md` are landed, and live
+SVG charts, and `bench/README.md` are landed, and historical live
 `.github/workflows/bench-compare.yml` run `53169994833` passed compare and
-refresh before PR #89 merged the refreshed files. `0.1.0` remains unreleased
+refresh before PR #89 merged the refreshed files; final run `53260651276` at
+`07c173b` passed both jobs before PR #97 (`[skip ci]`) merged refreshed files
+verified with `report.py --check`. `0.1.0` remains unreleased
 and the Global Parity Gate remains open before M17; no competitor parity pass or
 release claim is made. PR 1 changes only `TODO.md`.
 
@@ -1787,7 +1793,9 @@ paths. Verification: `python3 -m unittest discover -s scripts`,
 with actual CI evidence recorded only after dispatch or push.
 
 - [x] .github/workflows/bench-compare.yml - split-permission default-branch-guarded comparison refresh workflow
-  (live run `53169994833` passed `compare` and `refresh`).
+  (historical live run `53169994833` passed `compare` and `refresh`; final run `53260651276` at
+  `07c173b` passed both jobs before PR #97 `a6145b9` merged refreshed files verified with
+  `report.py --check` on the downloaded artifact).
 - [x] scripts/test_bench_compare_workflow.py - optional guard, permission, artifact, and path-safety tests.
 - [x] scripts/test_bench_compare_zix.py - zix runtime fallback, traced-pass
   rejection, setup metrics, topology report caveat, and build support guards.
@@ -1830,23 +1838,34 @@ Verification: `git diff --check`, `pre-commit run --all-files`,
 
 ### Post-PR 8 Benchmark Improvement Backlog (Observed at d84a213 / Run 53169994833)
 
-Observed context from the hosted `ubuntu-24.04` (`linux x86_64`, Kernel
+The `Observed` figures in each priority below are the historical `d84a213` / run
+`53169994833` baseline that motivated the slices; final refreshed results are
+in [PERFORMANCE.md](PERFORMANCE.md) and [bench/README.md](bench/README.md).
+The heading records the historical baseline observed at `d84a213` / run
+`53169994833` from the hosted `ubuntu-24.04` (`linux x86_64`, Kernel
 `7.0.0-1020-azure`, CPU `Intel(R) Xeon(R) 6973P-C`, Zig `0.17.1`, ReleaseFast,
 3 fresh-process medians plus one separate `strace -f -qq -c` pass per series
-and workload) comparison in [bench/README.md](bench/README.md), live
-`bench-compare.yml` run `53169994833` with PR #89 merged at `d84a213`. Current
-`tempus` leads: `timer_churn` (`18.37M` epoll / `17.87M` io_uring ops/s),
-`close_drain` (`9.38M` io_uring / `9.14M` epoll ops/s), `async_wake`
-whole-process syscalls on `io_uring` (`14,703` vs `23,785-25,776` for
-`libuv`/`zio`/`libxev`), and `tcp_echo`/`udp_exchange` over `libuv` when
-running `io_uring`. The Global Parity Gate remains explicitly open before M17
-and `0.1.0` remains unreleased; merged PR #94 and PR #95 close Priorities 3
-and 2 with local evidence in [bench/perf-ring.md](bench/perf-ring.md) and
-[bench/perf-epoll.md](bench/perf-epoll.md), PR #92 records Priority 4 RSS
-diagnostics in [bench/perf-rss.md](bench/perf-rss.md), and Priority 1 local
-profiling, diagnostic, and test follow-up is recorded in
-[bench/perf-wake.md](bench/perf-wake.md). No track is a parity pass, and the
-hosted `d84a213` comparison remains the current hosted snapshot until refresh.
+and workload) comparison in [bench/README.md](bench/README.md). Final refreshed
+tables and charts were merged by PR #97 (`a6145b9`, `[skip ci]`) from run
+`53260651276` at `07c173b`, whose compare and refresh jobs both passed; the
+downloaded artifact passed `report.py --check` and contains 36 records (31
+measured, 5 skipped) on an AMD EPYC 9V74 host. Merged PR #92 (`82207c0`), #93
+(`df271ba`), #95 (`4a333f3`), #94 (`d811174`), and #96 (`07c173b`) each recorded
+31 checks passed and 2 skipped on final heads. Priorities 1-4 are implemented
+with evidence in [bench/perf-wake.md](bench/perf-wake.md),
+[bench/perf-epoll.md](bench/perf-epoll.md), [bench/perf-ring.md](bench/perf-ring.md),
+and [bench/perf-rss.md](bench/perf-rss.md). At the final run Tempus leads
+`close_drain` throughput (`8.27M` io_uring / `7.99M` epoll vs `zio` `7.09M`)
+and `async_wake` io_uring whole-process syscalls (`12,108` vs `24,307-25,230`),
+while open gaps remain in `async_wake` throughput/latency (`62.3k` / `63.3k`
+vs `libuv` `245.8k`, `libxev` `116.6k`, `zio` `67.9k`), Peak RSS (`2.65-3.39`
+MiB vs `0.88-1.03` MiB for `libxev` and `2.21-2.37` MiB for `libuv`), and
+smaller `tcp_echo`/`udp_exchange`/`cancellation` gaps; `zio` leads
+`timer_churn` (`15.91M` vs `15.61M` io_uring / `14.39M` epoll), and zix rows
+are observed-only because topology, affinity, framing, and setup differ (four
+workloads skipped; no ranking). AMD versus Intel hosts differ, so cross-run
+absolute deltas are not rankings. The Global Parity Gate remains explicitly
+open before M17 and `0.1.0` remains unreleased; no track is a parity pass.
 
 #### Priority 1: `async_wake` per-iteration latency and throughput
 
@@ -1860,7 +1879,9 @@ Observed: `tempus (io_uring)` `42.7k ops/s` (p50 `10.7 us`, p99 `18.7 us`,
 - [x] src/loop/drive.zig - profile per-iteration userspace cost across
   `src/loop/drive.zig`, `src/loop/async_driver.zig`, `src/loop/snapshot.zig`,
   and `src/platform/wake_gate.zig` to isolate the ~10 us p50 overhead despite
-  lower `io_uring` syscalls. Linux-only opt-in `bench/diagnostics/{phase,gate}.zig`
+  lower `io_uring` syscalls; merged as PR #96 (`07c173b`, 31 checks passed and
+  2 skipped on final head). Linux-only opt-in
+  `bench/diagnostics/{phase,producer,gate,variants}.zig`
   recorded blocking poll wait as ~77-81% of measured phase totals and the
   load-first `exit_sleep` path in `bench/perf-wake.md`; empty poll batches now
   skip `process_events` except signal-active/closing fallback, and producer

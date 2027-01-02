@@ -20,16 +20,21 @@ does not replace them. On that host every Tempus-versus-reference row failed at
 least one threshold; the historical `2f7ff24` WSL2 run remains without external
 syscall counts because `strace` was unavailable there. Later sections record
 the PR #82-#85 cross-thread wakeup optimization, the hosted `ubuntu-24.04`
-ReleaseFast head-to-head comparison (live workflow run `53169994833`, charts
-and table in [bench/README.md](bench/README.md) at `d84a213`), local
-Priority 1 wake-path diagnostics in [bench/perf-wake.md](bench/perf-wake.md),
-Priority 2 persistent epoll and Priority 3 io_uring/optional-feature evidence
-in [bench/perf-epoll.md](bench/perf-epoll.md) and
+ReleaseFast head-to-head comparison (final refreshed charts and table in
+[bench/README.md](bench/README.md) at PR #97 `a6145b9` from run `53260651276`
+at `07c173b`; historical run `53169994833` and PR #89 `d84a213` remain
+recorded below), local Priority 1 wake-path diagnostics in
+[bench/perf-wake.md](bench/perf-wake.md), Priority 2 persistent epoll and
+Priority 3 io_uring/optional-feature evidence in
+[bench/perf-epoll.md](bench/perf-epoll.md) and
 [bench/perf-ring.md](bench/perf-ring.md), and Priority 4 RSS capacity
-diagnostics in [bench/perf-rss.md](bench/perf-rss.md); merged PR #92-#95 and
-the local Priority 1 follow-up all add observed evidence without declaring the
-Global Parity Gate passed or refreshing the `d84a213` hosted snapshot. The
-comparison tooling also includes pinned prothegee/zix
+diagnostics in [bench/perf-rss.md](bench/perf-rss.md). Merged PR #92
+(`82207c0`), #93 (`df271ba`), #95 (`4a333f3`), #94 (`d811174`), and #96
+(`07c173b`) each recorded 31 checks passed and 2 skipped on final heads; run
+`53260651276` passed both compare and refresh jobs and PR #97 (`a6145b9`,
+`[skip ci]`) merged the refreshed charts after `report.py --check` on the
+downloaded artifact. None of these results declares the Global Parity Gate
+passed. The comparison tooling also includes pinned prothegee/zix
 `22b9d1c8e16e8ca0364bb8b860f6f20ebeb1a3ed` as a TCP/UDP competitor in
 `scripts/bench_compare/harnesses/zix_*.zig`: measured `tcp_echo` and
 `udp_exchange` preserve the full requested pair count with per-pair quotas on
@@ -40,8 +45,9 @@ records are detected so epoll fallback is never labelled `io_uring`. The
 generated report labels the unavoidable topology/affinity difference (one
 in-process pinned server worker and shared endpoint versus one unpinned loop
 thread with per-pair endpoints) and treats zix rows as not directly
-rank-comparable. Four absent public zix primitives emit explicit skipped
-records. Generated results remain owned by the hosted refresh workflow.
+rank-comparable; no ranking is claimed. Four absent public zix primitives emit
+explicit skipped records. Generated results remain owned by the hosted refresh
+workflow.
 See [TESTING.md](TESTING.md) for per-run counts and guard notes. libuv is an API
 semantics guide only; it is not an implementation template, and design choices
 are optimized for Zig rather than C or ABI parity. No source is copied, vendored,
@@ -629,15 +635,28 @@ Merged as PR #94. Local profiling, deterministic tests, and benchmark evidence
 are recorded in [bench/perf-ring.md](bench/perf-ring.md): intrusive slot free
 lists, staged wrap, duplicate stale-token lookup, and CQ-headroom bounds in
 `src/platform/io_uring/{state,types,cqe,ops}.zig`; on the compact P4 profile,
-cancellation improved about 10.6% throughput with unchanged syscall counts and
-other workloads stayed within host variance. Optional multishot receive and
-registered-buffer benchmarks show multishot cutting syscalls without a
-throughput win and registered fixed I/O slightly slower than the default pipe
-path. All optional flags remain disabled by default; optional multishot and
-registered paths remain backend-level and are not wired into `stream_driver`,
-TCP, or UDP adapters, and registered fixed I/O covers `READ_FIXED`/`WRITE_FIXED`
-pipe operations only. These measurements do not justify enabling defaults and
-are not a parity pass.
+cancellation improved about 10.6% throughput (`1,847,675` to `2,044,435` ops/s,
+p50 `25.54` to `24.75 us`, p99 `165.59` to `133.60 us`, CPU/op `539` to `487 ns`)
+with unchanged syscall counts and other workloads stayed within host variance.
+Optional multishot receive and registered-buffer benchmarks show multishot
+cutting syscalls without a throughput win and registered fixed I/O slightly
+slower than the default pipe path. On the local AMD Ryzen AI 7 350 host,
+ReleaseFast 50,000-iteration `bench-optional-install` medians (spin wait, 64 B
+payload, four-buffer provided ring) were: scalar/default `564,780` ops/s,
+`1.61 us` p50, `1,198 ns/op` CPU, `50,000` backend syscalls, `200,089` strace
+total (`50,005` `io_uring_enter`); multishot `560,679` ops/s, `1.62 us` p50,
+`1,172 ns/op` CPU, `1` backend syscall, `150,095` strace total (`7`
+`io_uring_enter`); registered default `1,683,422` ops/s, `0.47 us` p50,
+`592 ns/op` CPU, `100,000` backend syscalls, `200,082` strace total
+(`100,004` `io_uring_enter`); registered fixed `1,584,356` ops/s, `0.50 us`
+p50, `629 ns/op` CPU, `100,000` backend syscalls, `200,084` strace total
+(`100,004` `io_uring_enter`). Bounded-block wait roughly halved registered-path
+throughput (`872,228` default, `864,382` fixed) because each finite wait stages
+a timeout SQE. All optional flags remain disabled by default; optional
+multishot and registered paths remain backend-level and are not wired into
+`stream_driver`, TCP, or UDP adapters, and registered fixed I/O covers
+`READ_FIXED`/`WRITE_FIXED` pipe operations only. These measurements do not
+justify enabling defaults and are not a parity pass.
 
 ## Priority 4 RSS capacity profile (post-PR 8 backlog)
 
@@ -655,12 +674,153 @@ shared wait record grows by 16 B per slot. Representative isolated init RSS
 deltas are 184,320 B (180 KiB) for epoll and 274,432 B (268 KiB) for io_uring.
 These are diagnostic measurements and do not close the Global Parity Gate.
 
-## Hosted `ubuntu-24.04` ReleaseFast head-to-head comparison (run `53169994833`)
+## Hosted `ubuntu-24.04` ReleaseFast head-to-head comparison (run `53260651276`)
 
-The generated comparison table and SVG charts live in
-[bench/README.md](bench/README.md), refreshed by PR #89 (`d84a213`) from the
-machine-readable artifact of live `.github/workflows/bench-compare.yml` run
-`53169994833` (`Compare ReleaseFast Benchmarks` job `164649680910` recorded
+The final generated comparison table and SVG charts live in
+[bench/README.md](bench/README.md), merged by PR #97 (`a6145b9`, `[skip ci]`)
+from the downloaded machine-readable artifact of
+`.github/workflows/bench-compare.yml` run `53260651276` at `07c173b`. Both
+`Compare ReleaseFast Benchmarks` and `Refresh Bench Charts and Summary` passed,
+and `python3 scripts/bench_compare/report.py --check` on the downloaded artifact
+reports `bench/README.md` and all four charts up to date. The artifact carries
+36 records: 31 measured and 5 explicit skipped rows. This is workflow and
+artifact evidence only; it does not close the Global Parity Gate or declare
+`0.1.0` released.
+
+### Host, flags, and methodology
+
+- Host: `linux x86_64`, kernel `7.0.0-1020-azure`, CPU
+  `AMD EPYC 9V74 80-Core Processor`, Zig `0.17.1`, `ReleaseFast`, fixed seed
+  `0x9e3779b97f4a7c15` (11400714819323198485).
+- AMD versus Intel variance: the historical run below (`53169994833`) used an
+  `Intel(R) Xeon(R) 6973P-C` host, while this final run used the AMD EPYC 9V74
+  host and local diagnostics used an AMD Ryzen AI 7 350 host. Absolute
+  cross-run differences mix host/CPU changes with code changes (`tcp_echo`
+  io_uring `203.0k` -> `75.4k`, `async_wake` io_uring `42.7k` -> `62.3k`) and
+  are not regression, speedup, or cross-host ranking evidence. Compare series
+  only within one host and run.
+- Pinned revisions: `tempus`
+  `07c173be9888bbed8f0d130222c0edefff4a62ae`, `libxev`
+  `a8090ddf385af40c05c1d24c202646eaeed23ec8`, `libuv`
+  `3d2c5a560f3a20c56a88efdcac93be21fe740596`, `zio`
+  `732606d7bba70570f9482ea481b1d83f569937aa`, `zix`
+  `22b9d1c8e16e8ca0364bb8b860f6f20ebeb1a3ed`.
+- Every timing trial is a fresh isolated process; throughput, p50, p99, and
+  peak RSS are medians of 3 fresh processes per series and workload with
+  rotated series order. Syscalls come from one separate `strace -f -qq -c`
+  pass per series and workload and include process startup and teardown;
+  `backend_syscalls` in table notes are Tempus internal counters and are never
+  merged with whole-process totals.
+- Every record is validated before aggregation (fixed spec and seed,
+  `completed == iterations`, expected byte counts, zero failures, non-negative
+  metrics); skipped rows carry explicit reasons and are never fabricated.
+- Peak RSS is aligned across harnesses on Linux by reading `VmHWM` from
+  `/proc/self/status` (`tempus` in `bench/harness.zig`, competitors via
+  `scripts/bench_compare/harnesses/common.zig` and `libuv_bench.c`). When
+  `/proc/self/status` is unavailable, competitor harnesses fall back to
+  `getrusage(RUSAGE_SELF).ru_maxrss` while `tempus` returns 0.
+
+### Observed Tempus rows
+
+| Workload | Backend | ops/s | p50 | p99 | Peak RSS | Syscalls | Backend syscalls |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `timer_churn` | io_uring | 15.61M | 14.9 us | 40.9 us | 2.77 MiB | 90 | 0 |
+| `timer_churn` | epoll | 14.39M | 16.2 us | 42.3 us | 2.75 MiB | 230 | 157 |
+| `async_wake` | io_uring | 62.3k | 9.0 us | 14.3 us | 3.39 MiB | 12,108 | 10,000 |
+| `async_wake` | epoll | 63.3k | 8.3 us | 11.8 us | 3.38 MiB | 24,986 | 15,001 |
+| `tcp_echo` | io_uring | 75.4k | 198.2 us | 306.1 us | 2.71 MiB | 598 | 252 |
+| `tcp_echo` | epoll | 66.1k | 228.0 us | 302.3 us | 2.70 MiB | 12,773 | 364 |
+| `udp_exchange` | io_uring | 87.3k | 180.2 us | 199.8 us | 2.75 MiB | 845 | 627 |
+| `udp_exchange` | epoll | 72.2k | 218.3 us | 239.8 us | 2.73 MiB | 30,908 | 691 |
+| `cancellation` | io_uring | 702.4k | 76.8 us | 229.4 us | 2.70 MiB | 314 | 32 |
+| `cancellation` | epoll | 895.0k | 54.6 us | 279.0 us | 2.69 MiB | 2,425 | 160 |
+| `close_drain` | io_uring | 8.27M | 3.8 us | 5.5 us | 2.68 MiB | 90 | 0 |
+| `close_drain` | epoll | 7.99M | 4.1 us | 5.9 us | 2.65 MiB | 89 | 16 |
+
+### Observed competitor rows (throughput and whole-process syscalls)
+
+| Workload | `libxev` io_uring | `libuv` epoll | `zio` io_uring |
+| --- | ---: | ---: | ---: |
+| `timer_churn` | 262.4k (145) | 9.00M (103) | 15.91M (55) |
+| `async_wake` | 116.6k (25,230) | 245.8k (24,307) | 67.9k (25,039) |
+| `tcp_echo` | 77.7k (417) | 67.3k (9,057) | 74.4k (391) |
+| `udp_exchange` | 89.4k (862) | 71.7k (27,090) | 89.7k (788) |
+| `cancellation` | 743.4k (354) | skipped (`no_async_udp_recv_cancel_callback`) | 777.7k (239) |
+| `close_drain` | 568.8k (1,081) | 5.49M (78) | 7.09M (55) |
+
+### Observed Zix rows (not rank-comparable)
+
+| Workload | ops/s | p50 | p99 | Peak RSS | Syscalls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `tcp_echo` | 96.8k | 145.0 us | 206.7 us | 2.18 MiB | 10,004 |
+| `udp_exchange` | 114.8k | 117.6 us | 249.1 us | 1.93 MiB | 23,932 |
+
+Zix skips `timer_churn` (`no_timer_primitive`), `async_wake`
+(`no_async_wake_primitive`), `cancellation`
+(`no_request_cancellation_primitive`), and `close_drain`
+(`no_close_drain_primitive`). Topology and affinity differ from every other
+series: zix uses one in-process `.URING` server worker pinned to a CPU slot
+serving one shared endpoint, a single-thread nonblocking client loop, 4-byte
+big-endian TCP framing, and a harness-owned runtime-sized UDP client because
+`Udp.Client(Packet)` requires a comptime-fixed packet size. Setup and probe
+medians were `1.61 ms` / `109.2 us` for `tcp_echo` and `5.33 ms` / `116.5 us`
+for `udp_exchange`; the probe runs outside the timer, setup stays inside the
+timed region, and zix has no shutdown API so fresh process exit bounds teardown
+while the live in-process server remains in Peak RSS. Fallback warnings and
+traced-pass fallback records are rejected as skipped. Treat these as observed
+zix results only; they are not a like-for-like ranking and no winner is
+declared against or for zix.
+
+### Caveats and open Global Parity Gate gaps
+
+- `libuv` `cancellation` is skipped with explicit reason
+  `no_async_udp_recv_cancel_callback` because libuv has no asynchronous UDP
+  receive cancellation callback; the harness emits a skipped record instead of
+  a fabricated number.
+- `async_wake` uses a helper thread in the external harness bounded by the
+  runner timeout without a watchdog, while Tempus also registers watchdog timer
+  and check auxiliaries for its own timeout handling. `close_drain` covers
+  different lifecycle operations: Tempus includes handle close-drain while
+  `libxev` and `zio` measure cancellation completion without a separate
+  handle-close callback. If a Linux kernel blocks `io_uring`, forced Tempus
+  io_uring rows are skipped with reason `io_uring_unavailable`; `libxev`,
+  `zio`, and `zix` use io_uring on Linux as well.
+- Final open gaps before M17: `async_wake` throughput and latency remain open
+  (`62.3k` io_uring / `63.3k` epoll vs `libuv` `245.8k`, `libxev` `116.6k`, and
+  `zio` `67.9k`; p50 `9.0` / `8.3 us` vs `1.1` / `2.9` / `7.5 us`). Peak RSS
+  remains open at `2.65-3.39 MiB` vs `libxev` `0.88-1.03 MiB`, `libuv`
+  `2.21-2.37 MiB`, and `zio` `2.29-3.01 MiB`. `zio` leads `timer_churn`
+  (`15.91M` vs `15.61M` io_uring / `14.39M` epoll). Tempus leads
+  `close_drain` throughput (`8.27M` io_uring / `7.99M` epoll vs `zio` `7.09M`
+  and `libuv` `5.49M`) but trails `zio` there on p50/p99 (`3.8` / `5.5 us` vs
+  `2.6` / `4.1 us`), Peak RSS (`2.68` / `2.65 MiB` vs `2.29 MiB`), and
+  syscalls (`90` / `89` vs `55`). Tempus io_uring trails `libxev` on
+  `tcp_echo` throughput (`75.4k` vs `77.7k`, slightly ahead of `zio` `74.4k`),
+  trails `libxev`/`zio` on `udp_exchange` throughput (`87.3k` vs
+  `89.4k`/`89.7k`), and trails them on `cancellation` throughput (`702.4k` vs
+  `743.4k`/`777.7k`); epoll `cancellation` leads those throughput numbers
+  (`895.0k`) but has higher p99 (`279.0 us` vs `zio` `127.0 us`).
+- Whole-process syscalls: Tempus io_uring leads `async_wake` (`12,108` vs
+  `24,307`-`25,230`), while epoll `async_wake` is `24,986`. Tempus io_uring
+  `tcp_echo` (`598`) and `udp_exchange` (`845`) beat `libuv` (`9,057`/`27,090`)
+  but trail `libxev`/`zio` (`417`/`391` and `862`/`788`); epoll `tcp_echo`
+  (`12,773`) and `udp_exchange` (`30,908`) still trail `libuv`. Tempus io_uring
+  remains above `zio` on `timer_churn` (`90` vs `55`), `cancellation` (`314` vs
+  `239`), and `close_drain` (`90` vs `55`).
+- The Global Measurable Performance Parity Gate is **not passed**: these hosted
+  numbers are observed evidence for one AMD EPYC 9V74 `ubuntu-24.04` host and
+  pinned revisions, not a parity pass. Version `0.1.0` remains unreleased, M17
+  repeats the gate on downstream uWebZockets, and the M13 and M14 diagnostic
+  records above remain unchanged.
+
+## Historical hosted `ubuntu-24.04` ReleaseFast comparison (run `53169994833`, PR #89 `d84a213`)
+
+This section is retained as the historical Intel Xeon comparison and is not the
+current hosted result; its numbers are on an `Intel(R) Xeon(R) 6973P-C` host.
+The historical comparison table and SVG charts were generated by PR #89
+(`d84a213`) from the machine-readable artifact of live
+`.github/workflows/bench-compare.yml` run `53169994833` (`Compare ReleaseFast
+Benchmarks` job `164649680910` recorded
 `strace=True`, 30 validated records, and 3 isolated trials; `Refresh Bench
 Charts and Summary` job `164650605275` also passed). `refresh` pushed the five
 refreshed files to `bench/refresh-charts`

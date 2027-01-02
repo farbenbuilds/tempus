@@ -8,24 +8,27 @@ merged (PR #72/#73/#74/#75/#76/#77 plus Python release/benchmark
 scripts and package validation); PR #76 passed all 31 hosted checks. Merged
 PR #82-#89 add cache-line-isolated `WakeGate` wake gating, Linux io_uring
 in-ring wake drain, kqueue/IOCP parity, the ReleaseFast comparison runner and
-charts, and `.github/workflows/bench-compare.yml`; live run `53169994833` passed
-both compare and refresh jobs and PR #89 merged the refreshed files at `d84a213`
-(workflow evidence only, not a parity pass). Merged PR #92-#95 add the
-benchmark RSS capacity profile, pinned zix TCP/UDP comparison harness, Linux
-epoll persistent stream registration, and Linux io_uring slot/cancel polish
-with optional-feature benchmarks. Local Priority 1 wake-path diagnostics and
-tests are recorded in `bench/perf-wake.md`; committed `bench/README.md` and
-charts remain the hosted `d84a213` snapshot until the hosted refresh runs.
-Per-run verification evidence, merged PR
-results, and historical `/bench` runs live in
+charts, and `.github/workflows/bench-compare.yml`; historical live run
+`53169994833` passed both compare and refresh jobs and PR #89 merged the
+refreshed files at `d84a213` (workflow evidence only, not a parity pass).
+Merged PR #92 (`82207c0`), #93 (`df271ba`), #95 (`4a333f3`), #94 (`d811174`),
+and #96 (`07c173b`) add the benchmark RSS capacity profile and init-memory
+attribution, pinned zix TCP/UDP comparison harness, persistent Linux epoll
+stream registration, Linux io_uring slot/cancel polish with optional-feature
+benchmarks, and Priority 1 wake-path diagnostics and scan fast paths; each
+recorded 31 checks passed and 2 skipped on its final head. Run `53260651276`
+at `07c173b` passed both compare and refresh jobs, and PR #97 (`a6145b9`,
+`[skip ci]`) merged the refreshed `bench/README.md` and charts, verified with
+`report.py --check` on the downloaded artifact. Per-run verification evidence,
+merged PR results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
 [PERFORMANCE.md](PERFORMANCE.md); gates live in [TODO.md](TODO.md). `0.1.0` is
 unreleased. The Global Parity Gate remains open before M17; the M14 native Linux
 diagnostic rerun recorded separate whole-process `strace` counts and failed at
 least one threshold on every Tempus-versus-reference row on that host, but is
-diagnostic only and does not replace the M13 record, and the hosted
-`ubuntu-24.04` ReleaseFast comparison shows open `async_wake` throughput/latency
-and Peak RSS gaps. M15 is policy-gated; M16,
+diagnostic only and does not replace the M13 record, and the final hosted
+`ubuntu-24.04` ReleaseFast comparison (`a6145b9`, AMD EPYC 9V74 host) still
+shows open `async_wake` throughput/latency and Peak RSS gaps. M15 is policy-gated; M16,
 examples, and M17 downstream migration remain planned or deferred.
 Linux Debug and
 ReleaseSafe runs cover the stream core, deterministic capability/fallback/token
@@ -405,9 +408,16 @@ wake-gate tests under `tests/platform-test/`, `tests/perf-test/perf_validator_ga
 comparison scripts `scripts/bench_compare/*` and harnesses
 `scripts/bench_compare/harnesses/*`, unittest modules
 `scripts/test_bench_compare_{release,report,workflow,zix}.py`, `bench/README.md`,
-`bench/charts/*.svg`, and `.github/workflows/bench-compare.yml`; live run
-`53169994833` passed compare and refresh and PR #89 merged the refreshed charts
-at `d84a213`. Zig style scanning
+`bench/charts/*.svg`, and `.github/workflows/bench-compare.yml`; historical
+live run `53169994833` passed compare and refresh and PR #89 merged the
+refreshed charts at `d84a213`; final run `53260651276` at `07c173b` passed both
+jobs and PR #97 (`a6145b9`, `[skip ci]`) merged the refreshed files after
+`report.py --check` on the downloaded artifact. Merged PR #92-#96 also add
+`bench/memory_profile.zig`,
+`bench/io_uring_{optional_bench,optional_support,profile}.zig`,
+`bench/diagnostics/`, epoll persistent tests, io_uring optional/state tests, and
+Priority 1 diagnostics/tests; each merged PR #92-#96 recorded 31 checks passed
+and 2 skipped on its final head. Zig style scanning
 covers `build.zig`, `bench/`, `src/`, and `tests/`, not `scripts/`. Verification
 evidence, merged PR results, and historical `/bench` runs live in TESTING.md;
 measured results and open parity gaps live in PERFORMANCE.md. `0.1.0` is
@@ -628,9 +638,12 @@ comparison uses `python3 scripts/bench_compare/setup_competitors.py`,
 pinned external harnesses under an external cache; `bench/README.md` and
 `bench/charts/*.svg` hold the generated results and charts. The split-permission
 `.github/workflows/bench-compare.yml` runs compare and refresh with
-`permissions: {}`; live run `53169994833` passed both jobs and PR #89 merged the
-refreshed files at `d84a213` (workflow evidence only, not a parity pass).
-Cross-target checks use `zig build check -Dtarget=<target>`.
+`permissions: {}`; final run `53260651276` at `07c173b` passed both jobs and PR
+#97 (`a6145b9`, `[skip ci]`) merged the refreshed files, with `report.py
+--check` passing on the downloaded artifact; historical run `53169994833`
+passed both jobs and PR #89 merged its files at `d84a213` (workflow evidence
+only, not a parity pass). Cross-target checks use `zig build check
+-Dtarget=<target>`.
 
 `zig build package` installs `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`
 beside the static library; package paths exclude `scripts`, `flake.nix`, and

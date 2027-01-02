@@ -169,7 +169,17 @@ loop scans and pending stream/completion liveness tracking with
 historical in TESTING.md; refactored `/bench` run `53107901809` on PR #78 head
 `546c3479d9486ac552c04b01d86ec7ad39834ef6` passed `authorize`, `bench`, and
 `comment` with 12 backend and 6 parity artifact records and zero failures
-(workflow evidence only, not a parity pass).
+(workflow evidence only, not a parity pass). Merged PR #92 (`82207c0`), #93
+(`df271ba`), #95 (`4a333f3`), #94 (`d811174`), and #96 (`07c173b`) add the RSS
+capacity/attribution benchmark profile, pinned zix TCP/UDP comparison harness,
+Linux epoll persistent stream registration, io_uring slot/cancel polish with
+optional benchmarks, and Priority 1 wake diagnostics/scan fast paths; each
+recorded 31 checks passed and 2 skipped on its final head. Run `53260651276`
+at `07c173b` passed both compare and refresh jobs and PR #97 (`a6145b9`,
+`[skip ci]`) merged refreshed `bench/README.md` and charts verified with
+`report.py --check` on the downloaded artifact. Zix rows cover only `tcp_echo`
+and `udp_exchange` and remain non-ranking observations because topology,
+affinity, framing, and setup differ; four absent primitives emit skipped rows.
 `0.1.0` is unreleased; M15 is policy-gated and M16 plus examples remain planned
 or future. Policy-gated M15 C facade paths are documented below without changing
 the current no-C-ABI policy. See
