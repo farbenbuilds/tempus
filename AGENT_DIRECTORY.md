@@ -11,6 +11,11 @@ ReleaseFast head-to-head comparison runner and charts in
 [bench/README.md](bench/README.md), and `.github/workflows/bench-compare.yml`;
 live run `53169994833` passed compare and refresh and PR #89 merged the
 refreshed files at `d84a213` (workflow evidence only, not a parity pass).
+Merged PR #92-#95 add the benchmark RSS capacity profile, pinned zix TCP/UDP
+harness, Linux epoll persistent stream registration, and Linux io_uring
+slot/cancel polish with optional-feature benchmarks; local Priority 1
+wake-path diagnostics and tests live in `bench/perf-wake.md` and committed
+hosted comparison output stays at `d84a213` until refresh.
 Verification evidence, merged PR
 results, and historical `/bench` runs live in [TESTING.md](TESTING.md); measured
 performance and open parity gaps live in [PERFORMANCE.md](PERFORMANCE.md);

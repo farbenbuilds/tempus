@@ -3,12 +3,15 @@
 Scope: Post-PR 8 Priority 3 items (Linux `io_uring` socket/cancellation polish
 and opt-in capability-gated multishot recv / registered-buffer evaluation),
 including the integrator P3 findings, integrated onto `df271ba` with the merged
-P4 compact profile and zix docs preserved. The P3 comparison baseline is
+P4 compact profile and zix docs preserved; the slice later merged as PR #94.
+The P3 comparison baseline is
 `df271ba` built in a separate worktree with the same compact benchmark profile;
 an older `d6ed6b9` binary was only used for standalone earlier baselines. The
 host is a 16-vCPU AMD Ryzen AI 7 350 running Linux 7.3.11 with Zig 0.17.1;
 trials were pinned to CPU 8 with `taskset -c 8` while other desktop/agent
-processes were active, so wall timings are provisional. No push or PR was made.
+processes were active, so wall timings are provisional. No push or PR was made
+for the reported measurement; committed hosted charts remain at `d84a213`
+until the hosted refresh runs.
 
 ## What changed
 
@@ -248,4 +251,5 @@ git diff --check
   stable parity.
 - No changes were made to `src/loop/stream_driver.zig`, `src/network/tcp/`,
   `src/network/udp/`, `src/loop/loop.zig`, or P4 memory-budget paths; the P4
-  backlog remains open and unchanged.
+  compact benchmark profile remains unchanged (the P4 slice merged separately
+  as PR #92, while the Global Parity Gate remains open).

@@ -1,6 +1,8 @@
 # Benchmark Peak RSS Attribution and Compact Capacity Profile
 
-This note records the Priority 4 RSS investigation from the post-PR 8 backlog. It covers benchmark
+This note records the Priority 4 RSS investigation from the post-PR 8 backlog;
+the slice merged as PR #92, and later P2/P3 slices preserve this compact
+benchmark profile. It covers benchmark
 init-time allocation attribution, explicitly scoped VmHWM and VmRSS snapshots before and after loop
 init, and the measured compact capacity profile. Library defaults, workload sizes, platform code,
 `src/loop/stream_driver.*`, and `scripts/*` are unchanged. These measurements are diagnostic only; the

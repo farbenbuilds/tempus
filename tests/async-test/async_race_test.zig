@@ -424,6 +424,84 @@ test "Async: fixed-gate send close contention linearizes safely" {
     try std.testing.expect(!loop.alive());
 }
 
+const PeerAbortProbe = struct {
+    calls: usize = 0,
+    close_calls: usize = 0,
+    target: ?*Async = null,
+    aborted: bool = false,
+
+    fn callback(a: *Async) void {
+        const self: *PeerAbortProbe = @ptrCast(@alignCast(a.userdata.?));
+        self.calls += 1;
+        if (self.target) |target| {
+            target.abort_start();
+            self.aborted = true;
+        }
+    }
+
+    fn close(h: *Handle) void {
+        const self: *PeerAbortProbe = @ptrCast(@alignCast(h.userdata.?));
+        self.close_calls += 1;
+    }
+};
+
+test "Async: snapshot rechecks lifecycle state before peer callback" {
+    var clock: support.Clock = .{};
+    var loop: GatedLoop = undefined;
+    try loop.init_in_place_with_backend(gpa, &clock, .{}, .{});
+    defer loop.deinit(gpa);
+
+    var probe_a: PeerAbortProbe = .{};
+    var probe_b: PeerAbortProbe = .{};
+    var a: Async = undefined;
+    var b: Async = undefined;
+    try loop.async_init(&a, PeerAbortProbe.callback, PeerAbortProbe.close, &probe_a);
+    try loop.async_init(&b, PeerAbortProbe.callback, PeerAbortProbe.close, &probe_b);
+    try a.send();
+    try std.testing.expect(a.is_pending());
+
+    var entered: support.FutexGate = .{};
+    var release: support.ManualGate = .{};
+    loop.backend.wake_entered = &entered;
+    loop.backend.wake_release = &release;
+    loop.backend.wake_io = io;
+    var attempt: support.AsyncSendAttempt = .{ .target = &b };
+    const thread = try std.Thread.spawn(.{}, support.AsyncSendAttempt.run, .{&attempt});
+    var joined = false;
+    defer {
+        release.open();
+        if (!joined) thread.join();
+    }
+    try std.testing.expect(entered.wait(io, gate_timeout_ns));
+    try std.testing.expect(b.is_pending());
+    try std.testing.expectEqual(@as(u32, 1), b.sender_count());
+
+    probe_a.target = &b;
+    try loop.run_now(io);
+    try std.testing.expect(probe_a.aborted);
+    try std.testing.expectEqual(@as(usize, 1), probe_a.calls);
+    try std.testing.expectEqual(@as(usize, 0), probe_b.calls);
+    try std.testing.expectEqual(tempus.AsyncState.stopping, b.state());
+    try std.testing.expect(b.is_pending());
+    try std.testing.expectEqual(tempus.HandleState.active, loop.handle_hot[b.handle.slot.index].get_state());
+
+    release.open();
+    thread.join();
+    joined = true;
+    try attempt.expect_ok();
+    try std.testing.expectEqual(tempus.AsyncState.idle, b.state());
+    try std.testing.expect(!b.is_pending());
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 0), probe_b.calls);
+
+    try loop.close_handle(&a.handle);
+    try loop.close_handle(&b.handle);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probe_a.close_calls);
+    try std.testing.expectEqual(@as(usize, 1), probe_b.close_calls);
+    try std.testing.expect(!loop.alive());
+}
+
 test "Async: snapshot exposes one atomic close-progress view" {
     var a: Async = undefined;
     a.init_in_place(RaceProbe.callback, RaceProbe.close, null);

@@ -28,6 +28,15 @@ fn parse_bench_optimize(value: []const u8) std.lang.Optimize {
         @panic("invalid -Dbench-optimize: expected safe or fast");
 }
 
+fn parse_diagnostics_optimize(value: []const u8) std.lang.Optimize {
+    return if (std.mem.eql(u8, value, "safe"))
+        .safe
+    else if (std.mem.eql(u8, value, "fast"))
+        .fast
+    else
+        @panic("invalid -Ddiagnostics-optimize: expected safe or fast");
+}
+
 fn test_root_module(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -243,13 +252,69 @@ pub fn build(b: *std.Build) void {
     );
     profile_install_step.dependOn(&profile_install_artifact.step);
 
-    const check_step = b.step("check", "Type-check the library and tests");
+    const check_step = b.step(
+        "check",
+        "Type-check the library, tests, bench, and Linux diagnostic drivers",
+    );
     check_step.dependOn(&lib.step);
     check_step.dependOn(&test_debug.step);
     check_step.dependOn(&test_safe.step);
     check_step.dependOn(&bench_exe.step);
     check_step.dependOn(&optional_bench_exe.step);
     check_step.dependOn(&profile_exe.step);
+
+    const diagnostics_optimize_opt = b.option(
+        []const u8,
+        "diagnostics-optimize",
+        "Diagnostic driver optimize mode: safe or fast (default fast)",
+    ) orelse "fast";
+    const diagnostics_optimize = parse_diagnostics_optimize(diagnostics_optimize_opt);
+    const diagnostics_step = b.step(
+        "diagnostics",
+        "Build the profiling and controlled-variant diagnostic drivers",
+    );
+    const diagnostic_drivers = [_]struct {
+        name: []const u8,
+        root: []const u8,
+    }{
+        .{ .name = "tempus-diagnostic-phase", .root = "bench/diagnostics/phase.zig" },
+        .{ .name = "tempus-diagnostic-producer", .root = "bench/diagnostics/producer.zig" },
+        .{ .name = "tempus-diagnostic-gate", .root = "bench/diagnostics/gate.zig" },
+        .{ .name = "tempus-diagnostic-variants", .root = "bench/diagnostics/variants.zig" },
+    };
+    for (diagnostic_drivers) |driver| {
+        const diagnostic_tempus = b.createModule(.{
+            .root_source_file = b.path("src/root.zig"),
+            .target = target,
+            .optimize = diagnostics_optimize,
+        });
+        link_platform(diagnostic_tempus, target);
+        const diagnostic_workloads = b.createModule(.{
+            .root_source_file = b.path("tests/perf-test/workloads.zig"),
+            .target = target,
+            .optimize = diagnostics_optimize,
+            .imports = &.{
+                .{ .name = "tempus", .module = diagnostic_tempus },
+            },
+        });
+        const diagnostic_root = b.createModule(.{
+            .root_source_file = b.path(driver.root),
+            .target = target,
+            .optimize = diagnostics_optimize,
+            .imports = &.{
+                .{ .name = "tempus", .module = diagnostic_tempus },
+                .{ .name = "perf_workloads", .module = diagnostic_workloads },
+            },
+        });
+        link_platform(diagnostic_root, target);
+        const diagnostic_exe = b.addExecutable(.{
+            .name = driver.name,
+            .root_module = diagnostic_root,
+        });
+        const diagnostic_install = b.addInstallArtifact(diagnostic_exe, .{});
+        diagnostics_step.dependOn(&diagnostic_install.step);
+        if (target.result.os.tag == .linux) check_step.dependOn(&diagnostic_exe.step);
+    }
 
     const package_step = b.step("package", "Build the library and install package metadata");
     package_step.dependOn(b.getInstallStep());

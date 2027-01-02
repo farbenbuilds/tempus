@@ -129,6 +129,30 @@ fn TimerChurn(comptime Loop: type) type {
     };
 }
 
+pub const AsyncWakeDrive = enum {
+    blocking,
+    bounded,
+};
+
+/// Controlled benchmark variants; defaults preserve production timeout
+/// fairness, watchdog/abort handles, and blocking `loop.run` semantics.
+/// Blocking drive without the watchdog is rejected because a stalled helper
+/// would otherwise block `loop.run` forever. Bounded drive with the watchdog
+/// off is the safe profiling equivalent for watchdog-free measurements.
+pub const AsyncWakeControls = struct {
+    drive: AsyncWakeDrive = .blocking,
+    watchdog: bool = true,
+    abort_check: bool = true,
+    timeout_ns: u64 = common.timeout_ns,
+    // Test-only fault injection: return before sending so timeout paths are exercised.
+    stall_helper: bool = false,
+
+    pub fn validate(self: AsyncWakeControls) tempus.Error!void {
+        if (self.drive == .blocking and !self.watchdog) return error.InvalidArgument;
+        if (self.timeout_ns == 0) return error.InvalidArgument;
+    }
+};
+
 pub fn run_async_wake(
     comptime Loop: type,
     loop: *Loop,
@@ -136,7 +160,19 @@ pub fn run_async_wake(
     spec: Spec,
     samples: []u64,
 ) tempus.Error!Outcome {
+    return run_async_wake_with_controls(Loop, loop, io, spec, samples, .{});
+}
+
+pub fn run_async_wake_with_controls(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    spec: Spec,
+    samples: []u64,
+    controls: AsyncWakeControls,
+) tempus.Error!Outcome {
     if (spec.handles == 0 or spec.handles > max_handles) return error.InvalidArgument;
+    try controls.validate();
     const active = common.active_count(spec.handles, spec.iterations, max_handles);
     if (active == 0) return common.outcome_for(Loop, loop, 0, 0, 0);
     const State = AsyncWake(Loop);
@@ -146,6 +182,7 @@ pub fn run_async_wake(
         .samples = samples,
         .active = active,
         .total = spec.iterations,
+        .controls = controls,
     };
     errdefer {
         state.abort_helper();
@@ -210,6 +247,7 @@ fn AsyncWake(comptime Loop: type) type {
         abort_check: tempus.Check = .{},
         abort_check_registered: bool = false,
         timed_out: bool = false,
+        controls: AsyncWakeControls = .{},
 
         pub fn progress_count(self: *const Self) u64 {
             return self.progress;
@@ -298,6 +336,7 @@ fn AsyncWake(comptime Loop: type) type {
         }
 
         fn helper_main(self: *Self) void {
+            if (self.controls.stall_helper) return;
             for (self.slots[0..self.active]) |*slot| {
                 var remaining = slot.quota;
                 while (remaining > 0) : (remaining -= 1) {
@@ -317,22 +356,49 @@ fn AsyncWake(comptime Loop: type) type {
             }
         }
 
+        fn drive_bounded(self: *Self) tempus.Error!void {
+            const start_ns = common.now_ns(self.io);
+            var steps: usize = 0;
+            while (!self.completed_all()) {
+                try self.loop.run_now(self.io);
+                steps += 1;
+                if (self.completed_all()) break;
+                if (self.helper_failed.load(.acquire)) break;
+                if (!self.loop.alive()) break;
+                if (steps % 64 == 0 and
+                    common.elapsed_ns(start_ns, common.now_ns(self.io)) >= self.controls.timeout_ns)
+                {
+                    self.timed_out = true;
+                    break;
+                }
+            }
+        }
+
         fn drive(self: *Self) tempus.Error!void {
             self.thread = std.Thread.spawn(.{}, helper_main, .{self}) catch {
                 return error.ConcurrencyUnavailable;
             };
             errdefer self.abort_helper();
-            self.watchdog_timer.init_in_place(Self.on_watchdog, Self.on_aux_close, self);
-            try self.loop.register_handle(&self.watchdog_timer.handle, false);
-            self.watchdog_registered = true;
-            self.registered += 1;
-            self.abort_check.init_in_place(Self.on_abort_check, Self.on_aux_close, self);
-            try self.loop.register_handle(&self.abort_check.handle, false);
-            self.abort_check_registered = true;
-            self.registered += 1;
-            try self.loop.check_start(&self.abort_check);
-            try self.loop.timer_arm(&self.watchdog_timer, common.timeout_ns, 0);
-            try self.loop.run(self.io);
+            if (self.controls.watchdog) {
+                self.watchdog_timer.init_in_place(Self.on_watchdog, Self.on_aux_close, self);
+                try self.loop.register_handle(&self.watchdog_timer.handle, false);
+                self.watchdog_registered = true;
+                self.registered += 1;
+            }
+            if (self.controls.abort_check) {
+                self.abort_check.init_in_place(Self.on_abort_check, Self.on_aux_close, self);
+                try self.loop.register_handle(&self.abort_check.handle, false);
+                self.abort_check_registered = true;
+                self.registered += 1;
+            }
+            if (self.controls.abort_check) try self.loop.check_start(&self.abort_check);
+            if (self.controls.watchdog) {
+                try self.loop.timer_arm(&self.watchdog_timer, self.controls.timeout_ns, 0);
+            }
+            switch (self.controls.drive) {
+                .blocking => try self.loop.run(self.io),
+                .bounded => try self.drive_bounded(),
+            }
             if (self.timed_out and !self.completed_all()) {
                 self.abort_helper();
                 return error.Timeout;
@@ -346,7 +412,7 @@ fn AsyncWake(comptime Loop: type) type {
                 self.thread = null;
             }
             self.close_all();
-            try common.drive_bounded(Loop, Self, self.loop, self.io, self, common.timeout_ns);
+            try common.drive_bounded(Loop, Self, self.loop, self.io, self, self.controls.timeout_ns);
         }
     };
 }

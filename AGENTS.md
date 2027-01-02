@@ -10,7 +10,12 @@ PR #82-#89 add cache-line-isolated `WakeGate` wake gating, Linux io_uring
 in-ring wake drain, kqueue/IOCP parity, the ReleaseFast comparison runner and
 charts, and `.github/workflows/bench-compare.yml`; live run `53169994833` passed
 both compare and refresh jobs and PR #89 merged the refreshed files at `d84a213`
-(workflow evidence only, not a parity pass).
+(workflow evidence only, not a parity pass). Merged PR #92-#95 add the
+benchmark RSS capacity profile, pinned zix TCP/UDP comparison harness, Linux
+epoll persistent stream registration, and Linux io_uring slot/cancel polish
+with optional-feature benchmarks. Local Priority 1 wake-path diagnostics and
+tests are recorded in `bench/perf-wake.md`; committed `bench/README.md` and
+charts remain the hosted `d84a213` snapshot until the hosted refresh runs.
 Per-run verification evidence, merged PR
 results, and historical `/bench` runs live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
@@ -96,7 +101,11 @@ choosing in-ring `IORING_OP_READ` wake drain or `POLL_ADD` fallback on
 `ring.deinit()`), kqueue via `src/platform/kqueue/{events,wake}.zig`, and IOCP
 via `src/platform/windows/{readiness,wake}.zig`. `build.zig` adds
 `-Dbench-optimize=safe|fast` (default `safe`) and a separate `bench-install`
-step without changing `build.zig.zon`; ReleaseFast comparison tooling lives in
+step without changing `build.zig.zon`; `bench/diagnostics/{phase,producer,gate,variants}.zig`
+behind `zig build diagnostics` (`-Ddiagnostics-optimize`, default `fast`) hold
+opt-in phase/producer/gate attribution and controlled-variant drivers, compiled
+by `zig build check` on Linux targets, with guarded producer hooks compiled out
+of normal builds; ReleaseFast comparison tooling lives in
 `scripts/bench_compare/*` with pinned external harnesses under
 `scripts/bench_compare/harnesses/` (including pinned zix TCP/UDP harnesses),
 unittest modules `scripts/test_bench_compare_{release,report,workflow,zix}.py`,
@@ -115,9 +124,10 @@ storage owned by the caller request until the terminal callback, direct Linux
 sendmsg/recvmsg SQEs where independently probed, one-shot readiness fallback
 without replay, and cancellation/close drain. Windows uses overlapped
 WSARecvFrom/WSASendTo and reports `WSAEMSGSIZE` as truncation from synchronous or
-deferred completion; epoll and kqueue use nonblocking recvmsg with EAGAIN rearm,
-passing input `MSG_TRUNC` on Linux only so other POSIX targets report copied
-length with truncation. Async send/receive completions and cancellation preserve
+deferred completion; epoll uses persistent edge registration for stream/UDP
+sockets and kqueue uses one-shot nonblocking recvmsg with EAGAIN rearm, passing
+input `MSG_TRUNC` on Linux only so other POSIX targets report copied length
+with truncation. Async send/receive completions and cancellation preserve
 typed errors and raw OS codes. Synchronous UDP setup, bind, and local-endpoint
 failures preserve typed signatures and expose the captured raw OS failure through
 the UDP socket, captured before cleanup with no raw failure for validation. The
@@ -126,8 +136,10 @@ generations and a separate stream wait flag. Linux exposes ring core
 capabilities (poll_add, timeout, async_cancel, read/write) separately from
 per-kind socket capabilities (accept, connect, send/recv, sendmsg/recvmsg): supported kinds use
 direct io_uring SQEs, and an unsupported kind selects readiness before
-acceptance with no replay or staged SQE; epoll and kqueue use one-shot readiness
-with nonblocking syscalls, EAGAIN rearm, and `SO_ERROR` connect checks. Windows
+acceptance with no replay or staged SQE; Linux epoll uses persistent edge
+registration for stream sockets and listeners, while kqueue uses one-shot
+readiness with nonblocking syscalls, EAGAIN rearm, and `SO_ERROR` connect
+checks. Windows
 uses overlapped AcceptEx/ConnectEx and send/recv, validates accept state,
 address length, and extension probes before binding so pre-bind rejections leave
 the BoundSocket wrapper unbound and rebindable, and keeps slots and accepted
@@ -143,7 +155,10 @@ typed errors plus raw errno. Current limits are IPv4 endpoints only, fixed queue
 and slot bounds returning `QueueFull`, no live backend switch or replay, no
 Windows readiness stream fallback (`NotSupported`), `NotSupported` on 32-bit
 kqueue generation user data, and opt-in multishot/registered buffers disabled by
-default. M5 supports persistent descriptor poll on Linux epoll and kqueue,
+default. Optional multishot/registered paths remain backend-level, are not wired
+into `stream_driver`, TCP, or UDP adapters, and registered fixed I/O covers
+`READ_FIXED`/`WRITE_FIXED` pipe operations only; pipe/observer/non-epoll paths
+keep one-shot or overlapped readiness. M5 supports persistent descriptor poll on Linux epoll and kqueue,
 one-shot rearm on Linux io_uring, and returns `error.NotSupported` for Windows
 IOCP poll; `Async.send` is thread-safe and returns typed
 `Closing`/`Busy`/`QueueFull` outcomes, with close waiting for in-flight senders
@@ -359,7 +374,7 @@ Tests under `tests/` include `tests/check-test/layout_test.zig`,
 `tests/loop-test/{ops_admission,ops_write,standalone_ops,kind_count}_test.zig`,
 `tests/loop-test/{async_wake_hint,scan_boundary,scan_fastpath,stream_liveness}_test.zig`,
 `tests/simd-test/{differential_test,simd_cases}.zig`,
-`tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
+`tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test,linux_async_controls_test}.zig`,
 `tests/perf-test/{workloads,workload_core_helpers,workload_helpers}.zig`,
 `tests/perf-test/{workload_lifecycle_helpers,workload_tcp_helpers,workload_udp_helpers}.zig`,
 `tests/platform-test/{wake_gate,epoll_wake_gate,io_uring_wake_gate,kqueue_wake_gate,iocp_wake_gate}_test.zig`,
@@ -595,7 +610,7 @@ Code changes use the verified Zig gate:
 ```sh
 zig fmt --check .               # formatting
 zig build                       # module and static library
-zig build check                 # type-check library, tests, and bench/
+zig build check                 # type-check library, tests, bench, and Linux diagnostics
 zig build test --summary all    # Debug and ReleaseSafe suites
 zig build bench                 # ReleaseSafe SIMD/backend/external suite
 zig build package               # static library and package metadata

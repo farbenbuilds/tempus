@@ -113,11 +113,15 @@ fn linux_consume_pending(sig: linux.SIG) void {
     std.debug.assert(linux.errno(raw) == .SUCCESS or linux.errno(raw) == .AGAIN);
 }
 
-fn init_loop(loop: *LinuxLoop, tracker: *const PhaseTracker) !void {
+fn init_loop(
+    loop: *LinuxLoop,
+    tracker: *const PhaseTracker,
+    preference: tempus.LinuxBackendPreference,
+) !void {
     try loop.init_in_place_with_backend_config(
         gpa,
         platform.posix.MonotonicClock{},
-        .{ .preference = .auto },
+        .{ .preference = preference },
         .{
             .phase_hook = PhaseTracker.hook,
             .phase_hook_context = @constCast(tracker),
@@ -135,9 +139,17 @@ const Fixture = struct {
     exec_cleaned: bool = false,
 
     fn init(self: *Fixture, tracker: *const PhaseTracker) !void {
-        self.threaded = std.Io.Threaded.init(gpa, .{ .concurrent_limit = .limited(1) });
-        try init_loop(&self.loop, tracker);
+        return self.init_with_preference(tracker, .auto);
+    }
+
+    fn init_with_preference(
+        self: *Fixture,
+        tracker: *const PhaseTracker,
+        preference: tempus.LinuxBackendPreference,
+    ) !void {
+        try init_loop(&self.loop, tracker, preference);
         self.loop_ready = true;
+        self.threaded = std.Io.Threaded.init(gpa, .{ .concurrent_limit = .limited(1) });
         try self.exec.init_in_place(gpa, &self.loop, self.threaded.io(), .{ .concurrent_limit_max = 1 });
         self.exec_ready = true;
         try self.signals.init_in_place(&self.loop, &self.exec);
@@ -417,4 +429,72 @@ test "Signal fallback: linux queued shutdown completion suppresses stop and clos
         try fallback_queued_shutdown_stop(false);
         try fallback_queued_shutdown_stop(true);
     }
+}
+
+fn empty_poll_fallback(preference: tempus.LinuxBackendPreference) !void {
+    const original = linux_get_mask();
+    defer restore_linux_mask(&original);
+    try linux_set_blocked(.USR1, true);
+
+    var tracker: PhaseTracker = .{};
+    var fixture: Fixture = .{};
+    fixture.init_with_preference(&tracker, preference) catch |err| {
+        if (fixture.loop_ready) fixture.deinit();
+        if (preference == .force_io_uring and
+            (err == error.AccessDenied or err == error.NotSupported))
+        {
+            return error.SkipZigTest;
+        }
+        return err;
+    };
+    defer fixture.deinit();
+    try std.testing.expect(tempus.signal_executor_fallback_supported());
+    if (preference == .force_epoll) {
+        try std.testing.expectEqual(tempus.BackendKind.epoll, fixture.loop.backend.active_kind());
+    } else {
+        try std.testing.expectEqual(tempus.BackendKind.io_uring, fixture.loop.backend.active_kind());
+    }
+
+    var probe: Probe = .{ .tracker = &tracker, .target_calls = 1 };
+    var watcher: tempus.Signal = undefined;
+    watcher.init_in_place(Probe.callback, Probe.close, &probe);
+    try fixture.loop.register_handle(&watcher.handle, false);
+    errdefer {
+        fixture.signals.stop(&watcher) catch {}; // Best-effort teardown after a failed assertion.
+        fixture.loop.close_handle(&watcher.handle) catch {}; // Best-effort teardown.
+        support.pump_quiet(&fixture.loop, 16);
+        fixture.drain_executor();
+    }
+    try fixture.signals.start_with_options(&watcher, .user1, .{
+        .scope = .process,
+        .plan = .executor,
+    });
+    try linux_send_process(.USR1);
+    try support.wait_for(LinuxLoop, &fixture.loop, io, &probe, Probe.calls_reached, timeout_ns);
+    const calls = probe.calls;
+    const phase = probe.phase;
+    const snapshot = fixture.loop.metrics();
+
+    try fixture.signals.stop(&watcher);
+    try support.wait_for(LinuxLoop, &fixture.loop, io, &watcher, signal_idle, timeout_ns);
+    try fixture.loop.close_handle(&watcher.handle);
+    try fixture.loop.run_now(io);
+    const close_calls = probe.close_calls;
+    const alive = fixture.loop.alive();
+    fixture.drain_executor();
+
+    try std.testing.expectEqual(@as(usize, 1), calls);
+    try std.testing.expectEqual(@as(u8, @backingInt(tempus.LoopPhase.completions)), phase);
+    try std.testing.expectEqual(@as(u64, 0), snapshot.loop.ready_events);
+    try std.testing.expect(snapshot.loop.polls >= 1);
+    try std.testing.expectEqual(@as(usize, 1), close_calls);
+    try std.testing.expect(!alive);
+}
+
+test "Signal fallback: linux empty polls deliver executor fallback on epoll" {
+    if (comptime is_linux) try empty_poll_fallback(.force_epoll);
+}
+
+test "Signal fallback: linux empty polls deliver executor fallback on io_uring" {
+    if (comptime is_linux) try empty_poll_fallback(.force_io_uring);
 }

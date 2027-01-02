@@ -28,7 +28,13 @@ epoll/io_uring, kqueue, and IOCP with io_uring in-ring wake drain, the
 ReleaseFast head-to-head comparison runner and SVG charts in `bench/README.md`,
 and `.github/workflows/bench-compare.yml`; live run `53169994833` passed compare
 and refresh and PR #89 merged the refreshed files at `d84a213` (workflow
-evidence only, not a parity pass).
+evidence only, not a parity pass). Merged PR #92 adds the benchmark RSS
+capacity profile and init-memory attribution, PR #93 the pinned zix TCP/UDP
+comparison harness, PR #94 Linux io_uring slot/cancel polish with
+optional-feature benchmarks, and PR #95 persistent Linux epoll stream
+registration. Local Priority 1 wake-path diagnostics and tests live in
+`bench/diagnostics/` and `bench/perf-wake.md`; committed hosted comparison
+output remains the `d84a213` snapshot until refresh.
 Per-run evidence, merged PR results,
 and historical `/bench` runs, counts, run IDs, and baselines live in
 [TESTING.md](TESTING.md); measured results and open parity gaps live in
@@ -143,7 +149,10 @@ One loop iteration is ordered to match libuv's observable category model:
 5. Poll the platform backend with a timeout derived from timers and pending state.
    Process observer poll readiness, stream readiness and direct completions,
    one-shot rearm or persistent update, and handle close cancellations within
-   bounded batches. `run_now` uses a zero timeout.
+   bounded batches. `run_now` uses a zero timeout. An empty event batch skips
+   the per-driver event pass when no signal watcher is active or closing;
+   signal fallback pending collection remains an empty-event side effect on
+   that slow path.
 6. Deliver async notifications from a bounded fair snapshot, then drain a bounded
    batch of executor completions and posted callbacks in FIFO order.
 7. Run active check handles from a bounded fair snapshot.
@@ -249,7 +258,12 @@ provides descriptor readiness only, with no path polling or descriptor
 ownership.
 
 `loop.async_init` initializes, registers, and activates an async handle; manual
-init uses `init_in_place`, `register_handle`, and `async_start`. `Async.send` and
+init uses `init_in_place`, `register_handle`, and `async_start`. Async phase
+snapshots scan each active-bitmap word once per cyclic range (preserving cursor
+wrap, partial word masks, and pending/active checks), and delivery rechecks
+`state_word == active` because exposed loop-thread lifecycle helpers such as
+`begin_close` and `abort_start` can change `state_word` before the hot record
+transitions. `Async.send` and
 `loop.async_send` are the documented cross-thread producer entry points and
 return typed errors: `error.Closing` when closing or closed, `error.Busy` when
 idle/stopping or no wake hook is published, and `error.QueueFull` when sender
@@ -274,8 +288,8 @@ bits in `contract.TokenNamespace` (observer bit 63, stream bit 62, core
 operations in namespace 0), a shared 30-bit generation mask, and a stream wait
 flag; decoders reject forged namespace combinations and stale generations.
 
-On Linux epoll, stream socket waits use one persistent edge-triggered
-registration per active socket lifecycle (`src/platform/epoll.zig`,
+On Linux epoll, stream and datagram socket waits use one persistent
+edge-triggered registration per active socket lifecycle (`src/platform/epoll.zig`,
 `register_stream_fd`; `EPOLLET`, no `EPOLLONESHOT`): `EPOLL_CTL_ADD` once,
 `EPOLL_CTL_MOD` only for a read/write direction delta, and `EPOLL_CTL_DEL` on
 teardown. Idle persistent waits keep sticky edge interest between round trips to
@@ -305,9 +319,9 @@ support is queried separately. A supported kind uses direct io_uring SQEs, while
 an unsupported kind selects readiness before acceptance with no replay or staged
 SQE; a direct submission for a missing kind returns `NotSupported` without
 staging an SQE.
-Epoll stream sockets use persistent edge readiness; kqueue, epoll pipes and
-observers, and other readiness paths use one-shot readiness with nonblocking
-syscalls and rearm. Windows IOCP uses overlapped AcceptEx/ConnectEx and send/recv, validates accept
+Epoll stream and UDP sockets/listeners use persistent edge readiness; kqueue,
+epoll pipes and observers, and other readiness paths use one-shot readiness with
+nonblocking syscalls and rearm. Windows IOCP uses overlapped AcceptEx/ConnectEx and send/recv, validates accept
 state and address length and probes extension functions before binding so
 pre-bind rejections leave the wrapper unbound and rebindable, and keeps slots
 and accepted sockets live through cancellation until the matching completion
@@ -322,13 +336,14 @@ OS code (`OsDomain.none`, value 0); backend cancellation completions and explici
 UDP lives in `src/network/udp/udp.zig` with request wrappers in
 `src/network/udp/requests.zig` and platform datagram metadata in
 `src/platform/datagram.zig`. It reuses the loop socket driver's slots, tokens,
-budgets, shared one-shot readiness waiter, cancellation, and close drain with
+budgets, shared readiness waiter, cancellation, and close drain with
 distinct sendmsg/recvmsg operation kinds. Stable native msghdr/iovec or
 WSABUF/source and endpoint storage is owned by the caller request and stays live
 until the terminal callback. Linux probes SENDMSG and RECVMSG independently in
 `src/platform/io_uring/sys.zig`, submits direct SQEs where supported, and selects
-one-shot readiness before acceptance with no replay otherwise. Epoll and kqueue
-use nonblocking recvmsg/sendmsg with EAGAIN rearm; Linux passes input `MSG_TRUNC`
+one-shot readiness before acceptance with no replay otherwise. Epoll uses
+persistent edge registration for UDP sockets while kqueue uses one-shot
+nonblocking recvmsg/sendmsg with EAGAIN rearm; Linux passes input `MSG_TRUNC`
 so truncated datagrams report the original length, while other POSIX targets
 report copied bytes with truncation because input `MSG_TRUNC` is unsupported.
 Windows IOCP uses overlapped WSARecvFrom/WSASendTo with `WSAEMSGSIZE` reported as
@@ -347,7 +362,9 @@ TCP and UDP limits are IPv4 endpoints only, no IPv6/hostnames, fixed capacity
 bounds returning `QueueFull`, no live backend switch or request replay, no
 Windows readiness stream fallback (`NotSupported`), no 32-bit kqueue generation
 user data (`NotSupported`), and opt-in multishot/registered buffers disabled by
-default. Kqueue runtime suites run only on native kqueue targets. Verification
+default; optional features remain backend-level, are not wired into
+`stream_driver`/TCP/UDP adapters, and registered fixed I/O covers pipe
+`READ_FIXED`/`WRITE_FIXED` operations only. Kqueue runtime suites run only on native kqueue targets. Verification
 evidence, historical records, and earlier local runs live in
 [TESTING.md](TESTING.md#local-verification-evidence).
 
@@ -930,6 +947,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `src/platform/io_uring/ops.zig` | Line-budget Linux op extraction | xev io_uring; zio |
 | `src/platform/linux/stream_ops.zig` | Linux stream watch/rearm/finish, fault capture | xev io_uring; zio |
 | `bench/*.zig` | Zero-dependency ReleaseSafe benchmark suite | xev src/bench; zio ev/test |
+| `bench/diagnostics/*.zig` | Opt-in phase/producer/gate/variant diagnostic drivers | tempus perf diagnostics |
 | `bench/README.md`, `bench/charts/*.svg` | Generated comparison summary and pure-SVG charts | tachyon benches |
 | `scripts/bench_compare/*` | Stdlib-only ReleaseFast comparison runner, report, charts | tempus release tooling |
 | `scripts/bench_compare/harnesses/*` | Pinned external competitor harnesses (not linked) | libuv; libxev; zio; zix |
@@ -941,6 +959,7 @@ aliases: `uv` = libuv, `xev` = libxev, `zio` = zio.
 | `tests/perf-test/{perf_gate_test,perf_fixtures}.zig` | Counter/layout/perf gate and fixtures | tempus tests |
 | `tests/perf-test/perf_live_fixtures.zig` | Live backend workload fixtures | tempus tests |
 | `tests/perf-test/linux_backend_test.zig` | Forced epoll/io_uring workloads | tempus tests |
+| `tests/perf-test/linux_async_controls_test.zig` | Controlled async_wake variant safety | tempus tests |
 | `tests/perf-test/{workloads,workload_*_helpers}.zig` | Backend workload bodies and helpers | tempus tests |
 | `tests/perf-test/{validator*,perf_gate_helpers}.zig` | Validator and shared perf-gate assertions | tempus tests |
 | `tests/stress-test/cancellation_close_stress_test.zig` | Fixed-seed cancel/close and boundary stress | tempus tests |
@@ -1011,7 +1030,7 @@ and entry copying, borrowed storage, queued/active cancel, backpressure,
 admission rollback, shutdown drain, entropy zero/boundary fills, raw failures,
 chunked progress, and root/platform exports. M13 adds
 `tests/simd-test/{differential_test,simd_cases}.zig`,
-`tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
+`tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test,linux_async_controls_test}.zig`,
 `tests/perf-test/{workloads,workload_core_helpers,workload_helpers}.zig`,
 `tests/perf-test/{workload_lifecycle_helpers,workload_tcp_helpers,workload_udp_helpers}.zig`,
 `tests/loop-test/kind_count_test.zig`,
@@ -1123,8 +1142,9 @@ there without a publication gate.
   past it, while only a notify that observes `sleeping` returns true and issues
   an OS wake. The loop thread owns `enter_sleep` (`.seq_cst` CAS `awake ->
   sleeping`, downgrading to timeout `0` when `notified`), `exit_sleep`
-  (`.seq_cst`, preserving an unprocessed `notified` on error and defer paths),
-  and `consume_awake` (nonblocking drain only). `WakeGate`, `WakeMetrics`, and
+  (loads `.seq_cst` first, preserving `.notified` without a failing CAS while a
+  raced notification still goes through the `.seq_cst` failed-CAS branch with a
+  deterministic test seam), and `consume_awake` (nonblocking drain only). `WakeGate`, `WakeMetrics`, and
   the loop's full-cache-line `WakeHint` in `src/loop/loop.zig` eliminate false
   sharing between producers and loop-thread state; concurrent producers still
   share one gate line (true sharing), and public `Async` layout is unchanged.
@@ -1163,6 +1183,24 @@ there without a publication gate.
   `getrusage` fallback, and writes only the five allowlisted files; live run
   `53169994833` passed both jobs and PR #89 merged the refreshed files at
   `d84a213` (workflow evidence only, not a parity pass).
+- `bench/diagnostics/` provides the opt-in `zig build diagnostics` drivers
+  (`phase`, `producer`, `gate`, `variants`) with `-Ddiagnostics-optimize=safe|fast`
+  (default `fast`), and `zig build check` compiles the diagnostic drivers on
+  Linux targets. Producer instrumentation requires an explicit guarded root
+  opt-in: a `tempus_profile` namespace carrying `tempus_diagnostic_profile_abi`
+  value 1 and the complete hook surface; absent or unrelated root declarations
+  stay disabled and compile out of normal builds completely
+  (`tempus.async.profiling_enabled == false`). Profiling keeps thread-local
+  timing cursors and portable counters (64-bit atomics on 64-bit targets,
+  spinlock-protected 64-bit totals on 32-bit targets) under a documented
+  per-thread single-producer contract. Phase timing uses the existing cold
+  `phase_hook`,
+  and gate timing uses public `WakeGate` methods. Controlled
+  `AsyncWakeControls` reject blocking-without-watchdog and zero-timeout
+  combinations before acceptance, guarantee bounded timeouts including helper
+  stalls on both Linux backends, and keep bounded watchdog-free variants as
+  safe profiling equivalents. Observed commands and provisional results live
+  in `bench/perf-wake.md`.
 
 ### Planned (remaining slices; M15 C facade is policy-gated only)
 
@@ -1305,7 +1343,9 @@ completion.
 
 Optional multishot accept/recv, registered files, and registered buffers are
 implemented in `src/platform/io_uring/optional.zig` as opt-in, capability-gated
-enhancements behind the same contract; they are disabled by default.
+enhancements behind the same contract; they are disabled by default, remain
+backend-level without wiring into `stream_driver`, TCP, or UDP adapters, and
+registered fixed I/O covers `READ_FIXED`/`WRITE_FIXED` pipe operations only.
 `unregister_buffers` returns `Busy` while a fixed-buffer operation remains
 staged or in flight. `BudgetConfig.validate` requires CQ headroom for all
 oneshot and multishot user slots plus the cancel/control reserve and the wake

@@ -168,19 +168,46 @@ pub const WakeGate = struct {
 
     /// Loop-thread exit after a blocking wait returns, including error paths
     /// through `defer`. Only `.sleeping` becomes `.awake`; an unobserved
-    /// `.notified` is preserved, and the `.seq_cst` failure load acquires the
-    /// producer's publication before the completion phase runs.
+    /// `.notified` is preserved. Loading first keeps the wake-observed path off
+    /// a failing `.seq_cst` CAS while the `.seq_cst` load or failed CAS still
+    /// acquires the producer's publication before the completion phase runs.
     pub fn exit_sleep(self: *WakeGate) void {
-        const observed = self.state.cmpxchgStrong(
+        self.exit_sleep_impl(false);
+    }
+
+    inline fn exit_sleep_impl(self: *WakeGate, comptime inject_cas_race: bool) void {
+        const observed_raw = self.state.load(.seq_cst);
+        const observed = state_from_word(observed_raw);
+        std.debug.assert(observed != .awake);
+        const outcome = transition_exit_sleep(observed);
+        std.debug.assert(outcome.valid);
+        if (observed == .notified) return;
+        if (comptime inject_cas_race) {
+            // Test-only interleaving: a producer notifies after the load but
+            // before the sleeping-to-awake CAS, forcing the failed-CAS branch.
+            const notified = self.notify();
+            std.debug.assert(notified);
+        }
+        const previous = self.state.cmpxchgStrong(
             state_word(.sleeping),
             state_word(.awake),
             .seq_cst,
             .seq_cst,
         );
-        std.debug.assert(observed == null or observed.? == state_word(.notified));
-        const previous: State = if (observed) |raw| state_from_word(raw) else .sleeping;
-        const outcome = transition_exit_sleep(previous);
-        std.debug.assert(outcome.valid);
+        if (previous) |raw| {
+            const actual = state_from_word(raw);
+            std.debug.assert(actual == .notified);
+            const raced = transition_exit_sleep(actual);
+            std.debug.assert(raced.valid);
+            std.debug.assert(raced.next == .notified);
+        } else if (comptime inject_cas_race) {
+            std.debug.assert(false);
+        }
+    }
+
+    /// Test-only deterministic race seam for the failed `.seq_cst` exit CAS.
+    pub fn exit_sleep_cas_race_for_test(self: *WakeGate) void {
+        self.exit_sleep_impl(true);
     }
 
     /// Loop-thread nonblocking consume during `poll(0)`. The awake fast path

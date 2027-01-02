@@ -12,6 +12,48 @@ const std = @import("std");
 const errors = @import("../core/error.zig");
 const handle = @import("../core/handle.zig");
 
+const root = @import("root");
+
+/// ABI marker required in the diagnostic root's `tempus_profile` namespace.
+pub const diagnostic_profile_abi: u32 = 1;
+
+fn is_diagnostic_profile_candidate(comptime candidate: anytype) bool {
+    const Candidate: type = switch (@typeInfo(@TypeOf(candidate))) {
+        .type => candidate,
+        else => return false,
+    };
+    if (@typeInfo(Candidate) != .@"struct") return false;
+    if (!@hasDecl(Candidate, "tempus_diagnostic_profile_abi")) return false;
+    const abi = Candidate.tempus_diagnostic_profile_abi;
+    if (@TypeOf(abi) != u32) return false;
+    if (abi != diagnostic_profile_abi) return false;
+    inline for (.{
+        "init",
+        "reset",
+        "begin_send",
+        "mark_send",
+        "end_send",
+        "begin_phase_scan",
+        "mark_phase",
+    }) |name| {
+        if (!@hasDecl(Candidate, name)) return false;
+    }
+    return true;
+}
+
+/// Explicit compile-time guard for diagnostic roots. A root binding named
+/// `tempus_profile` is ignored unless it exposes the diagnostic ABI marker and
+/// complete hook surface; absent or unrelated declarations keep hooks disabled.
+pub fn diagnostic_profile_enabled(comptime candidate_root: type) bool {
+    if (!@hasDecl(candidate_root, "tempus_profile")) return false;
+    return is_diagnostic_profile_candidate(candidate_root.tempus_profile);
+}
+
+const profile_enabled = diagnostic_profile_enabled(root);
+/// True only when a diagnostic executable root declares the guarded profile.
+pub const profiling_enabled = profile_enabled;
+pub const Profile = if (profile_enabled) root.tempus_profile else struct {};
+
 pub const Callback = *const fn (*Async) void;
 
 pub const WakeFn = *const fn (?*anyopaque) void;
@@ -126,6 +168,8 @@ pub const Async = struct {
     /// Lock-free CAS retries continue until an observed state transition or a
     /// successful sender increment; no notification is dropped on contention.
     pub fn send(self: *Async) errors.Error!void {
+        if (comptime profile_enabled) Profile.begin_send();
+        defer if (comptime profile_enabled) Profile.end_send();
         // Lock-free retry: each failed CAS observes another sender's progress.
         while (true) {
             const word = self.state_word.load(.acquire);
@@ -138,13 +182,19 @@ pub const Async = struct {
             if (senders == sender_mask) return error.QueueFull;
             if (self.state_word.cmpxchgStrong(word, word + 1, .acq_rel, .acquire) != null) continue;
 
+            if (comptime profile_enabled) Profile.mark_send(.cas);
             defer self.end_send();
-            if (self.pending.swap(true, .acq_rel)) return;
+            if (self.pending.swap(true, .acq_rel)) {
+                if (comptime profile_enabled) Profile.mark_send(.pending);
+                return;
+            }
+            if (comptime profile_enabled) Profile.mark_send(.pending);
             const wake_fn = self.wake_fn orelse {
                 self.pending.store(false, .release);
                 return error.Busy;
             };
             wake_fn(self.wake_context);
+            if (comptime profile_enabled) Profile.mark_send(.wake);
             return;
         }
     }

@@ -18,6 +18,19 @@ pub const Outcome = common.Outcome;
 pub const default_seed = common.default_seed;
 pub const max_handles = common.max_handles;
 pub const all = common.all;
+pub const AsyncWakeControls = core.AsyncWakeControls;
+pub const AsyncWakeDrive = core.AsyncWakeDrive;
+
+pub fn run_async_wake_with_controls(
+    comptime Loop: type,
+    loop: *Loop,
+    io: std.Io,
+    spec: Spec,
+    samples: []u64,
+    controls: AsyncWakeControls,
+) tempus.Error!Outcome {
+    return core.run_async_wake_with_controls(Loop, loop, io, spec, samples, controls);
+}
 
 pub fn test_spec(workload: Workload) Spec {
     return switch (workload) {
