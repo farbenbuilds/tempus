@@ -90,22 +90,6 @@ fn next_kind_in_range(
     return null;
 }
 
-pub fn next_active_in_range(
-    comptime Loop: type,
-    loop: *const Loop,
-    kind: handle.HandleKind,
-    start_index: usize,
-    end_index: usize,
-) ?usize {
-    return next_kind_in_range(
-        loop.active_bits,
-        loop.handle_hot.len,
-        kind,
-        start_index,
-        end_index,
-    );
-}
-
 pub fn next_closing_in_range(
     comptime Loop: type,
     loop: *const Loop,
@@ -136,34 +120,49 @@ pub fn take_handles(
     std.debug.assert(capacity == loop.handle_ptrs.len);
     std.debug.assert(budget > 0 and out.len >= budget);
     const capacity_u32: u32 = @intCast(capacity);
-    const start = cursor.* % capacity_u32;
+    const start: usize = cursor.* % capacity_u32;
     if (loop.active_kind_count(kind) == 0) {
-        cursor.* = start;
+        cursor.* = @intCast(start);
         return 0;
     }
+    const words = (capacity + 63) / 64;
+    const base = @as(usize, @intCast(@backingInt(kind))) * words;
     var count: u32 = 0;
     var pass: u8 = 0;
     var range_start: usize = start;
     var range_end: usize = capacity;
-    var next_index = next_active_in_range(Loop, loop, kind, range_start, range_end);
     // At most two bounded ranges cover the table once before returning the cursor.
     while (true) {
-        if (next_index) |slot_index| {
-            const hot = loop.handle_hot[slot_index];
-            std.debug.assert(hot.get_state() == .active and hot.get_kind() == kind);
-            const pointer = loop.handle_ptrs[slot_index];
-            std.debug.assert(pointer != null);
-            const h = pointer.?;
-            var eligible = true;
-            if (require_async_pending) {
-                const async_handle: *async_mod.Async = @fieldParentPtr("handle", h);
-                if (!async_handle.is_pending()) {
-                    eligible = false;
-                } else if (async_handle.state() != .active) {
-                    eligible = false;
-                }
+        const first_word = range_start >> 6;
+        const last_word = (range_end - 1) >> 6;
+        var word_index = first_word;
+        while (word_index <= last_word) : (word_index += 1) {
+            var word_bits = loop.active_bits[base + word_index];
+            if (word_index == first_word) {
+                const shift: u6 = @intCast(range_start & 63);
+                word_bits &= @as(u64, std.math.maxInt(u64)) << shift;
             }
-            if (eligible) {
+            if (word_index == last_word) {
+                const end_bit = range_end & 63;
+                if (end_bit != 0) word_bits &= (@as(u64, 1) << @intCast(end_bit)) - 1;
+            }
+            // Consume each active word once; the previous per-hit helper restarted
+            // its tail scan on every active bit.
+            while (word_bits != 0) {
+                const offset: usize = @intCast(@ctz(word_bits));
+                word_bits &= word_bits - 1;
+                const slot_index = word_index * 64 + offset;
+                if (slot_index >= capacity) continue;
+                const hot = loop.handle_hot[slot_index];
+                std.debug.assert(hot.get_state() == .active and hot.get_kind() == kind);
+                const pointer = loop.handle_ptrs[slot_index];
+                std.debug.assert(pointer != null);
+                const h = pointer.?;
+                if (require_async_pending) {
+                    const async_handle: *async_mod.Async = @fieldParentPtr("handle", h);
+                    if (!async_handle.is_pending()) continue;
+                    if (async_handle.state() != .active) continue;
+                }
                 out[count] = .{ .handle = h, .slot = hot.slot_id() };
                 count += 1;
                 if (count == budget) {
@@ -171,19 +170,16 @@ pub fn take_handles(
                     return count;
                 }
             }
-            next_index = next_active_in_range(Loop, loop, kind, slot_index + 1, range_end);
-            continue;
         }
         if (pass == 0 and start != 0) {
             pass = 1;
             range_start = 0;
             range_end = start;
-            next_index = next_active_in_range(Loop, loop, kind, range_start, range_end);
             continue;
         }
         break;
     }
-    cursor.* = start;
+    cursor.* = @intCast(start);
     return count;
 }
 

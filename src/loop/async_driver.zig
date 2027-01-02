@@ -6,6 +6,9 @@ const handle = @import("../core/handle.zig");
 const async_mod = @import("async.zig");
 const snapshot = @import("snapshot.zig");
 
+const profile_enabled = async_mod.profiling_enabled;
+const Profile = async_mod.Profile;
+
 fn Wake(comptime Loop: type) type {
     return struct {
         fn wake(context: ?*anyopaque) void {
@@ -140,7 +143,9 @@ pub fn run_phase(
     const budget = loop.config.async_batch_max;
     std.debug.assert(budget > 0);
     if (loop.active_kind_count(.async) == 0) return;
+    if (comptime profile_enabled) Profile.begin_phase_scan();
     loop.async_wake_hint.clear();
+    if (comptime profile_enabled) Profile.mark_phase(.clear);
     const batch = loop.observer_batch[0..budget];
     const count = snapshot.take_handles(
         Loop,
@@ -151,14 +156,26 @@ pub fn run_phase(
         budget,
         true,
     );
+    if (comptime profile_enabled) Profile.mark_phase(.take);
     if (count == budget) loop.async_wake_hint.set();
     var index: u32 = 0;
     while (index < count) : (index += 1) {
-        const h = snapshot.resolve_active(Loop, loop, batch[index], .async) orelse continue;
+        const h = snapshot.resolve_active(Loop, loop, batch[index], .async) orelse {
+            if (comptime profile_enabled) {
+                Profile.mark_phase(.resolve);
+                Profile.mark_phase(.dispatch);
+            }
+            continue;
+        };
+        if (comptime profile_enabled) Profile.mark_phase(.resolve);
         const a: *async_mod.Async = @fieldParentPtr("handle", h);
-        if (a.state() != .active) continue;
-        if (!a.pending.swap(false, .acq_rel)) continue;
-        if (a.callback) |callback| callback(a);
+        // Recheck the atomic lifecycle state: exposed loop-thread helpers such as
+        // begin_close and abort_start can change state_word before the hot record
+        // transitions, and an earlier callback may invoke them on a peer handle.
+        if (a.state() == .active and a.pending.swap(false, .acq_rel)) {
+            if (a.callback) |callback| callback(a);
+        }
+        if (comptime profile_enabled) Profile.mark_phase(.dispatch);
     }
 }
 

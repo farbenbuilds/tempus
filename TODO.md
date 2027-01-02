@@ -15,10 +15,17 @@ compare and refresh jobs and PR #89 merged the refreshed charts at `d84a213`
 (workflow evidence only, not a parity pass). Merged PR #92 adds the Priority 4
 benchmark RSS capacity profile and init-memory attribution in
 [bench/perf-rss.md](bench/perf-rss.md) as local diagnostic evidence without
-changing library defaults. The pinned zix comparison harness and manual
-documentation are added here, while the committed `bench/README.md` results and
-`bench/charts/*.svg` remain the hosted `d84a213` snapshot until the hosted
-refresh workflow runs after merge. The Global Parity Gate
+changing library defaults. Merged PR #93 adds the pinned prothegee/zix TCP/UDP
+comparison harness and manual documentation. Merged PR #95 adds Priority 2
+persistent Linux epoll stream registration, and merged PR #94 adds Priority 3
+Linux io_uring slot/cancel polish plus optional-feature benchmarks; their
+local evidence is recorded in [bench/perf-epoll.md](bench/perf-epoll.md) and
+[bench/perf-ring.md](bench/perf-ring.md). Priority 1 local profiling,
+diagnostics, and test follow-up on the unpublished branch are recorded in
+[bench/perf-wake.md](bench/perf-wake.md). The committed `bench/README.md`
+results and `bench/charts/*.svg` remain the hosted `d84a213` snapshot until the
+hosted refresh workflow runs after merge; none of the local tracks is a parity
+pass. The Global Parity Gate
 remains open before M17: historical M13 throughput/latency/RSS and external
 syscall-count gaps remain, the historical hosted `ubuntu-24.04` ReleaseFast
 comparison at `d84a213` still shows open `async_wake` throughput/latency and
@@ -1833,9 +1840,13 @@ and workload) comparison in [bench/README.md](bench/README.md), live
 whole-process syscalls on `io_uring` (`14,703` vs `23,785-25,776` for
 `libuv`/`zio`/`libxev`), and `tcp_echo`/`udp_exchange` over `libuv` when
 running `io_uring`. The Global Parity Gate remains explicitly open before M17
-and `0.1.0` remains unreleased. Priority 2 is implemented and locally verified
-in [bench/perf-epoll.md](bench/perf-epoll.md) but remains unmerged and is not a
-parity pass; Priorities 1, 3, and 4 remain unimplemented.
+and `0.1.0` remains unreleased; merged PR #94 and PR #95 close Priorities 3
+and 2 with local evidence in [bench/perf-ring.md](bench/perf-ring.md) and
+[bench/perf-epoll.md](bench/perf-epoll.md), PR #92 records Priority 4 RSS
+diagnostics in [bench/perf-rss.md](bench/perf-rss.md), and Priority 1 local
+profiling, diagnostic, and test follow-up is recorded in
+[bench/perf-wake.md](bench/perf-wake.md). No track is a parity pass, and the
+hosted `d84a213` comparison remains the current hosted snapshot until refresh.
 
 #### Priority 1: `async_wake` per-iteration latency and throughput
 
@@ -1846,17 +1857,28 @@ Observed: `tempus (io_uring)` `42.7k ops/s` (p50 `10.7 us`, p99 `18.7 us`,
 (p50 `3.0 us`, `25,776` syscalls), and `zio` `48.0k ops/s` (p50 `10.0 us`,
 `24,046` syscalls).
 
-- [ ] src/loop/drive.zig - profile per-iteration userspace cost across
+- [x] src/loop/drive.zig - profile per-iteration userspace cost across
   `src/loop/drive.zig`, `src/loop/async_driver.zig`, `src/loop/snapshot.zig`,
   and `src/platform/wake_gate.zig` to isolate the ~10 us p50 overhead despite
-  lower `io_uring` syscalls.
-- [ ] tests/perf-test/workload_core_helpers.zig - audit `async_wake` watchdog
+  lower `io_uring` syscalls. Linux-only opt-in `bench/diagnostics/{phase,gate}.zig`
+  recorded blocking poll wait as ~77-81% of measured phase totals and the
+  load-first `exit_sleep` path in `bench/perf-wake.md`; empty poll batches now
+  skip `process_events` except signal-active/closing fallback, and producer
+  hooks compile out of normal builds.
+- [x] tests/perf-test/workload_core_helpers.zig - audit `async_wake` watchdog
   timer/check auxiliary overhead versus competitor harnesses while keeping
-  timeout safety and fairness explicit.
-- [ ] src/loop/async_driver.zig - evaluate wake-to-callback fast paths and
+  timeout safety and fairness explicit. Controlled variants now reject
+  blocking-without-watchdog and zero-timeout controls before acceptance,
+  guarantee bounded timeouts including helper stalls on both Linux backends,
+  and retain bounded watchdog-free profiling equivalents; diagnostics show no
+  stable basis to remove production watchdog/abort check overhead.
+- [x] src/loop/async_driver.zig - evaluate wake-to-callback fast paths and
   reduced producer/loop atomic traffic without weakening `.seq_cst` Store-Load
   guarantees, zero post-init allocations, or loop-thread completion-phase
-  delivery.
+  delivery. The snapshot active-bitmap word scan and load-first `exit_sleep`
+  path landed with `.seq_cst` ordering preserved; `run_phase` rechecks
+  `state_word == active` so exposed `begin_close`/`abort_start` mutations keep
+  callback delivery safe, and producer hooks compile out of normal builds.
 
 #### Priority 2: Linux `epoll` persistent stream registration
 
@@ -1871,16 +1893,19 @@ Observed: `tempus (epoll)` `117.6k ops/s` / `20,742` syscalls (`tcp_echo`),
   close-gated `EPOLL_CTL_DEL`, bounded retry, raw-error capture, idle-wait
   reclamation, and forced token clear) landed with `src/platform/epoll_fault.zig`,
   `src/loop/stream_driver/attach.zig`, `src/loop/stream_driver.zig`,
-  `src/loop/stream_driver/liveness.zig`, and `src/loop/drive.zig` close gating.
-  Local evidence: deterministic MOD/DEL fault, callback-close, fd-reuse,
-  independent wait-slot/epoll-registration pressure, and no redundant shared
-  close MOD tests; Debug and ReleaseSafe `zig build test --summary all` passed
-  `1850/1852` after rebase onto `df271ba` preserving the P4 compact profile,
-  combined init allocation is `54,016 B` (epoll) and `54,088 B` (io_uring),
-  full ReleaseFast bench passed all workloads, and `strace -f -qq -c` reproduced
-  whole-process `epoll_ctl` counts `113`/`65`/`129` for `tcp_echo`/
-  `udp_exchange`/`cancellation` versus baseline `8097`/`20033`/`4001` (backend
-  metrics `112`/`64`/`128`); see `bench/perf-epoll.md`.
+  `src/loop/stream_driver/liveness.zig`, and `src/loop/drive.zig` close gating;
+  merged as PR #95. Pre-merge local evidence: deterministic MOD/DEL fault,
+  callback-close, fd-reuse, independent wait-slot/epoll-registration pressure,
+  and no redundant shared close MOD tests; Debug and ReleaseSafe
+  `zig build test --summary all` passed `1850/1852` after rebase onto `df271ba`
+  preserving the P4 compact profile, combined init allocation is `54,016 B`
+  (epoll) and `54,088 B` (io_uring), full ReleaseFast bench passed all
+  workloads, and `strace -f -qq -c` reproduced whole-process `epoll_ctl` counts
+  `113`/`65`/`129` for `tcp_echo`/`udp_exchange`/`cancellation` versus baseline
+  `8097`/`20033`/`4001` (backend metrics `112`/`64`/`128`); see
+  `bench/perf-epoll.md`. Persistent registration applies only to Linux epoll
+  TCP/UDP sockets and listeners; pipes, observers, kqueue, io_uring, and Windows
+  keep one-shot or overlapped readiness.
 - [x] tests/platform-test/epoll_test.zig - cancellation, stale-token rejection,
   close-drain ordering, shared-waiter teardown, deterministic persistent
   MOD/DEL failure retries with raw errno and fd reuse, callback-initiated close,
@@ -1888,7 +1913,8 @@ Observed: `tempus (epoll)` `117.6k ops/s` / `20,742` syscalls (`tcp_echo`),
   are covered by `tests/platform-test/epoll_persistent_test.zig`,
   `epoll_persistent_shared_test.zig`, `epoll_persistent_fault_test.zig`,
   `epoll_persistent_reclaim_test.zig`, and existing `epoll_test.zig`, TCP, UDP,
-  and liveness suites in Debug and ReleaseSafe; see `bench/perf-epoll.md`.
+  and liveness suites in Debug and ReleaseSafe; merged as PR #95 and recorded
+  in `bench/perf-epoll.md`.
 
 #### Priority 3: Linux `io_uring` socket and cancellation throughput/latency polish
 
@@ -1899,9 +1925,9 @@ vs `zio` `1.52M` / `libxev` `1.45M`).
 
 - [x] src/platform/io_uring.zig - profile SQE submission batching, CQE dispatch,
   and stream/datagram driver bookkeeping across `src/platform/io_uring.zig`,
-  `src/loop/stream_driver.zig`, `src/network/tcp/`, and `src/network/udp/`.
-  Evidence is in `bench/perf-ring.md`: deterministic slot free lists, staged
-  wrap, duplicate stale-token lookup and CQ-headroom bounds in
+  `src/loop/stream_driver.zig`, `src/network/tcp/`, and `src/network/udp/`;
+  merged as PR #94. Evidence is in `bench/perf-ring.md`: deterministic slot free
+  lists, staged wrap, duplicate stale-token lookup and CQ-headroom bounds in
   `src/platform/io_uring/{state,types,cqe,ops}.zig`, actual `perf_event_open`
   IP samples from `bench/io_uring_profile.zig`, backend counters, and separate
   whole-process `strace -f -qq -c` counts. On this host the default-payload
@@ -1917,7 +1943,11 @@ vs `zio` `1.52M` / `libxev` `1.45M`).
   default-disabled scalar path with multishot recv and default/fixed
   registered-buffer I/O under spin and bounded-block waits, with full payload
   validation, CPU p50/p99, backend syscalls, and separate `strace` totals in
-  `bench/perf-ring.md`; all optional flags remain disabled by default.
+  `bench/perf-ring.md`; merged as PR #94. All optional flags remain disabled by
+  default, the optional multishot/registered paths remain backend-level and are
+  not wired into `stream_driver`, TCP, or UDP adapters, and registered fixed I/O
+  covers `READ_FIXED`/`WRITE_FIXED` pipe operations only; the measurements do
+  not justify enabling any default.
 
 #### Priority 4: Peak RSS (`VmHWM`) memory footprint reduction
 
@@ -1927,20 +1957,22 @@ Observed: `tempus` `VmHWM` Peak RSS is `2.68-3.41 MiB` versus `zio`
 - [x] bench/parity.zig - profile init-time loop, backend slot, and driver table
   allocations in `src/loop/loop.zig`, `src/loop/stream_driver.zig`,
   `src/platform/`, and `bench/parity.zig` (`bench_loop_config()`) to attribute
-  the RSS delta. Closed with scoped Linux VmHWM/VmRSS snapshots, exact
-  live-byte table attribution in `bench/memory_profile.zig`, and the compact
-  shared capacity profile in `tests/perf-test/perf_bench_config.zig`; measured
-  tables, standalone 52,992 B epoll / 53,064 B io_uring init allocation totals,
-  the 1,024 B combined epoll+RSS qualification, and reproducible commands live
-  in [bench/perf-rss.md](bench/perf-rss.md).
+  the RSS delta. Closed in merged PR #92 with scoped Linux VmHWM/VmRSS
+  snapshots, exact live-byte table attribution in `bench/memory_profile.zig`,
+  and the compact shared capacity profile in
+  `tests/perf-test/perf_bench_config.zig`; measured tables, standalone
+  52,992 B epoll / 53,064 B io_uring init allocation totals, the 1,024 B
+  combined epoll+RSS qualification, and reproducible commands live in
+  [bench/perf-rss.md](bench/perf-rss.md).
 - [x] src/loop/loop.zig - evaluate cold-field separation, compact slot layouts,
   and tighter default/configured table capacities while keeping
   `alloc_calls == 0` post-init and `live_bytes_after_deinit == 0`. Cold-field
   separation and slot compaction were evaluated without changing library
-  layout or defaults; the compact benchmark capacity profile reduces requested
-  init bytes by 153,600 B (-74.3%) for epoll and 126,720 B (-70.5%) for
-  io_uring while both backends keep zero post-init allocations and zero live
-  bytes after deinit; see [bench/perf-rss.md](bench/perf-rss.md).
+  layout or defaults; the compact benchmark-only capacity profile in
+  `tests/perf-test/perf_bench_config.zig` reduces requested init bytes by
+  153,600 B (-74.3%) for epoll and 126,720 B (-70.5%) for io_uring while both
+  backends keep zero post-init allocations and zero live bytes after deinit;
+  see [bench/perf-rss.md](bench/perf-rss.md).
 
 ## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
 

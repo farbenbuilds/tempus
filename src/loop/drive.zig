@@ -256,6 +256,12 @@ fn poll_and_process(
     const ready_count: u32 = @intCast(event_slice.len);
     loop.counters.ready_events += @as(u64, ready_count);
     loop.counters.max_ready_batch = @max(loop.counters.max_ready_batch, ready_count);
+    if (ready_count == 0 and loop.active_kind_count(.signal) == 0 and
+        loop.closing_kind_count(.signal) == 0)
+    {
+        // Empty batches have no event work; signal fallback polling still runs.
+        return null;
+    }
     return try process_events(Loop, Backend, loop, io, event_slice, true);
 }
 

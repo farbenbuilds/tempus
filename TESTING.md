@@ -168,7 +168,7 @@ tooling stays separate from the library.
   [Local verification evidence](#local-verification-evidence); earlier
   `2e9b0b1`, `72b3fd6`, and `eadaa93` results are retained there as historical
   evidence. M13 adds `tests/simd-test/differential_test.zig` and `simd_cases.zig`,
-  `tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test}.zig`,
+  `tests/perf-test/{perf_gate_test,perf_fixtures,perf_live_fixtures,linux_backend_test,linux_async_controls_test}.zig`,
   `tests/perf-test/{workloads,workload_helpers,workload_core_helpers}.zig`,
   `tests/perf-test/{workload_lifecycle_helpers,workload_tcp_helpers,workload_udp_helpers}.zig`,
   `tests/loop-test/kind_count_test.zig`,
@@ -278,6 +278,56 @@ tooling stays separate from the library.
   claimed.
 
 ## Local verification evidence
+
+Integrated local verification of the unpublished Priority 1 branch rebased
+onto local main `d811174` (which includes merged PR #92-#95: benchmark RSS
+capacity profile, pinned zix harness, Linux epoll persistent stream
+registration, and io_uring slot/cancel polish with optional-feature
+benchmarks), Linux x86_64 Zig 0.17.1 in the pinned Nix shell, passed:
+`nix develop --no-update-lock-file -c zig fmt --check .`, `nix develop
+--no-update-lock-file -c zig build`, `nix develop --no-update-lock-file -c zig
+build check` (library, tests, bench, optional/profile executables, and Linux
+diagnostic drivers), both 32-bit Linux checks via `zig build check
+-Dtarget=x86-linux-musl` and `zig build check -Dtarget=arm-linux-musleabihf`,
+`zig build test --summary all` with Debug `944 pass, 1 skip` and ReleaseSafe
+`944 pass, 1 skip` (`1888/1890` passed, 2 skipped), `zig build diagnostics`,
+compact diagnostic trials (phase and producer `256/256` on both backends, gate
+`20000` rounds, all six controlled variants over 2 rounds on both backends),
+`zig build bench -Dbench-optimize=fast -Dbench-section=backends` with all 12
+records (six workloads on forced epoll and io_uring) completed with zero
+failures, `alloc_calls == 0` post-init, `live_bytes_after_deinit == 0`, and
+compact init totals `54,016 B` epoll / `54,088 B` io_uring, and `nix develop
+--no-update-lock-file -c python3 -m unittest discover -s scripts` with
+`116` tests `OK`. The committed `bench/README.md` tables and charts remain the
+hosted `d84a213` snapshot; these local runs do not refresh hosted output or
+close the Global Parity Gate. Earlier pre-integration local evidence stays
+distinct below.
+
+Historical local Priority 1 wake-path follow-up rebased onto main `df271ba`
+before the P2/P3 merge (Linux x86_64 Zig 0.17.1 in the pinned Nix shell) passed:
+`nix develop --no-update-lock-file -c zig fmt --check .`, `nix develop
+--no-update-lock-file -c zig build`, `nix develop
+--no-update-lock-file -c zig build check`, `nix develop --no-update-lock-file -c
+zig build check -Dtarget=x86-linux-musl`, `nix develop --no-update-lock-file -c
+zig build check -Dtarget=arm-linux-musleabihf`, `nix develop
+--no-update-lock-file -c zig build test --summary all` with Debug `923 pass, 1
+skip` and ReleaseSafe `923 pass, 1 skip` (`1846/1848` tests passed, 2 skipped),
+`nix develop --no-update-lock-file -c zig build diagnostics`,
+`nix develop --no-update-lock-file -c zig build bench-install
+-Dbench-optimize=fast`, compact phase/producer/gate/variant trials, and
+separate whole-process `strace` passes recorded in
+[bench/perf-wake.md](bench/perf-wake.md). Added coverage proves sparse async
+rotation wrap, nonpending peers in the same active word, partial last-word
+masking, async delivery state recheck after exposed `begin_close`/`abort_start`
+mutation, deterministic `WakeGate.exit_sleep` failed-CAS notification
+preservation, empty-poll signal fallback delivery on forced epoll and io_uring,
+unsafe blocking-without-watchdog/zero-timeout control rejection, bounded
+helper-stall timeouts for every safe control variant on both Linux backends,
+guarded diagnostic root opt-in for absent, unrelated, and valid declarations,
+and `tempus.async.profiling_enabled == false` in normal builds. Native kqueue,
+Windows IOCP, and runtime cross-target suites were not rerun on this Linux host;
+the Linux `x86_64`, `x86-linux-musl`, and `arm-linux-musleabihf` compile gates
+ran here. Earlier M14, PR, and historical local evidence remains below.
 
 M14 verification at merged PR #76 (head `2e70490a4387de4a754ac9851f57741808d32977`,
 squash-merged as `f5fc026`) recorded all 31 hosted checks green; PR #72
@@ -391,14 +441,16 @@ M17 and `0.1.0` remains unreleased.
   12 backend records and 6 parity records with zero `failures`, plus 37 SIMD
   records with no `regressed` flag. This is workflow evidence for that artifact
   only, not a parity pass.
-- Priority 4 RSS local verification on the post-PR 8 backlog branch passed
+- Historical Priority 4 RSS local verification (merged as PR #92) on the
+  post-PR 8 backlog branch passed
   `zig fmt --check .`, `zig build check`, `zig build test --summary all`
   (1822/1824 tests passed, 2 skipped across Debug and ReleaseSafe), and
   ReleaseFast all-workload backend runs on both forced Linux backends; the
   measurement tables, scope rules, and reproducible commands live in
   [bench/perf-rss.md](bench/perf-rss.md).
-- Priority 2 persistent epoll local verification on the rebased tree preserving
-  `df271ba` passed `zig fmt --check .`, `zig build`, `zig build check`,
+- Historical Priority 2 persistent epoll pre-merge local verification (merged
+  as PR #95) on the rebased tree preserving `df271ba` passed
+  `zig fmt --check .`, `zig build`, `zig build check`,
   `zig build test --summary all` (`1850/1852`, `925` passed and `1` skipped in
   each of Debug and ReleaseSafe), 21 cross-target build/check pairs,
   `zig build bench -Dbench-optimize=fast` on all six workloads and both forced
@@ -407,6 +459,9 @@ M17 and `0.1.0` remains unreleased.
   `tcp_echo`/`udp_exchange`/`cancellation`; deterministic MOD/DEL fault,
   callback-close, fd-reuse, reclamation, and one-shot coverage live in
   [bench/perf-epoll.md](bench/perf-epoll.md).
+- Priority 3 io_uring and optional-feature local verification (merged as PR
+  #94) is recorded in [bench/perf-ring.md](bench/perf-ring.md); optional
+  multishot/registered paths remain backend-level and disabled by default.
 - The M14 gate remains open solely for the M13 Global Parity Gate; performance
   parity and release publication are not claimed, and the M13 parity gaps,
   M14 diagnostic rerun, and hosted ReleaseFast comparison gaps remain open.
@@ -844,7 +899,19 @@ and rerun. Steps:
 - `tests/async-test/async_race_test.zig` uses `BlockingWakeBackend` and manual
   gates for blocking-run backlog delivery, stop/close drain with in-flight senders,
   final-sender wake to a blocked loop, fixed-gate concurrent send linearization,
-  close contention, abort state restoration, and atomic close-progress snapshots.
+  close contention, abort state restoration, atomic close-progress snapshots, and
+  async snapshot delivery state rechecks after a peer callback calls `abort_start`.
+- `tests/loop-test/scan_fastpath_test.zig` covers sparse multiword async
+  rotation, wrap across word boundaries with a partial budget, nonpending peers
+  skipped without consuming budget, and partial last-word masking.
+- `tests/platform-test/wake_gate_test.zig` covers the pure transition table,
+  atomic coalescing, notification preservation, layout proofs, contention, and
+  the deterministic `exit_sleep` failed-CAS race preserving a racing notification.
+- `tests/perf-test/workload_core_helpers.zig` with
+  `tests/perf-test/linux_async_controls_test.zig` covers controlled `async_wake`
+  variant rejection for blocking-without-watchdog and zero timeouts, safe
+  bounded watchdog-free profiling variants, and bounded helper-stall timeouts on
+  forced epoll and io_uring.
 
 ## Stream core scenarios
 
@@ -1112,7 +1179,8 @@ external or destructive operations.
   signal delivery with callback completion phase, saturation rejection before
   acceptance and close drain, executor shutdown delivering one terminal
   `Canceled`, stop-before-delivery draining owned pending signals, mask
-  preservation, and no accidental signal consumption.
+  preservation, no accidental signal consumption, and empty-poll fallback
+  delivery under forced epoll and io_uring with zero backend ready events.
 - `tests/platform-test/signal_platform_test.zig` covers Linux capacity rejection
   restoring the mask, pre-existing pending-signal rejection preserving pending
   and mask state, unrelated mask bit and SIGPIPE ownership, duplicate ownership,

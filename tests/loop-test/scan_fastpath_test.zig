@@ -199,6 +199,153 @@ test "Loop: async wake hint follows coalesced pending sends" {
     try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
 }
 
+test "Loop: sparse multiword async rotation delivers pending handles once" {
+    var clock: support.Clock = .{};
+    var loop: FakeLoop = undefined;
+    try loop.init_in_place(gpa, &clock, .{
+        .handle_capacity_max = 130,
+        .async_batch_max = 3,
+        .close_batch_max = 130,
+    });
+    defer loop.deinit(gpa);
+
+    var probes: [70]AsyncHintProbe = @splat(.{});
+    var handles: [70]tempus.Async = undefined;
+    for (&handles, &probes) |*a, *probe| {
+        a.init_in_place(AsyncHintProbe.callback, AsyncHintProbe.close, probe);
+        try loop.register_handle(&a.handle, false);
+        try loop.async_start(a);
+    }
+    const selected = [_]usize{ 1, 64, 66, 69 };
+    for (selected) |index| try handles[index].send();
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[1].calls);
+    try std.testing.expectEqual(@as(usize, 1), probes[64].calls);
+    try std.testing.expectEqual(@as(usize, 1), probes[66].calls);
+    try std.testing.expectEqual(@as(usize, 0), probes[69].calls);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[69].calls);
+    try loop.run_now(io);
+    for (selected) |index| try std.testing.expectEqual(@as(usize, 1), probes[index].calls);
+
+    for (&handles) |*a| try loop.close_handle(&a.handle);
+    try loop.run_now(io);
+    for (probes) |probe| try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+}
+
+test "Loop: sparse async rotation wraps across words with partial budget" {
+    var clock: support.Clock = .{};
+    var loop: FakeLoop = undefined;
+    try loop.init_in_place(gpa, &clock, .{
+        .handle_capacity_max = 130,
+        .async_batch_max = 2,
+        .close_batch_max = 130,
+    });
+    defer loop.deinit(gpa);
+
+    var probes: [70]AsyncHintProbe = @splat(.{});
+    var handles: [70]tempus.Async = undefined;
+    for (&handles, &probes) |*a, *probe| {
+        a.init_in_place(AsyncHintProbe.callback, AsyncHintProbe.close, probe);
+        try loop.register_handle(&a.handle, false);
+        try loop.async_start(a);
+    }
+    for ([_]usize{ 2, 64, 69 }) |index| try handles[index].send();
+    loop.async_cursor = 67;
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[69].calls);
+    try std.testing.expectEqual(@as(usize, 1), probes[2].calls);
+    try std.testing.expectEqual(@as(usize, 0), probes[64].calls);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[64].calls);
+    try loop.run_now(io);
+    for ([_]usize{ 2, 64, 69 }) |index| try std.testing.expectEqual(@as(usize, 1), probes[index].calls);
+
+    for (&handles) |*a| try loop.close_handle(&a.handle);
+    try loop.run_now(io);
+    for (probes) |probe| try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+}
+
+test "Loop: async snapshot skips nonpending peers without consuming budget" {
+    var clock: support.Clock = .{};
+    var loop: FakeLoop = undefined;
+    try loop.init_in_place(gpa, &clock, .{
+        .handle_capacity_max = 130,
+        .async_batch_max = 2,
+        .close_batch_max = 130,
+    });
+    defer loop.deinit(gpa);
+
+    var probes: [70]AsyncHintProbe = @splat(.{});
+    var handles: [70]tempus.Async = undefined;
+    for (&handles, &probes) |*a, *probe| {
+        a.init_in_place(AsyncHintProbe.callback, AsyncHintProbe.close, probe);
+        try loop.register_handle(&a.handle, false);
+        try loop.async_start(a);
+    }
+    const selected = [_]usize{ 1, 62, 63, 64, 65 };
+    for (selected) |index| try handles[index].send();
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[1].calls);
+    try std.testing.expectEqual(@as(usize, 1), probes[62].calls);
+    try std.testing.expectEqual(@as(usize, 0), probes[63].calls);
+    try std.testing.expectEqual(@as(usize, 0), probes[0].calls);
+    try std.testing.expectEqual(@as(usize, 0), probes[61].calls);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[63].calls);
+    try std.testing.expectEqual(@as(usize, 1), probes[64].calls);
+    try std.testing.expectEqual(@as(usize, 0), probes[65].calls);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[65].calls);
+    try loop.run_now(io);
+    for (selected) |index| try std.testing.expectEqual(@as(usize, 1), probes[index].calls);
+    for (0..70) |index| {
+        var wanted = false;
+        for (selected) |selected_index| wanted = wanted or selected_index == index;
+        if (!wanted) try std.testing.expectEqual(@as(usize, 0), probes[index].calls);
+    }
+
+    for (&handles) |*a| try loop.close_handle(&a.handle);
+    try loop.run_now(io);
+    for (probes) |probe| try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+}
+
+test "Loop: async snapshot masks partial last word and rotates past tail" {
+    var clock: support.Clock = .{};
+    var loop: FakeLoop = undefined;
+    try loop.init_in_place(gpa, &clock, .{
+        .handle_capacity_max = 70,
+        .async_batch_max = 1,
+        .close_batch_max = 70,
+    });
+    defer loop.deinit(gpa);
+
+    var probes: [70]AsyncHintProbe = @splat(.{});
+    var handles: [70]tempus.Async = undefined;
+    for (&handles, &probes) |*a, *probe| {
+        a.init_in_place(AsyncHintProbe.callback, AsyncHintProbe.close, probe);
+        try loop.register_handle(&a.handle, false);
+        try loop.async_start(a);
+    }
+    const selected = [_]usize{ 63, 64, 69 };
+    for (selected) |index| try handles[index].send();
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[63].calls);
+    try std.testing.expectEqual(@as(usize, 0), probes[64].calls);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[64].calls);
+    try std.testing.expectEqual(@as(usize, 0), probes[69].calls);
+    try loop.run_now(io);
+    try std.testing.expectEqual(@as(usize, 1), probes[69].calls);
+    try loop.run_now(io);
+    for (selected) |index| try std.testing.expectEqual(@as(usize, 1), probes[index].calls);
+    try std.testing.expectEqual(@as(u32, 0), loop.async_cursor);
+
+    for (&handles) |*a| try loop.close_handle(&a.handle);
+    try loop.run_now(io);
+    for (probes) |probe| try std.testing.expectEqual(@as(usize, 1), probe.close_calls);
+}
+
 test "Observers: poll registry liveness counter matches slot lifecycle" {
     var registry: tempus.observers.PollRegistry(u32) = .{};
     try registry.init_in_place(gpa, 4);

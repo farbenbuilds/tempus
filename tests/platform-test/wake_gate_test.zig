@@ -232,6 +232,25 @@ test "WakeGate: exit_sleep preserves unobserved notification for later entry or 
     try std.testing.expectEqual(State.awake, gate.current_state());
 }
 
+test "WakeGate: exit_sleep CAS failure preserves racing notification" {
+    var gate: WakeGate = .{};
+    try std.testing.expect(gate.enter_sleep());
+    gate.exit_sleep_cas_race_for_test();
+    try std.testing.expectEqual(State.notified, gate.current_state());
+    try std.testing.expect(!gate.is_sleeping_for_test());
+    try std.testing.expect(gate.consume_awake());
+    try std.testing.expectEqual(State.awake, gate.current_state());
+
+    try std.testing.expect(gate.enter_sleep());
+    gate.exit_sleep();
+    try std.testing.expectEqual(State.awake, gate.current_state());
+    try std.testing.expect(gate.enter_sleep());
+    try std.testing.expect(gate.notify());
+    gate.exit_sleep();
+    try std.testing.expectEqual(State.notified, gate.current_state());
+    try std.testing.expect(gate.consume_awake());
+}
+
 test "WakeMetrics: atomic counters accumulate and read back" {
     var metrics: WakeMetrics = .{};
     try std.testing.expectEqual(@as(usize, std.atomic.cache_line), @sizeOf(WakeMetrics));

@@ -41,7 +41,13 @@ epoll/io_uring, kqueue, and IOCP with io_uring in-ring wake drain, the
 ReleaseFast head-to-head comparison runner and SVG charts in
 [bench/README.md](bench/README.md), and `.github/workflows/bench-compare.yml`;
 live run `53169994833` passed both compare and refresh jobs and PR #89 merged
-the refreshed charts at `d84a213`.
+the refreshed charts at `d84a213` (workflow evidence only, not a parity pass).
+Merged PR #92-#95 add the benchmark RSS capacity profile, pinned zix TCP/UDP
+comparison harness, Linux epoll persistent stream registration, and Linux
+io_uring slot/cancel polish with optional-feature benchmarks; local Priority 1
+wake-path diagnostics and tests are recorded in `bench/perf-wake.md`, and the
+committed comparison tables/charts remain the hosted `d84a213` snapshot until
+the hosted refresh workflow runs.
 See [TESTING.md](TESTING.md) for
 per-run verification evidence, merged PR results, and historical `/bench` runs
 and records,
@@ -100,7 +106,8 @@ and TTY/console transports:
   caller-owned borrowed buffers, cancellation, adoption, typed errors with raw
   OS codes, disjoint observer/operation/stream token namespaces, direct Linux
   io_uring SQEs selected per operation kind with pre-acceptance readiness
-  fallback and no replay, one-shot readiness on epoll/kqueue/ring, Windows
+  fallback and no replay, persistent edge registration on Linux epoll,
+  one-shot readiness on kqueue/io_uring, Windows
   overlapped AcceptEx/ConnectEx with pre-bind validation, accepted-socket
   SIGPIPE suppression, and asynchronous close drain,
 - M7 UDP: `src/network/udp/udp.zig` with request wrappers in
@@ -110,7 +117,8 @@ and TTY/console transports:
   source endpoint, message length, and truncation (`MSG_TRUNC` on Linux and
   `WSAEMSGSIZE` on Windows, copied length where the OS omits original length);
   independent Linux SENDMSG/RECVMSG probes with direct SQEs or one-shot
-  readiness fallback without replay; Windows overlapped WSARecvFrom/WSASendTo;
+  readiness fallback without replay, persistent epoll UDP edge registration,
+  kqueue one-shot rearm; Windows overlapped WSARecvFrom/WSASendTo;
   cancellation and close drain,
 - M8 pipes and TTY: `src/stream/pipe.zig` and `src/stream/tty.zig` over the
   generic stream core, `src/loop/stream_driver/pipe.zig`, and
@@ -308,6 +316,11 @@ and TTY/console transports:
 
 M0-M13 are implemented and verified, and the M14 hardening tree is merged
 (PR #72/#73/#74/#75/#76/#77); PR #76 passed all 31 hosted checks.
+Merged PR #82-#95 add WakeGate/kqueue/IOCP parity, the ReleaseFast comparison
+runner, benchmark RSS capacity profile, pinned zix harness, Linux epoll
+persistent stream registration, and Linux io_uring slot/cancel polish with
+optional-feature benchmarks; local Priority 1 wake-path diagnostics and tests
+live in `bench/perf-wake.md`, and hosted charts stay at `d84a213` until refresh.
 Per-run counts, merged PR results, historical `/bench` runs, and guard notes are
 in [TESTING.md](TESTING.md#local-verification-evidence); measured results and
 open external parity gaps are in [PERFORMANCE.md](PERFORMANCE.md).
@@ -586,7 +599,10 @@ validation/cancel drain.
 Current TCP limits are IPv4 endpoints only, fixed queue/slot bounds returning
 `QueueFull`, no live backend switch or replay, no Windows readiness stream
 fallback (`NotSupported`), `NotSupported` for 32-bit kqueue generation user
-data, and opt-in multishot/registered buffers disabled by default. Windows IOCP
+data, and opt-in multishot/registered buffers disabled by default; optional
+multishot/registered paths remain backend-level without `stream_driver`/TCP/UDP
+adapter wiring, and registered fixed I/O covers `READ_FIXED`/`WRITE_FIXED` pipe
+operations only. Windows IOCP
 TCP suites run on native Windows x86_64; kqueue TCP suites run only on native
 kqueue targets. `src/stream/pipe.zig` exposes `StreamType(Loop)` for
 connected/adopted Unix sockets, anonymous pipes, and Windows overlapped named
@@ -919,7 +935,7 @@ direnv allow         # optional: selects .#musl on musl Linux, .#default elsewhe
 zig version          # must print 0.17.1
 zig fmt --check .    # formatting gate
 zig build            # module and static library build
-zig build check      # type-check library, tests, and bench/
+zig build check      # type-check library, tests, bench, and Linux diagnostics
 zig build test --summary all  # Debug and ReleaseSafe suites
 zig build bench      # ReleaseSafe SIMD/backend/external suite
 zig build package    # static library and package metadata (0.1.0 unreleased)

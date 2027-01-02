@@ -21,7 +21,12 @@ Linux io_uring in-ring wake drain, kqueue/IOCP parity, the ReleaseFast
 head-to-head comparison runner and charts in [bench/README.md](bench/README.md),
 and `.github/workflows/bench-compare.yml`; live run `53169994833` passed both
 compare and refresh jobs and PR #89 merged the refreshed files at `d84a213`
-(workflow evidence only, not a parity pass). See
+(workflow evidence only, not a parity pass). Merged PR #92-#95 add the
+benchmark RSS capacity profile, pinned zix TCP/UDP harness, Linux epoll
+persistent stream registration, and Linux io_uring slot/cancel polish with
+optional-feature benchmarks; local Priority 1 wake-path diagnostics and tests
+are recorded in `bench/perf-wake.md`, while committed hosted comparison output
+remains the `d84a213` snapshot until refresh. See
 [CODEBASE.md](CODEBASE.md#source-layout) for module boundaries and paths,
 [TESTING.md](TESTING.md#local-verification-evidence) for central verification
 evidence including merged PR results and historical `/bench` runs, and
@@ -121,7 +126,7 @@ The following commands are the repository check interface:
 ```sh
 zig build          # module and static library build
 zig build test     # Debug and ReleaseSafe suites over tests/main.zig
-zig build check    # type-check library, tests, and bench/
+zig build check    # type-check library, tests, bench, and Linux diagnostics
 zig build bench    # ReleaseSafe SIMD/backend/external benchmark suite
 zig build package  # static library and package metadata
 zig build verify-release  # development-only semver and artifact check (Python 3)
@@ -136,9 +141,15 @@ now validated through `tests/perf-test/validator.zig` before output.
 `-Dbench-optimize=safe|fast` (default `safe`) selects ReleaseSafe or ReleaseFast
 consistently for all bench artifacts, and `zig build bench-install
 -Dbench-optimize=fast` installs the bench executable without changing package
-metadata or `build.zig.zon` dependencies/package paths. `zig build
+metadata or `build.zig.zon` dependencies/package paths. `zig build diagnostics`
+builds the opt-in `bench/diagnostics/` phase, producer, gate, and controlled
+variant drivers into `zig-out/bin/` (ReleaseFast by default, or
+`-Ddiagnostics-optimize=safe`); exact profiling commands and provisional
+results are in [bench/perf-wake.md](bench/perf-wake.md). Producer hooks require
+an explicit guarded root opt-in and compile out of normal builds. `zig build
 check` compiles `bench/` on all 21 cross targets, including compile-only
-`arm-linux-musleabihf`. `zig build package` installs
+`arm-linux-musleabihf`, and compiles the `bench/diagnostics/` drivers on Linux
+targets. `zig build package` installs
 the static library plus `share/tempus/{build.zig.zon,CHANGELOG.md,LICENSE,README.md}`.
 The development-only `zig build verify-release` step runs
 `python3 scripts/verify_release.py` (or `python` on Windows) and checks semantic
@@ -164,8 +175,9 @@ Build rules:
   steps; `scripts/` Python scripts and unittest tests are owned by `release`.
 - `bench/` holds the zero-dependency ReleaseSafe benchmark suite (ReleaseFast
   via `-Dbench-optimize=fast`); harness and workload sources are owned by
-  `testing` and `build.zig` wiring by `release`. `bench/parity.zig` validates
-  measurement records through `tests/perf-test/validator.zig`.
+  `testing`, including `bench/diagnostics/`, and `build.zig` wiring by
+  `release`. `bench/parity.zig` validates measurement records through
+  `tests/perf-test/validator.zig`.
   `scripts/bench_compare/` and `scripts/bench_compare/harnesses/` hold the
   stdlib-only ReleaseFast head-to-head comparison tooling and external
   competitor harnesses; generated results live in `bench/README.md` markers and

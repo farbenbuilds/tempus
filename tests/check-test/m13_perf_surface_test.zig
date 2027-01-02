@@ -100,3 +100,40 @@ test "Metrics: snapshot and component deltas subtract cumulative counters exactl
     try std.testing.expect(std.meta.eql(backend, snapshot_delta.backend));
     try std.testing.expectEqual(@as(u64, 9), snapshot_delta.loop.iterations);
 }
+
+const DiagnosticProfileStub = struct {
+    pub const tempus_diagnostic_profile_abi: u32 = tempus.async.diagnostic_profile_abi;
+
+    pub fn init(_: std.Io) void {}
+    pub fn reset() void {}
+    pub fn begin_send() void {}
+    pub fn mark_send(_: u32) void {}
+    pub fn end_send() void {}
+    pub fn begin_phase_scan() void {}
+    pub fn mark_phase(_: u32) void {}
+};
+
+test "Metrics surface: diagnostic profile hooks compile out in normal builds" {
+    try std.testing.expect(!tempus.async.profiling_enabled);
+    try std.testing.expect(!@hasDecl(@import("root"), "tempus_profile"));
+}
+
+test "Metrics surface: diagnostic profile requires guarded root opt-in" {
+    try std.testing.expect(!tempus.async.diagnostic_profile_enabled(struct {}));
+    try std.testing.expect(!tempus.async.diagnostic_profile_enabled(struct {
+        pub const tempus_profile = struct {
+            pub const send_count: u32 = 0;
+        };
+    }));
+    try std.testing.expect(!tempus.async.diagnostic_profile_enabled(struct {
+        pub const tempus_profile = 42;
+    }));
+    try std.testing.expect(!tempus.async.diagnostic_profile_enabled(struct {
+        pub const tempus_profile = struct {
+            pub const tempus_diagnostic_profile_abi: u32 = 7;
+        };
+    }));
+    try std.testing.expect(tempus.async.diagnostic_profile_enabled(struct {
+        pub const tempus_profile = DiagnosticProfileStub;
+    }));
+}

@@ -19,10 +19,16 @@ whole-process `strace` counts, is recorded after the historical M13 results and
 does not replace them. On that host every Tempus-versus-reference row failed at
 least one threshold; the historical `2f7ff24` WSL2 run remains without external
 syscall counts because `strace` was unavailable there. Later sections record
-the PR #82-#85 cross-thread wakeup optimization and the hosted `ubuntu-24.04`
+the PR #82-#85 cross-thread wakeup optimization, the hosted `ubuntu-24.04`
 ReleaseFast head-to-head comparison (live workflow run `53169994833`, charts
-and table in [bench/README.md](bench/README.md) at `d84a213`); both add
-observed evidence without declaring the Global Parity Gate passed. The
+and table in [bench/README.md](bench/README.md) at `d84a213`), local
+Priority 1 wake-path diagnostics in [bench/perf-wake.md](bench/perf-wake.md),
+Priority 2 persistent epoll and Priority 3 io_uring/optional-feature evidence
+in [bench/perf-epoll.md](bench/perf-epoll.md) and
+[bench/perf-ring.md](bench/perf-ring.md), and Priority 4 RSS capacity
+diagnostics in [bench/perf-rss.md](bench/perf-rss.md); merged PR #92-#95 and
+the local Priority 1 follow-up all add observed evidence without declaring the
+Global Parity Gate passed or refreshing the `d84a213` hosted snapshot. The
 comparison tooling also includes pinned prothegee/zix
 `22b9d1c8e16e8ca0364bb8b860f6f20ebeb1a3ed` as a TCP/UDP competitor in
 `scripts/bench_compare/harnesses/zix_*.zig`: measured `tcp_echo` and
@@ -606,20 +612,37 @@ local internal-counter measurements, not a hosted run and not a parity pass.
 
 ## Priority 2 persistent epoll stream registration (post-PR 8 backlog)
 
-The persistent Linux epoll stream registration slice and its deterministic
-fault, close-gate, fd-reuse, reclamation, and one-shot preservation tests are
-recorded in [bench/perf-epoll.md](bench/perf-epoll.md). On the rebased tree
-preserving the compact P4 profile, ReleaseFast whole-process `epoll_ctl` counts
-are `113` (`tcp_echo`), `65` (`udp_exchange`), and `129` (`cancellation`) versus
-baseline `8097`/`20033`/`4001`, backend syscall totals are `364`/`691`/`160`
-with unchanged `poll_syscalls` (`252`/`627`/`32`), and combined compact init
-allocation is `54,016 B` epoll / `54,088 B` io_uring. Timing remains provisional
-single-host diagnostic data and does not close the Global Parity Gate.
+Merged as PR #95. The persistent Linux epoll stream registration slice and its
+deterministic fault, close-gate, fd-reuse, reclamation, and one-shot
+preservation tests are recorded in [bench/perf-epoll.md](bench/perf-epoll.md).
+On the pre-merge rebased tree preserving the compact P4 profile, ReleaseFast
+whole-process `epoll_ctl` counts are `113` (`tcp_echo`), `65` (`udp_exchange`),
+and `129` (`cancellation`) versus baseline `8097`/`20033`/`4001`, backend
+syscall totals are `364`/`691`/`160` with unchanged `poll_syscalls`
+(`252`/`627`/`32`), and combined compact init allocation is `54,016 B` epoll /
+`54,088 B` io_uring. Timing remains provisional single-host diagnostic data and
+does not close the Global Parity Gate.
+
+## Priority 3 io_uring polish and optional-feature evaluation (post-PR 8 backlog)
+
+Merged as PR #94. Local profiling, deterministic tests, and benchmark evidence
+are recorded in [bench/perf-ring.md](bench/perf-ring.md): intrusive slot free
+lists, staged wrap, duplicate stale-token lookup, and CQ-headroom bounds in
+`src/platform/io_uring/{state,types,cqe,ops}.zig`; on the compact P4 profile,
+cancellation improved about 10.6% throughput with unchanged syscall counts and
+other workloads stayed within host variance. Optional multishot receive and
+registered-buffer benchmarks show multishot cutting syscalls without a
+throughput win and registered fixed I/O slightly slower than the default pipe
+path. All optional flags remain disabled by default; optional multishot and
+registered paths remain backend-level and are not wired into `stream_driver`,
+TCP, or UDP adapters, and registered fixed I/O covers `READ_FIXED`/`WRITE_FIXED`
+pipe operations only. These measurements do not justify enabling defaults and
+are not a parity pass.
 
 ## Priority 4 RSS capacity profile (post-PR 8 backlog)
 
-The benchmark init-time attribution and compact capacity profile are recorded in
-[bench/perf-rss.md](bench/perf-rss.md). The shared benchmark profile in
+Merged as PR #92. The benchmark init-time attribution and compact capacity
+profile are recorded in [bench/perf-rss.md](bench/perf-rss.md). The shared benchmark profile in
 `tests/perf-test/perf_bench_config.zig` reduces requested loop init allocation
 from 206,592 B to 52,992 B (-74.3%) for epoll and from 179,784 B to 53,064 B
 (-70.5%) for io_uring with zero unattributed bytes and zero post-init
@@ -729,3 +752,40 @@ not close the Global Parity Gate.
   revisions, not a parity pass. Version `0.1.0` remains unreleased, M17 repeats
   the gate on downstream uWebZockets, and the M13 and M14 diagnostic records
   above remain unchanged.
+
+## Post-PR 8 Priority 1 local wake diagnostics
+
+The Priority 1 audit added in-tree reproducible diagnostics under
+`bench/diagnostics/` (`zig build diagnostics`, ReleaseFast by default) and
+local Linux x86_64 measurements recorded in
+[bench/perf-wake.md](bench/perf-wake.md). Production builds compile out the
+producer hooks completely (`tempus.async.profiling_enabled == false`) unless a
+diagnostic root supplies the guarded ABI opt-in, and profiling uses thread-local
+timing cursors with atomic counters; phase timing uses the existing cold
+`phase_hook`, and gate timing uses only public `WakeGate` methods. The
+diagnostics measure 32 handles and 5000 iterations with seed
+`0x9e3779b97f4a7c15` on a shared host during concurrent load, so values are
+local provisional evidence and not parity results.
+
+Observed medians of three runs:
+
+- Phase attribution: epoll total `18.25 ms` with `14.34 ms` poll and `2.57 ms`
+  completions; io_uring total `15.33 ms` with `12.41 ms` poll and `2.09 ms`
+  completions. Update-time, timer, idle, prepare, check, and close phases each
+  stayed under `0.5 ms` total.
+- Producer attribution: send `wake_fn` and callback dispatch dominate; epoll
+  `wake_ns=2,671,967` and io_uring `wake_ns=3,365,067` over 5000 sends.
+  Phase-scan `take_ns` was `526,549` (epoll) and `496,735` (io_uring), with
+  clear/resolve small.
+- WakeGate sequence: `full_median_ps=13,730` and
+  `notify_consume_median_ps=8,981` for 2,000,000 rounds over 7 samples.
+- Controlled 7-round variant medians: blocking watchdog+check reached
+  `254,403` ops/s (epoll) and `298,423` ops/s (io_uring); bounded variants
+  reached `620,266` to `651,078` ops/s (epoll) and `1,144,369` to
+  `1,642,203` ops/s (io_uring). Unsafe blocking watchdog-free combinations are
+  rejected before acceptance, while bounded watchdog-free variants remain
+  available as safe profiling equivalents.
+
+These diagnostics do not change the open `async_wake` throughput/latency or
+Peak RSS gaps against `libuv`/`libxev`/`zio` recorded above; the Global Parity
+Gate remains open and `0.1.0` remains unreleased.

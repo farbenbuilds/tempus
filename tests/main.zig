@@ -63,6 +63,7 @@ test {
     _ = @import("observers-test/observers_platform_test.zig");
     _ = @import("observers-test/observers_rearm_test.zig");
     _ = @import("observers-test/observers_test.zig");
+    _ = @import("perf-test/linux_async_controls_test.zig");
     _ = @import("perf-test/linux_backend_test.zig");
     _ = @import("perf-test/perf_gate_test.zig");
     _ = @import("perf-test/perf_validator_gate_test.zig");
