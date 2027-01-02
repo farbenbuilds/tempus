@@ -34,8 +34,8 @@ comparison at `a6145b9` still shows open `async_wake` throughput/latency and
 Peak RSS gaps, and the M14 native
 Linux diagnostic rerun recorded separate whole-process `strace` counts while
 failing at least one threshold on every Tempus-versus-reference row on that host
-(diagnostic only). M15 tracks performance follow-up. Its C API remains
-policy-gated. M16, examples, and the uWebZockets migration remain planned or
+(diagnostic only). M15 covers performance follow-up and a C11 API, starting with a scoped policy change
+for the C boundary. M16, examples, and the uWebZockets migration remain planned or
 future; M17 parity remains deferred to the downstream repository. Kqueue runtime
 suites run only on native kqueue targets. No released API exists. See
 [CODEBASE.md](CODEBASE.md) for implemented
@@ -84,7 +84,7 @@ descriptor readiness and Windows overlapped named pipe handles.
 | [M12](#m12-process-and-signal-watchers) | Processes and signals | Verified; M17 parity deferred |
 | [M13][m13-status] | Performance | Implemented at `2f7ff24` and `db85413`; open gaps before M17 |
 | [M14](#m14-cross-platform-matrix-stress-packaging-ci-and-release-readiness) | Release readiness | Merged; M13 open |
-| [M15](#m15-performance-and-production-readiness) | Performance follow-up | C facade deferred |
+| [M15](#m15-performance-and-c11-api) | Performance and C11 API | Planned, policy update first for C |
 | [M16](#m16-completion-and-executor-scaling-lifetime-checks-and-optional-loop-adapters) | Scaling | Planned |
 | [M17](#m17-replace-libxev-in-farbenbuildsuwebzockets) | Downstream migration | Planned in uWebZockets |
 
@@ -100,7 +100,7 @@ the `macos-15` ARM runner queued in hosted run `52817360535` is not claimed.
 ### How to use a milestone
 
 - **Choosing work** - Read the intended outcome and dependencies first. A milestone number indicates
-  roadmap order. The M15 C API requires a separate policy decision and does not block M16 or M17.
+  roadmap order. M15 includes the C API policy decision. The C API does not block M16 or M17.
 - **Implementing a slice** - Match the checklist path to the [source map](CODEBASE.md#source-layout)
   and [owner](AGENT_DIRECTORY.md#roster). Use [TESTING.md](TESTING.md) to demonstrate the failure
   before changing the implementation. For completed milestones these failures describe regression cases.
@@ -1995,10 +1995,11 @@ Observed: `tempus` `VmHWM` Peak RSS is `2.68-3.41 MiB` versus `zio`
   backends keep zero post-init allocations and zero live bytes after deinit;
   see [bench/perf-rss.md](bench/perf-rss.md).
 
-## M15: Performance and Production Readiness
+## M15: Performance and C11 API
 
-Prioritize the Zig library work below. The optional C API remains deferred under its existing policy gate.
-These tasks can proceed independently of that decision. The Global Parity Gate remains open before M17.
+M15 has two deliverables. Improve and measure the Zig runtime, and ship a versioned C11 facade over
+the same runtime. Performance work can proceed while the C boundary is reviewed. Close M15 only after
+both tracks have verification evidence. The Global Parity Gate remains open before M17.
 
 ### Where is Tempus competitive?
 
@@ -2049,15 +2050,24 @@ For each change, start with deterministic tests and rerun Debug and ReleaseSafe.
 bounded backpressure, loop-thread callbacks, cancellation and close ordering, zero post-init allocations
 and zero live bytes after deinit in the measured workloads.
 
-### Deferred C API with opaque caller storage and versioned C11 ABI
+### C API with opaque caller storage and versioned C11 ABI
 
-Allow C callers to supply stable storage and detect ABI mismatches if the project adopts a C API.
+Allow C callers to supply stable storage and detect ABI mismatches before submitting work.
 
-**Prerequisite:** an explicit future policy change amending AGENTS.md, CODEBASE.md,
-CODING_CONVENTION.md, CONTRIBUTING.md, README.md, TESTING.md, COUNTERPARTS.md, and
-AGENT_DIRECTORY.md must approve a C facade before implementation, including the planned paths and
-ownership. No C ABI, C header, C callback shim, or libuv/libxev compatibility ABI exists now or is
-authorized by this roadmap entry; never reproduce `uv_*` or libxev ABI.
+#### First M15 C API task: approve the boundary
+
+- [ ] Amend AGENTS.md, CODEBASE.md, CODING_CONVENTION.md, CONTRIBUTING.md, README.md, TESTING.md,
+  COUNTERPARTS.md and AGENT_DIRECTORY.md together before landing C declarations, exports or tests.
+  Specify owners and limit the exception to the public header, Zig facade, C11 conformance tests and
+  build/package wiring listed below. The existing C ABI prohibition applies until this change lands.
+- [ ] Define the first supported surface and map each entry point to its Zig operation, capability,
+  lifetime and failure behavior. Keep the Zig core independent of the facade. Use Tempus names and
+  never reproduce the libuv or libxev ABI.
+- [ ] Specify how C callers supply loop storage, capacities and execution resources. Reuse the same
+  bounded queues, caller-supplied executor and native backends. For operations needing an executor,
+  reject missing resources before acceptance. Never create another pool or replay accepted work.
+
+#### Implementation and verification in M15
 
 **Depends on:** M1-M14 passing, especially loop ownership, accepted-request and close callback
 exactly once, cancellation and close drain, caller-owned storage, typed errors, and M14 packaging.
@@ -2078,7 +2088,8 @@ no platform `long` ABI fields). Accepted-request and close callbacks carry calle
 exactly once and only on the loop thread, never inline from submit, cancel, or close, and keep
 caller-owned opaque storage and borrowed buffers valid through cancellation until the callback
 returns. Documented observer and timer callbacks may repeat on the loop thread, never inline. Loop
-affinity matches the Zig loop, with only documented async send and cancel crossing threads. Close
+affinity matches the Zig loop. Permit cross-thread calls only where the underlying Zig API explicitly
+guarantees them for that operation. Close
 is asynchronous and ordered after pending work settles before its callback. Typed error categories
 and raw OS codes stay separate. ABI version and struct size checks reject mismatches, and facade
 behavior is parity-checked against the Zig API and backend contracts on supported targets. Packaging
@@ -2089,19 +2100,22 @@ accepted-request or close callbacks, repeated observer callbacks allowed, no opa
 close, and zero third-party dependencies; no C ABI lands before the prerequisite policy change and
 CODEBASE path/ownership updates are approved.
 
-### Deferred C API file tasks
+#### C API file tasks
 
 - [ ] include/tempus.h - C11 header, ABI version, opaque storage size/align, native sizes/pointers, fixed-width status.
 - [ ] src/c_api/c_api.zig - export ABI; typed/raw errors, once-per-request/close callback, observer repeat, async close.
 - [ ] tests/c-api-test/c_api_test.c - C11 tests for layout, ABI version, errors, once request/close, observer repeat.
 - [ ] build.zig - package header, static library, and versioned ABI metadata with C11 test step, no third-party deps.
+- [ ] Compare C11 and Zig callers on identical workloads and capacities. Check callback order, queue
+  saturation, cancellation, close drain, raw errors and zero post-init Tempus allocations. Measure
+  facade overhead separately from backend costs and record the supported platform matrix in TESTING.md.
 
 ## M16: Completion and executor scaling, lifetime checks and optional loop adapters
 
 Reduce contention and callback bookkeeping without weakening ownership or admission guarantees.
 
 **Depends on:** M1-M5 lifecycle contracts, M13 baselines and M14 stress coverage.
-The M15 C API remains optional. The six proposals below can be evaluated separately.
+M16 can proceed independently of the M15 C API. The six proposals below can be evaluated separately.
 
 **Test first (red):** reproduce the specific failure for each slice with deterministic tests.
 For an optimization, measure the current path before implementing a candidate.
@@ -2212,7 +2226,7 @@ The work belongs in farbenbuilds/uWebZockets. Its baseline commit
 3. On failure, revert the migration slices to restore the baseline pin. After a squash merge,
    revert the squash commit. Remote changes require explicit authorization.
 
-**Depends on:** M1-M14 passing and M16 decisions recorded, independent of the optional M15 C API.
+**Depends on:** M1-M14 passing and M16 decisions recorded, independent of the M15 C API.
 Verify loop/backend close and cancellation contracts, M4 caller-supplied std.Io integration, M13 measured
 parity gates, and the M14 cross-platform matrix.
 
