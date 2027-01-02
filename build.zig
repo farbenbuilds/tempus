@@ -58,6 +58,15 @@ fn test_root_module(
         },
     });
 
+    const memory_profile = b.createModule(.{
+        .root_source_file = b.path("bench/memory_profile.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "tempus", .module = tempus },
+        },
+    });
+
     const root = b.createModule(.{
         .root_source_file = b.path("tests/main.zig"),
         .target = target,
@@ -66,6 +75,7 @@ fn test_root_module(
             .{ .name = "tempus", .module = tempus },
             .{ .name = "support", .module = support },
             .{ .name = "perf_workloads", .module = perf_workloads },
+            .{ .name = "memory_profile", .module = memory_profile },
         },
     });
     const tempus_import = root.import_table.get("tempus") orelse @panic("missing tempus import");
@@ -74,6 +84,8 @@ fn test_root_module(
     std.debug.assert(support_import.optimize == root.optimize);
     const workloads_import = root.import_table.get("perf_workloads") orelse @panic("missing perf_workloads import");
     std.debug.assert(workloads_import.optimize == root.optimize);
+    const profile_import = root.import_table.get("memory_profile") orelse @panic("missing memory_profile import");
+    std.debug.assert(profile_import.optimize == root.optimize);
     return root;
 }
 

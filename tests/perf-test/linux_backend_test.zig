@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const tempus = @import("tempus");
 const support = @import("support");
 const perf_workloads = @import("perf_workloads");
+const memory_profile = @import("memory_profile");
 
 const loop_config: tempus.LoopConfig = .{
     .handle_capacity_max = 512,
@@ -278,4 +279,229 @@ test "Perf: linux forced io_uring denied probe returns typed error without epoll
 
 test "Perf: linux async wake blocks in loop.run with bounded polls" {
     if (comptime builtin.os.tag == .linux) try linux_async_wake_blocking_case();
+}
+
+const rss_init_bytes_budget: usize = 56 * 1024;
+
+fn rss_init_linux_loop(
+    loop: *tempus.LinuxLoop,
+    gpa: std.mem.Allocator,
+    preference: tempus.LinuxBackendPreference,
+) !void {
+    const capacity = perf_workloads.bench_config.capacity;
+    try loop.init_in_place_with_backend_config(
+        gpa,
+        tempus.platform.posix.MonotonicClock{},
+        .{
+            .preference = preference,
+            .epoll = .{
+                .max_registrations = capacity.epoll_max_registrations,
+                .event_batch_max = capacity.epoll_event_batch_max,
+            },
+            .io_uring = .{
+                .sq_entries = capacity.io_uring_sq_entries,
+                .cq_entries = capacity.io_uring_cq_entries,
+                .cq_cancel_reserve = capacity.io_uring_cq_cancel_reserve,
+                .cq_batch_max = capacity.io_uring_cq_batch_max,
+                .max_oneshot = capacity.io_uring_max_oneshot,
+            },
+        },
+        capacity.loop,
+    );
+}
+
+fn rss_expected_bytes(workload: perf_workloads.Workload, spec: perf_workloads.Spec) !u64 {
+    return switch (workload) {
+        .tcp_echo, .udp_exchange => 2 * @as(u64, spec.iterations) * @as(u64, spec.payload_len),
+        .timer_churn, .async_wake, .cancellation, .close_drain => 0,
+    };
+}
+
+fn rss_expect_workload_case(
+    preference: tempus.LinuxBackendPreference,
+    workload: perf_workloads.Workload,
+) !void {
+    const spec = perf_workloads.bench_spec(workload);
+    var counting = support.CountingAllocator.init(std.testing.allocator);
+    var loop: tempus.LinuxLoop = undefined;
+    rss_init_linux_loop(&loop, counting.allocator(), preference) catch |err| switch (err) {
+        error.AccessDenied, error.NotSupported => {
+            if (preference == .force_io_uring) return error.SkipZigTest;
+            return err;
+        },
+        else => return err,
+    };
+    errdefer loop.deinit(counting.allocator());
+    const after_init = counting.snapshot();
+    try std.testing.expect(after_init.bytes_allocated <= rss_init_bytes_budget);
+    try std.testing.expect(after_init.bytes_allocated > 0);
+
+    var samples: [0]u64 = .{};
+    const outcome = try perf_workloads.run(
+        tempus.LinuxLoop,
+        &loop,
+        io,
+        workload,
+        spec,
+        samples[0..],
+    );
+    try std.testing.expectEqual(spec.iterations, outcome.completed);
+    try std.testing.expectEqual(@as(u64, 0), outcome.failures);
+    try std.testing.expectEqual(try rss_expected_bytes(workload, spec), outcome.bytes);
+    try std.testing.expect(counting.is_zero_since(after_init));
+    loop.deinit(counting.allocator());
+    try std.testing.expectEqual(@as(usize, 0), counting.snapshot().live_bytes);
+}
+
+fn rss_linux_budget_case() !void {
+    try std.testing.expectEqual(@as(u32, 256), perf_workloads.bench_config.capacity.loop.handle_capacity_max);
+    try std.testing.expectEqual(@as(u32, 256), perf_workloads.bench_config.capacity.loop.timer_capacity_max);
+    try std.testing.expectEqual(@as(u32, 128), perf_workloads.bench_config.capacity.loop.completion_capacity_max);
+    try std.testing.expectEqual(@as(u32, 64), perf_workloads.bench_config.capacity.loop.stream_op_capacity_max);
+    try std.testing.expectEqual(@as(u32, 96), perf_workloads.bench_config.capacity.epoll_max_registrations);
+    try std.testing.expectEqual(@as(u16, 128), perf_workloads.bench_config.capacity.io_uring_sq_entries);
+    try std.testing.expectEqual(@as(u32, 256), perf_workloads.bench_config.capacity.io_uring_cq_entries);
+    try std.testing.expectEqual(@as(u32, 96), perf_workloads.bench_config.capacity.io_uring_cq_cancel_reserve);
+    try std.testing.expectEqual(@as(u32, 64), perf_workloads.bench_config.capacity.io_uring_max_oneshot);
+
+    const preferences = [_]tempus.LinuxBackendPreference{
+        .force_epoll,
+        .force_io_uring,
+    };
+    for (preferences) |preference| {
+        var counting = support.CountingAllocator.init(std.testing.allocator);
+        var loop: tempus.LinuxLoop = undefined;
+        rss_init_linux_loop(&loop, counting.allocator(), preference) catch |err| switch (err) {
+            error.AccessDenied, error.NotSupported => {
+                if (preference == .force_io_uring) continue;
+                return err;
+            },
+            else => return err,
+        };
+        const snapshot = counting.snapshot();
+        try std.testing.expect(snapshot.bytes_allocated <= rss_init_bytes_budget);
+        try std.testing.expect(snapshot.alloc_calls > 0);
+        loop.deinit(counting.allocator());
+        try std.testing.expectEqual(@as(usize, 0), counting.snapshot().live_bytes);
+    }
+}
+
+fn rss_linux_epoll_workloads_case() !void {
+    for (perf_workloads.all) |workload| {
+        try rss_expect_workload_case(.force_epoll, workload);
+    }
+}
+
+fn rss_linux_io_uring_workloads_case() !void {
+    for (perf_workloads.all) |workload| {
+        try rss_expect_workload_case(.force_io_uring, workload);
+    }
+}
+
+test "Perf RSS: compact benchmark capacities bound init bytes on Linux backends" {
+    if (comptime builtin.os.tag == .linux) try rss_linux_budget_case();
+}
+
+test "Perf RSS: epoll runs all benchmark workloads within compact capacities" {
+    if (comptime builtin.os.tag == .linux) try rss_linux_epoll_workloads_case();
+}
+
+test "Perf RSS: io_uring runs all benchmark workloads within compact capacities" {
+    if (comptime builtin.os.tag == .linux) try rss_linux_io_uring_workloads_case();
+}
+
+test "Perf RSS: benchmark workloads keep their fixed full sizes" {
+    const expected = [_]struct {
+        workload: perf_workloads.Workload,
+        handles: u32,
+        iterations: u32,
+        payload_len: usize,
+    }{
+        .{ .workload = .timer_churn, .handles = 256, .iterations = 10_000, .payload_len = 0 },
+        .{ .workload = .async_wake, .handles = 32, .iterations = 5_000, .payload_len = 0 },
+        .{ .workload = .tcp_echo, .handles = 16, .iterations = 2_000, .payload_len = 1024 },
+        .{ .workload = .udp_exchange, .handles = 16, .iterations = 5_000, .payload_len = 512 },
+        .{ .workload = .cancellation, .handles = 64, .iterations = 2_000, .payload_len = 0 },
+        .{ .workload = .close_drain, .handles = 64, .iterations = 1_000, .payload_len = 0 },
+    };
+    for (expected) |entry| {
+        const spec = perf_workloads.bench_spec(entry.workload);
+        try std.testing.expectEqual(entry.handles, spec.handles);
+        try std.testing.expectEqual(entry.iterations, spec.iterations);
+        try std.testing.expectEqual(entry.payload_len, spec.payload_len);
+    }
+}
+
+fn rss_profile_accounting_case(preference: tempus.LinuxBackendPreference) !void {
+    var counting = support.CountingAllocator.init(std.testing.allocator);
+    var loop: tempus.LinuxLoop = undefined;
+    rss_init_linux_loop(&loop, counting.allocator(), preference) catch |err| switch (err) {
+        error.AccessDenied, error.NotSupported => {
+            if (preference == .force_io_uring) return error.SkipZigTest;
+            return err;
+        },
+        else => return err,
+    };
+    const snapshot = counting.snapshot();
+    const profile = memory_profile.capture(tempus.LinuxLoop, &loop, snapshot.live_bytes) catch |err| {
+        loop.deinit(counting.allocator());
+        return err;
+    };
+    defer loop.deinit(counting.allocator());
+
+    try std.testing.expect(snapshot.live_bytes > 0);
+    try std.testing.expectEqual(snapshot.live_bytes, profile.total_bytes);
+    try std.testing.expectEqual(@as(usize, 0), profile.categories.other_bytes);
+    for (profile.entries[0..profile.len]) |entry| {
+        try std.testing.expect(!std.mem.eql(u8, entry.name, "other.unattributed"));
+    }
+    try std.testing.expectError(
+        error.ProfileOvercount,
+        memory_profile.capture(tempus.LinuxLoop, &loop, snapshot.live_bytes - 1),
+    );
+}
+
+fn rss_linux_profile_accounting_case() !void {
+    try rss_profile_accounting_case(.force_epoll);
+    try rss_profile_accounting_case(.force_io_uring);
+}
+
+fn rss_scope_case() !void {
+    try std.testing.expectEqual(
+        memory_profile.RssScope.unsupported_platform,
+        memory_profile.rss_scope_for(true, false),
+    );
+    try std.testing.expectEqual(
+        memory_profile.RssScope.unsupported_platform,
+        memory_profile.rss_scope_for(false, false),
+    );
+    try std.testing.expectEqual(
+        memory_profile.RssScope.non_isolated_run,
+        memory_profile.rss_scope_for(false, true),
+    );
+    try std.testing.expectEqual(
+        memory_profile.RssScope.isolated_linux_process,
+        memory_profile.rss_scope_for(true, true),
+    );
+    try std.testing.expectEqual(
+        memory_profile.Rss{},
+        memory_profile.sample_rss(io, .non_isolated_run),
+    );
+    try std.testing.expectEqual(
+        memory_profile.Rss{},
+        memory_profile.sample_rss(io, .unsupported_platform),
+    );
+    if (comptime builtin.os.tag == .linux) {
+        const isolated = memory_profile.sample_rss(io, .isolated_linux_process);
+        try std.testing.expect(isolated.peak_bytes > 0);
+        try std.testing.expect(isolated.current_bytes > 0);
+    }
+}
+
+test "Perf RSS: init attribution reconciles exactly to live bytes on Linux backends" {
+    if (comptime builtin.os.tag == .linux) try rss_linux_profile_accounting_case();
+}
+
+test "Perf RSS: RSS scope rejects non-isolated and non-Linux attribution" {
+    try rss_scope_case();
 }

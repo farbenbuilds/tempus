@@ -391,6 +391,12 @@ M17 and `0.1.0` remains unreleased.
   12 backend records and 6 parity records with zero `failures`, plus 37 SIMD
   records with no `regressed` flag. This is workflow evidence for that artifact
   only, not a parity pass.
+- Priority 4 RSS local verification on the post-PR 8 backlog branch passed
+  `zig fmt --check .`, `zig build check`, `zig build test --summary all`
+  (1822/1824 tests passed, 2 skipped across Debug and ReleaseSafe), and
+  ReleaseFast all-workload backend runs on both forced Linux backends; the
+  measurement tables, scope rules, and reproducible commands live in
+  [bench/perf-rss.md](bench/perf-rss.md).
 - The M14 gate remains open solely for the M13 Global Parity Gate; performance
   parity and release publication are not claimed, and the M13 parity gaps,
   M14 diagnostic rerun, and hosted ReleaseFast comparison gaps remain open.
@@ -1147,6 +1153,14 @@ external or destructive operations.
   summaries, skipping when io_uring is unavailable or access is denied. The
   shared `tcp_session.zig` fixture provides bounded loopback listener/client/
   server setup, accept/connect requests, ordered event recording, and teardown.
+- Priority 4 RSS coverage adds `bench/memory_profile.zig`,
+  `tests/perf-test/perf_bench_config.zig`, and deterministic
+  `tests/perf-test/linux_backend_test.zig` cases for the 56 KiB compact init
+  budget, both-backend capacity bounds across all six full-size workloads,
+  exact live-byte attribution with zero unattributed/overcount bytes and
+  ReleaseFast-safe overcount rejection, RSS scope classification, zero
+  post-init allocations, and zero live bytes; measurements and reproducible
+  commands live in [bench/perf-rss.md](bench/perf-rss.md).
 - `tests/perf-test/validator.zig` is a pure validator for benchmark records;
   `validator_cases.zig` provides a valid record at configured batch bounds.
   `perf_gate_test.zig` proves it accepts a valid record and rejects workload

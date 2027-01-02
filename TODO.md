@@ -1883,13 +1883,23 @@ vs `zio` `1.52M` / `libxev` `1.45M`).
 Observed: `tempus` `VmHWM` Peak RSS is `2.68-3.41 MiB` versus `zio`
 `2.33-3.05 MiB`, `libuv` `2.21-2.37 MiB`, and `libxev` `0.89-1.19 MiB`.
 
-- [ ] bench/parity.zig - profile init-time loop, backend slot, and driver table
+- [x] bench/parity.zig - profile init-time loop, backend slot, and driver table
   allocations in `src/loop/loop.zig`, `src/loop/stream_driver.zig`,
   `src/platform/`, and `bench/parity.zig` (`bench_loop_config()`) to attribute
-  the RSS delta.
-- [ ] src/loop/loop.zig - evaluate cold-field separation, compact slot layouts,
+  the RSS delta. Closed with scoped Linux VmHWM/VmRSS snapshots, exact
+  live-byte table attribution in `bench/memory_profile.zig`, and the compact
+  shared capacity profile in `tests/perf-test/perf_bench_config.zig`; measured
+  tables, standalone 52,992 B epoll / 53,064 B io_uring init allocation totals,
+  the 1,024 B combined epoll+RSS qualification, and reproducible commands live
+  in [bench/perf-rss.md](bench/perf-rss.md).
+- [x] src/loop/loop.zig - evaluate cold-field separation, compact slot layouts,
   and tighter default/configured table capacities while keeping
-  `alloc_calls == 0` post-init and `live_bytes_after_deinit == 0`.
+  `alloc_calls == 0` post-init and `live_bytes_after_deinit == 0`. Cold-field
+  separation and slot compaction were evaluated without changing library
+  layout or defaults; the compact benchmark capacity profile reduces requested
+  init bytes by 153,600 B (-74.3%) for epoll and 126,720 B (-70.5%) for
+  io_uring while both backends keep zero post-init allocations and zero live
+  bytes after deinit; see [bench/perf-rss.md](bench/perf-rss.md).
 
 ## M15: Future C Facade, Opaque Caller Storage, and Versioned C11 ABI
 

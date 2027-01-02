@@ -6,6 +6,7 @@ const tempus = @import("tempus");
 const workloads = @import("perf_workloads");
 const counting_mod = @import("counting_allocator");
 const harness = @import("harness.zig");
+const memory_profile = @import("memory_profile.zig");
 
 pub const BackendChoice = enum {
     auto,
@@ -30,27 +31,14 @@ else
     void;
 
 fn bench_loop_config() tempus.LoopConfig {
-    return .{
-        .handle_capacity_max = 512,
-        .timer_capacity_max = 512,
-        .completion_capacity_max = 512,
-        .op_capacity_max = 512,
-        .stream_op_capacity_max = 512,
-        .timer_batch_max = 64,
-        .idle_batch_max = 32,
-        .prepare_batch_max = 32,
-        .poll_event_batch_max = 128,
-        .completion_batch_max = 64,
-        .check_batch_max = 32,
-        .async_batch_max = 64,
-        .close_batch_max = 128,
-    };
+    return workloads.bench_config.capacity.loop;
 }
 
 const Measurement = struct {
     outcome: workloads.Outcome,
     stats: harness.Stats,
     metrics: tempus.metrics.Snapshot,
+    init_memory: memory_profile.InitMemory,
     alloc_calls: usize,
     live_bytes_after_deinit: usize,
 };
@@ -98,6 +86,7 @@ fn measure_initialized(
     io: std.Io,
     counting: *counting_mod.CountingAllocator,
     after_init: counting_mod.CountingAllocator.Snapshot,
+    init_memory: memory_profile.InitMemory,
     workload: workloads.Workload,
     samples: []u64,
 ) !Measurement {
@@ -127,6 +116,7 @@ fn measure_initialized(
         .outcome = outcome,
         .stats = stats,
         .metrics = metrics,
+        .init_memory = init_memory,
         .alloc_calls = alloc_calls,
         .live_bytes_after_deinit = counting.snapshot().live_bytes,
     };
@@ -167,6 +157,8 @@ fn append_record(
         },
     );
     try harness.append_stats_json(out, gpa, measurement.stats);
+    try out.appendSlice(gpa, ",\"init_memory\":");
+    try memory_profile.append_json(out, gpa, measurement.init_memory);
     try harness.append_fmt(
         out,
         gpa,
@@ -229,21 +221,46 @@ fn init_linux_loop(
     gpa: std.mem.Allocator,
     preference: tempus.LinuxBackendPreference,
 ) !void {
+    const capacity = workloads.bench_config.capacity;
     try loop.init_in_place_with_backend_config(
         gpa,
         tempus.platform.posix.MonotonicClock{},
         .{
             .preference = preference,
+            .epoll = .{
+                .max_registrations = capacity.epoll_max_registrations,
+                .event_batch_max = capacity.epoll_event_batch_max,
+            },
             .io_uring = .{
-                .sq_entries = 256,
-                .cq_entries = 1024,
-                .cq_cancel_reserve = 512,
-                .cq_batch_max = 128,
-                .max_oneshot = 256,
+                .sq_entries = capacity.io_uring_sq_entries,
+                .cq_entries = capacity.io_uring_cq_entries,
+                .cq_cancel_reserve = capacity.io_uring_cq_cancel_reserve,
+                .cq_batch_max = capacity.io_uring_cq_batch_max,
+                .max_oneshot = capacity.io_uring_max_oneshot,
             },
         },
         bench_loop_config(),
     );
+}
+
+fn capture_init_memory(
+    comptime Loop: type,
+    loop: *Loop,
+    counting: *const counting_mod.CountingAllocator,
+    io: std.Io,
+    scope: memory_profile.RssScope,
+    rss_before: memory_profile.Rss,
+) !memory_profile.InitMemory {
+    const snapshot = counting.snapshot();
+    return .{
+        .rss_scope = scope,
+        .rss_before = rss_before,
+        .rss_after_init = memory_profile.sample_rss(io, scope),
+        .allocated_bytes = snapshot.bytes_allocated,
+        .live_bytes = snapshot.live_bytes,
+        .alloc_calls = snapshot.alloc_calls,
+        .profile = try memory_profile.capture(Loop, loop, snapshot.live_bytes),
+    };
 }
 
 fn append_linux_forced(
@@ -255,12 +272,14 @@ fn append_linux_forced(
     preference: tempus.LinuxBackendPreference,
     backend_name: []const u8,
     skip_unavailable: bool,
+    scope: memory_profile.RssScope,
     first: *bool,
 ) !void {
     for (workloads.all) |workload| {
         if (!workload_selected(workload, filter)) continue;
         var counting = counting_mod.CountingAllocator.init(gpa);
         var loop: tempus.LinuxLoop = undefined;
+        const rss_before = memory_profile.sample_rss(io, scope);
         init_linux_loop(&loop, counting.allocator(), preference) catch |err| switch (err) {
             error.AccessDenied, error.NotSupported => {
                 if (!skip_unavailable) return err;
@@ -277,12 +296,24 @@ fn append_linux_forced(
             else => return err,
         };
         const after_init = counting.snapshot();
+        const init_memory = capture_init_memory(
+            tempus.LinuxLoop,
+            &loop,
+            &counting,
+            io,
+            scope,
+            rss_before,
+        ) catch |err| {
+            loop.deinit(counting.allocator());
+            return err;
+        };
         const measurement = try measure_initialized(
             tempus.LinuxLoop,
             &loop,
             io,
             &counting,
             after_init,
+            init_memory,
             workload,
             samples,
         );
@@ -296,6 +327,7 @@ fn append_backends_linux(
     out: *std.ArrayList(u8),
     filter: ?workloads.Workload,
     choice: BackendChoice,
+    scope: memory_profile.RssScope,
 ) !void {
     var samples: [max_samples]u64 = undefined;
     try out.appendSlice(gpa, "{\"supported\":true,\"records\":[");
@@ -310,6 +342,7 @@ fn append_backends_linux(
             .force_epoll,
             "epoll",
             false,
+            scope,
             &first,
         );
     }
@@ -323,6 +356,7 @@ fn append_backends_linux(
             .force_io_uring,
             "io_uring",
             true,
+            scope,
             &first,
         );
     }
@@ -335,13 +369,15 @@ pub fn append_backends_section(
     out: *std.ArrayList(u8),
     filter: ?workloads.Workload,
     choice: BackendChoice,
+    isolated_run: bool,
 ) !void {
     if (comptime builtin.os.tag != .linux) {
         try out.appendSlice(gpa, "{\"supported\":false,\"reason\":\"requires linux\",\"records\":[]}");
         return;
     }
+    const scope = memory_profile.rss_scope_for(isolated_run, true);
     if (comptime builtin.os.tag == .linux) {
-        try append_backends_linux(io, gpa, out, filter, choice);
+        try append_backends_linux(io, gpa, out, filter, choice, scope);
     }
 }
 
@@ -351,11 +387,13 @@ fn append_parity_native(
     out: *std.ArrayList(u8),
     filter: ?workloads.Workload,
     choice: BackendChoice,
+    isolated_run: bool,
 ) !void {
     if (comptime NativeLoop == void) {
         try out.appendSlice(gpa, "{\"supported\":false,\"reason\":\"no native loop\",\"records\":[]}");
         return;
     }
+    const scope = memory_profile.rss_scope_for(isolated_run, builtin.os.tag == .linux);
     var samples: [max_samples]u64 = undefined;
     try out.appendSlice(gpa, "{\"supported\":true,\"records\":[");
     var first = true;
@@ -364,6 +402,7 @@ fn append_parity_native(
         if (!workload_selected(workload, filter)) continue;
         var counting = counting_mod.CountingAllocator.init(gpa);
         var loop: NativeLoop = undefined;
+        const rss_before = memory_profile.sample_rss(io, scope);
         if (comptime builtin.os.tag == .linux) {
             const preference: tempus.LinuxBackendPreference = switch (choice) {
                 .auto => .auto,
@@ -397,12 +436,24 @@ fn append_parity_native(
             try loop.init_in_place(counting.allocator(), clock, bench_loop_config());
         }
         const after_init = counting.snapshot();
+        const init_memory = capture_init_memory(
+            NativeLoop,
+            &loop,
+            &counting,
+            io,
+            scope,
+            rss_before,
+        ) catch |err| {
+            loop.deinit(counting.allocator());
+            return err;
+        };
         const measurement = try measure_initialized(
             NativeLoop,
             &loop,
             io,
             &counting,
             after_init,
+            init_memory,
             workload,
             &samples,
         );
@@ -418,6 +469,7 @@ pub fn append_parity_section(
     out: *std.ArrayList(u8),
     filter: ?workloads.Workload,
     choice: BackendChoice,
+    isolated_run: bool,
 ) !void {
-    try append_parity_native(io, gpa, out, filter, choice);
+    try append_parity_native(io, gpa, out, filter, choice, isolated_run);
 }

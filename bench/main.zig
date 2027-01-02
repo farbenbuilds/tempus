@@ -52,6 +52,11 @@ fn parse_backend(value: []const u8) !parity.BackendChoice {
     return error.InvalidArgument;
 }
 
+fn isolated_rss_run(options: Options) bool {
+    const section_isolated = options.section == .backends or options.section == .parity;
+    return section_isolated and options.filter != null and options.backend != .auto;
+}
+
 fn parse_args(args: []const [:0]const u8) !Options {
     var options: Options = .{};
     for (args) |arg| {
@@ -147,9 +152,24 @@ pub fn main(init: std.process.Init) !void {
             try output.appendSlice(gpa, ",\"simd\":");
             try simd_bench.append_section(io, gpa, &output);
             try output.appendSlice(gpa, ",\"backends\":");
-            try parity.append_backends_section(io, gpa, &output, options.filter, options.backend);
+            const isolated = isolated_rss_run(options);
+            try parity.append_backends_section(
+                io,
+                gpa,
+                &output,
+                options.filter,
+                options.backend,
+                isolated,
+            );
             try output.appendSlice(gpa, ",\"parity\":");
-            try parity.append_parity_section(io, gpa, &output, options.filter, options.backend);
+            try parity.append_parity_section(
+                io,
+                gpa,
+                &output,
+                options.filter,
+                options.backend,
+                isolated,
+            );
         },
         .simd => {
             try output.appendSlice(gpa, ",\"simd\":");
@@ -157,11 +177,25 @@ pub fn main(init: std.process.Init) !void {
         },
         .backends => {
             try output.appendSlice(gpa, ",\"backends\":");
-            try parity.append_backends_section(io, gpa, &output, options.filter, options.backend);
+            try parity.append_backends_section(
+                io,
+                gpa,
+                &output,
+                options.filter,
+                options.backend,
+                isolated_rss_run(options),
+            );
         },
         .parity => {
             try output.appendSlice(gpa, ",\"parity\":");
-            try parity.append_parity_section(io, gpa, &output, options.filter, options.backend);
+            try parity.append_parity_section(
+                io,
+                gpa,
+                &output,
+                options.filter,
+                options.backend,
+                isolated_rss_run(options),
+            );
         },
     }
     try output.appendSlice(gpa, "}\n");

@@ -591,6 +591,22 @@ backend syscalls dropped from `15,001` baseline to `9,693` (-35.4%),
 `15,577 ops/s` over its `15,001`-syscall, `11,533 ops/s` baseline. These are
 local internal-counter measurements, not a hosted run and not a parity pass.
 
+## Priority 4 RSS capacity profile (post-PR 8 backlog)
+
+The benchmark init-time attribution and compact capacity profile are recorded in
+[bench/perf-rss.md](bench/perf-rss.md). The shared benchmark profile in
+`tests/perf-test/perf_bench_config.zig` reduces requested loop init allocation
+from 206,592 B to 52,992 B (-74.3%) for epoll and from 179,784 B to 53,064 B
+(-70.5%) for io_uring with zero unattributed bytes and zero post-init
+allocations. Per-init VmHWM/VmRSS snapshots are scoped to isolated Linux
+single-workload runs; multi-workload/default and non-Linux runs emit an explicit
+non-isolated/unsupported scope with zero RSS. The 52,992 B and 53,064 B totals
+are standalone Priority 4 numbers; a separate combined epoll+RSS snapshot grows
+init bytes by 1,024 B on both backends to 54,016 B and 54,088 B because the
+shared wait record grows by 16 B per slot. Representative isolated init RSS
+deltas are 184,320 B (180 KiB) for epoll and 274,432 B (268 KiB) for io_uring.
+These are diagnostic measurements and do not close the Global Parity Gate.
+
 ## Hosted `ubuntu-24.04` ReleaseFast head-to-head comparison (run `53169994833`)
 
 The generated comparison table and SVG charts live in
