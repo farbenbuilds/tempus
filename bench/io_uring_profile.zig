@@ -19,6 +19,29 @@ const perf_sample_period: u64 = 100_000;
 const sample_record_type: u32 = 9;
 const lost_record_type: u32 = 2;
 
+const native_endian = builtin.cpu.arch.endian();
+
+fn read_data_head(page: *const linux.perf_event_mmap_page) !u64 {
+    if (comptime @sizeOf(usize) >= @sizeOf(u64)) {
+        return @atomicLoad(u64, &page.data_head, .acquire);
+    }
+    // 32-bit Linux targets do not support 64-bit atomics in Zig; snapshot the
+    // native little- or big-endian halves while the kernel updates the monotonic head.
+    const words: *const [2]u32 = @ptrCast(&page.data_head);
+    const high_index: usize = if (native_endian == .little) 1 else 0;
+    const low_index: usize = 1 - high_index;
+    var attempts: usize = 0;
+    while (attempts < 8) : (attempts += 1) {
+        const high_before = @atomicLoad(u32, &words[high_index], .monotonic);
+        const low = @atomicLoad(u32, &words[low_index], .acquire);
+        const high_after = @atomicLoad(u32, &words[high_index], .acquire);
+        if (high_before == high_after) {
+            return (@as(u64, high_after) << 32) | @as(u64, low);
+        }
+    }
+    return error.PerfUnavailable;
+}
+
 const SampleEntry = struct {
     ip: u64,
     count: u64,
@@ -30,8 +53,8 @@ const Profile = struct {
     lost: u64,
 };
 
-fn read_ring(data: []const u8, offset: usize, dst: []u8) void {
-    const start = offset % data.len;
+fn read_ring(data: []const u8, offset: u64, dst: []u8) void {
+    const start: usize = @intCast(offset % data.len);
     const first = @min(dst.len, data.len - start);
     @memcpy(dst[0..first], data[start .. start + first]);
     if (first < dst.len) @memcpy(dst[first..], data[0 .. dst.len - first]);
@@ -92,31 +115,32 @@ const Sampler = struct {
             std.posix.munmap(self.mapping);
             _ = linux.close(self.fd);
         }
-        _ = linux.ioctl(self.fd, linux.PERF.EVENT_IOC.DISABLE, 0);
+        const disabled = linux.ioctl(self.fd, linux.PERF.EVENT_IOC.DISABLE, 0);
+        if (linux.errno(disabled) != .SUCCESS) return error.PerfUnavailable;
         const page: *const linux.perf_event_mmap_page = @ptrCast(@alignCast(self.mapping.ptr));
-        const head = @atomicLoad(u64, &page.data_head, .acquire);
+        const head = try read_data_head(page);
         const tail = page.data_tail;
         const data = self.mapping.ptr[self.data_offset .. self.data_offset + self.data_size];
         var counts = std.AutoHashMap(u64, u64).init(gpa);
         defer counts.deinit();
         var total: u64 = 0;
         var lost: u64 = 0;
-        var cursor: usize = if (head - tail > self.data_size)
-            @intCast(head - self.data_size)
+        var cursor: u64 = if (head - tail > self.data_size)
+            head - self.data_size
         else
-            @intCast(tail);
-        const end: usize = @intCast(head);
+            tail;
+        const end: u64 = head;
         while (cursor + 8 <= end) {
             var header: [8]u8 = undefined;
             read_ring(data, cursor, &header);
-            const record_type = std.mem.readInt(u32, header[0..4], .little);
-            const size = std.mem.readInt(u16, header[6..8], .little);
+            const record_type = std.mem.readInt(u32, header[0..4], native_endian);
+            const size = std.mem.readInt(u16, header[6..8], native_endian);
             cursor += 8;
             if (size < 8 or cursor + (size - 8) > end) break;
             if (record_type == sample_record_type and size >= 16) {
                 var ip_bytes: [8]u8 = undefined;
                 read_ring(data, cursor, &ip_bytes);
-                const ip = std.mem.readInt(u64, &ip_bytes, .little);
+                const ip = std.mem.readInt(u64, &ip_bytes, native_endian);
                 const entry = try counts.getOrPut(ip);
                 if (entry.found_existing) {
                     entry.value_ptr.* += 1;
@@ -127,7 +151,7 @@ const Sampler = struct {
             } else if (record_type == lost_record_type and size >= 16) {
                 var lost_bytes: [8]u8 = undefined;
                 read_ring(data, cursor, &lost_bytes);
-                lost += std.mem.readInt(u64, &lost_bytes, .little);
+                lost += std.mem.readInt(u64, &lost_bytes, native_endian);
             }
             cursor += size - 8;
         }
